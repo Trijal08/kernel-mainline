@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Tegu Device Tree
+ * Pixel 9a (tegu) Device Tree
  *
- * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
- * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
+ * Copyright 2025 Trijal Saha - <trijalsaha2012@gmail.com>
  */
 
 /dts-v1/;
@@ -11,20 +10,25 @@
 #include "gs401-pixel-common.dtsi"
 
 / {
-	model = "Tegu";
-	compatible = "google,gs401-tegu", "google,gs401";
+	model = "Pixel 9a";
+	compatible = "google,tegu", "google,gs401-tegu", "google,gs401";
 };
 
 &cont_splash_mem {
+	// reg = <0x0 0xfac00000 (1440 * 3120 * 4)>;
 	reg = <0x0 0xfac00000 (1080 * 2424 * 4)>;
 
 	status = "okay";
 };
 
 &framebuffer0 {
+	// width = <1440>;
+	// height = <3120>;
+	// stride = <(1440 * 4)>;
 	width = <1080>;
 	height = <2424>;
 	stride = <(1080 * 4)>;
+	format = "a8r8g8b8";
 
 	status = "okay";
 };
