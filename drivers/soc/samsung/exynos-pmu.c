@@ -132,6 +132,9 @@ static const struct of_device_id exynos_pmu_of_device_ids[] = {
 		.compatible = "google,gs301-pmu",
 		.data = &gs301_pmu_data,
 	}, {
+		.compatible = "google,gs401-pmu",
+		.data = &gs401_pmu_data,
+	}, {
 		.compatible = "samsung,exynos3250-pmu",
 		.data = exynos_pmu_data_arm_ptr(exynos3250_pmu_data),
 	}, {
