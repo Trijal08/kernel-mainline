@@ -15,6 +15,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/iopoll.h>
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
@@ -304,6 +305,76 @@
 #define EXYNOSAUTOV920_USB31DRD_PHY_CONFIG4	0x110
 #define PHY_CONFIG4_PIPE_RX0_SRIS_MODE_EN	BIT(2)
 
+/*
+ * Google Tensor (gs301/gs401) Synopsys USB-DP combo PHY (SuperSpeed/pipe3).
+ *
+ * Same Synopsys IP and CR-para indirect-access block as exynosautov920 (the
+ * PHY_CR_PARA_CONx, PHY_RST_CTRL and PHY_CONFIG0 defines above are reused),
+ * but gs301 boots the PHY in RAM mode (SRAM firmware load) and routes the lanes
+ * through a Type-C Aggregator (TCA), so it needs the additional registers
+ * below. Offsets and fields are taken verbatim from the downstream
+ * snps-usbdp-con-reg.h / snps-usbdp-tca-reg.h register maps. All of these
+ * (except the TCA and link CSR banks) are offsets into reg_pma (0x11130000).
+ */
+#define PHY_CR_PARA_CON1_PHY0_CR_PARA_RD_DATA	GENMASK(31, 16)
+#define PHY_CR_PARA_CON1_PHY0_CR_PARA_RD_EN	BIT(0)
+
+#define GS301_USBDP_PHY_CONFIG0_ANA_PWR_EN	BIT(1)
+#define GS301_USBDP_PHY_CONFIG0_ANA_PWR_STABLE	BIT(2)
+#define GS301_USBDP_PHY_CONFIG0_SS_MPLLA_SSC_EN	BIT(21)
+
+#define GS301_USBDP_PHY_CONFIG2			0x108
+/* PCS/PMA power-up enables (must be set or the PCS never boots its SRAM) */
+#define GS301_USBDP_PHY_CONFIG2_PMA_PWR_EN	BIT(19)
+#define GS301_USBDP_PHY_CONFIG2_PCS_PWR_EN	BIT(18)
+#define GS301_USBDP_PHY_CONFIG2_UPCS_PWR_EN	BIT(17)
+#define GS301_USBDP_PHY_CONFIG2_UPCS_PWR_STABLE	BIT(16)
+#define GS301_USBDP_PHY_CONFIG2_TEST_POWERDOWN	BIT(24)
+
+#define GS301_USBDP_PHY_SRAM_CON			0x110
+#define GS301_USBDP_PHY_SRAM_INIT_DONE		BIT(2)
+#define GS301_USBDP_PHY_SRAM_EXT_LD_DONE		BIT(1)
+#define GS301_USBDP_PHY_SRAM_BYPASS		BIT(0)
+
+#define GS301_USBDP_PHY_TCA_CONFIG		0x16c
+#define GS301_USBDP_PHY_TCA_CONFIG_FLIP_INVERT	BIT(2)
+
+#define GS301_USBDP_PHY_DP_CONFIG12		0x234
+#define GS301_USBDP_PHY_DP_CONFIG12_TX_MPLL_EN	GENMASK(11, 8)
+
+#define GS301_USBDP_PHY_DP_CONFIG13		0x238
+#define GS301_USBDP_PHY_DP_CONFIG13_TX_RESET	GENMASK(7, 4)
+#define GS301_USBDP_PHY_DP_CONFIG13_TX_DISABLE	GENMASK(3, 0)
+
+/* TCA (Type-C Aggregator) block - second SS reg region (reg_tca, 0x11140000) */
+#define GS301_USBDP_TCA_INTR_EN			0x04
+#define TCA_INTR_EN_XA_TIMEOUT_EVT_EN		BIT(1)
+#define TCA_INTR_EN_XA_ACK_EVT_EN		BIT(0)
+#define GS301_USBDP_TCA_INTR_STS			0x08
+#define TCA_INTR_STS_XA_ACK_EVT			BIT(0)
+#define GS301_USBDP_TCA_GCFG			0x10
+#define TCA_GCFG_OP_MODE			GENMASK(1, 0)
+#define GS301_USBDP_TCA_TCPC			0x14
+#define TCA_TCPC_VALID				BIT(4)
+#define TCA_TCPC_LOW_POWER_EN			BIT(3)
+#define TCA_TCPC_CONNECTOR_ORIENTATION		BIT(2)
+#define TCA_TCPC_MUX_CONTROL			GENMASK(1, 0)
+#define GS301_USBDP_TCA_SYSMODE_CFG		0x18
+#define TCA_SYSMODE_CFG_TYPEC_DISABLE		BIT(3)
+#define TCA_SYSMODE_CFG_TYPEC_CONN_MODE		GENMASK(1, 0)
+#define GS301_USBDP_TCA_CTRLSYNCMODE_CFG0	0x20
+#define TCA_CTRLSYNCMODE_CFG0_AUTO_SAFE_STATE	BIT(16)
+#define GS301_USBDP_TCA_GEN_STATUS		0x34
+
+/* tcpc_mux_control values */
+#define GS301_TCA_MUX_USB31			1
+
+/* Link LCSR Gen2 Tx de-emphasis registers - offsets into reg_link (0x11210000) */
+#define GS301_USB31DRD_LINK_LCSR_TX_DEEMPH	0xd060
+#define GS301_USB31DRD_LINK_LCSR_TX_DEEMPH_1	0xd064
+#define GS301_USB31DRD_LINK_LCSR_TX_DEEMPH_2	0xd068
+#define GS301_USB31DRD_LINK_LCSR_TX_DEEMPH_3	0xd06c
+
 /* Exynos9 - GS101 */
 #define EXYNOS850_DRD_SECPMACTL			0x48
 #define SECPMACTL_PMA_ROPLL_REF_CLK_SEL		GENMASK(13, 12)
@@ -524,6 +595,9 @@ struct exynos5_usbdrd_phy {
 	void __iomem *reg_phy;
 	void __iomem *reg_pcs;
 	void __iomem *reg_pma;
+	/* gs301 SS combo PHY: TCA block and (shared) USB31DRD link CSRs */
+	void __iomem *reg_tca;
+	void __iomem *reg_link;
 	struct clk_bulk_data *clks;
 	struct clk_bulk_data *core_clks;
 	const struct exynos5_usbdrd_phy_drvdata *drv_data;
@@ -2033,6 +2107,16 @@ static const char * const exynos5_clk_names[] = {
 	"phy",
 };
 
+/*
+ * gs301 combo PHY: "phy" gates register access (HSI0 NOC), "ref" is the
+ * Synopsys USB-DP SS PHY reference clock (shared USB20_REF) that runs its
+ * PLL/PCS/SRAM. Both must be enabled across phy_init() (clk_bulk) so the SS
+ * bring-up can talk to a live PHY -- without "ref" the SRAM never inits.
+ */
+static const char * const gs301_clk_names[] = {
+	"phy", "ref",
+};
+
 static const char * const exynos5_core_clk_names[] = {
 	"ref",
 };
@@ -2946,12 +3030,530 @@ static const struct exynos5_usbdrd_phy_drvdata gs101_usbd31rd_phy = {
 };
 
 /*
+ * Google Tensor (gs301/gs401) SuperSpeed (pipe3) bring-up for the Synopsys
+ * USB-DP combo PHY. Ported from the downstream phy-exynos-snps-usbdp.c
+ * (phy_exynos_snps_usbdp_phy_enable) so the calibration matches bit-for-bit.
+ *
+ * Register banks:
+ *   reg_pma  -> SNPS USB-DP PHY controller / CR-para indirect access (0x11130000)
+ *   reg_tca  -> Type-C Aggregator (0x11140000)
+ *   reg_link -> USB31DRD link CSRs, Gen2 Tx de-emphasis (0x11210000)
+ *
+ * gs301 boots the PHY in RAM mode (sub_phy_version 0x801 -> ver minor 1), so
+ * after de-asserting reset we load the firmware patch into SRAM via the
+ * CR-para port, then run the documented RX-cal / per-lane termination tuning.
+ * The Type-C orientation is left at normal (port 0) for bring-up.
+ *
+ * The whole sequence is non-fatal: every wait loop is bounded and any failure
+ * just logs and returns, so a dead SS PHY can never hang the combo phy_init()
+ * (dwc3 still gets its HS UDC). See gs301_usbdrd_pipe3_init().
+ */
+#define GS301_SS_PHY_PORT		0
+#define GS301_SS_CRREG_LANE_TX(_r)	((_r) + (GS301_SS_PHY_PORT == 0 ? 0x0000 : 0x0300))
+#define GS301_SS_CRREG_LANE_RX(_r)	((_r) + (GS301_SS_PHY_PORT == 0 ? 0x0100 : 0x0200))
+
+/*
+ * CR-para clock toggle. Unlike exynosautov920_usb31drd_cr_clk() (which drives
+ * the CR-para block in reg_phy), the gs301 combo PHY's CR-para block lives in
+ * reg_pma, so this drives reg_pma directly to stay consistent with the other
+ * gs301_ss_cr_* helpers below.
+ */
+static void gs301_ss_cr_clk(struct exynos5_usbdrd_phy *phy_drd, bool high)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg;
+
+	reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+	if (high)
+		reg |= PHY_CR_PARA_CON0_PHY0_CR_PARA_CLK;
+	else
+		reg &= ~PHY_CR_PARA_CON0_PHY0_CR_PARA_CLK;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+}
+
+static void gs301_ss_cr_port_clear(struct exynos5_usbdrd_phy *phy_drd)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg;
+	int cnt = 100;
+
+	writel(0x0, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON1);
+	writel(0x0, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON2);
+
+	reg = PHY_CR_PARA_CON0_PHY0_CR_PARA_SEL;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+
+	/* Wait for ACK to clear, but never spin forever on a dead PHY. */
+	do {
+		gs301_ss_cr_clk(phy_drd, true);
+		gs301_ss_cr_clk(phy_drd, false);
+		reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+	} while ((reg & PHY_CR_PARA_CON0_PHY0_CR_PARA_ACK) && --cnt);
+
+	reg &= ~PHY_CR_PARA_CON0_PHY0_CR_PARA_CLK;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+}
+
+static void gs301_ss_cr_write(struct exynos5_usbdrd_phy *phy_drd, u16 addr,
+			     u16 data, bool skip_ack)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg, clk_cycle = 0;
+
+	gs301_ss_cr_port_clear(phy_drd);
+
+	/* write addr */
+	reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+	reg &= ~PHY_CR_PARA_CON0_PHY0_CR_PARA_ADDR;
+	reg |= FIELD_PREP(PHY_CR_PARA_CON0_PHY0_CR_PARA_ADDR, addr) |
+	       PHY_CR_PARA_CON0_PHY0_CR_PARA_CLK;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+	gs301_ss_cr_clk(phy_drd, false);
+
+	/* set write data + wr_en */
+	reg = FIELD_PREP(PHY_CR_PARA_CON2_PHY0_CR_PARA_WR_DATA, data) |
+	      PHY_CR_PARA_CON2_PHY0_CR_PARA_WR_EN;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON2);
+
+	gs301_ss_cr_clk(phy_drd, true);
+	gs301_ss_cr_clk(phy_drd, false);
+
+	reg &= ~PHY_CR_PARA_CON2_PHY0_CR_PARA_WR_EN;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON2);
+
+	/* wait for ack (bounded) */
+	do {
+		gs301_ss_cr_clk(phy_drd, true);
+		reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+		if (reg & PHY_CR_PARA_CON0_PHY0_CR_PARA_ACK)
+			break;
+		gs301_ss_cr_clk(phy_drd, false);
+		clk_cycle++;
+		if (skip_ack)
+			break;
+	} while (clk_cycle < 10);
+
+	if (!skip_ack && clk_cycle == 10)
+		dev_warn(phy_drd->dev, "SS CR write to 0x%04x failed\n", addr);
+	else
+		gs301_ss_cr_clk(phy_drd, false);
+}
+
+static u16 gs301_ss_cr_read(struct exynos5_usbdrd_phy *phy_drd, u16 addr)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg, clk_cycle = 0;
+
+	gs301_ss_cr_port_clear(phy_drd);
+
+	/* write addr + rd_en */
+	reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+	reg &= ~PHY_CR_PARA_CON0_PHY0_CR_PARA_ADDR;
+	reg |= FIELD_PREP(PHY_CR_PARA_CON0_PHY0_CR_PARA_ADDR, addr) |
+	       PHY_CR_PARA_CON0_PHY0_CR_PARA_CLK;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+	writel(PHY_CR_PARA_CON1_PHY0_CR_PARA_RD_EN,
+	       base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON1);
+
+	gs301_ss_cr_clk(phy_drd, false);
+	gs301_ss_cr_clk(phy_drd, true);
+
+	writel(0x0, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON1);
+	gs301_ss_cr_clk(phy_drd, false);
+
+	do {
+		gs301_ss_cr_clk(phy_drd, true);
+		reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+		if (reg & PHY_CR_PARA_CON0_PHY0_CR_PARA_ACK)
+			break;
+		gs301_ss_cr_clk(phy_drd, false);
+		clk_cycle++;
+	} while (clk_cycle < 10);
+
+	if (clk_cycle == 10) {
+		dev_warn(phy_drd->dev, "SS CR read from 0x%04x failed\n", addr);
+		return 0xffff;
+	}
+
+	gs301_ss_cr_clk(phy_drd, false);
+	reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON1);
+
+	return FIELD_GET(PHY_CR_PARA_CON1_PHY0_CR_PARA_RD_DATA, reg);
+}
+
+static void gs301_ss_phy_reset(struct exynos5_usbdrd_phy *phy_drd, int val)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg;
+
+	reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_RST_CTRL);
+	if (val)
+		reg |= PHY_RST_CTRL_PHY_RESET;
+	else
+		reg &= ~PHY_RST_CTRL_PHY_RESET;
+	reg |= PHY_RST_CTRL_PHY_RESET_OVRD_EN;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_RST_CTRL);
+}
+
+static void gs301_ss_lane0_reset(struct exynos5_usbdrd_phy *phy_drd, int val)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg;
+
+	reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_RST_CTRL);
+	if (val) {
+		reg &= ~PHY_RST_CTRL_PIPE_LANE0_RESET_N;
+		reg |= PHY_RST_CTRL_PIPE_LANE0_RESET_N_OVRD_EN;
+	} else {
+		reg |= PHY_RST_CTRL_PIPE_LANE0_RESET_N;
+		reg &= ~PHY_RST_CTRL_PIPE_LANE0_RESET_N_OVRD_EN;
+	}
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_RST_CTRL);
+}
+
+static void gs301_ss_config_mplla(struct exynos5_usbdrd_phy *phy_drd)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg;
+
+	reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CONFIG0);
+	reg |= GS301_USBDP_PHY_CONFIG0_SS_MPLLA_SSC_EN;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CONFIG0);
+
+	reg = readl(base + GS301_USBDP_PHY_DP_CONFIG12);
+	reg &= ~GS301_USBDP_PHY_DP_CONFIG12_TX_MPLL_EN;
+	writel(reg, base + GS301_USBDP_PHY_DP_CONFIG12);
+}
+
+static void gs301_ss_dptx_reset(struct exynos5_usbdrd_phy *phy_drd, int val)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg;
+
+	reg = readl(base + GS301_USBDP_PHY_DP_CONFIG13);
+	reg |= GS301_USBDP_PHY_DP_CONFIG13_TX_DISABLE;
+	reg &= ~GS301_USBDP_PHY_DP_CONFIG13_TX_RESET;
+	reg |= FIELD_PREP(GS301_USBDP_PHY_DP_CONFIG13_TX_RESET, val ? 0xf : 0x0);
+	writel(reg, base + GS301_USBDP_PHY_DP_CONFIG13);
+}
+
+static void gs301_ss_phy_initiate(struct exynos5_usbdrd_phy *phy_drd)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg;
+
+	/*
+	 * Power up the PHY to match the stock kernel's working register state
+	 * (read back from a live device):
+	 *   CONFIG0: analog power enable + analog power stable (bits 1,2)
+	 *   CONFIG2: UPCS/PCS/PMA power enables (bits 16-19), test_powerdown=0
+	 * The PCS/PMA power enables live in CONFIG2, not CONFIG0 -- without them
+	 * the PCS never boots and SRAM init never completes.
+	 */
+	reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CONFIG0);
+	reg |= GS301_USBDP_PHY_CONFIG0_ANA_PWR_EN |
+	       GS301_USBDP_PHY_CONFIG0_ANA_PWR_STABLE;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CONFIG0);
+
+	fsleep(10);
+
+	/* enable PCS/PMA power, de-assert phy test power down */
+	reg = readl(base + GS301_USBDP_PHY_CONFIG2);
+	reg |= GS301_USBDP_PHY_CONFIG2_UPCS_PWR_STABLE |
+	       GS301_USBDP_PHY_CONFIG2_UPCS_PWR_EN |
+	       GS301_USBDP_PHY_CONFIG2_PCS_PWR_EN |
+	       GS301_USBDP_PHY_CONFIG2_PMA_PWR_EN;
+	reg &= ~GS301_USBDP_PHY_CONFIG2_TEST_POWERDOWN;
+	writel(reg, base + GS301_USBDP_PHY_CONFIG2);
+
+	/* cr_para_sel = cr_para_clk */
+	reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+	reg |= PHY_CR_PARA_CON0_PHY0_CR_PARA_SEL;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CR_PARA_CON0);
+
+	/* RAM boot mode: clear ext_ld_done and sram_bypass */
+	reg = readl(base + GS301_USBDP_PHY_SRAM_CON);
+	reg &= ~(GS301_USBDP_PHY_SRAM_EXT_LD_DONE | GS301_USBDP_PHY_SRAM_BYPASS);
+	writel(reg, base + GS301_USBDP_PHY_SRAM_CON);
+
+	/* allow REXT calibration to settle */
+	udelay(10);
+
+	/* lane flip per Type-C orientation (normal = port 0) */
+	writel(GS301_SS_PHY_PORT == 1 ? GS301_USBDP_PHY_TCA_CONFIG_FLIP_INVERT : 0x0,
+	       base + GS301_USBDP_PHY_TCA_CONFIG);
+}
+
+static int gs301_ss_wait_fw_update_done(struct exynos5_usbdrd_phy *phy_drd)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	int retries = 10000;
+
+	do {
+		int i;
+
+		for (i = 0; i < 10; i++) {
+			gs301_ss_cr_clk(phy_drd, true);
+			gs301_ss_cr_clk(phy_drd, false);
+		}
+		if (readl(base + GS301_USBDP_PHY_SRAM_CON) &
+		    GS301_USBDP_PHY_SRAM_INIT_DONE)
+			return 0;
+		udelay(1);
+	} while (--retries);
+
+	dev_warn(phy_drd->dev, "SS PHY SRAM init not done\n");
+	return -ETIMEDOUT;
+}
+
+static void gs301_ss_update_fw_to_sram(struct exynos5_usbdrd_phy *phy_drd)
+{
+	/*
+	 * gs301/gs401: sub_phy_version 0x801 -> EXYNOS_USBCON_VER_MINOR == 1,
+	 * which loads the single-entry cp_int_ref_x2 patch with the ack check
+	 * skipped (downstream update_fw_to_sram, minor == 1 branch).
+	 */
+	gs301_ss_cr_write(phy_drd, 0x005c, 0xc0c4, true);
+}
+
+static void gs301_ss_sram_ext_ld_done(struct exynos5_usbdrd_phy *phy_drd)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg;
+	int retries = 1000;
+
+	gs301_ss_cr_clk(phy_drd, true);
+	reg = readl(base + GS301_USBDP_PHY_SRAM_CON);
+	reg |= GS301_USBDP_PHY_SRAM_EXT_LD_DONE;
+	writel(reg, base + GS301_USBDP_PHY_SRAM_CON);
+	gs301_ss_cr_clk(phy_drd, false);
+
+	/* Wait for init_done, bounded so a dead PHY cannot hang the probe. */
+	do {
+		int i;
+
+		for (i = 0; i < 8; i++) {
+			gs301_ss_cr_clk(phy_drd, true);
+			gs301_ss_cr_clk(phy_drd, false);
+		}
+		reg = readl(base + GS301_USBDP_PHY_SRAM_CON);
+	} while (!(reg & GS301_USBDP_PHY_SRAM_INIT_DONE) && --retries);
+}
+
+static int gs301_ss_tca_ctrl_sync(struct exynos5_usbdrd_phy *phy_drd, int mux,
+				 int low_power_en)
+{
+	void __iomem *tca = phy_drd->reg_tca;
+	u32 reg;
+	int time_out;
+
+	/* Controller-synced mode: clear auto safe state */
+	reg = readl(tca + GS301_USBDP_TCA_CTRLSYNCMODE_CFG0);
+	reg &= ~TCA_CTRLSYNCMODE_CFG0_AUTO_SAFE_STATE;
+	writel(reg, tca + GS301_USBDP_TCA_CTRLSYNCMODE_CFG0);
+
+	/* clear pending status */
+	writel(readl(tca + GS301_USBDP_TCA_INTR_STS), tca + GS301_USBDP_TCA_INTR_STS);
+
+	/* enable ack + timeout interrupts */
+	reg = readl(tca + GS301_USBDP_TCA_INTR_EN);
+	reg |= TCA_INTR_EN_XA_ACK_EVT_EN | TCA_INTR_EN_XA_TIMEOUT_EVT_EN;
+	writel(reg, tca + GS301_USBDP_TCA_INTR_EN);
+
+	/* program the mux / orientation / valid */
+	reg = readl(tca + GS301_USBDP_TCA_TCPC);
+	reg &= ~(TCA_TCPC_MUX_CONTROL | TCA_TCPC_CONNECTOR_ORIENTATION |
+		 TCA_TCPC_LOW_POWER_EN);
+	reg |= FIELD_PREP(TCA_TCPC_MUX_CONTROL, mux);
+	if (low_power_en)
+		reg |= TCA_TCPC_LOW_POWER_EN;
+	reg |= TCA_TCPC_VALID;
+	writel(reg, tca + GS301_USBDP_TCA_TCPC);
+
+	/* wait for the ack event (bounded) */
+	for (time_out = 1000; time_out > 0; --time_out) {
+		reg = readl(tca + GS301_USBDP_TCA_INTR_STS);
+		if (reg & TCA_INTR_STS_XA_ACK_EVT)
+			break;
+		udelay(1);
+	}
+
+	dev_info(phy_drd->dev, "TCA switch %s, mux %d low_power %d\n",
+		 time_out > 0 ? "ok" : "timeout", mux, low_power_en);
+
+	/* clear pending status, disable interrupts */
+	writel(readl(tca + GS301_USBDP_TCA_INTR_STS), tca + GS301_USBDP_TCA_INTR_STS);
+	reg = readl(tca + GS301_USBDP_TCA_INTR_EN);
+	reg &= ~(TCA_INTR_EN_XA_ACK_EVT_EN | TCA_INTR_EN_XA_TIMEOUT_EVT_EN);
+	writel(reg, tca + GS301_USBDP_TCA_INTR_EN);
+
+	return time_out > 0 ? 0 : -ETIMEDOUT;
+}
+
+static void gs301_ss_tx_gen2_deemp_set(struct exynos5_usbdrd_phy *phy_drd)
+{
+	void __iomem *link = phy_drd->reg_link;
+	u32 reg;
+
+	/* Gen2 Tx pre-shoot/de-emphasis per compliance pattern */
+	reg = readl(link + GS301_USB31DRD_LINK_LCSR_TX_DEEMPH);
+	reg &= ~0x3ffff;
+	reg |= 0x8c45;
+	writel(reg, link + GS301_USB31DRD_LINK_LCSR_TX_DEEMPH);
+
+	reg = readl(link + GS301_USB31DRD_LINK_LCSR_TX_DEEMPH_1);
+	reg &= ~0x3ffff;
+	reg |= 0xe45;
+	writel(reg, link + GS301_USB31DRD_LINK_LCSR_TX_DEEMPH_1);
+
+	reg = readl(link + GS301_USB31DRD_LINK_LCSR_TX_DEEMPH_2);
+	reg &= ~0x3ffff;
+	reg |= 0x8d80;
+	writel(reg, link + GS301_USB31DRD_LINK_LCSR_TX_DEEMPH_2);
+
+	reg = readl(link + GS301_USB31DRD_LINK_LCSR_TX_DEEMPH_3);
+	reg &= ~0x3ffff;
+	reg |= 0xf80;
+	writel(reg, link + GS301_USB31DRD_LINK_LCSR_TX_DEEMPH_3);
+}
+
+static int gs301_ss_additional_cr_reg_update(struct exynos5_usbdrd_phy *phy_drd)
+{
+	u16 cr_reg;
+	int time_out;
+
+	/* wait for RX calibration done (bounded) */
+	for (time_out = 100; time_out > 0; time_out--) {
+		cr_reg = gs301_ss_cr_read(phy_drd, GS301_SS_CRREG_LANE_RX(0x303e));
+		if (cr_reg & 0x2)
+			break;
+		mdelay(1);
+	}
+	if (time_out <= 0) {
+		dev_err(phy_drd->dev, "SS PHY RX cal not done\n");
+		return -ETIMEDOUT;
+	}
+
+	/* LFPS threshold control */
+	cr_reg = gs301_ss_cr_read(phy_drd, GS301_SS_CRREG_LANE_RX(0x10f0));
+	cr_reg &= ~(1 << 3);
+	gs301_ss_cr_write(phy_drd, GS301_SS_CRREG_LANE_RX(0x10f0), cr_reg, false);
+
+	/* TX VSWING_LVL = 7 (override enable bit 7) */
+	cr_reg = gs301_ss_cr_read(phy_drd, 0x22);
+	cr_reg &= ~(0x7 << 4);
+	cr_reg |= (1 << 7) | (0x7 << 4);
+	gs301_ss_cr_write(phy_drd, 0x22, cr_reg, false);
+
+	/* TX enable iBoost / rBoost */
+	cr_reg = gs301_ss_cr_read(phy_drd, GS301_SS_CRREG_LANE_TX(0x10eb));
+	cr_reg |= (1 << 3) | (0x3 << 1);
+	gs301_ss_cr_write(phy_drd, GS301_SS_CRREG_LANE_TX(0x10eb), cr_reg, false);
+
+	/* lanes 0-3 term control: 50 -> 44 ohms */
+	cr_reg = gs301_ss_cr_read(phy_drd, 0x301a);
+	cr_reg &= ~(0x7 << 4);
+	cr_reg |= (1 << 7) | (5 << 4);
+	gs301_ss_cr_write(phy_drd, 0x301a, cr_reg, false);
+
+	cr_reg = gs301_ss_cr_read(phy_drd, 0x311a);
+	cr_reg &= ~(0x7 << 4);
+	cr_reg |= (1 << 7) | (5 << 4);
+	gs301_ss_cr_write(phy_drd, 0x311a, cr_reg, false);
+
+	cr_reg = gs301_ss_cr_read(phy_drd, 0x321a);
+	cr_reg &= ~(0x7 << 4);
+	cr_reg |= (1 << 7) | (5 << 4);
+	gs301_ss_cr_write(phy_drd, 0x321a, cr_reg, false);
+
+	cr_reg = gs301_ss_cr_read(phy_drd, 0x331a);
+	cr_reg &= ~(0x7 << 4);
+	cr_reg |= (1 << 7) | (5 << 4);
+	gs301_ss_cr_write(phy_drd, 0x331a, cr_reg, false);
+
+	return 0;
+}
+
+static int gs301_usbdrd_pipe3_init(struct exynos5_usbdrd_phy *phy_drd)
+{
+	int i;
+
+	/*
+	 * The SS combo PHY is optional: if its reg banks were not mapped (HS-only
+	 * DT without "tca"/"link"), there is nothing to bring up. The link-side
+	 * dual-PHY/REXT state was already programmed by the UTMI/link path.
+	 */
+	if (!phy_drd->reg_pma || !phy_drd->reg_tca || !phy_drd->reg_link)
+		return 0;
+
+	/* 1. assert resets */
+	gs301_ss_lane0_reset(phy_drd, 1);
+	gs301_ss_phy_reset(phy_drd, 1);
+
+	/* 2. MPLLA config */
+	gs301_ss_config_mplla(phy_drd);
+
+	/* 3. reset DP TX lanes, initiate PHY (power/SRAM-mode/lane-flip) */
+	gs301_ss_dptx_reset(phy_drd, 1);
+	gs301_ss_phy_initiate(phy_drd);
+
+	/* 4. de-assert resets */
+	udelay(20);
+	gs301_ss_phy_reset(phy_drd, 0);
+	gs301_ss_lane0_reset(phy_drd, 0);
+
+	/*
+	 * If the PHY's internal logic never reports SRAM-init-done, the CR-para
+	 * port is dead and every access below would fail (and the firmware load
+	 * + tuning is meaningless). Bail out instead of hammering a dead PHY --
+	 * the link-side dual-PHY/REXT state was already programmed before we got
+	 * here, so HS is unaffected and the boot completes.
+	 */
+	if (gs301_ss_wait_fw_update_done(phy_drd)) {
+		dev_warn(phy_drd->dev,
+			 "SS PHY did not come up; skipping SS tuning\n");
+		return 0;
+	}
+
+	/* Override vco_lowfreq_val on all rx lanes (ack check skipped) */
+	gs301_ss_cr_write(phy_drd, 0x31c5, 0x8000, true);
+	gs301_ss_cr_write(phy_drd, 0x32c5, 0x8000, true);
+
+	/* SKIP_TX_RTUNE_CAL on all lanes */
+	gs301_ss_cr_write(phy_drd, 0x402d, (1 << 13), true);
+	gs301_ss_cr_write(phy_drd, 0x412d, (1 << 13), true);
+	gs301_ss_cr_write(phy_drd, 0x422d, (1 << 13), true);
+	gs301_ss_cr_write(phy_drd, 0x432d, (1 << 13), true);
+
+	/* RTUNE TXDN/TXUP override values (N = 0..7) */
+	for (i = 0; i < 8; i++) {
+		gs301_ss_cr_write(phy_drd, 0x2021 + i * 3, 0x0200, true);
+		gs301_ss_cr_write(phy_drd, 0x2022 + i * 3, 0x0200, true);
+	}
+
+	/* RAM mode: load firmware patch into SRAM, then signal load done */
+	gs301_ss_update_fw_to_sram(phy_drd);
+	gs301_ss_sram_ext_ld_done(phy_drd);
+
+	if (gs301_ss_additional_cr_reg_update(phy_drd))
+		return 0;
+
+	gs301_ss_tx_gen2_deemp_set(phy_drd);
+
+	/* Switch the TCA from NC to USB (controller-synced) */
+	gs301_ss_tca_ctrl_sync(phy_drd, GS301_TCA_MUX_USB31, 0);
+
+	return 0;
+}
+
+/*
  * Google Tensor gs301/gs401 USB3.1 DRD combo PHY. Like exynos2200, the
  * high-speed side is an external Synopsys eUSB2 PHY (the "hs" sub-PHY) reached
  * through the same link/UTMI sequence; the SuperSpeed side is the Synopsys
- * USBDP Gen2 V4 combo, brought up via the same PMA sequence as gs101. gs301 and
- * gs401 share this PHY; the only delta (eUSB cp_bias) lives in the eUSB2 PHY
- * driver, so a single combo drvdata covers both.
+ * USB-DP combo, brought up by gs301_usbdrd_pipe3_init() (SRAM firmware load via
+ * the CR-para port + TCA NC->USB switch). gs301 and gs401 share this PHY; the
+ * only delta (eUSB cp_bias) lives in the eUSB2 PHY driver, so a single combo
+ * drvdata covers both.
  */
 static const struct exynos5_usbdrd_phy_config phy_cfg_gs301[] = {
 	{
@@ -2962,7 +3564,7 @@ static const struct exynos5_usbdrd_phy_config phy_cfg_gs301[] = {
 	{
 		.id		= EXYNOS5_DRDPHY_PIPE3,
 		.phy_isol	= exynos5_usbdrd_phy_isol,
-		.phy_init	= exynos5_usbdrd_gs101_pipe3_init,
+		.phy_init	= gs301_usbdrd_pipe3_init,
 	},
 };
 
@@ -2972,8 +3574,8 @@ static const struct exynos5_usbdrd_phy_drvdata gs301_usb31drd_phy = {
 	.phy_ops			= &exynos2200_usbdrd_phy_ops,
 	.pmu_offset_usbdrd0_phy		= GS101_PHY_CTRL_USB20,
 	.pmu_offset_usbdrd0_phy_ss	= GS101_PHY_CTRL_USBDP,
-	.clk_names			= exynos5_clk_names,
-	.n_clks				= ARRAY_SIZE(exynos5_clk_names),
+	.clk_names			= gs301_clk_names,
+	.n_clks				= ARRAY_SIZE(gs301_clk_names),
 	/* external eUSB2 repeater: harden link session-valid latching */
 	.link_session_quirk		= true,
 	/* SuperSpeed tuning is left at PHY defaults, like the gs301 DT */
@@ -3060,6 +3662,7 @@ static int exynos5_usbdrd_phy_probe(struct platform_device *pdev)
 
 	if (of_property_present(dev->of_node, "reg-names")) {
 		void __iomem *reg;
+		int idx;
 
 		reg = devm_platform_ioremap_resource_byname(pdev, "phy");
 		if (IS_ERR(reg))
@@ -3083,6 +3686,28 @@ static int exynos5_usbdrd_phy_probe(struct platform_device *pdev)
 			if (IS_ERR(reg))
 				return PTR_ERR(reg);
 			phy_drd->reg_pma = reg;
+		}
+
+		/*
+		 * gs301 SuperSpeed (pipe3) needs the Type-C Aggregator block and
+		 * the USB31DRD link CSRs (Gen2 Tx de-emphasis). Both are
+		 * optional: only present when usb3-phy is wired, so an HS-only
+		 * DT (no "tca"/"link") still probes. The "link" region overlaps
+		 * the dwc3 wrapper, so map it non-exclusively with of_iomap()
+		 * rather than requesting the resource.
+		 */
+		if (platform_get_resource_byname(pdev, IORESOURCE_MEM, "tca")) {
+			reg = devm_platform_ioremap_resource_byname(pdev, "tca");
+			if (IS_ERR(reg))
+				return PTR_ERR(reg);
+			phy_drd->reg_tca = reg;
+		}
+
+		idx = of_property_match_string(dev->of_node, "reg-names", "link");
+		if (idx >= 0) {
+			phy_drd->reg_link = of_iomap(dev->of_node, idx);
+			if (!phy_drd->reg_link)
+				return -ENOMEM;
 		}
 	} else {
 		/* DTB with just a single region */
