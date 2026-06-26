@@ -445,7 +445,7 @@ error_put_a1:
 
 static void test_unwrap_merge_complex(struct kunit *test)
 {
-	struct dma_fence *fence, *f1, *f2, *f3, *f4, *f5;
+	struct dma_fence *fence, *f1, *f2, *f3, *f4, *f5, *stub;
 	struct dma_fence_unwrap iter;
 
 	f1 = mock_fence();
@@ -475,7 +475,9 @@ static void test_unwrap_merge_complex(struct kunit *test)
 	}
 
 	/* Signaled fences should be filtered, the two arrays merged. */
-	f5 = dma_fence_unwrap_merge(f3, f4, dma_fence_get_stub());
+	stub = dma_fence_get_stub();
+	f5 = dma_fence_unwrap_merge(f3, f4, stub);
+	dma_fence_put(stub);
 	if (!f5) {
 		KUNIT_FAIL(test, "Failed to merge fences");
 		goto error_put_f4;
