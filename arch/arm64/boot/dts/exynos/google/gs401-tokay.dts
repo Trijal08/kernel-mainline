@@ -8,6 +8,7 @@
 /dts-v1/;
 
 #include "gs401-pixel-common.dtsi"
+#include "gs401-caimito-wireless.dtsi"
 
 / {
 	model = "Pixel 9";
