@@ -8,7 +8,7 @@
 /dts-v1/;
 
 #include "gs401-pixel-common.dtsi"
-#include "gs401-caimito-wireless.dtsi"
+#include "gs401-caimito-bcm4390.dtsi"
 #include "gs401-caimito-cs35l41.dtsi"
 
 / {
