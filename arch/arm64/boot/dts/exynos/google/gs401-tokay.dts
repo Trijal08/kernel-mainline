@@ -9,10 +9,17 @@
 
 #include "gs401-pixel-common.dtsi"
 #include "gs401-caimito-wireless.dtsi"
+#include "gs401-caimito-cs35l41.dtsi"
 
 / {
 	model = "Pixel 9";
 	compatible = "google,tokay", "google,gs401-tokay", "google,gs401";
+};
+
+/* Board identity the AOC firmware reads at boot. */
+&aoc {
+	aoc-board-id = <0x40a02>;
+	aoc-board-rev = <0x10000>;
 };
 
 &decon_autorefresh_bit {
