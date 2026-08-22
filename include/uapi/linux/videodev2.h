@@ -895,6 +895,9 @@ struct v4l2_pix_format {
 /* Vendor specific - used for the Google gs401 camera back end */
 #define V4L2_META_FMT_BECORE_PARAMS	v4l2_fourcc('B', 'E', 'C', 'P') /* gs401 BE-core Parameters */
 
+/* Vendor specific - used for the Google gs401 camera front end */
+#define V4L2_META_FMT_ISPFE_STATS	v4l2_fourcc('I', 'F', 'E', 'S') /* gs401 ISPFE Statistics */
+
 #ifdef __KERNEL__
 /*
  * Line-based metadata formats. Remember to update v4l_fill_fmtdesc() when
