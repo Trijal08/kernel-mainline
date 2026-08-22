@@ -895,6 +895,9 @@ struct v4l2_pix_format {
 /* Vendor specific - used for the Google zumapro camera back end */
 #define V4L2_META_FMT_BECORE_PARAMS	v4l2_fourcc('B', 'E', 'C', 'P') /* zumapro BE-core Parameters */
 
+/* Vendor specific - used for the Google zumapro camera front end */
+#define V4L2_META_FMT_ISPFE_STATS	v4l2_fourcc('I', 'F', 'E', 'S') /* zumapro ISPFE Statistics */
+
 #ifdef __KERNEL__
 /*
  * Line-based metadata formats. Remember to update v4l_fill_fmtdesc() when
