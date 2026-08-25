@@ -897,6 +897,7 @@ struct v4l2_pix_format {
 
 /* Vendor specific - used for the Google gs401 camera front end */
 #define V4L2_META_FMT_ISPFE_STATS	v4l2_fourcc('I', 'F', 'E', 'S') /* gs401 ISPFE Statistics */
+#define V4L2_META_FMT_ISPFE_PARAMS	v4l2_fourcc('I', 'F', 'E', 'P') /* gs401 ISPFE Parameters */
 
 #ifdef __KERNEL__
 /*
