@@ -5114,6 +5114,15 @@ static const struct gs301_cmu_data hsi1_cmu_data __initconst = {
 
 /* ---- platform_driver ----------------------------------------------------- */
 
+/*
+ * Every CMU here saves and restores its registers through runtime PM, while
+ * its block is still powered. The plain registration would leave them on the
+ * syscore list instead, which runs after genpd has powered blocks down --
+ * reading a gated CMU there raises a synchronous external abort. A DT
+ * "power-domains" property is not a reliable filter: cmu_dpu lives in BLK_DPU
+ * but does not declare one, and it faults once pd-dpuf0/pd-dpuf1 go down.
+ */
+
 static int __init gs301_register_cmu_input(struct device *dev,
 					   const struct gs301_cmu_input *input)
 {
@@ -5198,11 +5207,18 @@ static const struct of_device_id gs301_cmu_of_match[] = {
 	},
 };
 
+static const struct dev_pm_ops gs301_cmu_pm_ops = {
+	RUNTIME_PM_OPS(exynos_arm64_cmu_suspend, exynos_arm64_cmu_resume, NULL)
+	NOIRQ_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+				  pm_runtime_force_resume)
+};
+
 static struct platform_driver gs301_cmu_driver __refdata = {
 	.driver	= {
 		.name = "gs301-cmu",
 		.of_match_table = gs301_cmu_of_match,
 		.suppress_bind_attrs = true,
+		.pm = pm_ptr(&gs301_cmu_pm_ops),
 	},
 	.probe = gs301_cmu_probe,
 };
