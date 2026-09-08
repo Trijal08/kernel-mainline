@@ -189,11 +189,76 @@ static const struct exynos_bts_profile gs401_dpu_urgent = {
 	.qurgent = true,
 };
 
+static const struct exynos_bts_profile gs401_dpu_camera = {
+	.rmo = 0x30,
+	.wmo = 0x20,
+	.arqos = 0x8,
+	.awqos = 0x8,
+	.qurgent_th_r = 0x20,
+	.qurgent_th_w = 0x20,
+	.qurgent = true,
+};
+
+static const struct exynos_bts_profile gs401_ispfe0_default = {
+	.rmo = 0x26,
+	.wmo = 0x40,
+	.arqos = 0xc,
+	.awqos = 0xc,
+	.qurgent_th_r = 0x20,
+	.qurgent_th_w = 0x20,
+	.qurgent = true,
+};
+
+static const struct exynos_bts_profile gs401_ispfe12_default = {
+	.rmo = 0xffff,
+	.wmo = 0x40,
+	.arqos = 0xc,
+	.awqos = 0xc,
+	.qurgent_th_r = 0x20,
+	.qurgent_th_w = 0x20,
+	.qurgent = true,
+};
+
+static const struct exynos_bts_profile gs401_ispfe3_default = {
+	.rmo = 0xffff,
+	.wmo = 0x8,
+	.arqos = 0xc,
+	.awqos = 0xc,
+	.qurgent_th_r = 0x20,
+	.qurgent_th_w = 0x20,
+	.qurgent = true,
+};
+
+static const struct exynos_bts_profile gs401_g2d_default = {
+	.rmo = 0x18,
+	.wmo = 0x14,
+	.arqos = 0x4,
+	.awqos = 0x4,
+	.qurgent_th_r = 0xff,
+	.qurgent_th_w = 0xff,
+};
+
+static const struct exynos_bts_profile gs401_g2d_camera = {
+	.rmo = 0x8,
+	.wmo = 0x8,
+	.arqos = 0x4,
+	.awqos = 0x4,
+	.qurgent_th_r = 0xff,
+	.qurgent_th_w = 0xff,
+};
+
 static const struct exynos_bts_block_data gs401_blocks[] = {
 	{ "mfc0", &gs401_mfc_default },
 	{ "mfc1", &gs401_mfc_default },
 	{ "dpu0", &gs401_dpu_default },
 	{ "dpu1", &gs401_dpu_default },
+	{ "ispfe0", &gs401_ispfe0_default },
+	{ "ispfe1", &gs401_ispfe12_default },
+	{ "ispfe2", &gs401_ispfe12_default },
+	{ "ispfe3", &gs401_ispfe3_default },
+	{ "g2d0", &gs401_g2d_default },
+	{ "g2d1", &gs401_g2d_default },
+	{ "g2d2", &gs401_g2d_default },
 };
 
 static const struct exynos_bts_override gs401_dpu_urgent_overrides[] = {
@@ -268,7 +333,37 @@ static const struct exynos_bts_policy gs401_mfc_policies[] = {
 	},
 };
 
+/* The global camera scenario takes priority over the MFC UHD scenario. */
+static const struct exynos_bts_override gs401_camera_overrides[] = {
+	{ 0, &gs401_mfc_default },
+	{ 1, &gs401_mfc_default },
+	{ 2, &gs401_dpu_camera },
+	{ 3, &gs401_dpu_camera },
+	{ 8, &gs401_g2d_camera },
+	{ 9, &gs401_g2d_camera },
+	{ 10, &gs401_g2d_camera },
+};
+
+static const struct exynos_bts_policy gs401_camera_policies[] = {
+	{
+		.priority = 7,
+		.overrides = gs401_camera_overrides,
+		.num_overrides = ARRAY_SIZE(gs401_camera_overrides),
+	},
+};
+
 static const struct exynos_bts_master_data gs401_masters[] = {
+	{
+		.id = GS401_BTS_MASTER_ISPFE,
+		.name = "ispfe",
+		.bus_width = 32,
+		.realtime = true,
+		/* Separate graph-wide DPM floors measured with ISPFE active. */
+		.mif_floor = 1000000,
+		.int_floor = 200000,
+		.policies = gs401_camera_policies,
+		.num_policies = ARRAY_SIZE(gs401_camera_policies),
+	},
 	{
 		.id = GS401_BTS_MASTER_MFC,
 		.name = "mfc",
