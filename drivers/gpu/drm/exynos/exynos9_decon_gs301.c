@@ -959,6 +959,12 @@ static void gs301_decon_win_update_req(struct decon_context *ctx, u32 win)
 			   ZD_SHD_REG_UP_REQ_WIN(win));
 }
 
+static u32 gs301_decon_int_pend(struct decon_context *ctx)
+{
+	return zd_main_read(ctx->idx, ZD_DECON_INT_PEND) |
+	       zd_main_read(ctx->idx, ZD_DECON_INT_PEND_EXTRA) << 16;
+}
+
 static u32 gs301_decon_win_status(struct decon_context *ctx, u32 win)
 {
 	/*
@@ -1013,6 +1019,7 @@ const struct decon_cal_ops gs301_decon_cal_ops = {
 	.enable_window		= gs301_decon_enable_window,
 	.disable_window		= gs301_decon_disable_window,
 	.win_update_req		= gs301_decon_win_update_req,
+	.int_pend		= gs301_decon_int_pend,
 	.win_status		= gs301_decon_win_status,
 	.win_update_req_get	= gs301_decon_win_update_req_get,
 	.update_req_global	= gs301_decon_update_req_global,
