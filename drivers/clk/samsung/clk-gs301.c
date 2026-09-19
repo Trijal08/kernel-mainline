@@ -2821,22 +2821,42 @@ CLK_OF_DECLARE(gs301_cmu_misc, "google,gs301-cmu-misc",
 #define CLK_CON_GAT_GOUT_BLK_DPUB_UID_SYSREG_DPUB_IPCLKPORT_PCLK		0x2044
 #define QCH_CON_SYSREG_DPUB_QCH							0x30f0
 
+#define QCH_CON_DPUB_CMU_DPUB_QCH                                        0x3060
+#define QCH_CON_DPUB_QCH                                                 0x3064
+#define QCH_CON_DPUB_QCH_ALV_DSIM0                                       0x3068
+#define QCH_CON_DPUB_QCH_ALV_DSIM1                                       0x306c
+#define QCH_CON_DPUB_QCH_OSC_DSIM0                                       0x3070
+#define QCH_CON_DPUB_QCH_OSC_DSIM1                                       0x3074
+#define QCH_CON_D_TZPC_DPUB_QCH                                          0x3078
+#define QCH_CON_GPC_DPUB_QCH                                             0x307c
+#define QCH_CON_SLH_AXI_MI_P_DPUB_QCH                                    0x30ec
+
+/*
+ * Saved and restored across a DPU power cycle. Generated, in the vendor's own
+ * order, from the GS301 PMU-calibration table
+ * google-modules/soc/gs/drivers/soc/google/cal-if/zuma/flexpmu_cal_local_zuma.h:
+ * every PMUCAL_SAVE_RESTORE row of DPU_save[] based at this CMU. Those rows
+ * are the sequence the firmware itself runs, so the offsets are the hardware's
+ * and not a transcription of a register dump. No CLK_CON_GAT_* is in here: the
+ * gates are hardware-controlled (auto_clock_gate), and the vendor does not save
+ * them either. The domain's sysreg DRCG/MEMCLK pair is carried separately by
+ * sysreg_clk_regs.
+ */
 static const unsigned long dpu_clk_regs[] __initconst = {
+CLK_CON_DIV_DIV_CLK_DPUB_NOCP,
 	PLL_CON0_MUX_CLKCMU_DPUB_DSIM_USER,
-	PLL_CON1_MUX_CLKCMU_DPUB_DSIM_USER,
 	PLL_CON0_MUX_CLKCMU_DPUB_NOC_USER,
-	PLL_CON1_MUX_CLKCMU_DPUB_NOC_USER,
+	QCH_CON_DPUB_CMU_DPUB_QCH,
+	QCH_CON_DPUB_QCH,
+	QCH_CON_DPUB_QCH_ALV_DSIM0,
+	QCH_CON_DPUB_QCH_ALV_DSIM1,
+	QCH_CON_DPUB_QCH_OSC_DSIM0,
+	QCH_CON_DPUB_QCH_OSC_DSIM1,
+	QCH_CON_D_TZPC_DPUB_QCH,
+	QCH_CON_GPC_DPUB_QCH,
+	QCH_CON_SLH_AXI_MI_P_DPUB_QCH,
+	QCH_CON_SYSREG_DPUB_QCH,
 	DPUB_CMU_DPUB_CONTROLLER_OPTION,
-	CLK_CON_DIV_DIV_CLK_DPUB_NOCP,
-	CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_CMU_DPUB_IPCLKPORT_PCLK,
-	CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_ALVCLK_DSIM0,
-	CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_ALVCLK_DSIM1,
-	CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_OSCCLK_DSIM0,
-	CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_OSCCLK_DSIM1,
-	CLK_CON_GAT_GOUT_BLK_DPUB_UID_AD_APB_DECON_MAIN_IPCLKPORT_PCLKM,
-	CLK_CON_GAT_GOUT_BLK_DPUB_UID_DPUB_IPCLKPORT_ACLK_DECON,
-	CLK_CON_GAT_GOUT_BLK_DPUB_UID_RSTNSYNC_CLK_DPUB_OSCCLK_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_DPUB_UID_SYSREG_DPUB_IPCLKPORT_PCLK,
 };
 
 /* List of parent clocks for CMU_DPUB */
@@ -2906,8 +2926,8 @@ static const struct samsung_cmu_info dpu_cmu_info __initconst = {
 	.nr_clk_ids		= CLKS_NR_DPU,
 	.clk_regs		= dpu_clk_regs,
 	.nr_clk_regs		= ARRAY_SIZE(dpu_clk_regs),
-	.sysreg_clk_regs	= NULL,
-	.nr_sysreg_clk_regs	= 0,
+	.sysreg_clk_regs	= drcg_memclk_sysreg,
+	.nr_sysreg_clk_regs	= ARRAY_SIZE(drcg_memclk_sysreg),
 	.clk_name		= "bus",
 	.auto_clock_gate        = true,
 	.gate_dbg_offset        = GS301_GATE_DBG_OFFSET,
@@ -3025,51 +3045,156 @@ static const struct samsung_cmu_info dpu_cmu_info __initconst = {
 #define QCH_CON_USB31DRD_QCH_SLV_LINK							0x3078
 #define QUEUE_CTRL_REG_BLK_HSI0_CMU_HSI0						0x3c00
 
+#define PLL_LOCKTIME_REG_PLL_USB                                         0x0080
+#define PLL_CON5_PLL_USB                                                 0x0114
+#define PLL_CON6_PLL_USB                                                 0x0118
+#define PLL_CON7_PLL_USB                                                 0x011c
+#define PLL_CON8_PLL_USB                                                 0x0120
+#define PLL_CON0_MUX_CLKCMU_HSI0_NOC_USER                                0x0620
+#define PLL_CON0_MUX_CLKCMU_HSI0_USB32DRD_USER                           0x0650
+#define PLL_CON0_MUX_CLKCMU_HSI0_PERI_USER                               0x0680
+#define CLK_CON_MUX_MUX_CLK_HSI0_NOC                                     0x1000
+#define CLK_CON_MUX_MUX_CLK_HSI0_USB32DRD                                0x1008
+#define CLK_CON_MUX_MUX_CLK_HSI0_I3C                                     0x100c
+#define CLK_CON_MUX_MUX_CLK_HSI0_RTCCLK                                  0x1010
+#define CLK_CON_MUX_MUX_CLK_HSI0_USI0                                    0x1014
+#define CLK_CON_MUX_MUX_CLK_HSI0_USI1                                    0x1018
+#define CLK_CON_MUX_MUX_CLK_HSI0_USI3                                    0x1020
+#define CLK_CON_MUX_MUX_CLK_HSI0_USI4                                    0x1024
+#define CLK_CON_DIV_DIV_CLK_HSI0_NOC_LH                                  0x1800
+#define CLK_CON_DIV_DIV_CLK_HSI0_USB                                     0x1804
+#define CLK_CON_DIV_DIV_CLK_HSI0_USB32DRD                                0x1808
+#define CLK_CON_DIV_DIV_CLK_HSI0_EUSB                                    0x180c
+#define CLK_CON_DIV_DIV_CLK_HSI0_I3C                                     0x1810
+#define CLK_CON_DIV_DIV_CLK_HSI0_USI0                                    0x1814
+#define CLK_CON_DIV_DIV_CLK_HSI0_USI4                                    0x1824
+#define DMYQCH_CON_USB32DRD_QCH_REF                                      0x3000
+#define DMYQCH_CON_I3C2_HSI0_QCH_SCLK                                    0x3004
+#define QCH_CON_LH_ACEL_SI_D_HSI0_QCH                                    0x3054
+#define QCH_CON_LH_AXI_MI_LG_ETR_HSI0_CU_QCH                             0x305c
+#define QCH_CON_LH_AXI_MI_LP_AOC_HSI0_CU_QCH                             0x3060
+#define QCH_CON_LH_AXI_MI_P_HSI0_CU_QCH                                  0x3064
+#define QCH_CON_LH_AXI_SI_LD_HSI0_AOC_QCH                                0x3068
+#define QCH_CON_LH_AXI_SI_LG_ETR_HSI0_CU_QCH                             0x306c
+#define QCH_CON_LH_AXI_SI_LP_AOC_HSI0_CU_QCH                             0x3070
+#define QCH_CON_LH_AXI_SI_P_HSI0_CU_QCH                                  0x3074
+#define QCH_CON_PPMU_HSI0_QCH                                            0x3078
+#define DMYQCH_CON_I3C3_HSI0_QCH_SCLK                                    0x307c
+#define QCH_CON_SLH_AXI_MI_LG_ETR_HSI0_QCH                               0x3080
+#define QCH_CON_SLH_AXI_MI_LP_AOC_HSI0_QCH                               0x3084
+#define QCH_CON_SLH_AXI_MI_P_HSI0_QCH                                    0x3088
+#define QCH_CON_SSMT_HSI0_QCH                                            0x308c
+#define QCH_CON_SYSMMU_S0_HSI0_QCH_S0                                    0x3090
+#define QCH_CON_DP_LINK_QCH_OSC_CLK                                      0x3094
+#define QCH_CON_SYSMMU_S0_PMMU0_HSI0_QCH_S0                              0x3098
+#define QCH_CON_I3C2_HSI0_QCH_PCLK                                       0x309c
+#define QCH_CON_I3C3_HSI0_QCH_PCLK                                       0x30a0
+#define QCH_CON_USB32DRD_QCH_EUSBPHY                                     0x30a8
+#define QCH_CON_USB32DRD_QCH_USBDPPHY_CTRL                               0x30b0
+#define QCH_CON_USB32DRD_QCH_USBDPPHY_TCA                                0x30b4
+#define QCH_CON_USB32DRD_QCH_EUSBCTL                                     0x30b8
+#define QCH_CON_USB32DRD_QCH_SUBCTL                                      0x30bc
+#define QCH_CON_USB32DRD_QCH_LINK                                        0x30c0
+#define QCH_CON_USI0_HSI0_QCH                                            0x30c4
+#define QCH_CON_USI1_HSI0_QCH                                            0x30c8
+#define QCH_CON_USI2_HSI0_QCH                                            0x30cc
+#define QCH_CON_USI3_HSI0_QCH                                            0x30d0
+#define QCH_CON_USI4_HSI0_QCH                                            0x30d4
+
 /*
- * Registers to carry across a CMU_HSI0 power cycle: exactly the ones the clock
- * framework itself can change while the domain is up -- the controller option,
- * the PLL mux-user switches, the muxes, the dividers, the USI gates -- plus the
- * two FOUT_USB registers this driver reads (parent, lock status).
- *
- * Modelled on the vendor driver for Tegu, whose CMU_HSI0 list is 18 entries
- * with the same shape. The old list was 57 transcribed from a register dump
- * that cannot be trusted: seven pairs of CMU_HSI0 gate registers claim the same
- * offset (run scripts/check-clk-regs.py), so at least one of each pair points
- * nowhere, and every bogus offset is an SError the moment this CMU suspends --
- * no oops, no pstore, one reboot per discovery.
- *
- * Left out on purpose: the CLK_CON_GAT_* fabric gates -- with auto_clock_gate
- * their enable and disable are nops, the framework only ever reads the
- * gate-debug alias at offset + 0x4000, so no software path changes them. Also
- * the PCH/QCH and QUEUE_CTRL link registers, CLKOUT_CON, and the PLL_CON1/2/4
- * tuning registers. If any of them really does have to survive, the fix is to
- * model the clock that uses it and read its offset from somewhere the driver
- * already proves good, not to save a guess. If a consumer instead comes back
- * dead after a resume, that is the same conclusion from the other side: its
- * gate bit did have to be restored, and the offset has to be established, not
- * guessed.
+ * Saved and restored across a HSI0 power cycle. Generated, in the vendor's own
+ * order, from the GS301 PMU-calibration table
+ * google-modules/soc/gs/drivers/soc/google/cal-if/zuma/flexpmu_cal_local_zuma.h:
+ * every PMUCAL_SAVE_RESTORE row of HSI0_save[] based at this CMU. Those rows
+ * are the sequence the firmware itself runs, so the offsets are the hardware's
+ * and not a transcription of a register dump. No CLK_CON_GAT_* is in here: the
+ * gates are hardware-controlled (auto_clock_gate), and the vendor does not save
+ * them either. The domain's sysreg DRCG/MEMCLK pair is carried separately by
+ * sysreg_clk_regs.
  */
 static const unsigned long hsi0_clk_regs[] __initconst = {
-	PLL_CON0_PLL_USB,
+PLL_LOCKTIME_PLL_USB,
+	PLL_LOCKTIME_REG_PLL_USB,
+	PLL_CON2_PLL_USB,
+	PLL_CON4_PLL_USB,
+	PLL_CON5_PLL_USB,
+	PLL_CON6_PLL_USB,
+	PLL_CON7_PLL_USB,
+	PLL_CON8_PLL_USB,
 	PLL_CON3_PLL_USB,
-	PLL_CON0_MUX_CLKCMU_HSI0_ALT_USER,
-	PLL_CON0_MUX_CLKCMU_HSI0_BUS_USER,
-	PLL_CON0_MUX_CLKCMU_HSI0_TCXO_USER,
-	PLL_CON0_MUX_CLKCMU_HSI0_USB20_USER,
-	PLL_CON0_MUX_CLKCMU_HSI0_USB31DRD_USER,
-	PLL_CON0_MUX_CLKCMU_HSI0_USPDPDBG_USER,
-	PLL_CON0_MUX_CLKCMU_HSI0_DPOSC_USER,
-	HSI0_CMU_HSI0_CONTROLLER_OPTION,
-	CLK_CON_MUX_MUX_CLK_HSI0_BUS,
-	CLK_CON_MUX_MUX_CLK_HSI0_USB20_REF,
-	CLK_CON_MUX_MUX_CLK_HSI0_USB31DRD,
-	CLK_CON_DIV_DIV_CLK_HSI0_USB31DRD,
+	CLK_CON_DIV_DIV_CLK_HSI0_NOC_LH,
+	CLK_CON_DIV_DIV_CLK_HSI0_USB,
+	CLK_CON_DIV_DIV_CLK_HSI0_USB32DRD,
+	CLK_CON_DIV_DIV_CLK_HSI0_EUSB,
+	CLK_CON_DIV_DIV_CLK_HSI0_I3C,
+	CLK_CON_DIV_DIV_CLK_HSI0_USI0,
 	CLK_CON_DIV_DIV_CLK_HSI0_USI1,
 	CLK_CON_DIV_DIV_CLK_HSI0_USI2,
 	CLK_CON_DIV_DIV_CLK_HSI0_USI3,
-	CLK_CON_GAT_GATE_CLK_HSI0_USI1,
-	CLK_CON_GAT_GATE_CLK_HSI0_USI2,
-	CLK_CON_GAT_GATE_CLK_HSI0_USI3,
+	CLK_CON_DIV_DIV_CLK_HSI0_USI4,
+	CLK_CON_MUX_MUX_CLK_HSI0_NOC,
+	CLK_CON_MUX_MUX_CLK_HSI0_USB20_REF,
+	CLK_CON_MUX_MUX_CLK_HSI0_USB32DRD,
+	CLK_CON_MUX_MUX_CLK_HSI0_I3C,
+	CLK_CON_MUX_MUX_CLK_HSI0_RTCCLK,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI0,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI1,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI2,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI3,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI4,
+	PLL_CON0_MUX_CLKCMU_HSI0_ALT_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_DPGTC_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_NOC_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_TCXO_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_USB20_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_USB32DRD_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_USPDPDBG_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_DPOSC_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_PERI_USER,
+	PLL_CON0_PLL_USB,
+	PLL_CON1_PLL_USB,
+	DMYQCH_CON_USB32DRD_QCH_REF,
+	DMYQCH_CON_I3C2_HSI0_QCH_SCLK,
+	QCH_CON_DP_LINK_QCH_GTC_CLK,
+	QCH_CON_DP_LINK_QCH_PCLK,
+	QCH_CON_D_TZPC_HSI0_QCH,
+	QCH_CON_ETR_MIU_QCH_ACLK,
+	QCH_CON_ETR_MIU_QCH_PCLK,
+	QCH_CON_GPC_HSI0_QCH,
+	QCH_CON_HSI0_CMU_HSI0_QCH,
+	QCH_CON_LH_ACEL_SI_D_HSI0_QCH,
+	QCH_CON_LH_AXI_MI_LG_ETR_HSI0_CU_QCH,
+	QCH_CON_LH_AXI_MI_LP_AOC_HSI0_CU_QCH,
+	QCH_CON_LH_AXI_MI_P_HSI0_CU_QCH,
+	QCH_CON_LH_AXI_SI_LD_HSI0_AOC_QCH,
+	QCH_CON_LH_AXI_SI_LG_ETR_HSI0_CU_QCH,
+	QCH_CON_LH_AXI_SI_LP_AOC_HSI0_CU_QCH,
+	QCH_CON_LH_AXI_SI_P_HSI0_CU_QCH,
+	QCH_CON_PPMU_HSI0_QCH,
+	DMYQCH_CON_I3C3_HSI0_QCH_SCLK,
+	QCH_CON_SLH_AXI_MI_LG_ETR_HSI0_QCH,
+	QCH_CON_SLH_AXI_MI_LP_AOC_HSI0_QCH,
+	QCH_CON_SLH_AXI_MI_P_HSI0_QCH,
+	QCH_CON_SSMT_HSI0_QCH,
+	QCH_CON_SYSMMU_S0_HSI0_QCH_S0,
+	QCH_CON_DP_LINK_QCH_OSC_CLK,
+	QCH_CON_SYSMMU_S0_PMMU0_HSI0_QCH_S0,
+	QCH_CON_I3C2_HSI0_QCH_PCLK,
+	QCH_CON_I3C3_HSI0_QCH_PCLK,
+	QCH_CON_SYSREG_HSI0_QCH,
+	QCH_CON_USB32DRD_QCH_EUSBPHY,
+	QCH_CON_UASC_HSI0_LINK_QCH,
+	QCH_CON_USB32DRD_QCH_USBDPPHY_CTRL,
+	QCH_CON_USB32DRD_QCH_USBDPPHY_TCA,
+	QCH_CON_USB32DRD_QCH_EUSBCTL,
+	QCH_CON_USB32DRD_QCH_SUBCTL,
+	QCH_CON_USB32DRD_QCH_LINK,
+	QCH_CON_USI0_HSI0_QCH,
+	QCH_CON_USI1_HSI0_QCH,
+	QCH_CON_USI2_HSI0_QCH,
+	QCH_CON_USI3_HSI0_QCH,
+	QCH_CON_USI4_HSI0_QCH,
+	HSI0_CMU_HSI0_CONTROLLER_OPTION,
 };
 
 /* List of parent clocks for Muxes in CMU_HSI0 */
@@ -3484,51 +3609,6 @@ static const struct samsung_cmu_info hsi0_cmu_info __initconst = {
 #define QCH_CON_UFS_EMBD_QCH_FMP													0x30c8
 #define QUEUE_CTRL_REG_BLK_HSI2_CMU_HSI2												0x3c00
 
-static const unsigned long hsi2_clk_regs[] __initconst = {
-	PLL_CON0_MUX_CLKCMU_HSI2_BUS_USER,
-	PLL_CON1_MUX_CLKCMU_HSI2_BUS_USER,
-	PLL_CON0_MUX_CLKCMU_HSI2_MMC_CARD_USER,
-	PLL_CON1_MUX_CLKCMU_HSI2_MMC_CARD_USER,
-	PLL_CON0_MUX_CLKCMU_HSI2_PCIE_USER,
-	PLL_CON1_MUX_CLKCMU_HSI2_PCIE_USER,
-	PLL_CON0_MUX_CLKCMU_HSI2_UFS_EMBD_USER,
-	PLL_CON1_MUX_CLKCMU_HSI2_UFS_EMBD_USER,
-	HSI2_CMU_HSI2_CONTROLLER_OPTION,
-	CLKOUT_CON_BLK_HSI2_CMU_HSI2_CLKOUT0,
-	CLK_CON_GAT_CLK_BLK_HSI2_UID_PCIE_GEN4_1_IPCLKPORT_PCIE_003_PCIE_SUB_CTRL_INST_0_PHY_REFCLK_IN,
-	CLK_CON_GAT_CLK_BLK_HSI2_UID_PCIE_GEN4_1_IPCLKPORT_PCIE_004_PCIE_SUB_CTRL_INST_0_PHY_REFCLK_IN,
-	CLK_CON_GAT_CLK_BLK_HSI2_UID_SSMT_PCIE_IA_GEN4A_1_IPCLKPORT_ACLK,
-	CLK_CON_GAT_CLK_BLK_HSI2_UID_SSMT_PCIE_IA_GEN4A_1_IPCLKPORT_PCLK,
-	CLK_CON_GAT_CLK_BLK_HSI2_UID_SSMT_PCIE_IA_GEN4B_1_IPCLKPORT_ACLK,
-	CLK_CON_GAT_CLK_BLK_HSI2_UID_SSMT_PCIE_IA_GEN4B_1_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_LHM_AXI_P_HSI2_IPCLKPORT_I_CLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_LHS_ACEL_D_HSI2_IPCLKPORT_I_CLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_PCIE_GEN4_1_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_DBI_ACLK_UG,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_PCIE_GEN4_1_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_MSTR_ACLK_UG,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_PCIE_GEN4_1_IPCLKPORT_PCIE_004_G4X1_DWC_PCIE_CTL_INST_0_SLV_ACLK_UG,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_PCIE_GEN4_1_IPCLKPORT_PCIE_004_PCIE_SUB_CTRL_INST_0_I_DRIVER_APB_CLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_PCIE_GEN4_1_IPCLKPORT_PCS_PMA_INST_0_SF_PCIEPHY210X2_LN05LPE_QCH_TM_WRAPPER_INST_0_I_APB_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_PCIE_IA_GEN4A_1_IPCLKPORT_I_CLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_PCIE_IA_GEN4B_1_IPCLKPORT_I_CLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_PPMU_HSI2_IPCLKPORT_ACLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_PPMU_HSI2_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_QE_MMC_CARD_HSI2_IPCLKPORT_ACLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_QE_MMC_CARD_HSI2_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_QE_PCIE_GEN4A_HSI2_IPCLKPORT_ACLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_QE_PCIE_GEN4A_HSI2_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_QE_PCIE_GEN4B_HSI2_IPCLKPORT_ACLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_QE_PCIE_GEN4B_HSI2_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_SYSMMU_HSI2_IPCLKPORT_CLK_S2,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_SYSREG_HSI2_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_UASC_PCIE_GEN4A_DBI_1_IPCLKPORT_ACLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_UASC_PCIE_GEN4A_SLV_1_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_UFS_EMBD_IPCLKPORT_I_ACLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_UFS_EMBD_IPCLKPORT_I_CLK_UNIPRO,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_UFS_EMBD_IPCLKPORT_I_FMP_CLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_XIU_D_HSI2_IPCLKPORT_ACLK,
-	CLK_CON_GAT_GOUT_BLK_HSI2_UID_XIU_P_HSI2_IPCLKPORT_ACLK,
-	QUEUE_CTRL_REG_BLK_HSI2_CMU_HSI2,
-};
 
 PNAME(mout_hsi2_bus_user_p)	= { "oscclk", "dout_cmu_hsi2_bus" };
 PNAME(mout_hsi2_mmc_card_user_p) = { "oscclk", "dout_cmu_hsi2_mmc_card" };
@@ -3798,10 +3878,14 @@ static const struct samsung_cmu_info hsi2_cmu_info __initconst = {
 	.gate_clks		= hsi2_gate_clks,
 	.nr_gate_clks		= ARRAY_SIZE(hsi2_gate_clks),
 	.nr_clk_ids		= CLKS_NR_HSI2,
-	.clk_regs		= hsi2_clk_regs,
-	.nr_clk_regs		= ARRAY_SIZE(hsi2_clk_regs),
-	.sysreg_clk_regs	= drcg_memclk_sysreg,
-	.nr_sysreg_clk_regs	= ARRAY_SIZE(drcg_memclk_sysreg),
+	/*
+	 * No save list: this CMU is not inside a power domain (see the pd
+	 * phandles in gs401.dtsi), so nothing here loses state across sleep --
+	 * a clock-gated register keeps its value. The vendor PMU-calibration
+	 * table for GS301 has no *_save[] for this CMU either, and every offset
+	 * we do read on a power-down has to exist: a hole in the CMU's decode
+	 * raises an SError and resets the SoC.
+	 */
 	.clk_name		= "bus",
 	.auto_clock_gate        = true,
 	.gate_dbg_offset        = GS301_GATE_DBG_OFFSET,
@@ -3834,20 +3918,93 @@ static const struct samsung_cmu_info hsi2_cmu_info __initconst = {
 #define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_UDBG_APB_PCLK		0x2090
 #define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_PIPE_PAL_APB_PCLK	0x2094
 
+#define PLL_CON0_MUX_CLKCMU_HSI1_ALT_USER                                0x0620
+#define CLK_CON_MUX_MUX_CLK_HSI1_NOC                                     0x1000
+#define CLK_CON_DIV_DIV_CLK_HSI1_NOCP                                    0x1800
+#define CLK_CON_DIV_DIV_CLK_HSI1_NOC_LH                                  0x1804
+#define CLK_CON_DIV_CLK_HSI1_ALT                                         0x1808
+#define DMYQCH_CON_PCIE_GEN3_0_QCH_REF                                   0x3000
+#define QCH_CON_SYSMMU_S0_PMMU0_HSI1_QCH_S0                              0x3004
+#define QCH_CON_D_TZPC_HSI1_QCH                                          0x3034
+#define QCH_CON_GPC_HSI1_QCH                                             0x3038
+#define QCH_CON_HSI1_CMU_HSI1_QCH                                        0x3040
+#define QCH_CON_LH_ACEL_SI_D_HSI1_QCH                                    0x3044
+#define QCH_CON_LH_AXI_MI_LP_AOC_HSI1_CU_QCH                             0x3048
+#define QCH_CON_LH_AXI_MI_P_HSI1_CU_QCH                                  0x304c
+#define QCH_CON_LH_AXI_MI_LP_CPUCL0_HSI1_CU_QCH                          0x3050
+#define QCH_CON_LH_AXI_SI_LD_HSI1_AOC_QCH                                0x3054
+#define QCH_CON_LH_AXI_SI_LP_AOC_HSI1_CU_QCH                             0x3058
+#define QCH_CON_LH_AXI_SI_P_HSI1_CU_QCH                                  0x305c
+#define QCH_CON_LH_AXI_SI_LP_CPUCL0_HSI1_CU_QCH                          0x3060
+#define QCH_CON_PCIE_GEN3_0_QCH_APB                                      0x3064
+#define QCH_CON_PCIE_GEN3_0_QCH_AXI                                      0x306c
+#define QCH_CON_PCIE_GEN3_0_QCH_DBI                                      0x3074
+#define QCH_CON_PCIE_GEN3_0_QCH_PCS_APB                                  0x307c
+#define QCH_CON_PCIE_GEN3_0_QCH_PMA_APB                                  0x3080
+#define QCH_CON_PCIE_GEN3_0_QCH_UDBG                                     0x3084
+#define QCH_CON_PCIE_IA_GEN3A_0_QCH                                      0x3088
+#define QCH_CON_PPMU_HSI1_QCH                                            0x3090
+#define QCH_CON_SLH_AXI_MI_LP_AOC_HSI1_QCH                               0x309c
+#define QCH_CON_SLH_AXI_MI_P_HSI1_QCH                                    0x30a0
+#define QCH_CON_LH_AXI_MI_LP_CPUCL0_HSI1_QCH                             0x30a4
+#define QCH_CON_SSMT_HSI1_QCH                                            0x30a8
+#define QCH_CON_SSMT_PCIE_IA_GEN3A_0_QCH                                 0x30ac
+#define QCH_CON_SYSMMU_S0_HSI1_QCH_S0                                    0x30b4
+#define QCH_CON_SYSREG_HSI1_QCH                                          0x30bc
+#define QCH_CON_UASC_PCIE_GEN3A_DBI_0_QCH                                0x30c0
+#define QCH_CON_UASC_PCIE_GEN3A_SLV_0_QCH                                0x30c4
+
+/*
+ * Saved and restored across a HSI1 power cycle. Generated, in the vendor's own
+ * order, from the GS301 PMU-calibration table
+ * google-modules/soc/gs/drivers/soc/google/cal-if/zuma/flexpmu_cal_local_zuma.h:
+ * every PMUCAL_SAVE_RESTORE row of HSI1_save[] based at this CMU. Those rows
+ * are the sequence the firmware itself runs, so the offsets are the hardware's
+ * and not a transcription of a register dump. No CLK_CON_GAT_* is in here: the
+ * gates are hardware-controlled (auto_clock_gate), and the vendor does not save
+ * them either. The domain's sysreg DRCG/MEMCLK pair is carried separately by
+ * sysreg_clk_regs.
+ */
 static const unsigned long hsi1_clk_regs[] __initconst = {
-	HSI1_CMU_HSI1_CONTROLLER_OPTION,
+CLK_CON_DIV_DIV_CLK_HSI1_NOCP,
+	CLK_CON_DIV_DIV_CLK_HSI1_NOC_LH,
+	CLK_CON_DIV_CLK_HSI1_ALT,
+	CLK_CON_MUX_MUX_CLK_HSI1_NOC,
 	PLL_CON0_MUX_CLKCMU_HSI1_NOC_USER,
 	PLL_CON0_MUX_CLKCMU_HSI1_PCIE_USER,
-	CLK_CON_GAT_CLK_BLK_HSI1_UID_HSI1_CMU_HSI1_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI1_UID_GPIO_HSI1_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI1_UID_SYSREG_HSI1_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_PHY_REFCLK_IN,
-	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_DBI_ACLK,
-	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_MSTR_ACLK,
-	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_SLV_ACLK,
-	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_DRIVER_APB_CLK,
-	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_UDBG_APB_PCLK,
-	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_PIPE_PAL_APB_PCLK,
+	PLL_CON0_MUX_CLKCMU_HSI1_ALT_USER,
+	DMYQCH_CON_PCIE_GEN3_0_QCH_REF,
+	QCH_CON_SYSMMU_S0_PMMU0_HSI1_QCH_S0,
+	QCH_CON_D_TZPC_HSI1_QCH,
+	QCH_CON_GPC_HSI1_QCH,
+	QCH_CON_GPIO_HSI1_QCH,
+	QCH_CON_HSI1_CMU_HSI1_QCH,
+	QCH_CON_LH_ACEL_SI_D_HSI1_QCH,
+	QCH_CON_LH_AXI_MI_LP_AOC_HSI1_CU_QCH,
+	QCH_CON_LH_AXI_MI_P_HSI1_CU_QCH,
+	QCH_CON_LH_AXI_MI_LP_CPUCL0_HSI1_CU_QCH,
+	QCH_CON_LH_AXI_SI_LD_HSI1_AOC_QCH,
+	QCH_CON_LH_AXI_SI_LP_AOC_HSI1_CU_QCH,
+	QCH_CON_LH_AXI_SI_P_HSI1_CU_QCH,
+	QCH_CON_LH_AXI_SI_LP_CPUCL0_HSI1_CU_QCH,
+	QCH_CON_PCIE_GEN3_0_QCH_APB,
+	QCH_CON_PCIE_GEN3_0_QCH_AXI,
+	QCH_CON_PCIE_GEN3_0_QCH_DBI,
+	QCH_CON_PCIE_GEN3_0_QCH_PCS_APB,
+	QCH_CON_PCIE_GEN3_0_QCH_PMA_APB,
+	QCH_CON_PCIE_GEN3_0_QCH_UDBG,
+	QCH_CON_PCIE_IA_GEN3A_0_QCH,
+	QCH_CON_PPMU_HSI1_QCH,
+	QCH_CON_SLH_AXI_MI_LP_AOC_HSI1_QCH,
+	QCH_CON_SLH_AXI_MI_P_HSI1_QCH,
+	QCH_CON_LH_AXI_MI_LP_CPUCL0_HSI1_QCH,
+	QCH_CON_SSMT_HSI1_QCH,
+	QCH_CON_SSMT_PCIE_IA_GEN3A_0_QCH,
+	QCH_CON_SYSMMU_S0_HSI1_QCH_S0,
+	QCH_CON_SYSREG_HSI1_QCH,
+	QCH_CON_UASC_PCIE_GEN3A_DBI_0_QCH,
+	QCH_CON_UASC_PCIE_GEN3A_SLV_0_QCH,
+	HSI1_CMU_HSI1_CONTROLLER_OPTION,
 };
 
 PNAME(mout_hsi1_noc_user_p)  = { "oscclk", "dout_cmu_hsi1_bus" };
@@ -4045,82 +4202,6 @@ static const struct samsung_cmu_info hsi1_cmu_info __initconst = {
 #define QCH_CON_SYSREG_PERIC0_QCH			0x3068
 #define QUEUE_CTRL_REG_BLK_PERIC0_CMU_PERIC0		0x3c00
 
-static const unsigned long peric0_clk_regs[] __initconst = {
-	PLL_CON0_MUX_CLKCMU_PERIC0_BUS_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC0_BUS_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC0_I3C_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC0_I3C_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC0_USI0_UART_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC0_USI0_UART_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC0_USI14_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC0_USI14_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC0_USI1_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC0_USI1_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC0_USI2_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC0_USI2_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC0_USI3_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC0_USI3_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC0_USI4_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC0_USI4_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC0_USI5_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC0_USI5_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC0_USI6_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC0_USI6_USI_USER,
-	PERIC0_CMU_PERIC0_CONTROLLER_OPTION,
-	CLKOUT_CON_BLK_PERIC0_CMU_PERIC0_CLKOUT0,
-	CLK_CON_DIV_DIV_CLK_PERIC0_I3C,
-	CLK_CON_DIV_DIV_CLK_PERIC0_USI0_UART,
-	CLK_CON_DIV_DIV_CLK_PERIC0_USI14_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC0_USI1_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC0_USI2_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC0_USI3_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC0_USI4_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC0_USI5_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC0_USI6_USI,
-	CLK_CON_BUF_CLKBUF_PERIC0_IP,
-	CLK_CON_GAT_CLK_BLK_PERIC0_UID_PERIC0_CMU_PERIC0_IPCLKPORT_PCLK,
-	CLK_CON_GAT_CLK_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_OSCCLK_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_D_TZPC_PERIC0_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_GPIO_PERIC0_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_0,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_1,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_11,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_12,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_13,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_2,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_3,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_4,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_5,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_8,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_IPCLK_9,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_0,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_1,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_10,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_11,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_12,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_13,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_2,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_3,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_4,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_5,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_8,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP0_IPCLKPORT_PCLK_9,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP1_IPCLKPORT_IPCLK_0,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP1_IPCLKPORT_IPCLK_2,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP1_IPCLKPORT_PCLK_0,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_PERIC0_TOP1_IPCLKPORT_PCLK_2,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_I3C_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_USI0_UART_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_USI14_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_USI1_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_USI2_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_USI3_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_USI4_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_USI5_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_USI6_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC0_UID_SYSREG_PERIC0_IPCLKPORT_PCLK,
-	QUEUE_CTRL_REG_BLK_PERIC0_CMU_PERIC0,
-};
 
 /* List of parent clocks for Muxes in CMU_PERIC0 */
 PNAME(mout_peric0_bus_user_p)		= { "oscclk", "dout_cmu_peric0_bus" };
@@ -4382,9 +4463,6 @@ static const struct samsung_gate_clock peric0_gate_clks[] __initconst = {
 	     21, 0, 0),
 };
 
-static const unsigned long dcrg_sysreg[] __initconst = {
-	GS301_DRCG_EN_OFFSET,
-};
 
 static const struct samsung_cmu_info peric0_cmu_info __initconst = {
 	.mux_clks		= peric0_mux_clks,
@@ -4394,10 +4472,14 @@ static const struct samsung_cmu_info peric0_cmu_info __initconst = {
 	.gate_clks		= peric0_gate_clks,
 	.nr_gate_clks		= ARRAY_SIZE(peric0_gate_clks),
 	.nr_clk_ids		= CLKS_NR_PERIC0,
-	.clk_regs		= peric0_clk_regs,
-	.nr_clk_regs		= ARRAY_SIZE(peric0_clk_regs),
-	.sysreg_clk_regs	= dcrg_sysreg,
-	.nr_sysreg_clk_regs	= ARRAY_SIZE(dcrg_sysreg),
+	/*
+	 * No save list: this CMU is not inside a power domain (see the pd
+	 * phandles in gs401.dtsi), so nothing here loses state across sleep --
+	 * a clock-gated register keeps its value. The vendor PMU-calibration
+	 * table for GS301 has no *_save[] for this CMU either, and every offset
+	 * we do read on a power-down has to exist: a hole in the CMU's decode
+	 * raises an SError and resets the SoC.
+	 */
 	.clk_name		= "bus",
 	.auto_clock_gate        = true,
 	.gate_dbg_offset        = GS301_GATE_DBG_OFFSET,
@@ -4482,61 +4564,6 @@ static const struct samsung_cmu_info peric0_cmu_info __initconst = {
 #define QCH_CON_SYSREG_PERIC1_QCH							0x3034
 #define QUEUE_CTRL_REG_BLK_PERIC1_CMU_PERIC1						0x3c00
 
-static const unsigned long peric1_clk_regs[] __initconst = {
-	PLL_CON0_MUX_CLKCMU_PERIC1_USI0_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC1_USI0_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC1_USI10_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC1_USI10_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC1_USI11_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC1_USI11_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC1_USI12_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC1_USI12_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC1_USI13_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC1_USI13_USI_USER,
-	PLL_CON0_MUX_CLKCMU_PERIC1_USI9_USI_USER,
-	PLL_CON1_MUX_CLKCMU_PERIC1_USI9_USI_USER,
-	PERIC1_CMU_PERIC1_CONTROLLER_OPTION,
-	CLKOUT_CON_BLK_PERIC1_CMU_PERIC1_CLKOUT0,
-	CLK_CON_DIV_DIV_CLK_PERIC1_I3C,
-	CLK_CON_DIV_DIV_CLK_PERIC1_USI0_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC1_USI10_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC1_USI11_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC1_USI12_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC1_USI13_USI,
-	CLK_CON_DIV_DIV_CLK_PERIC1_USI9_USI,
-	CLK_CON_BUF_CLKBUF_PERIC1_IP,
-	CLK_CON_GAT_CLK_BLK_PERIC1_UID_PERIC1_CMU_PERIC1_IPCLKPORT_PCLK,
-	CLK_CON_GAT_CLK_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_I3C_IPCLKPORT_CLK,
-	CLK_CON_GAT_CLK_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_OSCCLK_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_D_TZPC_PERIC1_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_GPC_PERIC1_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_GPIO_PERIC1_IPCLKPORT_PCLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_LHM_AXI_P_PERIC1_IPCLKPORT_I_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_IPCLK_1,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_IPCLK_2,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_IPCLK_3,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_IPCLK_4,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_IPCLK_5,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_IPCLK_6,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_IPCLK_8,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_PCLK_1,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_PCLK_15,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_PCLK_2,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_PCLK_3,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_PCLK_4,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_PCLK_5,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_PCLK_6,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_PERIC1_TOP0_IPCLKPORT_PCLK_8,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_BUSP_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_USI0_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_USI10_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_USI11_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_USI12_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_USI13_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_USI9_USI_IPCLKPORT_CLK,
-	CLK_CON_GAT_GOUT_BLK_PERIC1_UID_SYSREG_PERIC1_IPCLKPORT_PCLK,
-	QUEUE_CTRL_REG_BLK_PERIC1_CMU_PERIC1,
-};
 
 /* List of parent clocks for Muxes in CMU_PERIC1 */
 PNAME(mout_peric1_bus_user_p)		= { "oscclk", "dout_cmu_peric1_bus" };
@@ -4728,10 +4755,14 @@ static const struct samsung_cmu_info peric1_cmu_info __initconst = {
 	.gate_clks		= peric1_gate_clks,
 	.nr_gate_clks		= ARRAY_SIZE(peric1_gate_clks),
 	.nr_clk_ids		= CLKS_NR_PERIC1,
-	.clk_regs		= peric1_clk_regs,
-	.nr_clk_regs		= ARRAY_SIZE(peric1_clk_regs),
-	.sysreg_clk_regs	= dcrg_sysreg,
-	.nr_sysreg_clk_regs	= ARRAY_SIZE(dcrg_sysreg),
+	/*
+	 * No save list: this CMU is not inside a power domain (see the pd
+	 * phandles in gs401.dtsi), so nothing here loses state across sleep --
+	 * a clock-gated register keeps its value. The vendor PMU-calibration
+	 * table for GS301 has no *_save[] for this CMU either, and every offset
+	 * we do read on a power-down has to exist: a hole in the CMU's decode
+	 * raises an SError and resets the SoC.
+	 */
 	.clk_name		= "bus",
 	.auto_clock_gate        = true,
 	.gate_dbg_offset        = GS301_GATE_DBG_OFFSET,
