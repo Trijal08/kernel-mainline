@@ -713,10 +713,13 @@ static void gs301_dsim_configure(struct gs301_dsim *dsim)
 	 * that is still running -- a mode change, a resume that kept the PHY
 	 * alive -- reprogram the link registers and leave the PHY alone.
 	 */
-	if (gs301_dsim_pll_is_stable(dsim))
+	if (gs301_dsim_pll_is_stable(dsim)) {
+		dev_dbg(dsim->dev, "link up, reconfiguring over it\n");
 		gs301_dsim_set_config(dsim);
-	else
+	} else {
+		dev_dbg(dsim->dev, "link down, bringing the DCPHY up\n");
 		gs301_dsim_cold_init(dsim);
+	}
 
 	/*
 	 * Command-mode transfer TE timing (vendor dsim_reg_set_config subset).
