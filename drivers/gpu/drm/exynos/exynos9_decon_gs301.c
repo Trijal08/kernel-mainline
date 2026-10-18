@@ -21,6 +21,7 @@
 #include <linux/err.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/unaligned.h>
@@ -29,6 +30,7 @@
 #include <drm/display/drm_dsc_helper.h>
 
 #include "exynos9_decon.h"
+#include "exynos_drm_dp.h"
 #include "regs-decon-gs301.h"
 
 #define ZD_MAX_DECON		3
@@ -898,6 +900,10 @@ static int gs301_decon_enable(struct decon_context *ctx)
 
 	/* init (vendor decon_reg_init) */
 	gs301_reg_set_clkgate_mode(id, false);
+	/* vendor decon_reg_set_qactive_pll_mode(1) for DP: keep the PLL request up */
+	if (cfg->out_type & DECON_OUT_DP)
+		zd_main_write_mask(id, ZD_CLOCK_CON(id), ~0,
+				   ZD_CLOCK_CON_QACTIVE_PLL_ON);
 	gs301_reg_set_sram_enable(id);
 	gs301_reg_set_operation_mode(id, cfg->mode.op_mode);
 	gs301_reg_set_blender_bg_size(id, bg_w, cfg->image_height);
@@ -916,6 +922,16 @@ static int gs301_decon_enable(struct decon_context *ctx)
 	}
 	gs301_reg_init_trigger(id, &cfg->mode);
 	gs301_reg_clear_int_all(id);
+
+	/*
+	 * Video mode (the DP) runs from the first flush instead, which comes
+	 * after the encoder enable; the vendor direct-ons a video-mode DECON in
+	 * every flush and never here.
+	 */
+	if (cfg->mode.op_mode == DECON_VIDEO_MODE) {
+		gs301_reg_set_interrupts(id, true);
+		return 0;
+	}
 
 	/* start (vendor decon_reg_start) */
 	gs301_reg_direct_on_off(id, true);
@@ -958,6 +974,8 @@ static int gs301_decon_disable(struct decon_context *ctx)
 	gs301_reg_update_req_global(id);
 	ret = gs301_reg_wait_run_is_off(id, timeout_us);
 	gs301_reg_clear_int_all(id);
+	/* a frame cut off mid-way leaves lines in the OUTFIFO; the next start would emit them first */
+	gs301_reg_reset(id);
 
 	return ret;
 }
@@ -1032,6 +1050,9 @@ static u32 gs301_decon_win_update_req_get(struct decon_context *ctx, u32 win)
 
 static void gs301_decon_update_req_global(struct decon_context *ctx)
 {
+	/* a video-mode DECON (the DP) runs from the flush, as the vendor's decon_atomic_flush */
+	if (ctx->config.mode.op_mode == DECON_VIDEO_MODE && ctx->enabled)
+		gs301_reg_direct_on_off(ctx->idx, true);
 	gs301_reg_update_req_global(ctx->idx);
 }
 
