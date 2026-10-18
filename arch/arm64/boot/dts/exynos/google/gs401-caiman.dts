@@ -10,6 +10,7 @@
 #include "gs401-pixel-common.dtsi"
 #include "gs401-caimito-bcm4390.dtsi"
 #include "gs401-caimito-cs35l41.dtsi"
+#include "gs401-caimito-cs40l26.dtsi"
 
 / {
 	model = "Pixel 9 Pro";
