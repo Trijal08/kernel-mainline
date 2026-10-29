@@ -640,6 +640,17 @@ static ktime_t gs401_cpu_wakeup[ARRAY_SIZE(gs401_cpu_cluster)];
 #define GS401_CPD_RESIDENCY_US	10000
 
 /*
+ * Clusters the firmware may be asked to take down around an idling core.
+ * Downstream describes a cpd_cl0 power mode but gives it no "entry-allowed"
+ * cpumask, which its entry_allow() reads as "never", and it creates no sysfs
+ * control for it either.  Measured on stock, awake idle fires
+ * CAL_CLUSTER_ENABLE_1 and _2 a couple of times a second and _0 not once.
+ * Cluster 0 carries the boot core and the DSU the other clusters reach memory
+ * through, and goes down only as part of system idle.
+ */
+#define GS401_CPD_CLUSTERS		(BIT(1) | BIT(2))
+
+/*
  * Cores whose CPU_INFORM register currently holds a published hint.  A hint
  * left behind is not inert: the firmware keeps honouring it for the rest of
  * the boot, so an abandoned SICD request turns every later awake idle into a
@@ -656,8 +667,8 @@ static u32 gs401_dbg_c2, gs401_dbg_cpd, gs401_dbg_sicd, gs401_dbg_fail;
  * @cpu: the core entering idle.
  *
  * C2 powers the core down on its own.  CPD adds the cluster around it, which
- * only the last core of that cluster can ask for, and only when none of them
- * is due to be woken before the cluster has paid for the trip.  SICD takes the
+ * only the last core of an eligible cluster can ask for, and only when none of
+ * them is due to be woken before the cluster has paid for the trip.  SICD takes the
  * whole SoC down and so is offered only while a suspend-to-idle has armed the
  * wakeup mask; there, one core claims it on a first-come basis and the others
  * report plain C2, because the cores enter and leave idle far too quickly for
@@ -680,6 +691,9 @@ static u32 gs401_idle_hint(unsigned int cpu)
 
 		return CPU_INFORM_C2;
 	}
+
+	if (!(GS401_CPD_CLUSTERS & BIT(gs401_cpu_cluster[cpu])))
+		return CPU_INFORM_C2;
 
 	if (ktime_to_us(ktime_sub(gs401_cpu_wakeup[cpu], now)) <
 	    GS401_CPD_RESIDENCY_US)
