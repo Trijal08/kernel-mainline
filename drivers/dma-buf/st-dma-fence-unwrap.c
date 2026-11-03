@@ -437,7 +437,7 @@ static void test_unwrap_merge_order(struct kunit *test)
 		KUNIT_FAIL(test, "Not all fences seen!");
 
 	dma_fence_put(a2);
-	return;
+	dma_fence_put(c2);
 
 error_put_a1:
 	dma_fence_put(a1);
