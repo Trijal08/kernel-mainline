@@ -2340,6 +2340,10 @@ S: Schlehenweg 9
 S: D-91080 Uttenreuth
 S: Germany
 
+N: Abhinav Kumar
+E: abhinav.kumar@linux.dev
+D: Extensive work on Qualcomm display drivers
+
 N: Jaya Kumar
 E: jayalk@intworks.biz
 W: http://www.intworks.biz
@@ -4617,6 +4621,10 @@ D: XFree86 and kernel development
 S: 1507 145th Place SE #B5
 S: Bellevue, Washington 98007
 S: USA
+
+N: Jessica Zhang
+E: jesszhan0024@gmail.com
+D: Extensive work on Qualcomm display drivers
 
 N: Wensong Zhang
 E: wensong@linux-vs.org
