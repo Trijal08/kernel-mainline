@@ -808,7 +808,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 	int wdt_irq;
 	int ret;
 
-	wdt = devm_kzalloc_obj(dev, *wdt);
+	wdt = devm_kzalloc(dev, sizeof(*wdt), GFP_KERNEL);
 	if (!wdt)
 		return -ENOMEM;
 
