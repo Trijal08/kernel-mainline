@@ -88,6 +88,7 @@ struct nv04_display {
 	struct nouveau_bo *image[2];
 	struct nvif_event flip;
 	struct nouveau_drm *drm;
+	u32 saved_backlight_pwm;
 };
 
 static inline struct nv04_display *
@@ -98,6 +99,7 @@ nv04_display(struct drm_device *dev)
 
 /* nv04_display.c */
 int nv04_display_create(struct drm_device *);
+bool nv04_display_has_apple_backlight(struct drm_device *dev);
 struct nouveau_connector *
 nv04_encoder_get_connector(struct nouveau_encoder *nv_encoder);
 

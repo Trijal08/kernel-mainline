@@ -485,16 +485,13 @@ static void nv04_dfp_commit(struct drm_encoder *encoder)
 
 static void nv04_dfp_update_backlight(struct drm_encoder *encoder, int mode)
 {
-#ifdef __powerpc__
 	struct drm_device *dev = encoder->dev;
 	struct nvif_object *device = &nouveau_drm(dev)->client.device.object;
-	struct pci_dev *pdev = to_pci_dev(dev->dev);
 
 	/* BIOS scripts usually take care of the backlight, thanks
 	 * Apple for your consistency.
 	 */
-	if (pdev->device == 0x0174 || pdev->device == 0x0179 ||
-	    pdev->device == 0x0189 || pdev->device == 0x0329) {
+	if (nv04_display_has_apple_backlight(dev)) {
 		if (mode == DRM_MODE_DPMS_ON) {
 			nvif_mask(device, NV_PBUS_DEBUG_DUALHEAD_CTL, 1 << 31, 1 << 31);
 			nvif_mask(device, NV_PCRTC_GPIO_EXT, 3, 1);
@@ -503,7 +500,6 @@ static void nv04_dfp_update_backlight(struct drm_encoder *encoder, int mode)
 			nvif_mask(device, NV_PCRTC_GPIO_EXT, 3, 0);
 		}
 	}
-#endif
 }
 
 static inline bool is_powersaving_dpms(int mode)
