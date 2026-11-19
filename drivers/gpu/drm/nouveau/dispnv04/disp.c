@@ -35,6 +35,10 @@
 
 #include <nvif/if0004.h>
 
+#ifdef CONFIG_PPC_PMAC
+#include <asm/pmac_feature.h>
+#endif
+
 /* Apple GPUs whose panel backlight is a PWM in NV_PBUS_DEBUG_DUALHEAD_CTL. */
 bool
 nv04_display_has_apple_backlight(struct drm_device *dev)
@@ -329,6 +333,16 @@ nv04_display_create(struct drm_device *dev)
 		nv_encoder->enc_save(&nv_encoder->base.base);
 
 	nouveau_overlay_init(dev);
+
+#ifdef CONFIG_PPC_PMAC
+	/*
+	 * PMAC_MB_MAY_SLEEP boards only offer PMU sleep once the video driver
+	 * says it can restore the display. Resume has only been tested on the
+	 * NV34M.
+	 */
+	if (to_pci_dev(dev->dev)->device == 0x0329)
+		pmac_call_feature(PMAC_FTR_DEVICE_CAN_WAKE, NULL, 0, 1);
+#endif
 
 	return 0;
 }
