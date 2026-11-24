@@ -1679,7 +1679,7 @@ static unsigned int decon_connector_bpc(struct decon_context *ctx,
 			continue;
 		if ((ctx->config.out_type & DECON_OUT_DP) &&
 		    exynos_dp_use_uncompressed_policy())
-			bpc = EXYNOS_DP_OUTPUT_BPC;
+			bpc = connector->state->max_bpc ?: EXYNOS_DP_OUTPUT_BPC;
 		else if (connector->display_info.bpc)
 			bpc = connector->display_info.bpc;
 		break;
