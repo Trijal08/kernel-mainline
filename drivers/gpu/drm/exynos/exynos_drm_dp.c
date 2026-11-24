@@ -4709,6 +4709,9 @@ static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 
 	sst_idx = exynos_drm_dp_get_sst_idx(encoder);
 	exynos_drm_dp_to_videoinfo(encoder, adjusted_mode, &vi);
+	if (exynos_dp_use_uncompressed_policy() && dp->connector && dp->connector->state)
+		vi.bpc = dp->connector->state->max_bpc ?: EXYNOS_DP_OUTPUT_BPC;
+
 	vi.dsc.enable = exynos_drm_dp_dsc_enable(encoder, &vi, sst_idx);
 	exynos_drm_dp_videomode_set(subdev, &vi, sst_idx);
 
@@ -4832,6 +4835,15 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 	if (!exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
 		return -EINVAL;
 
+	if (!exynos_dp_use_uncompressed_policy())
+		return 0;
+
+	conn_state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
+	if (conn_state->max_requested_bpc >= 10 &&
+	    conn_state->connector->display_info.bpc >= 10 &&
+	    READ_ONCE(dp->training_state) && !exynos_dp_mst_cap(dp) &&
+	    exynos_drm_dp_mode_fits(dp, mode, 10))
+		conn_state->max_bpc = 10;
 
 	return 0;
 }

@@ -16,6 +16,7 @@
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
+#include <drm/drm_connector.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_file.h>
 #include <drm/drm_fourcc.h>
@@ -24,6 +25,7 @@
 #include <drm/drm_vblank.h>
 #include <drm/exynos_drm.h>
 
+#include "exynos_drm_dp.h"
 #include "exynos_drm_drv.h"
 #include "exynos_drm_fb.h"
 #include "exynos_drm_fbdev.h"
@@ -284,6 +286,38 @@ static struct component_match *exynos_drm_match_add(struct device *dev)
 	return match ?: ERR_PTR(-ENODEV);
 }
 
+static int exynos_drm_init_dp_bpc(struct drm_device *drm)
+{
+	struct drm_connector_list_iter iter;
+	struct drm_connector *connector;
+	int ret = 0;
+
+	if (!exynos_dp_use_uncompressed_policy())
+		return 0;
+
+	drm_connector_list_iter_begin(drm, &iter);
+	drm_for_each_connector_iter(connector, &iter) {
+		if (connector->connector_type != DRM_MODE_CONNECTOR_DisplayPort)
+			continue;
+		if (!connector->state) {
+			ret = -ENOMEM;
+			break;
+		}
+
+		ret = drm_connector_attach_max_bpc_property(connector,
+							    EXYNOS_DP_OUTPUT_BPC,
+							    10);
+		if (ret)
+			break;
+
+		connector->state->max_requested_bpc = EXYNOS_DP_OUTPUT_BPC;
+		connector->state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
+	}
+	drm_connector_list_iter_end(&iter);
+
+	return ret;
+}
+
 static int exynos_drm_bind(struct device *dev)
 {
 	struct exynos_drm_private *private;
@@ -333,6 +367,10 @@ static int exynos_drm_bind(struct device *dev)
 		goto err_unbind_all;
 
 	drm_mode_config_reset(drm);
+
+	ret = exynos_drm_init_dp_bpc(drm);
+	if (ret)
+		goto err_unbind_all;
 
 	/* init kms poll for handling hpd */
 	drm_kms_helper_poll_init(drm);
