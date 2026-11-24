@@ -4796,8 +4796,12 @@ exynos_drm_dp_bridge_edid_read(struct drm_bridge *bridge,
 	struct exynos_dp_subdev *subdev = dp->subdev;
 	u8 support_edid;
 
-	drm_dp_dpcd_readb(&subdev->aux, DP_RECEIVE_PORT_0_CAP_0, &support_edid);
-	if (!(support_edid & DP_LOCAL_EDID_PRESENT))
+	if (exynos_dp_use_uncompressed_policy() && !READ_ONCE(subdev->training_state))
+		return NULL;
+
+	if (drm_dp_dpcd_readb(&subdev->aux, DP_RECEIVE_PORT_0_CAP_0,
+			     &support_edid) != 1 ||
+	    !(support_edid & DP_LOCAL_EDID_PRESENT))
 		return NULL;
 
 	return drm_edid_read_ddc(connector, &subdev->aux.ddc);
@@ -4809,6 +4813,10 @@ exynos_drm_dp_bridge_mode_valid(struct drm_bridge *bridge,
 				const struct drm_display_mode *mode)
 {
 	struct exynos_dp_subdev *dp = bridge_to_dp(bridge)->subdev;
+
+	/* Wait for the post-training hotplug before exposing modes to fbdev. */
+	if (exynos_dp_use_uncompressed_policy() && !READ_ONCE(dp->training_state))
+		return MODE_BAD;
 
 	if (!exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
 		return MODE_CLOCK_HIGH;
