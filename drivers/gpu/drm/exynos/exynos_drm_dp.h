@@ -20,12 +20,18 @@
 
 #include "exynos_drm_drv.h"
 
+#include <linux/of.h>
 #include <linux/types.h>
 #include <linux/kernel.h> /* DIV_ROUND_CLOSEST */
 #include <linux/printk.h> /* pr_xxx */
 #include <linux/io.h> /* for use 'readl()', 'writel()' functions */
 
 #define CHECK_RANGE(param, min, max) ((min) <= (param) && (param) <= (max))
+
+static inline bool exynos_dp_use_uncompressed_policy(void)
+{
+	return of_machine_is_compatible("google,zumapro");
+}
 
 enum dpu_pixel_format {
 	/* RGB 8bit display */

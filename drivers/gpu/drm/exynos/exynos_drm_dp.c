@@ -4360,7 +4360,8 @@ static bool exynos_drm_dp_supports_dsc(struct exynos_drm_dp *dp)
 	struct exynos_dp_subdev *subdev = dp->subdev;
 
 	/* This version returns true regardless of FEC capability */
-	return drm_dp_sink_supports_dsc(subdev->dsc_dpcd);
+	return !exynos_dp_use_uncompressed_policy() &&
+	       drm_dp_sink_supports_dsc(subdev->dsc_dpcd);
 }
 
 #define MAX_SOURCE_SLICE_COUNT		4
@@ -4682,14 +4683,13 @@ static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 
 	sst_idx = exynos_drm_dp_get_sst_idx(encoder);
 	exynos_drm_dp_to_videoinfo(encoder, adjusted_mode, &vi);
-	/* DSC */
 	vi.dsc.enable = exynos_drm_dp_dsc_enable(encoder, &vi, sst_idx);
 	exynos_drm_dp_videomode_set(subdev, &vi, sst_idx);
 
 	drm_mode_copy(&dp->cur_mode, adjusted_mode);
-	dp_log_info(dev, "SST%u %s = %s-%dHz dsc %s\n",	sst_idx,
+	dp_log_info(dev, "SST%u %s = %s-%dHz (%u bpc, DSC %s)\n",	sst_idx,
 			encoder->name, mode->name, drm_mode_vrefresh(mode),
-			vi.dsc.enable ? "compression" : "bypass");
+			vi.bpc, vi.dsc.enable ? "on" : "off");
 }
 
 
