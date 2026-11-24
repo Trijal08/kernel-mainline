@@ -1677,7 +1677,10 @@ static unsigned int decon_connector_bpc(struct decon_context *ctx,
 	drm_for_each_connector_iter(connector, &iter) {
 		if (!connector->state || connector->state->crtc != &crtc->base)
 			continue;
-		if (connector->display_info.bpc)
+		if ((ctx->config.out_type & DECON_OUT_DP) &&
+		    exynos_dp_use_uncompressed_policy())
+			bpc = EXYNOS_DP_OUTPUT_BPC;
+		else if (connector->display_info.bpc)
 			bpc = connector->display_info.bpc;
 		break;
 	}
@@ -1718,13 +1721,13 @@ static void decon_enable(struct exynos_drm_crtc *crtc)
 	ctx->config.image_width = ctx->v_mode.hactive;
 	ctx->config.image_height = ctx->v_mode.vactive;
 	ctx->config.fps = drm_mode_vrefresh(&crtc->base.mode);
-	ctx->config.out_bpc = decon_connector_bpc(ctx, crtc);
 	ctx->config.dsc = crtc->dsc;
 
 	decon_set_mode(crtc);
 	if ((ctx->config.out_type & DECON_OUT_DP) &&
 	    exynos_dp_use_uncompressed_policy())
 		ctx->config.dsc = NULL;
+	ctx->config.out_bpc = decon_connector_bpc(ctx, crtc);
 
 	ctx->cal_ops->enable(ctx);
 
