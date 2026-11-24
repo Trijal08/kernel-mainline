@@ -531,34 +531,48 @@ static int max_tcpci_mux_set(struct typec_mux_dev *mux,
 	case TYPEC_DP_STATE_E:
 	case TYPEC_DP_STATE_F:
 		/*
-		 * Every DP pin assignment needs AUX, and the ones that keep USB
-		 * alongside leave the D+/D- switches to the USB_COMM path.
+		 * DP Alt Mode uses the SBU pins for AUX.
+		 *
+		 * Do not touch the USB2 D+/D- switch here.
+		 * The USB communication capability callback controls
+		 * that switch for PD connections.
+		 *
+		 * In particular, entering DP Alt Mode involves a
+		 * temporary SAFE mux state. USB2 must remain active
+		 * across that transition.
 		 */
 		return max_tcpci_sbu_switch(chip, true);
+
+	case TYPEC_STATE_SAFE:
+		/*
+		 * SAFE is also used during Alt Mode transitions.
+		 *
+		 * Do not disconnect USB2 here. On a genuine detach,
+		 * tcpm_reset_port() calls
+		 * set_partner_usb_comm_capable(false), which disables
+		 * the USB2 switch separately.
+		 */
+		return max_tcpci_sbu_switch(chip, false);
+
+	case TYPEC_STATE_USB:
+		/*
+		 * Enable USB2 for ordinary USB connections, including
+		 * non-PD partners that never report USB_COMM.
+		 */
+		max_tcpci_sbu_switch(chip, false);
+
+		ret = max_tcpci_write8(chip, TCPC_VENDOR_USBSW_CTRL,
+				       TCPC_VENDOR_USBSW_CTRL_ENABLE_USB_DATA);
+		if (ret < 0)
+			dev_err(chip->dev, "Failed to enable USB2 switch: %d\n",
+				ret);
+
+		return ret;
+
 	default:
-		break;
-	}
-
-	/*
-	 * Leave the remaining alternate and accessory modes alone: they arrive
-	 * only through PD, where set_partner_usb_comm_capable() above already
-	 * owns the switches.
-	 */
-	if (state->mode != TYPEC_STATE_USB && state->mode != TYPEC_STATE_SAFE)
+		/* Other alternate and accessory modes are unchanged. */
 		return 0;
-
-	/* Back off DP: unroute SBU and drop the rail again. */
-	max_tcpci_sbu_switch(chip, false);
-
-	ret = max_tcpci_write8(chip, TCPC_VENDOR_USBSW_CTRL,
-			       state->mode == TYPEC_STATE_USB ?
-			       TCPC_VENDOR_USBSW_CTRL_ENABLE_USB_DATA :
-			       TCPC_VENDOR_USBSW_CTRL_DISABLE_USB_DATA);
-	if (ret < 0)
-		dev_err(chip->dev, "Failed to set USB switches for mode %lu\n",
-			state->mode);
-
-	return ret;
+	}
 }
 
 static irqreturn_t _max_tcpci_irq(struct max_tcpci_chip *chip, u16 status)
