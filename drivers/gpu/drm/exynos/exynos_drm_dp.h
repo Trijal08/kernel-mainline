@@ -28,6 +28,9 @@
 
 #define CHECK_RANGE(param, min, max) ((min) <= (param) && (param) <= (max))
 
+/* Default color depth for external DisplayPort RGB. */
+#define EXYNOS_DP_OUTPUT_BPC	8
+
 static inline bool exynos_dp_use_uncompressed_policy(void)
 {
 	return of_machine_is_compatible("google,zumapro");

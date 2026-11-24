@@ -4590,6 +4590,31 @@ static void exynos_drm_dp_disable(struct drm_encoder *encoder)
 	mutex_unlock(&subdev->pwlock);
 }
 
+static bool exynos_drm_dp_mode_fits(struct exynos_dp_subdev *dp,
+				   const struct drm_display_mode *mode,
+				   unsigned int bpc)
+{
+	int lanes, rate, payload, overhead;
+
+	if (!exynos_dp_use_uncompressed_policy())
+		return true;
+
+	/* HPD can become visible before link training has finished. */
+	if (!READ_ONCE(dp->training_state) || exynos_dp_mst_cap(dp))
+		return true;
+
+	lanes = READ_ONCE(dp->lt_info.lane_cnt);
+	rate = drm_dp_bw_code_to_link_rate(READ_ONCE(dp->lt_info.link_rate));
+	if (!lanes || !rate)
+		return true;
+
+	payload = drm_dp_max_dprx_data_rate(rate, lanes);
+	overhead = drm_dp_bw_overhead(lanes, mode->hdisplay, 0, bpc * 3 * 16, 0);
+
+	return (u64)mode->clock * bpc * 3 * overhead <=
+	       (u64)payload * 8 * 1000000;
+}
+
 void exynos_drm_dp_to_videoinfo(struct drm_encoder *encoder,
 		const struct drm_display_mode *mode,
 		struct exynos_dp_video_info *vi)
@@ -4660,10 +4685,11 @@ void exynos_drm_dp_to_videoinfo(struct drm_encoder *encoder,
 	else
 		vi->vsync_pol = true;
 
-	if (!dp_info->bpc)
+	if (!dp_info->bpc && !exynos_dp_use_uncompressed_policy())
 		dp_info->bpc = DEFAULT_BPC;
 
-	vi->bpc = dp_info->bpc;
+	vi->bpc = exynos_dp_use_uncompressed_policy() ?
+		  EXYNOS_DP_OUTPUT_BPC : dp_info->bpc;
 
 	dp_log_kms(dev, "%s, vrefresh(%d) pclock(%d khz) \
 			hsync_pol(%d) vsync_pol(%d) bpc(%d)\n",
@@ -4779,7 +4805,11 @@ exynos_drm_dp_bridge_mode_valid(struct drm_bridge *bridge,
 				const struct drm_display_info *info,
 				const struct drm_display_mode *mode)
 {
-	/* TODO: reject what the trained link cannot carry */
+	struct exynos_dp_subdev *dp = bridge_to_dp(bridge)->subdev;
+
+	if (!exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
+		return MODE_CLOCK_HIGH;
+
 	return MODE_OK;
 }
 
@@ -4788,6 +4818,22 @@ static void exynos_drm_dp_bridge_mode_set(struct drm_bridge *bridge,
 					  const struct drm_display_mode *adjusted_mode)
 {
 	exynos_drm_dp_mode_set(bridge->encoder, mode, adjusted_mode);
+}
+
+static int
+exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
+				  struct drm_bridge_state *bridge_state,
+				  struct drm_crtc_state *crtc_state,
+				  struct drm_connector_state *conn_state)
+{
+	struct exynos_dp_subdev *dp = bridge_to_dp(bridge)->subdev;
+	const struct drm_display_mode *mode = &crtc_state->adjusted_mode;
+
+	if (!exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
+		return -EINVAL;
+
+
+	return 0;
 }
 
 static void exynos_drm_dp_bridge_atomic_enable(struct drm_bridge *bridge,
@@ -5034,6 +5080,7 @@ static const struct drm_bridge_funcs exynos_drm_dp_bridge_funcs = {
 	.edid_read = exynos_drm_dp_bridge_edid_read,
 	.mode_valid = exynos_drm_dp_bridge_mode_valid,
 	.mode_set = exynos_drm_dp_bridge_mode_set,
+	.atomic_check = exynos_drm_dp_bridge_atomic_check,
 	.atomic_enable = exynos_drm_dp_bridge_atomic_enable,
 	.atomic_disable = exynos_drm_dp_bridge_atomic_disable,
 	.atomic_create_state = drm_atomic_helper_bridge_create_state,
