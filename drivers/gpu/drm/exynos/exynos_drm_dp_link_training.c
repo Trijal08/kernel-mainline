@@ -621,7 +621,12 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 	}
 
 	is_mst = exynos_dp_mst_cap(dp);
-	exynos_dp_dsc_prepare(dp, true);
+	/*
+	 * Keep external DP DSC disabled until the compressed stream is
+	 * validated. Testing on Pixel 9 saw HPD drop with both one and two
+	 * slices, while uncompressed output remained stable.
+	 */
+	exynos_dp_dsc_prepare(dp, !exynos_dp_use_uncompressed_policy());
 	dp_log_info(dev, "exynos_drm_dp_link_training3\n");
 
 	if (is_mst) {
