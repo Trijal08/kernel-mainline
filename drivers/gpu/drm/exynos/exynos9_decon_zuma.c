@@ -23,6 +23,7 @@
 #include <linux/iopoll.h>
 #include <linux/ktime.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/unaligned.h>
 
@@ -437,7 +438,7 @@ static void zuma_reg_set_urgent(u32 id)
  * the DSIMIF_SEL register picks which DECON's OUTFIFO feeds the DSIMIF.
  */
 static void zuma_reg_set_data_path(u32 id, enum decon_out_type out_type,
-				   bool dsc)
+				   bool dsc, bool single_dsc)
 {
 	u32 sel = (id == 1) ? ZD_DECON1_OFIFO0 : ZD_DECON0_OFIFO0;
 	u32 val;
@@ -466,8 +467,9 @@ static void zuma_reg_set_data_path(u32 id, enum decon_out_type out_type,
 		zd_sub_write(id, ZD_DSIMIF_SEL(0), ZD_SEL_DSIM(sel));
 	}
 
-	/* dual-DSC compression: route through both encoders + the combiner */
-	if (dsc)
+	if (single_dsc)
+		val |= ZD_COMP_DSC(0);
+	else if (dsc)
 		val |= ZD_COMP_DSCC | ZD_COMP_DSC(1) | ZD_COMP_DSC(0);
 
 	zd_main_write_mask(id, ZD_DATA_PATH_CON_0, ZD_COMP_OUTIF_PATH_F(val),
@@ -503,6 +505,11 @@ MODULE_PARM_DESC(dsc_dec_delay,
 static bool zuma_dsc_enable = true;
 module_param_named(dsc, zuma_dsc_enable, bool, 0644);
 MODULE_PARM_DESC(dsc, "compress the output when the panel advertises DSC");
+
+static bool zuma_panel_single_dsc;
+module_param_named(panel_single_dsc, zuma_panel_single_dsc, bool, 0444);
+MODULE_PARM_DESC(panel_single_dsc,
+		 "Use ENC0 for both internal DSC slices on Pixel 9 and Pixel 9 Pro XL");
 
 static u32 zuma_dsc_comp_width(const struct drm_dsc_config *cfg)
 {
@@ -549,21 +556,19 @@ static void zuma_reg_dsc_config_control(u32 id, u32 dsc_id, u32 ds_en,
 /*
  * Program one DSC encoder's PPS.
  *
- * Each encoder compresses one slice and its PPS describes *that slice* as the
- * picture, so pic_width is the slice width - the panel's own PPS, which the
- * panel driver sends to the DDIC, keeps the full picture width. Taking the
- * panel's config verbatim here left the encoders producing nothing and the
- * DSIM underrunning; the bootloader programs 640 where the panel says 1280.
+ * With one slice per encoder, the encoder's picture width is the slice width.
+ * With both slices on ENC0, use the full picture width from the panel PPS.
  */
 static void zuma_reg_dsc_set_pps(u32 id, u32 dsc_id,
-				 const struct drm_dsc_config *cfg)
+				 const struct drm_dsc_config *cfg, bool slice_local)
 {
 	struct drm_dsc_picture_parameter_set pps;
 	struct drm_dsc_config enc_cfg = *cfg;
 	const u8 *raw = (const u8 *)&pps;
 	int i;
 
-	enc_cfg.pic_width = cfg->slice_width;
+	if (slice_local)
+		enc_cfg.pic_width = cfg->slice_width;
 	if (zuma_dsc_dec_delay >= 0)
 		enc_cfg.initial_dec_delay = zuma_dsc_dec_delay;
 
@@ -575,7 +580,8 @@ static void zuma_reg_dsc_set_pps(u32 id, u32 dsc_id,
 		       zd_sub[id] + ZD_DSC_PPS00_03(dsc_id) + i * 4);
 }
 
-static void zuma_reg_set_dsc(u32 id, const struct drm_dsc_config *cfg)
+static void zuma_reg_set_dsc(u32 id, const struct drm_dsc_config *cfg,
+			     bool single_dsc)
 {
 	/*
 	 * komodo: dsc_count == slice_count == 2, so each encoder handles one
@@ -588,23 +594,30 @@ static void zuma_reg_set_dsc(u32 id, const struct drm_dsc_config *cfg)
 	u32 sm_ch = (zuma_dsc_sm_ch >= 0) ? !!zuma_dsc_sm_ch : 1;
 	u32 dsc_id;
 
+	if (single_dsc) {
+		zuma_reg_dsc_config_control(id, 0, 1, 0, cfg->slice_width);
+		zuma_reg_dsc_set_pps(id, 0, cfg, false);
+		return;
+	}
+
 	for (dsc_id = 0; dsc_id < cfg->slice_count; dsc_id++) {
 		zuma_reg_dsc_config_control(id, dsc_id, ds_en, sm_ch,
 					    cfg->slice_width);
-		zuma_reg_dsc_set_pps(id, dsc_id, cfg);
+		zuma_reg_dsc_set_pps(id, dsc_id, cfg, true);
 	}
 }
 
 /* OUTFIFO sizing for a DSC (compressed) output. */
 static void zuma_reg_set_outfifo_dsc(u32 id, const struct drm_dsc_config *cfg,
-				     u32 height)
+				     u32 height, bool single_dsc)
 {
 	u32 comp_w = zuma_dsc_comp_width(cfg);
+	u32 fifo_w = single_dsc ? comp_w * cfg->slice_count : comp_w;
 
 	zd_main_write(id, ZD_OF_SIZE_0,
-		      ZD_OUTFIFO_HEIGHT_F(height) | ZD_OUTFIFO_WIDTH_F(comp_w));
+		      ZD_OUTFIFO_HEIGHT_F(height) | ZD_OUTFIFO_WIDTH_F(fifo_w));
 	/* dual DSC on decon0 uses the second outfifo too */
-	if (cfg->slice_count == 2)
+	if (!single_dsc && cfg->slice_count == 2)
 		zd_main_write(id, ZD_OF_SIZE_1, ZD_OUTFIFO_1_WIDTH_F(comp_w));
 	zd_main_write(id, ZD_OF_SIZE_2,
 		      ZD_OUTFIFO_COMPRESSED_SLICE_HEIGHT_F(cfg->slice_height) |
@@ -865,6 +878,19 @@ zuma_decon_dsc(const struct decon_config *cfg)
 	return NULL;
 }
 
+static bool zuma_use_single_panel_dsc(const struct decon_context *ctx,
+				      const struct drm_dsc_config *dsc)
+{
+	const struct decon_config *cfg = &ctx->config;
+
+	return zuma_panel_single_dsc && !ctx->idx && dsc &&
+	       cfg->mode.dsi_mode == DSI_MODE_SINGLE &&
+	       (cfg->out_type == DECON_OUT_DSI0 || cfg->out_type == DECON_OUT_DSI1) &&
+	       dsc->slice_count == 2 && dsc->slice_width * 2 == dsc->pic_width &&
+	       (of_machine_is_compatible("google,tokay") ||
+		of_machine_is_compatible("google,komodo"));
+}
+
 static int zuma_decon_enable(struct decon_context *ctx)
 {
 	struct decon_config *cfg = &ctx->config;
@@ -872,6 +898,7 @@ static int zuma_decon_enable(struct decon_context *ctx)
 	u32 bg_w = (cfg->mode.dsi_mode == DSI_MODE_DUAL_DSI) ?
 			   cfg->image_width * 2 : cfg->image_width;
 	const struct drm_dsc_config *dsc = zuma_decon_dsc(cfg);
+	bool single_dsc = zuma_use_single_panel_dsc(ctx, dsc);
 	/* compressed output uses RGB order; raw DSI uses BGR */
 	u32 order = ((cfg->out_type & DECON_OUT_DSI) && !dsc) ? ZD_DECON_BGR :
 								ZD_DECON_RGB;
@@ -911,11 +938,14 @@ static int zuma_decon_enable(struct decon_context *ctx)
 	zuma_reg_set_latency_monitor_enable(id, true);
 	zuma_reg_set_urgent(id);
 	zuma_reg_set_rgb_order(id, order);
-	zuma_reg_set_data_path(id, cfg->out_type, dsc != NULL);
+	zuma_reg_set_data_path(id, cfg->out_type, dsc != NULL, single_dsc);
 	/* DSC path must be set up after the data path enables the encoders */
 	if (dsc) {
-		zuma_reg_set_dsc(id, dsc);
-		zuma_reg_set_outfifo_dsc(id, dsc, cfg->image_height);
+		zuma_reg_set_dsc(id, dsc, single_dsc);
+		zuma_reg_set_outfifo_dsc(id, dsc, cfg->image_height, single_dsc);
+		if (single_dsc)
+			dev_info(ctx->dev, "panel DSC: ENC0, two slices (%ux%u)\n",
+				 dsc->pic_width, dsc->pic_height);
 	} else {
 		zuma_reg_set_outfifo_size(id, cfg->image_width,
 					  cfg->image_height);
