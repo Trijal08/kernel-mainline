@@ -474,6 +474,14 @@ static struct tipc_msg_buf *vds_get_txbuf(struct tipc_virtio_dev *vds,
 #define TRUSTY_DUMP_RX		1	/* Trusty -> AP */
 #define TRUSTY_DUMP_SHM		2	/* shared-buffer contents AT SEND time */
 #define TRUSTY_DUMP_SHM_RX	3	/* shared-buffer contents AT RX time (TA reply) */
+#define TRUSTY_DUMP_SHM_TX	4	/* kept shared-buffer contents re-snapshotted
+					 * at EVERY doorbell -- a register-once peer
+					 * (the stock HAL) writes each command into a
+					 * reused buffer via mmap with no re-share, so
+					 * the send-time SHM record only fires on the
+					 * first share; this captures buf0's current
+					 * command on every TX, before the TA overwrites
+					 * it, so no command is lost (e.g. loadBGEBins). */
 /*
  * Shared buffers handed to a message are kept vmapped (via struct
  * tipc_shared_handle.dump_node) on trusty_dump.shm_bufs so their contents can be
@@ -583,6 +591,27 @@ static void trusty_dump_shm_capture_rx(void)
 	spin_unlock_irqrestore(&d->lock, flags);
 }
 
+/*
+ * Snapshot every kept-vmapped shared buffer as TRUSTY_DUMP_SHM_TX right before a
+ * doorbell goes out.  A register-once peer rewrites buf0 in place (mmap) each
+ * command without re-sharing, so the send-time SHM record (keyed on the share)
+ * misses all but the first; this fires on every TX and captures buf0's current
+ * command before the TA processes/overwrites it.  Called from vds_queue_txbuf
+ * (process context, holds vds->lock); takes d->lock only, briefly.
+ */
+static void trusty_dump_shm_capture_tx(void)
+{
+	struct trusty_dump *d = &trusty_dump;
+	struct tipc_shared_handle *h;
+	unsigned long flags;
+
+	spin_lock_irqsave(&d->lock, flags);
+	list_for_each_entry(h, &d->shm_bufs, dump_node)
+		__trusty_dump_record(d, h->dump_map.vaddr, h->dump_sz,
+				     TRUSTY_DUMP_SHM_TX);
+	spin_unlock_irqrestore(&d->lock, flags);
+}
+
 static int vds_queue_txbuf(struct tipc_virtio_dev *vds,
 			   struct tipc_msg_buf *mb)
 {
@@ -594,6 +623,8 @@ static int vds_queue_txbuf(struct tipc_virtio_dev *vds,
 	if (vds->state == VDS_ONLINE) {
 		/* Capture the framed message on its way out (AP -> Trusty). */
 		trusty_dump_record(mb->buf_va, mb->wpos, TRUSTY_DUMP_TX);
+		/* ...and buf0's current command, before the TA overwrites it. */
+		trusty_dump_shm_capture_tx();
 		/*
 		 * Premapped: the descriptor address is the FF-A handle the secure
 		 * world resolves, not a CPU/DMA address.  Per-device dma_ops (the
