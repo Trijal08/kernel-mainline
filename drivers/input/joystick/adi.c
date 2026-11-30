@@ -7,6 +7,7 @@
  * Logitech ADI joystick family driver for Linux
  */
 
+#include <linux/bits.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -39,8 +40,10 @@ MODULE_LICENSE("GPL");
 #define ADI_MAX_CNAME_LENGTH	16
 #define ADI_MAX_PHYS_LENGTH	64
 
-#define ADI_FLAG_HAT		0x04
-#define ADI_FLAG_10BIT		0x08
+#define ADI_FLAG_HAT		BIT(2)
+#define ADI_FLAG_10BIT		BIT(3)
+#define ADI_DATA_BIT		BIT(5)
+#define ADI_STROBE_MASK		GENMASK(5, 4)
 
 #define ADI_ID_WMED		0x00
 #define ADI_ID_TPD		0x01
@@ -170,13 +173,13 @@ static void adi_read_packet(struct adi_port *port)
 		w = u ^ (v = x = gameport_read(gameport));
 		for (i = 0; i < 2; i++, w >>= 2, x >>= 2) {
 			t[i]--;
-			if ((w & 0x30) && s[i]) {
-				if ((w & 0x30) < 0x30 &&
+			if ((w & ADI_STROBE_MASK) && s[i]) {
+				if ((w & ADI_STROBE_MASK) != ADI_STROBE_MASK &&
 				    adi[i].ret < ADI_MAX_LENGTH - 1 && t[i] > 0) {
 					adi[i].data[++adi[i].ret] = w;
 					t[i] = gameport_time(gameport, ADI_MAX_STROBE);
 				} else t[i] = 0;
-			} else if (!(x & 0x30)) s[i] = 1;
+			} else if (!(x & ADI_STROBE_MASK)) s[i] = 1;
 		}
 	} while (t[0] > 0 || t[1] > 0);
 
@@ -198,7 +201,7 @@ static void adi_move_bits(struct adi_port *port, int length)
 	adi[0].idx = adi[1].idx = 0;
 
 	if (adi[0].ret <= 0 || adi[1].ret <= 0) return;
-	if (adi[0].data[0] & 0x20 || ~adi[1].data[0] & 0x20) return;
+	if (adi[0].data[0] & ADI_DATA_BIT || !(adi[1].data[0] & ADI_DATA_BIT)) return;
 
 	if (length <= 0)
 		goto err_out;
@@ -230,7 +233,7 @@ static inline int adi_get_bits(struct adi *adi, int count)
 	int i;
 	if ((adi->idx += count) > adi->ret) return 0;
 	for (i = 0; i < count; i++)
-		bits |= ((adi->data[adi->idx - i] >> 5) & 1) << i;
+		bits |= !!(adi->data[adi->idx - i] & ADI_DATA_BIT) << i;
 	return bits;
 }
 
@@ -257,8 +260,8 @@ static int adi_decode(struct adi *adi)
 	for (i = 0; i < adi->buttons && i < 63; i++) {
 		if (i == adi->pad) {
 			t = adi_get_bits(adi, 4);
-			input_report_abs(dev, *abs++, ((t >> 2) & 1) - ( t       & 1));
-			input_report_abs(dev, *abs++, ((t >> 1) & 1) - ((t >> 3) & 1));
+			input_report_abs(dev, *abs++, !!(t & BIT(2)) - !!(t & BIT(0)));
+			input_report_abs(dev, *abs++, !!(t & BIT(1)) - !!(t & BIT(3)));
 		}
 		input_report_key(dev, *key++, adi_get_bits(adi, 1));
 	}
