@@ -16,6 +16,21 @@
  * (Samsung "BETP"); this driver is only the pipe -- it hands the raw byte
  * stream to the GNSS core and lets user space frame it.
  *
+ * Both lines are levels, not pulses, and both paths need the same two of them,
+ * so the handshake only works if three rules hold:
+ *
+ *   - ap2gnss is asserted while *either* path wants the bus, and deasserted
+ *     only once neither does.  It is reference counted for that reason: the RX
+ *     burst pulses it, and a pulse that lands while a write is waiting for its
+ *     ready signal would strand the writer until its timeout.
+ *   - only one path clocks the bus at a time (bus_lock), and the RX path lets
+ *     a waiting writer in at a delivery boundary, so the byte stream the core
+ *     sees stays in order.
+ *   - the write path treats gnss2ap as the level it is.  The interrupt is the
+ *     fast path, but a level that was already high when the line was sampled,
+ *     or whose interrupt the RX path consumed, has to be seen anyway -- so the
+ *     ready wait polls as a backstop instead of trusting the edge.
+ *
  * The receiver has its own supplies -- a core rail and two RF rails -- and
  * nothing else on the board switches them.  They are raised here around the
  * character device rather than pinned on, so a system with no GNSS user leaves
@@ -33,8 +48,10 @@
 #include <linux/gnss.h>
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
+#include <linux/jiffies.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/pm.h>
 #include <linux/pm_wakeup.h>
 #include <linux/regulator/consumer.h>
@@ -42,11 +59,19 @@
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
 #include <linux/spinlock.h>
+#include <linux/wait.h>
 
 #define KEPLER_RX_CHUNK		64		/* one SPI RX burst */
 #define KEPLER_RX_FRAME_MAX	SZ_2K		/* deliver accumulated RX at this */
 #define KEPLER_TX_MAX		SZ_4K
 #define KEPLER_RDY_TIMEOUT_MS	5000
+/*
+ * How often the ready wait re-reads gnss2ap while it waits.  The interrupt
+ * normally arrives first; this only bounds how long an interrupt that never
+ * comes -- because the line was already asserted, or because another path
+ * consumed it -- costs us.
+ */
+#define KEPLER_RDY_POLL_MS	20
 #define KEPLER_WAKE_MS		500
 
 /*
@@ -87,17 +112,24 @@ struct kepler_gnss {
 
 	struct completion	ready;
 	atomic_t		wait_ready;	/* a write is waiting for the ready edge */
-	atomic_t		tx_active;
+	atomic_t		tx_pending;	/* writers wanting or holding the bus */
 	atomic_t		rx_active;
+
+	/* One owner of the SPI link at a time, RX burst or write. */
+	struct mutex		bus_lock;
+	/* Woken when tx_pending drops, so the RX path can take the bus back. */
+	wait_queue_head_t	tx_done;
 
 	/*
 	 * The gnss2ap line is level-triggered: the hard handler masks it and the
 	 * RX thread (or the write path) unmasks it once the burst is drained.
 	 * These come from several contexts, so guard the enable/disable state.
+	 * host_ready counts the paths currently asserting ap2gnss.
 	 */
 	spinlock_t		irq_lock;
 	bool			irq_on;
 	bool			irq_on_suspend;
+	unsigned int		host_ready;
 
 	struct wakeup_source	*ws;
 
@@ -140,6 +172,53 @@ static void kepler_irq_disable_sync(struct kepler_gnss *kp)
 
 	if (was_on)
 		disable_irq(kp->irq);
+}
+
+/*
+ * Assert ap2gnss and keep it asserted until every path that asked has let go.
+ * Without the count, the RX burst's 100 us pulse would deassert the line under
+ * a write that is still waiting to be told the receiver is ready, and that
+ * write can then only end in its timeout.
+ */
+static void kepler_host_ready_get(struct kepler_gnss *kp)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&kp->irq_lock, flags);
+	if (!kp->host_ready++)
+		gpiod_set_value(kp->ap2gnss, 1);
+	spin_unlock_irqrestore(&kp->irq_lock, flags);
+}
+
+static void kepler_host_ready_put(struct kepler_gnss *kp)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&kp->irq_lock, flags);
+	if (WARN_ON(!kp->host_ready))
+		goto out;
+	if (!--kp->host_ready)
+		gpiod_set_value(kp->ap2gnss, 0);
+out:
+	spin_unlock_irqrestore(&kp->irq_lock, flags);
+}
+
+/*
+ * The core's read FIFO is finite and kfifo_in() takes what fits, so a short
+ * insert is a hole in the middle of a BETP frame -- which user space can only
+ * meet by losing the stream's framing.  Say so rather than dropping it
+ * quietly.
+ */
+static void kepler_rx_deliver(struct kepler_gnss *kp, const void *buf,
+			      unsigned int len)
+{
+	int inserted = gnss_insert_raw(kp->gdev, buf, len);
+	unsigned int dropped = inserted < 0 ? len : len - inserted;
+
+	if (dropped)
+		dev_warn_ratelimited(&kp->spi->dev,
+				     "read FIFO full, dropped %u of %u bytes\n",
+				     dropped, len);
 }
 
 static int kepler_spi_recv(struct kepler_gnss *kp, void *rx, unsigned int len)
@@ -185,22 +264,54 @@ static irqreturn_t kepler_irq_hard(int irq, void *data)
 	return IRQ_WAKE_THREAD;
 }
 
+/*
+ * Wait for the receiver to say it is ready for the transfer the caller is about
+ * to clock.  gnss2ap is a level, so the interrupt is an optimisation and not
+ * the signal: it is masked and unmasked from three contexts, and the RX path's
+ * handler consumes it, so a wait that only ever slept on the completion loses
+ * the handshake every time one of those lands first.  Poll the line as well.
+ */
+static int kepler_wait_ready(struct kepler_gnss *kp)
+{
+	unsigned long deadline = jiffies +
+				 msecs_to_jiffies(KEPLER_RDY_TIMEOUT_MS);
+
+	for (;;) {
+		/*
+		 * The line first, so a receiver that is already asserting it
+		 * costs nothing: a level that was high before ap2gnss went up
+		 * raises no edge for the handler to report.
+		 */
+		if (gpiod_get_value(kp->gnss2ap))
+			return 0;
+
+		if (wait_for_completion_timeout(&kp->ready,
+						msecs_to_jiffies(KEPLER_RDY_POLL_MS)))
+			return 0;
+
+		if (time_after_eq(jiffies, deadline))
+			return -ETIMEDOUT;
+
+		/* Re-arm in case the line was masked and left that way. */
+		kepler_irq_enable(kp);
+	}
+}
+
 static irqreturn_t kepler_irq_thread(int irq, void *data)
 {
 	struct kepler_gnss *kp = data;
 	unsigned int filled = 0;
 	int ret;
 
+	mutex_lock(&kp->bus_lock);
 	atomic_set(&kp->rx_active, 1);
 
 	do {
 		if (filled == 0) {
 			/* Tell the receiver the host is ready to take a burst. */
-			gpiod_set_value(kp->ap2gnss, 1);
-			if (!atomic_read(&kp->tx_active)) {
-				udelay(100);
-				gpiod_set_value(kp->ap2gnss, 0);
-			}
+			kepler_host_ready_get(kp);
+			udelay(100);
+			kepler_host_ready_put(kp);
 		}
 
 		ret = kepler_spi_recv(kp, kp->rx_buf + filled, KEPLER_RX_CHUNK);
@@ -210,27 +321,46 @@ static irqreturn_t kepler_irq_thread(int irq, void *data)
 		}
 		filled += KEPLER_RX_CHUNK;
 
-		if (filled >= KEPLER_RX_FRAME_MAX ||
-		    atomic_read(&kp->wait_ready)) {
-			gnss_insert_raw(kp->gdev, kp->rx_buf, filled);
-			filled = 0;
+		if (filled < KEPLER_RX_FRAME_MAX &&
+		    !atomic_read(&kp->tx_pending))
+			continue;
 
-			/* A write is waiting for the bus: hand it over. */
-			if (atomic_read(&kp->wait_ready)) {
-				atomic_set(&kp->wait_ready, 0);
-				complete_all(&kp->ready);
-				while (atomic_read(&kp->tx_active))
-					udelay(10);
-			}
+		kepler_rx_deliver(kp, kp->rx_buf, filled);
+		filled = 0;
+
+		/*
+		 * A write wants the bus.  Hand it over here, at a delivery
+		 * boundary: everything clocked so far is already in the FIFO,
+		 * so the bytes the write clocks in follow it in order.  Then
+		 * stay off the bus until the writer is done rather than racing
+		 * it for the mutex, or a receiver with a steady stream to
+		 * deliver would starve every write.
+		 */
+		if (atomic_read(&kp->tx_pending)) {
+			atomic_set(&kp->rx_active, 0);
+			mutex_unlock(&kp->bus_lock);
+			/*
+			 * Bounded, so that a write path which somehow never
+			 * gets to drop tx_pending costs one stalled burst
+			 * rather than the receiver's whole stream.  A write
+			 * cannot legitimately take longer than its own ready
+			 * timeout plus one transfer.
+			 */
+			if (!wait_event_timeout(kp->tx_done,
+						!atomic_read(&kp->tx_pending),
+						msecs_to_jiffies(2 * KEPLER_RDY_TIMEOUT_MS)))
+				dev_warn_ratelimited(&kp->spi->dev,
+						     "write has not released the bus\n");
+			mutex_lock(&kp->bus_lock);
+			atomic_set(&kp->rx_active, 1);
 		}
 	} while (gpiod_get_value(kp->gnss2ap));
 
 	if (filled)
-		gnss_insert_raw(kp->gdev, kp->rx_buf, filled);
+		kepler_rx_deliver(kp, kp->rx_buf, filled);
 
 	atomic_set(&kp->rx_active, 0);
-	if (!atomic_read(&kp->tx_active))
-		gpiod_set_value(kp->ap2gnss, 0);
+	mutex_unlock(&kp->bus_lock);
 
 	kepler_irq_enable(kp);
 
@@ -281,36 +411,46 @@ static int kepler_write_raw(struct gnss_device *gdev,
 	}
 	memcpy(tx, buf, count);
 
-	atomic_set(&kp->tx_active, 1);
+	__pm_wakeup_event(kp->ws, KEPLER_WAKE_MS);
+
+	/*
+	 * Claim the host-ready line and announce the write before asking for the
+	 * bus: the line has to be up for the receiver to answer at all, and
+	 * tx_pending is what makes an RX burst already in progress stop at its
+	 * next delivery boundary instead of draining to the end.
+	 */
+	atomic_inc(&kp->tx_pending);
+	kepler_host_ready_get(kp);
+
+	mutex_lock(&kp->bus_lock);
+
 	reinit_completion(&kp->ready);
 	atomic_set(&kp->wait_ready, 1);
-
-	__pm_wakeup_event(kp->ws, KEPLER_WAKE_MS);
 	kepler_irq_enable(kp);
 
-	/* Request the bus and wait for the receiver to signal it is ready. */
-	gpiod_set_value(kp->ap2gnss, 1);
-	if (!wait_for_completion_timeout(&kp->ready,
-					 msecs_to_jiffies(KEPLER_RDY_TIMEOUT_MS))) {
-		dev_err(&kp->spi->dev, "timed out waiting for GNSS ready\n");
-		ret = -ETIMEDOUT;
-		goto out_deassert;
+	ret = kepler_wait_ready(kp);
+	atomic_set(&kp->wait_ready, 0);
+	if (ret) {
+		dev_err_ratelimited(&kp->spi->dev,
+				    "timed out waiting for GNSS ready\n");
+		goto out_unlock;
 	}
 
 	ret = kepler_spi_xfer(kp, tx, rx, len);
 	if (ret) {
 		dev_err(&kp->spi->dev, "TX failed: %d\n", ret);
-		goto out_deassert;
+		goto out_unlock;
 	}
 
 	/* Bytes clocked out during the write are an inbound frame. */
-	gnss_insert_raw(gdev, rx, len);
+	kepler_rx_deliver(kp, rx, len);
 	ret = count;
 
-out_deassert:
-	atomic_set(&kp->wait_ready, 0);
-	atomic_set(&kp->tx_active, 0);
-	gpiod_set_value(kp->ap2gnss, 0);
+out_unlock:
+	mutex_unlock(&kp->bus_lock);
+	kepler_host_ready_put(kp);
+	if (atomic_dec_and_test(&kp->tx_pending))
+		wake_up(&kp->tx_done);
 	kepler_irq_enable(kp);
 out_free:
 	kfree(tx);
@@ -339,9 +479,11 @@ static int kepler_probe(struct spi_device *spi)
 
 	kp->spi = spi;
 	spin_lock_init(&kp->irq_lock);
+	mutex_init(&kp->bus_lock);
+	init_waitqueue_head(&kp->tx_done);
 	init_completion(&kp->ready);
 	atomic_set(&kp->wait_ready, 0);
-	atomic_set(&kp->tx_active, 0);
+	atomic_set(&kp->tx_pending, 0);
 	atomic_set(&kp->rx_active, 0);
 
 	spi->bits_per_word = KEPLER_BITS_PER_WORD;
@@ -418,8 +560,9 @@ static void kepler_remove(struct spi_device *spi)
 
 	disable_irq_wake(kp->irq);
 	kepler_irq_disable_sync(kp);
-	gpiod_set_value(kp->ap2gnss, 0);
 	gnss_deregister_device(kp->gdev);
+	/* No path can be asserting it now that the chardev is gone. */
+	gpiod_set_value(kp->ap2gnss, 0);
 	gnss_put_device(kp->gdev);
 	wakeup_source_unregister(kp->ws);
 }
