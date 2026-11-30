@@ -96,7 +96,7 @@ static const struct adi_model adi_models[] = {
 	[ADI_ID_WMED3D] = ADI_MODEL("WingMan Extreme Digital 3D", adi_wmed3d_abs, adi_wmed3d_key),
 	[ADI_ID_WGPE] = ADI_MODEL("WingMan GamePad Extreme", adi_wmgpe_abs, adi_wmgpe_key),
 	[ADI_ID_WGP_USB] = ADI_MODEL("WingMan GamePad USB", adi_wmgpe_abs, adi_wmgpe_key),
-	[ADI_ID_MAX] = ADI_MODEL("Unknown Device %#x", adi_wmi_abs, adi_wmi_key),
+	[ADI_ID_MAX] = ADI_MODEL(NULL, adi_wmi_abs, adi_wmi_key),
 };
 
 /*
@@ -454,15 +454,19 @@ static void adi_id_decode(struct adi *adi, struct adi_port *port)
 static int adi_init_input(struct adi *adi, struct adi_port *port, int half)
 {
 	struct input_dev *input_dev;
-	char buf[ADI_MAX_NAME_LENGTH];
 	int i;
 
 	adi->dev = input_dev = input_allocate_device();
 	if (!input_dev)
 		return -ENOMEM;
 
-	snprintf(buf, ADI_MAX_PHYS_LENGTH, adi->model->name, adi->id);
-	scnprintf(adi->name, ADI_MAX_NAME_LENGTH, "Logitech %s [%s]", buf, adi->cname);
+	if (adi->model->name)
+		scnprintf(adi->name, sizeof(adi->name),
+			  "Logitech %s [%s]", adi->model->name, adi->cname);
+	else
+		scnprintf(adi->name, sizeof(adi->name),
+			  "Logitech Unknown Device %#x [%s]",
+			  adi->id, adi->cname);
 	snprintf(adi->phys, ADI_MAX_PHYS_LENGTH, "%s/input%d", port->gameport->phys, half);
 
 	input_dev->name = adi->name;
