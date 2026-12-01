@@ -494,7 +494,6 @@ static long dma_buf_import_sync_file(struct dma_buf *dmabuf,
 	struct dma_buf_import_sync_file arg;
 	struct dma_fence *fence, *f;
 	enum dma_resv_usage usage;
-	struct dma_fence_unwrap iter;
 	unsigned int num_fences;
 	int ret = 0;
 
@@ -515,7 +514,7 @@ static long dma_buf_import_sync_file(struct dma_buf *dmabuf,
 						   DMA_RESV_USAGE_READ;
 
 	num_fences = 0;
-	dma_fence_unwrap_for_each(f, &iter, fence)
+	dma_fence_unwrap_for_each(f, fence)
 		++num_fences;
 
 	if (num_fences > 0) {
@@ -523,7 +522,7 @@ static long dma_buf_import_sync_file(struct dma_buf *dmabuf,
 
 		ret = dma_resv_reserve_fences(dmabuf->resv, num_fences);
 		if (!ret) {
-			dma_fence_unwrap_for_each(f, &iter, fence)
+			dma_fence_unwrap_for_each(f, fence)
 				dma_resv_add_fence(dmabuf->resv, f, usage);
 		}
 

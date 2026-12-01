@@ -205,12 +205,11 @@ pvr_sync_signal_array_push_fences(struct xarray *array)
 static int
 pvr_sync_add_dep_to_job(struct drm_sched_job *job, struct dma_fence *f)
 {
-	struct dma_fence_unwrap iter;
 	u32 native_fence_count = 0;
 	struct dma_fence *uf;
 	int err = 0;
 
-	dma_fence_unwrap_for_each(uf, &iter, f) {
+	dma_fence_unwrap_for_each(uf, f) {
 		if (pvr_queue_fence_is_native(uf))
 			native_fence_count++;
 	}
@@ -219,14 +218,7 @@ pvr_sync_add_dep_to_job(struct drm_sched_job *job, struct dma_fence *f)
 	if (!native_fence_count)
 		return drm_sched_job_add_dependency(job, f);
 
-	dma_fence_unwrap_for_each(uf, &iter, f) {
-		/* There's no dma_fence_unwrap_stop() helper cleaning up the refs
-		 * owned by dma_fence_unwrap(), so let's just iterate over all
-		 * entries without doing anything when something failed.
-		 */
-		if (err)
-			continue;
-
+	dma_fence_unwrap_for_each(uf, f) {
 		if (pvr_queue_fence_is_native(uf)) {
 			struct drm_sched_fence *s_fence = to_drm_sched_fence(uf);
 
@@ -238,6 +230,8 @@ pvr_sync_add_dep_to_job(struct drm_sched_job *job, struct dma_fence *f)
 		} else {
 			err = drm_sched_job_add_dependency(job, dma_fence_get(uf));
 		}
+		if (err)
+			break;
 	}
 
 	dma_fence_put(f);

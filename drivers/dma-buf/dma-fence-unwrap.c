@@ -15,51 +15,53 @@
 #include <linux/sort.h>
 
 /* Internal helper to start new array iteration, don't use directly */
-static struct dma_fence *
-__dma_fence_unwrap_array(struct dma_fence_unwrap *cursor)
+static void __dma_fence_unwrap_array(struct dma_fence_unwrap *cursor,
+				     struct dma_fence **fence)
 {
 	cursor->array = dma_fence_chain_contained(cursor->chain);
 	cursor->index = 0;
-	return dma_fence_array_first(cursor->array);
+	*fence = dma_fence_array_first(cursor->array);
 }
 
 /**
  * dma_fence_unwrap_first - return the first fence from fence containers
  * @head: the entrypoint into the containers
- * @cursor: current position inside the containers
+ * @fence: pointer to the resulting fence
  *
  * Unwraps potential dma_fence_chain/dma_fence_array containers and return the
- * first fence.
+ * initialized cursor structure.
  */
-struct dma_fence *dma_fence_unwrap_first(struct dma_fence *head,
-					 struct dma_fence_unwrap *cursor)
+struct dma_fence_unwrap dma_fence_unwrap_first(struct dma_fence *head,
+					       struct dma_fence **fence)
 {
-	cursor->chain = dma_fence_get(head);
-	return __dma_fence_unwrap_array(cursor);
+	struct dma_fence_unwrap tmp;
+
+	tmp.chain = dma_fence_get(head);
+	__dma_fence_unwrap_array(&tmp, fence);
+	return tmp;
 }
 EXPORT_SYMBOL_GPL(dma_fence_unwrap_first);
 
 /**
  * dma_fence_unwrap_next - return the next fence from a fence containers
  * @cursor: current position inside the containers
+ * @fence: pointer to the resulting fence
  *
- * Continue unwrapping the dma_fence_chain/dma_fence_array containers and return
- * the next fence from them.
+ * Continue unwrapping the dma_fence_chain/dma_fence_array containers and update
+ * the pointer to the resulting fence.
  */
-struct dma_fence *dma_fence_unwrap_next(struct dma_fence_unwrap *cursor)
+void dma_fence_unwrap_next(struct dma_fence_unwrap *cursor,
+			   struct dma_fence **fence)
 {
-	struct dma_fence *tmp;
-
 	++cursor->index;
-	tmp = dma_fence_array_next(cursor->array, cursor->index);
-	if (tmp)
-		return tmp;
+	*fence = dma_fence_array_next(cursor->array, cursor->index);
+	if (*fence)
+		return;
 
 	cursor->chain = dma_fence_chain_walk(cursor->chain);
-	return __dma_fence_unwrap_array(cursor);
+	__dma_fence_unwrap_array(cursor, fence);
 }
 EXPORT_SYMBOL_GPL(dma_fence_unwrap_next);
-
 
 static int fence_cmp(const void *_a, const void *_b)
 {
@@ -119,8 +121,7 @@ EXPORT_SYMBOL_GPL(dma_fence_dedup_array);
 
 /* Implementation for the dma_fence_merge() marco, don't use directly */
 struct dma_fence *__dma_fence_unwrap_merge(size_t num_fences,
-					   struct dma_fence **fences,
-					   struct dma_fence_unwrap *iter)
+					   struct dma_fence **fences)
 {
 	struct dma_fence *tmp, *unsignaled = NULL, **array;
 	struct dma_fence_array *result;
@@ -130,7 +131,7 @@ struct dma_fence *__dma_fence_unwrap_merge(size_t num_fences,
 	count = 0;
 	timestamp = ns_to_ktime(0);
 	for (i = 0; i < num_fences; ++i) {
-		dma_fence_unwrap_for_each(tmp, &iter[i], fences[i]) {
+		dma_fence_unwrap_for_each(tmp, fences[i]) {
 			if (!dma_fence_is_signaled(tmp)) {
 				dma_fence_put(unsignaled);
 				unsignaled = dma_fence_get(tmp);
@@ -164,7 +165,7 @@ struct dma_fence *__dma_fence_unwrap_merge(size_t num_fences,
 
 	count = 0;
 	for (i = 0; i < num_fences; ++i) {
-		dma_fence_unwrap_for_each(tmp, &iter[i], fences[i]) {
+		dma_fence_unwrap_for_each(tmp, fences[i]) {
 			if (!dma_fence_is_signaled(tmp)) {
 				array[count++] = dma_fence_get(tmp);
 			} else {

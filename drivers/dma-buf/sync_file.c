@@ -296,7 +296,6 @@ static long sync_file_ioctl_fence_info(struct sync_file *sync_file,
 				       unsigned long arg)
 {
 	struct sync_fence_info *fence_info = NULL;
-	struct dma_fence_unwrap iter;
 	struct sync_file_info info;
 	unsigned int num_fences;
 	struct dma_fence *fence;
@@ -310,7 +309,7 @@ static long sync_file_ioctl_fence_info(struct sync_file *sync_file,
 		return -EINVAL;
 
 	num_fences = 0;
-	dma_fence_unwrap_for_each(fence, &iter, sync_file->fence)
+	dma_fence_unwrap_for_each(fence, sync_file->fence)
 		++num_fences;
 
 	/*
@@ -335,7 +334,7 @@ static long sync_file_ioctl_fence_info(struct sync_file *sync_file,
 		return -ENOMEM;
 
 	num_fences = 0;
-	dma_fence_unwrap_for_each(fence, &iter, sync_file->fence) {
+	dma_fence_unwrap_for_each(fence, sync_file->fence) {
 		int status;
 
 		status = sync_fill_fence_info(fence, &fence_info[num_fences++]);

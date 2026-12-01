@@ -353,18 +353,14 @@ static int submit_get_syncpt(struct tegra_drm_context *context, struct host1x_jo
 static int submit_handle_in_fence(struct tegra_drm_context *context, struct host1x *host1x,
 				  struct dma_fence *fence, u32 *num_waits)
 {
-	struct dma_fence_unwrap iter;
 	struct host1x *fence_host1x;
 	struct dma_fence *f;
-	int err = 0;
+	int err;
 
 	*num_waits = 0;
 
-	dma_fence_unwrap_for_each(f, &iter, fence) {
+	dma_fence_unwrap_for_each(f, fence) {
 		long wait_err;
-
-		if (err)
-			continue;
 
 		if (dma_fence_is_signaled(f))
 			continue;
@@ -378,26 +374,21 @@ static int submit_handle_in_fence(struct tegra_drm_context *context, struct host
 		wait_err = dma_fence_wait_timeout(f, true, msecs_to_jiffies(10000));
 		if (wait_err == 0) {
 			SUBMIT_ERR(context, "wait for syncobj_in timed out");
-			err = -ETIMEDOUT;
-			continue;
+			return -ETIMEDOUT;
 		} else if (wait_err < 0) {
 			/* In practice, -ERESTARTSYS */
-			err = wait_err;
-			continue;
-		} else {
-			err = 0;
+			return wait_err;
 		}
 	}
 
-	return err;
+	return 0;
 }
 
 static void submit_job_add_prefence(struct host1x_job *job, struct dma_fence *fence, u32 class)
 {
-	struct dma_fence_unwrap iter;
 	struct dma_fence *f;
 
-	dma_fence_unwrap_for_each(f, &iter, fence) {
+	dma_fence_unwrap_for_each(f, fence) {
 		u32 id, threshold;
 
 		if (dma_fence_is_signaled(f))

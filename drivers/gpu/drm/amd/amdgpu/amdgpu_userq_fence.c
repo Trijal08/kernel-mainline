@@ -644,7 +644,6 @@ amdgpu_userq_wait_count_fences(struct drm_file *filp,
 			       struct drm_gem_object **gobj_read)
 {
 	int num_read_bo_handles, num_write_bo_handles;
-	struct dma_fence_unwrap iter;
 	struct dma_fence *fence, *f;
 	unsigned int num_fences = 0;
 	struct drm_exec exec;
@@ -664,7 +663,7 @@ amdgpu_userq_wait_count_fences(struct drm_file *filp,
 		if (r)
 			return r;
 
-		dma_fence_unwrap_for_each(f, &iter, fence)
+		dma_fence_unwrap_for_each(f, fence)
 			num_fences++;
 
 		dma_fence_put(fence);
@@ -759,7 +758,6 @@ amdgpu_userq_wait_return_fence_info(struct drm_device *dev, struct drm_file *fil
 	int num_read_bo_handles, num_write_bo_handles;
 	struct amdgpu_usermode_queue *waitq;
 	struct dma_fence **fences, *fence, *f;
-	struct dma_fence_unwrap iter;
 	int num_points, num_syncobj;
 	unsigned int num_fences = 0;
 	struct drm_exec exec;
@@ -785,7 +783,7 @@ amdgpu_userq_wait_return_fence_info(struct drm_device *dev, struct drm_file *fil
 		if (r)
 			goto free_fences;
 
-		dma_fence_unwrap_for_each(f, &iter, fence) {
+		dma_fence_unwrap_for_each(f, fence) {
 			r = amdgpu_userq_wait_add_fence(wait_info, fences,
 							&num_fences, f);
 			if (r) {

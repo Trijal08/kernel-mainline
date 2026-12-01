@@ -117,7 +117,6 @@ static void test_sanitycheck(struct kunit *test)
 static void test_unwrap_array(struct kunit *test)
 {
 	struct dma_fence *fence, *f1, *f2, *array;
-	struct dma_fence_unwrap iter;
 
 	f1 = mock_fence();
 	KUNIT_ASSERT_NOT_NULL(test, f1);
@@ -136,7 +135,7 @@ static void test_unwrap_array(struct kunit *test)
 	array = mock_array(2, f1, f2);
 	KUNIT_ASSERT_NOT_NULL(test, array);
 
-	dma_fence_unwrap_for_each(fence, &iter, array) {
+	dma_fence_unwrap_for_each(fence, array) {
 		if (fence == f1) {
 			f1 = NULL;
 		} else if (fence == f2) {
@@ -155,7 +154,6 @@ static void test_unwrap_array(struct kunit *test)
 static void test_unwrap_chain(struct kunit *test)
 {
 	struct dma_fence *fence, *f1, *f2, *chain;
-	struct dma_fence_unwrap iter;
 
 	f1 = mock_fence();
 	KUNIT_ASSERT_NOT_NULL(test, f1);
@@ -174,7 +172,7 @@ static void test_unwrap_chain(struct kunit *test)
 	chain = mock_chain(f1, f2);
 	KUNIT_ASSERT_NOT_NULL(test, chain);
 
-	dma_fence_unwrap_for_each(fence, &iter, chain) {
+	dma_fence_unwrap_for_each(fence, chain) {
 		if (fence == f1) {
 			f1 = NULL;
 		} else if (fence == f2) {
@@ -193,7 +191,6 @@ static void test_unwrap_chain(struct kunit *test)
 static void test_unwrap_chain_array(struct kunit *test)
 {
 	struct dma_fence *fence, *f1, *f2, *array, *chain;
-	struct dma_fence_unwrap iter;
 
 	f1 = mock_fence();
 	KUNIT_ASSERT_NOT_NULL(test, f1);
@@ -215,7 +212,7 @@ static void test_unwrap_chain_array(struct kunit *test)
 	chain = mock_chain(NULL, array);
 	KUNIT_ASSERT_NOT_NULL(test, chain);
 
-	dma_fence_unwrap_for_each(fence, &iter, chain) {
+	dma_fence_unwrap_for_each(fence, chain) {
 		if (fence == f1) {
 			f1 = NULL;
 		} else if (fence == f2) {
@@ -234,7 +231,6 @@ static void test_unwrap_chain_array(struct kunit *test)
 static void test_unwrap_merge(struct kunit *test)
 {
 	struct dma_fence *fence, *f1, *f2, *f3;
-	struct dma_fence_unwrap iter;
 
 	f1 = mock_fence();
 	KUNIT_ASSERT_NOT_NULL(test, f1);
@@ -255,7 +251,7 @@ static void test_unwrap_merge(struct kunit *test)
 		goto error_put_f2;
 	}
 
-	dma_fence_unwrap_for_each(fence, &iter, f3) {
+	dma_fence_unwrap_for_each(fence, f3) {
 		if (fence == f1) {
 			dma_fence_put(f1);
 			f1 = NULL;
@@ -280,7 +276,6 @@ error_put_f1:
 static void test_unwrap_merge_duplicate(struct kunit *test)
 {
 	struct dma_fence *fence, *f1, *f2;
-	struct dma_fence_unwrap iter;
 
 	f1 = mock_fence();
 	KUNIT_ASSERT_NOT_NULL(test, f1);
@@ -293,7 +288,7 @@ static void test_unwrap_merge_duplicate(struct kunit *test)
 		goto error_put_f1;
 	}
 
-	dma_fence_unwrap_for_each(fence, &iter, f2) {
+	dma_fence_unwrap_for_each(fence, f2) {
 		if (fence == f1) {
 			dma_fence_put(f1);
 			f1 = NULL;
@@ -313,7 +308,6 @@ error_put_f1:
 static void test_unwrap_merge_seqno(struct kunit *test)
 {
 	struct dma_fence *fence, *f1, *f2, *f3, *f4;
-	struct dma_fence_unwrap iter;
 	u64 ctx[2];
 
 	ctx[0] = dma_fence_context_alloc(1);
@@ -346,7 +340,7 @@ static void test_unwrap_merge_seqno(struct kunit *test)
 		goto error_put_f3;
 	}
 
-	dma_fence_unwrap_for_each(fence, &iter, f4) {
+	dma_fence_unwrap_for_each(fence, f4) {
 		if (fence == f3 && f2) {
 			dma_fence_put(f3);
 			f3 = NULL;
@@ -382,7 +376,6 @@ static void test_dedup_empty(struct kunit *test)
 static void test_unwrap_merge_order(struct kunit *test)
 {
 	struct dma_fence *fence, *f1, *f2, *a1, *a2, *c1, *c2;
-	struct dma_fence_unwrap iter;
 
 	f1 = mock_fence();
 	KUNIT_ASSERT_NOT_NULL(test, f1);
@@ -419,7 +412,7 @@ static void test_unwrap_merge_order(struct kunit *test)
 	 */
 	a2 = dma_fence_unwrap_merge(a1, c2);
 
-	dma_fence_unwrap_for_each(fence, &iter, a2) {
+	dma_fence_unwrap_for_each(fence, a2) {
 		if (fence == f1) {
 			f1 = NULL;
 			if (!f2)
@@ -446,7 +439,6 @@ error_put_a1:
 static void test_unwrap_merge_complex(struct kunit *test)
 {
 	struct dma_fence *fence, *f1, *f2, *f3, *f4, *f5, *stub;
-	struct dma_fence_unwrap iter;
 
 	f1 = mock_fence();
 	KUNIT_ASSERT_NOT_NULL(test, f1);
@@ -483,7 +475,7 @@ static void test_unwrap_merge_complex(struct kunit *test)
 		goto error_put_f4;
 	}
 
-	dma_fence_unwrap_for_each(fence, &iter, f5) {
+	dma_fence_unwrap_for_each(fence, f5) {
 		if (fence == f1) {
 			dma_fence_put(f1);
 			f1 = NULL;
@@ -512,7 +504,6 @@ error_put_f1:
 static void test_unwrap_merge_complex_seqno(struct kunit *test)
 {
 	struct dma_fence *fence, *f1, *f2, *f3, *f4, *f5, *f6, *f7;
-	struct dma_fence_unwrap iter;
 	u64 ctx[2];
 
 	ctx[0] = dma_fence_context_alloc(1);
@@ -565,7 +556,7 @@ static void test_unwrap_merge_complex_seqno(struct kunit *test)
 		goto error_put_f6;
 	}
 
-	dma_fence_unwrap_for_each(fence, &iter, f7) {
+	dma_fence_unwrap_for_each(fence, f7) {
 		if (fence == f1 && f4) {
 			dma_fence_put(f1);
 			f1 = NULL;
