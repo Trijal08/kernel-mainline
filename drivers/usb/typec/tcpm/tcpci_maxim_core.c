@@ -5,6 +5,7 @@
  * MAXIM TCPCI based TCPC driver
  */
 
+#include <linux/bitfield.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/i2c.h>
@@ -743,18 +744,31 @@ static bool max_tcpci_attempt_vconn_swap_discovery(struct tcpci *tcpci, struct t
 	return true;
 }
 
-/*
- * This callback is used by the TCPM to determine the current limit to set when
- * Rp-def is advertised on the CC pins. The actual current limit comes from
- * other subsystems such as the USB gadget/host stack (USB 2.0/USB 3.2) and
- * BC1.2. As a workaround, report the USB 2.0 current limit of 500 mA to enable
- * charging when the device is connected to a non-PD source advertising Rp-def.
- * This can be removed once a mechanism for the USB core to communicate the
- * current limit to this driver is implemented.
- */
-static int max_tcpci_get_current_limit(struct tcpci *tcpci, struct tcpci_data *tdata)
+static int max_tcpci_get_current_limit(struct tcpci *tcpci,
+				       struct tcpci_data *tdata)
 {
-	return 500;
+	struct max_tcpci_chip *chip = tdata_to_max_tcpci(tdata);
+	u8 status;
+	int ret;
+
+	/* Returns 0 if BC1.2 detection is disabled or has not finished yet. */
+	ret = max_tcpci_read8(chip, TCPC_VENDOR_BC_STATUS1, &status);
+	if (ret < 0)
+		return 0;
+
+	switch (FIELD_GET(CHGTYP, status)) {
+	case CHGTYP_SDP:
+		/*
+		 * Assume a configured USB 2.0 device until the USB stack can
+		 * report enumerated SDP limits to TCPM.
+		 */
+		return 500;
+	case CHGTYP_CDP:
+	case CHGTYP_DCP:
+		return 1500;
+	default:
+		return 0;
+	}
 }
 
 static void max_tcpci_unregister_tcpci_port(void *tcpci)
