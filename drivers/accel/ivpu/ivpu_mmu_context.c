@@ -307,10 +307,20 @@ static void ivpu_mmu_context_unmap_page(struct ivpu_mmu_context *ctx, u64 vpu_ad
 		   IVPU_MMU_ENTRY_INVALID);
 }
 
+static void ivpu_mmu_context_unmap_pages(struct ivpu_mmu_context *ctx, u64 vpu_addr, size_t size)
+{
+	while (size) {
+		ivpu_mmu_context_unmap_page(ctx, vpu_addr);
+		vpu_addr += IVPU_MMU_PAGE_SIZE;
+		size -= IVPU_MMU_PAGE_SIZE;
+	}
+}
+
 static int
 ivpu_mmu_context_map_pages(struct ivpu_device *vdev, struct ivpu_mmu_context *ctx,
 			   u64 vpu_addr, dma_addr_t dma_addr, size_t size, u64 prot)
 {
+	u64 start_vpu_addr = vpu_addr;
 	int map_size;
 	int ret;
 
@@ -324,8 +334,11 @@ ivpu_mmu_context_map_pages(struct ivpu_device *vdev, struct ivpu_mmu_context *ct
 			map_size = IVPU_MMU_PAGE_SIZE;
 		}
 
-		if (ret)
+		if (ret) {
+			ivpu_mmu_context_unmap_pages(ctx, start_vpu_addr,
+						     vpu_addr - start_vpu_addr);
 			return ret;
+		}
 
 		vpu_addr += map_size;
 		dma_addr += map_size;
@@ -418,15 +431,6 @@ ivpu_mmu_context_set_pages_ro(struct ivpu_device *vdev, struct ivpu_mmu_context 
 		ivpu_err(vdev, "Failed to invalidate TLB for ctx %u: %d\n", ctx->id, ret);
 
 	return 0;
-}
-
-static void ivpu_mmu_context_unmap_pages(struct ivpu_mmu_context *ctx, u64 vpu_addr, size_t size)
-{
-	while (size) {
-		ivpu_mmu_context_unmap_page(ctx, vpu_addr);
-		vpu_addr += IVPU_MMU_PAGE_SIZE;
-		size -= IVPU_MMU_PAGE_SIZE;
-	}
 }
 
 int
