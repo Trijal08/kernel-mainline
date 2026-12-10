@@ -1690,12 +1690,13 @@ static int it66121_probe(struct i2c_client *client)
 		/* of-graph not supported, phandle match only */
 		ctx->bridge.hdmi_audio_dai_port = -1;
 	} else {
-		dev_info(dev, "No \"#sound-dai-cells\", no audio\n");
+		dev_dbg(dev, "No \"#sound-dai-cells\", no audio\n");
 	}
 
 	drm_bridge_add(&ctx->bridge);
 
-	dev_info(ctx->dev, "IT66121 revision %d probed\n", revision_id);
+	dev_dbg(ctx->dev, "IT66121 vendor %04x device %04x revision %d probed\n",
+		vendor_id, device_id, revision_id);
 
 	return 0;
 }
