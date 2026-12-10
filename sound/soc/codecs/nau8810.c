@@ -568,6 +568,9 @@ static int nau8810_set_pll(struct snd_soc_dai *codec_dai, int pll_id,
 
 	if (freq_out == 0) {
 		dev_dbg(nau8810->dev, "PLL disabled\n");
+		regmap_update_bits(map, NAU8810_REG_POWER1, NAU8810_PLL_EN, 0);
+		pll_param->freq_in = 0;
+		pll_param->freq_out = 0;
 		return 0;
 	}
 
