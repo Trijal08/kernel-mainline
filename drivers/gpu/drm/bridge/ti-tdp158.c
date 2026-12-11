@@ -8,11 +8,9 @@
 
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_bridge.h>
-#include <drm/drm_panel.h>
 
 struct tdp158 {
 	struct drm_bridge bridge;
-	struct drm_bridge *next;
 	struct gpio_desc *enable; // Operation Enable - pin 36
 	struct regulator *vcc; // 3.3V
 	struct regulator *vdd; // 1.1V
@@ -52,7 +50,7 @@ static int tdp158_attach(struct drm_bridge *bridge,
 {
 	struct tdp158 *tdp158 = bridge->driver_private;
 
-	return drm_bridge_attach(encoder, tdp158->next, bridge, flags);
+	return drm_bridge_attach(encoder, tdp158->bridge.next_bridge, bridge, flags);
 }
 
 static const struct drm_bridge_funcs tdp158_bridge_funcs = {
@@ -74,9 +72,9 @@ static int tdp158_probe(struct i2c_client *client)
 	if (IS_ERR(tdp158))
 		return PTR_ERR(tdp158);
 
-	tdp158->next = devm_drm_of_get_bridge(dev, dev->of_node, 1, 0);
-	if (IS_ERR(tdp158->next))
-		return dev_err_probe(dev, PTR_ERR(tdp158->next), "missing bridge");
+	tdp158->bridge.next_bridge = of_drm_get_bridge_by_endpoint(dev->of_node, 1, 0);
+	if (IS_ERR(tdp158->bridge.next_bridge))
+		return dev_err_probe(dev, PTR_ERR(tdp158->bridge.next_bridge), "missing bridge");
 
 	tdp158->vcc = devm_regulator_get(dev, "vcc");
 	if (IS_ERR(tdp158->vcc))

@@ -444,7 +444,6 @@ config DRM_TI_DLPC3433
 config DRM_TI_TDP158
 	tristate "TI TDP158 HDMI/TMDS bridge"
 	depends on OF
-	select DRM_PANEL_BRIDGE
 	help
 	  Texas Instruments TDP158 HDMI/TMDS Bridge driver
 
