@@ -190,6 +190,8 @@ struct exynos_pcie {
 	bool				wifi_l1ss_armed;
 	/* wifi runtime-relink state (mirrors cp_phy_off for CH1) */
 	bool				wifi_phy_off;
+	/* system sleep took the Wi-Fi link down and resume must relink it */
+	bool				sleep_relink;
 };
 
 static void exynos_pcie_writel(void __iomem *base, u32 val, u32 reg)
@@ -659,6 +661,18 @@ static enum dw_pcie_ltssm exynos_zuma_pcie_get_ltssm(struct dw_pcie *pci)
 
 static bool exynos_zuma_pcie_link_up(struct dw_pcie *pci)
 {
+	struct exynos_pcie *ep = to_exynos_pcie(pci);
+
+	/*
+	 * A parked link has its PHY isolated, and the first ELBI access after
+	 * that stalls the interconnect rather than faulting.  The DWC core
+	 * asks this before every endpoint config access (the system-sleep
+	 * resume of the endpoint, pci_device_is_present() from its driver),
+	 * so answer from the park bookkeeping instead of the hardware.
+	 */
+	if (ep->cp_phy_off || ep->wifi_phy_off)
+		return false;
+
 	return exynos_zuma_pcie_get_ltssm(pci) == DW_PCIE_LTSSM_L0;
 }
 
@@ -976,6 +990,68 @@ static int exynos5433_pcie_resume_noirq(struct exynos_pcie *ep)
 	return dw_pcie_wait_for_link(pci);
 }
 
+/*
+ * Zuma system sleep goes through the same park/relink pairs the runtime link
+ * power management uses, not through dw_pcie_suspend/resume_noirq().
+ *
+ * The generic pair tears the host down and, on resume, re-runs host_init and
+ * link training.  Neither endpoint here can take that:
+ *
+ *  - The modem link is usually already parked by the modem driver when the
+ *    system suspends (PHY isolated, PERST asserted, CP not driving CLKREQ#).
+ *    Re-running host_init then touches ELBI on a gated PHY clock and stalls
+ *    the interconnect, which is a silent hang in resume_noirq.  Downstream
+ *    leaves the CP link entirely to the modem driver: park it here if it is
+ *    still up, and on resume leave it parked.  The modem driver re-checks
+ *    the link after resume and relinks when the CP raises CP2AP_WAKEUP,
+ *    exactly as it does for a runtime park.
+ *
+ *  - The Wi-Fi endpoint keeps WL_REG_ON (and so its firmware) across the
+ *    sleep, but leaves L2 only through PERST, which the generic path never
+ *    pulses: resume found it "present but not active" and brcmfmac could
+ *    not bring it back to D0.  zumapro_pcie_wifi_link_down()/_up() are the
+ *    downstream rc_poweroff()/rc_poweron() pair, PERST included.
+ *
+ * A controller whose link was not up at suspend is left alone both ways.
+ */
+static int exynos_zuma_pcie_link_park(struct exynos_pcie *ep);
+
+static int exynos_zuma_pcie_suspend_noirq(struct exynos_pcie *ep)
+{
+	struct dw_pcie *pci = &ep->pci;
+
+	ep->sleep_relink = false;
+
+	if (ep->cp_power) {
+		if (!ep->cp_phy_off)
+			exynos_zuma_pcie_link_park(ep);
+		return 0;
+	}
+
+	if (ep->wifi_phy_off || !dw_pcie_link_up(pci))
+		return 0;
+
+	ep->sleep_relink = true;
+	return zumapro_pcie_wifi_link_down(pci->dev);
+}
+
+static int exynos_zuma_pcie_resume_noirq(struct exynos_pcie *ep)
+{
+	int ret;
+
+	if (!ep->sleep_relink)
+		return 0;
+
+	ep->sleep_relink = false;
+	ret = zumapro_pcie_wifi_link_up(ep->pci.dev);
+	if (ret)
+		dev_err(ep->pci.dev, "link did not come back after sleep: %d\n",
+			ret);
+
+	/* An endpoint that stays away is its driver's to handle, not resume's. */
+	return 0;
+}
+
 static int exynos_pcie_suspend_noirq(struct device *dev)
 {
 	struct exynos_pcie *ep = dev_get_drvdata(dev);
@@ -983,7 +1059,7 @@ static int exynos_pcie_suspend_noirq(struct device *dev)
 	if (!ep->drvdata->zuma)
 		return exynos5433_pcie_suspend_noirq(ep);
 
-	return dw_pcie_suspend_noirq(&ep->pci);
+	return exynos_zuma_pcie_suspend_noirq(ep);
 }
 
 static int exynos_pcie_resume_noirq(struct device *dev)
@@ -993,7 +1069,7 @@ static int exynos_pcie_resume_noirq(struct device *dev)
 	if (!ep->drvdata->zuma)
 		return exynos5433_pcie_resume_noirq(ep);
 
-	return dw_pcie_resume_noirq(&ep->pci);
+	return exynos_zuma_pcie_resume_noirq(ep);
 }
 
 static const struct dev_pm_ops exynos_pcie_pm_ops = {
@@ -1551,11 +1627,14 @@ int zumapro_pcie_wifi_link_up(struct device *rc_dev)
 	 * WBRC cycle the LTSSM already re-detected.  Preserves the proven
 	 * bring-up flow untouched.
 	 */
-	val = exynos_pcie_readl(pci->elbi_base, PCIE_ZUMA_RDLH_LINKUP) &
-	      LTSSM_STATE_MASK;
-	if (!ep->wifi_phy_off &&
-	    val >= DW_PCIE_LTSSM_RCVRY_LOCK && val <= DW_PCIE_LTSSM_L1_IDLE)
-		return 0;
+	/* Only read the LTSSM while the PHY is not parked (see link_up()). */
+	if (!ep->wifi_phy_off) {
+		val = exynos_pcie_readl(pci->elbi_base, PCIE_ZUMA_RDLH_LINKUP) &
+		      LTSSM_STATE_MASK;
+		if (val >= DW_PCIE_LTSSM_RCVRY_LOCK &&
+		    val <= DW_PCIE_LTSSM_L1_IDLE)
+			return 0;
+	}
 
 	/*
 	 * Full relink, the modem establish_link loop with Wi-Fi parameters (x1;
