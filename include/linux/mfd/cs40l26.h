@@ -16,6 +16,7 @@
 
 #include <linux/bits.h>
 #include <linux/firmware/cirrus/cs_dsp.h>
+#include <linux/workqueue.h>
 #include <linux/gpio/consumer.h>
 #include <linux/pm.h>
 #include <linux/regmap.h>
@@ -144,6 +145,8 @@ struct cs40l26 {
 	struct cs_dsp_coeff_ctl *buzz_freq;
 	struct cs_dsp_coeff_ctl *buzz_level;
 	struct cs_dsp_coeff_ctl *buzz_duration;
+	/* Resets the part and reloads the firmware if it stops answering */
+	struct work_struct recover_work;
 	u32 devid;
 	u32 revid;
 };
