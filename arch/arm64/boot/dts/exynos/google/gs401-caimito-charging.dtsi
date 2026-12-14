@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Direct charging on the caimito boards (caiman, komodo, tokay): an LN8411
+ * charge pump on hsi2c_10, beside the max77779 charger.
+ *
+ * Copyright 2026 Trijal Saha - <trijalsaha2012@gmail.com>
+ */
+
+&hsi2c_10 {
+	/* Direct charger: USB PD PPS at 2:1 or 4:1, the max77779 in bypass */
+	ln8411: charge-pump@6e {
+		compatible = "lionsemi,ln8411";
+		reg = <0x6e>;
+		power-supplies = <&max77759tcpc>;
+		lionsemi,main-charger = <&max77779_chg>;
+		lionsemi,fuel-gauge = <&fuel_gauge>;
+		input-current-limit-microamp = <3000000>;
+		lionsemi,input-topoff-microamp = <500000>;
+		lionsemi,si-fet-ovp-drive;
+		/* The vendor's PPS charge-pump MDIS budget */
+		lionsemi,cooling-levels-microamp =
+			<7413000 7153000 6893000 6633000 6373000 6113000
+			 5853000 5593000 5333000 5073000 4813000 4553000
+			 4293000 4033000 3773000 3513000 3253000 2993000
+			 2733000 2473000 2213000 1953000 1693000 1433000
+			 1173000 1000000 0>;
+		#cooling-cells = <2>;
+		#thermal-sensor-cells = <0>;
+	};
+};
+
+/ {
+	thermal-zones {
+		/* The charge pump's die; the vendor calls it usbc-therm-adc */
+		ln8411-thermal {
+			polling-delay = <2000>;
+			polling-delay-passive = <0>;
+			thermal-sensors = <&ln8411>;
+
+			trips {
+				ln8411-hot {
+					temperature = <110000>;
+					hysteresis = <5000>;
+					type = "hot";
+				};
+			};
+		};
+	};
+};
+
+/*
+ * The vendor's HAL cuts USB charging off ("usbc-port") from 55 C on this
+ * sensor, or 50 C with the connector running 2 C above charging-thermal. The
+ * kernel cannot compare two zones, so throttle direct charging from 50 C and
+ * stop it at 55 C. Needs the step_wise governor, which userspace selects for
+ * this zone: the default power allocator only drives power actors.
+ */
+&{/thermal-zones/usb-pwr-thermal} {
+	trips {
+		usb_pwr_warm: warm {
+			temperature = <50000>;
+			hysteresis = <2000>;
+			type = "passive";
+		};
+
+		usb_pwr_hot: hot {
+			temperature = <55000>;
+			hysteresis = <2000>;
+			type = "passive";
+		};
+	};
+
+	cooling-maps {
+		map0 {
+			trip = <&usb_pwr_warm>;
+			cooling-device = <&ln8411 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+
+		map1 {
+			trip = <&usb_pwr_hot>;
+			cooling-device = <&ln8411 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
