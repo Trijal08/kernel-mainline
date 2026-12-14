@@ -161,6 +161,7 @@ struct exynos_pcie {
 	struct dw_pcie			pci;
 	const struct exynos_pcie_drvdata *drvdata;
 	struct clk_bulk_data		*clks;
+	int				num_clks;
 	struct phy			*phy;
 	struct regulator_bulk_data	supplies[2];
 	/* zuma only */
@@ -872,6 +873,7 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 	ret = devm_clk_bulk_get_all_enabled(dev, &ep->clks);
 	if (ret < 0)
 		return ret;
+	ep->num_clks = ret;
 
 	if (ep->drvdata->zuma) {
 		ep->pmureg = syscon_regmap_lookup_by_phandle(np,
@@ -1019,6 +1021,58 @@ static int exynos5433_pcie_resume_noirq(struct exynos_pcie *ep)
  */
 static int exynos_zuma_pcie_link_park(struct exynos_pcie *ep);
 
+/*
+ * Bring the Wi-Fi link back the way unbind + bind would, without removing the
+ * devices behind it: take the host down as remove() does (core reset, PHY
+ * powered off and exited, its clocks gated, the endpoint unpowered), then run
+ * probe's bring-up (host_init, setup_rc, start_link).  After a real
+ * suspend-to-RAM the lighter relink cannot train the link at all, even with
+ * the endpoint power-cycled, while this sequence brings it back -- found by
+ * re-binding the controller on a phone stuck in that state.
+ */
+static int exynos_zuma_pcie_wifi_cold_relink(struct exynos_pcie *ep)
+{
+	struct dw_pcie *pci = &ep->pci;
+	struct dw_pcie_rp *pp = &pci->pp;
+	int ret;
+
+	gpiod_set_value_cansleep(ep->perst_gpio, 0);
+	gpiod_set_value_cansleep(ep->wlan_gpio, 0);
+	exynos_pcie_host_exit(pp);
+	clk_bulk_disable_unprepare(ep->num_clks, ep->clks);
+	msleep(PCIE_WLAN_OFF_MS);
+
+	ret = clk_bulk_prepare_enable(ep->num_clks, ep->clks);
+	if (ret)
+		return ret;
+	ep->wifi_phy_off = false;
+
+	ret = exynos_zuma_pcie_host_init(pp);	/* raises WL_REG_ON */
+	if (ret)
+		return ret;
+	dw_pcie_setup_rc(pp);
+
+	/* setup_rc reset the MSI receiver; link_down() saved it. */
+	if (ep->msi_saved) {
+		dw_pcie_writel_dbi(pci, PCIE_MSI_ADDR_LO, ep->saved_msi_addr_lo);
+		dw_pcie_writel_dbi(pci, PCIE_MSI_ADDR_HI, ep->saved_msi_addr_hi);
+		dw_pcie_writel_dbi(pci, PCIE_MSI_INTR0_ENABLE,
+				   ep->saved_msi_enable);
+		dw_pcie_writel_dbi(pci, PCIE_MSI_INTR0_MASK, ep->saved_msi_mask);
+	}
+
+	msleep(PCIE_WLAN_ON_MS);
+	ret = exynos_zuma_pcie_start_link(pci);
+	if (ret)
+		return ret;
+	ret = dw_pcie_wait_for_link(pci);
+	if (ret)
+		return ret;
+
+	exynos_zuma_pcie_post_init(pp);
+	return 0;
+}
+
 static int exynos_zuma_pcie_suspend_noirq(struct exynos_pcie *ep)
 {
 	struct dw_pcie *pci = &ep->pci;
@@ -1063,22 +1117,15 @@ static int exynos_zuma_pcie_resume_noirq(struct exynos_pcie *ep)
 	 * A short sleep leaves the endpoint where we parked it, and the relink
 	 * above is all it needs.  After a real suspend-to-RAM it does not
 	 * train at all (the LTSSM stops in Polling) although WL_REG_ON is held
-	 * through the sleep, while the full bring-up at probe -- which powers
-	 * the BCM4390 up from WL_REG_ON low -- always does.  Do what probe
-	 * does and power-cycle the endpoint, then relink once more.  Its
-	 * firmware is gone after that, and brcmfmac reloads it from its
-	 * resume callback.
+	 * through the sleep, while the full bring-up at probe always does.
+	 * Fall back to that.  The endpoint's firmware is gone afterwards, and
+	 * brcmfmac reloads it from its resume callback.
 	 */
 	if (ret && ep->wlan_gpio) {
 		dev_warn(ep->pci.dev,
-			 "link did not come back after sleep (%d), power-cycling the endpoint\n",
+			 "link did not come back after sleep (%d), bringing it up from scratch\n",
 			 ret);
-		gpiod_set_value_cansleep(ep->perst_gpio, 0);
-		gpiod_set_value_cansleep(ep->wlan_gpio, 0);
-		msleep(PCIE_WLAN_OFF_MS);
-		gpiod_set_value_cansleep(ep->wlan_gpio, 1);
-		msleep(PCIE_WLAN_ON_MS);
-		ret = zumapro_pcie_wifi_link_up(ep->pci.dev);
+		ret = exynos_zuma_pcie_wifi_cold_relink(ep);
 	}
 	if (ret)
 		dev_err(ep->pci.dev, "link did not come back after sleep: %d\n",
