@@ -39,8 +39,8 @@
 #define NDLC_DUMP_SKB(info, skb)                                 \
 do {                                                             \
 	pr_debug("%s:\n", info);                                 \
-	print_hex_dump(KERN_DEBUG, "ndlc: ", DUMP_PREFIX_OFFSET, \
-			16, 1, skb->data, skb->len, 0);          \
+	print_hex_dump_debug("ndlc: ", DUMP_PREFIX_OFFSET,      \
+			     16, 1, skb->data, skb->len, 0);     \
 } while (0)
 
 int ndlc_open(struct llt_ndlc *ndlc)
@@ -66,6 +66,17 @@ EXPORT_SYMBOL(ndlc_open);
 void ndlc_close(struct llt_ndlc *ndlc)
 {
 	struct nci_mode_set_cmd cmd;
+
+	/*
+	 * The ST54L has no use for the legacy power-off sequence: it rejects
+	 * the proprietary SET_NFC_MODE (status 0x06), and the reset pulse in
+	 * front of it only wakes the part up to be switched off again.
+	 */
+	if (ndlc->raw_nci) {
+		ndlc->powered = 0;
+		ndlc->ops->disable(ndlc->phy_id);
+		return;
+	}
 
 	cmd.cmd_type = ST_NCI_SET_NFC_MODE;
 	cmd.mode = 0;
@@ -174,6 +185,18 @@ static void llt_ndlc_rcv_queue(struct llt_ndlc *ndlc)
 	while ((skb = skb_dequeue(&ndlc->rcv_q)) != NULL) {
 		/* raw NCI: no PCB to strip, hand the bare packet to the core */
 		if (ndlc->raw_nci) {
+			/*
+			 * The ST54L reports the external RF field state on every
+			 * discovery start, whatever RF_FIELD_INFO says.  That is
+			 * card-emulation information the NCI core does not
+			 * implement; it would only log each one as unknown.
+			 */
+			if (skb->len >= NCI_CTRL_HDR_SIZE &&
+			    nci_mt(skb->data) == NCI_MT_NTF_PKT &&
+			    nci_opcode(skb->data) == ST_NCI_OP_RF_FIELD_INFO_NTF) {
+				kfree_skb(skb);
+				continue;
+			}
 			nci_recv_frame(ndlc->ndev, skb);
 			continue;
 		}
