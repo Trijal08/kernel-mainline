@@ -1315,3 +1315,89 @@
 			samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
 		};
 	};
+
+/*
+ * Power-down (suspend-to-RAM) state of the off-domain pins that drive other
+ * chips.  In SYS_SLEEP these banks switch to their CON_PDN/PUD_PDN settings,
+ * and a pin without one floats or drops, so every enable and reset it drives
+ * collapses for the whole sleep: the BCM4390 lost WL_REG_ON and came back
+ * powered down, unable to train its link.  Hold each at its previous level,
+ * as downstream does (its per-feature pinctrl nodes, collected here as one
+ * hog per controller: these set only the power-down fields, so the consumers
+ * keep owning the pins).  The alive and far-alive banks have no power-down
+ * state and keep driving through sleep on their own.
+ */
+&pinctrl_hsi1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&hsi1_sleep_hold>;
+
+	hsi1_sleep_hold: hsi1-sleep-hold-pins {
+		samsung,pins = "gph0-0", "gph0-1",	/* modem PCIe PERST, CLKREQ */
+			       "gph1-0",		/* USB */
+			       "gph1-3", "gph1-6",	/* NFC */
+			       "gph1-5",		/* eSE reset */
+			       "gph2-0", "gph2-3",	/* haptics */
+			       "gph2-1";		/* audio */
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+	};
+};
+
+&pinctrl_hsi2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&hsi2_sleep_hold>;
+
+	hsi2_sleep_hold: hsi2-sleep-hold-pins {
+		samsung,pins = "gph3-0", "gph3-1",	/* Wi-Fi PCIe PERST, CLKREQ */
+			       "gph3-2", "gph3-3",	/* GNSS */
+			       "gph3-4", "gph3-5";	/* WL_REG_ON, WL_DEV_WAKE */
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+	};
+};
+
+&pinctrl_hsi2ufs {
+	pinctrl-names = "default";
+	pinctrl-0 = <&hsi2ufs_sleep_hold>;
+
+	hsi2ufs_sleep_hold: hsi2ufs-sleep-hold-pins {
+		samsung,pins = "gph5-0", "gph5-1";	/* UFS */
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+	};
+};
+
+&pinctrl_peric0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&peric0_sleep_hold>, <&peric0_sleep_low>;
+
+	peric0_sleep_hold: peric0-sleep-hold-pins {
+		samsung,pins = "gpp1-0",		/* fingerprint */
+			       "gpp1-1",		/* touch */
+			       "gpp2-3", "gpp4-3",	/* GNSS */
+			       "gpp6-3",		/* audio */
+			       "gpp8-3", "gpp12-2", "gpp12-3",
+			       "gpp16-0", "gpp16-1", "gpp16-2",
+			       "gpp16-3",		/* modem */
+			       "gpp11-1",		/* Bluetooth */
+			       "gpp12-0", "gpp12-1";	/* battery */
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+	};
+
+	peric0_sleep_low: peric0-sleep-low-pins {
+		samsung,pins = "gpp15-0";
+		samsung,pin-con-pdn = <GS101_PIN_PDN_OUT0>;
+	};
+};
+
+&pinctrl_peric1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&peric1_sleep_hold>;
+
+	peric1_sleep_hold: peric1-sleep-hold-pins {
+		samsung,pins = "gpp19-4", "gpp19-5",
+			       "gpp21-2",		/* touch */
+			       "gpp21-6",		/* modem */
+			       "gpp22-1", "gpp22-2",	/* eSE */
+			       "gpp24-1",		/* camera */
+			       "gpp24-3";		/* Bluetooth */
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+	};
+};
