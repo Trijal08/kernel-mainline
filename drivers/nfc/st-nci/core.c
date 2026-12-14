@@ -117,11 +117,26 @@ static int st_nci_post_setup(struct nci_dev *ndev)
 			    sizeof(core_conf_prop), core_conf_prop);
 }
 
+/*
+ * The ST54L's firmware streams RF debug traces as proprietary notifications;
+ * nothing here uses them, so take them quietly rather than have the NCI core
+ * report every one as unsupported.
+ */
+static int st_nci_prop_trace_ntf(struct nci_dev *ndev, struct sk_buff *skb)
+{
+	return 0;
+}
+
 static const struct nci_driver_ops st_nci_prop_ops[] = {
 	{
 		.opcode = nci_opcode_pack(NCI_GID_PROPRIETARY,
 					  ST_NCI_CORE_PROP),
 		.rsp = st_nci_prop_rsp_packet,
+	},
+	{
+		.opcode = nci_opcode_pack(NCI_GID_PROPRIETARY,
+					  ST_NCI_CORE_PROP_TRACE),
+		.ntf = st_nci_prop_trace_ntf,
 	},
 };
 
