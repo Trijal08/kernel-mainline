@@ -45,10 +45,21 @@ do {                                                             \
 
 int ndlc_open(struct llt_ndlc *ndlc)
 {
-	/* toggle reset pin */
-	ndlc->ops->enable(ndlc->phy_id);
+	int r;
+
+	/*
+	 * Powered first: enabling releases the interrupt, and the controller
+	 * announces itself as soon as it leaves reset.  An interrupt thread
+	 * that ran before this was set would take the link for powered down
+	 * and switch the interrupt back off, leaving every reply unread.
+	 */
 	ndlc->powered = 1;
-	return 0;
+
+	/* toggle reset pin */
+	r = ndlc->ops->enable(ndlc->phy_id);
+	if (r)
+		ndlc->powered = 0;
+	return r;
 }
 EXPORT_SYMBOL(ndlc_open);
 
