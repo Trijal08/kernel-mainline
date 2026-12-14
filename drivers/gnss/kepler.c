@@ -55,6 +55,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm.h>
+#include <linux/pm_wakeirq.h>
 #include <linux/pm_wakeup.h>
 #include <linux/regulator/consumer.h>
 #include <linux/sizes.h>
@@ -515,12 +516,30 @@ static int kepler_probe(struct spi_device *spi)
 		dev_err_probe(dev, ret, "failed to request IRQ\n");
 		goto err_ws;
 	}
-	enable_irq_wake(kp->irq);
+
+	/*
+	 * The receiver raises gnss2ap whenever it has something to say, and
+	 * once a session runs that is every fix, whether or not anyone reads
+	 * it.  Armed as a wakeup for the driver's lifetime, as this used to be,
+	 * a level arriving during any system suspend aborted it, so the phone
+	 * could not sleep at all with GNSS running.  Hand the line to the PM
+	 * core as this device's wake IRQ instead -- armed only around a
+	 * suspend, and only if wakeup is enabled -- and leave wakeup off by
+	 * default: the receiver holds its data until it is asked for it, and a
+	 * position update is not a reason to wake the phone.  Write "enabled"
+	 * to power/wakeup to have it do so anyway.
+	 */
+	device_set_wakeup_capable(dev, true);
+	ret = devm_pm_set_wake_irq(dev, kp->irq);
+	if (ret) {
+		dev_err_probe(dev, ret, "failed to set the wake IRQ\n");
+		goto err_ws;
+	}
 
 	gdev = gnss_allocate_device(dev);
 	if (!gdev) {
 		ret = -ENOMEM;
-		goto err_wake;
+		goto err_ws;
 	}
 	gdev->ops = &kepler_gnss_ops;
 	gdev->type = GNSS_TYPE_NMEA;	/* nominal: BETP transport is proprietary */
@@ -536,8 +555,6 @@ static int kepler_probe(struct spi_device *spi)
 
 err_put:
 	gnss_put_device(gdev);
-err_wake:
-	disable_irq_wake(kp->irq);
 err_ws:
 	wakeup_source_unregister(kp->ws);
 
@@ -548,7 +565,6 @@ static void kepler_remove(struct spi_device *spi)
 {
 	struct kepler_gnss *kp = spi_get_drvdata(spi);
 
-	disable_irq_wake(kp->irq);
 	kepler_irq_disable_sync(kp);
 	gnss_deregister_device(kp->gdev);
 	/* No path can be asserting it now that the chardev is gone. */
