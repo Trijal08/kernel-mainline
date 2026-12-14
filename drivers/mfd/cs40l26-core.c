@@ -132,6 +132,10 @@ static int cs40l26_dsp_post_run(struct cs_dsp *dsp)
 					     WMFW_ADSP2_XM, CS40L26_BUZZGEN_ALGO);
 	cs40l26->buzz_duration = cs_dsp_get_ctl(dsp, CS40L26_BUZZGEN_DURATION_CTL,
 						WMFW_ADSP2_XM, CS40L26_BUZZGEN_ALGO);
+	cs40l26->pm_cur_state = cs_dsp_get_ctl(dsp, CS40L26_PM_CUR_STATE_CTL,
+					       WMFW_ADSP2_XM, CS40L26_PM_ALGO);
+	cs40l26->pm_state_locks = cs_dsp_get_ctl(dsp, CS40L26_PM_STATE_LOCKS_CTL,
+						 WMFW_ADSP2_XM, CS40L26_PM_ALGO);
 
 	return 0;
 }
@@ -492,25 +496,86 @@ static int cs40l26_runtime_suspend(struct device *dev)
 			   CS40L26_ALLOW_HIBER);
 	if (ret) {
 		/*
-		 * Failing to let it hibernate only means it stays awake.  Any
-		 * other error would mark the device broken for good, and every
-		 * later runtime resume -- every effect -- would fail with
-		 * -EINVAL: that is how komodo lost its haptics after a system
-		 * sleep.  Ask the PM core to try again later instead.
+		 * The part NAKs while it hibernates, and it can get there by
+		 * itself across a system sleep, so a failed write here means it
+		 * is already where this asks it to go.  Report success: the next
+		 * runtime resume wakes it, retrying through the NAKs.  Returning
+		 * -EAGAIN instead left the device "active" with the part asleep,
+		 * and the next effect's writes were NAKed; any other error would
+		 * mark the device broken and fail every later resume.
 		 */
-		dev_dbg(dev, "Cannot allow hibernation: %d\n", ret);
-		return -EAGAIN;
+		dev_dbg(dev, "Already hibernating: %d\n", ret);
 	}
 
 	return 0;
 }
 
+/*
+ * Whether the DSP is awake enough to take writes: ACTIVE, or STANDBY with the
+ * lock PREVENT_HIBER takes already held.  A firmware without the PM controls
+ * gives nothing to check, and the mailbox ACK has to do.
+ */
+static int cs40l26_dsp_awake(struct cs40l26 *cs40l26, bool *awake)
+{
+	__be32 state, locks[CS40L26_DSP_LOCK3_WORD + 1];
+	int ret;
+
+	if (!cs40l26->pm_cur_state || !cs40l26->pm_state_locks) {
+		*awake = true;
+		return 0;
+	}
+
+	ret = cs_dsp_coeff_lock_and_read_ctrl(cs40l26->pm_cur_state, 0,
+					      &state, sizeof(state));
+	if (ret)
+		return ret;
+
+	switch (be32_to_cpu(state) & 0xff) {
+	case CS40L26_DSP_STATE_ACTIVE:
+		*awake = true;
+		return 0;
+	case CS40L26_DSP_STATE_STANDBY:
+		ret = cs_dsp_coeff_lock_and_read_ctrl(cs40l26->pm_state_locks, 0,
+						      locks, sizeof(locks));
+		if (ret)
+			return ret;
+		*awake = be32_to_cpu(locks[CS40L26_DSP_LOCK3_WORD]) &
+			 CS40L26_DSP_LOCK3_MASK;
+		return 0;
+	default:
+		*awake = false;
+		return 0;
+	}
+}
+
+/*
+ * Leaving hibernation, the mailbox can ACK before the DSP has restored itself,
+ * and writes to its memory in that window are NAKed -- the first effect
+ * uploaded after a system sleep then failed.  Repeat the request until the
+ * DSP reports itself awake, as the downstream driver does.
+ */
 static int cs40l26_runtime_resume(struct device *dev)
 {
 	struct cs40l26 *cs40l26 = dev_get_drvdata(dev);
-	int ret;
+	bool awake = false;
+	int i, ret;
 
-	ret = cs40l26_dsp_write(dev, cs40l26->regmap, CS40L26_PREVENT_HIBER);
+	for (i = 0; i < CS40L26_DSP_STATE_ATTEMPTS; i++) {
+		ret = cs40l26_dsp_write(dev, cs40l26->regmap, CS40L26_PREVENT_HIBER);
+		if (ret)
+			break;
+
+		/* A read NAKed while the DSP wakes is "not yet", not a failure */
+		if (!cs40l26_dsp_awake(cs40l26, &awake) && awake)
+			break;
+
+		usleep_range(5000, 5100);
+	}
+
+	if (!ret && !awake) {
+		dev_err(dev, "DSP not leaving hibernation\n");
+		ret = -ETIMEDOUT;
+	}
 	if (ret)
 		queue_work(system_long_wq, &cs40l26->recover_work);
 
