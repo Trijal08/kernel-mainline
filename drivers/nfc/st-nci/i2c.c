@@ -7,6 +7,7 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/i2c.h>
 #include <linux/clk.h>
 #include <linux/gpio/consumer.h>
@@ -43,6 +44,12 @@ struct st_nci_i2c_phy {
 	struct i2c_client *i2c_dev;
 	struct llt_ndlc *ndlc;
 
+	/*
+	 * Serialises enable and disable: they run from the NCI core and from
+	 * the interrupt thread (a frame arriving after power-down), and the
+	 * interrupt depth and clock count must stay balanced whatever the order.
+	 */
+	struct mutex power_lock;
 	bool irq_active;
 	bool clk_enabled;
 	bool raw_nci;
@@ -65,13 +72,9 @@ static int st_nci_i2c_enable(void *phy_id)
 	struct st_nci_i2c_phy *phy = phy_id;
 	int r;
 
-	/*
-	 * Enable the RF reference clock, if the platform gates one.  The phy
-	 * enable/disable ops are called unbalanced (ndlc_close() enables then
-	 * disables, and a spurious IRQ while powered down disables directly),
-	 * so gate the clock on its own state to keep prepare/enable balanced,
-	 * the same way @irq_active guards the interrupt below.
-	 */
+	guard(mutex)(&phy->power_lock);
+
+	/* Enable the RF reference clock, if the platform gates one */
 	if (!phy->clk_enabled) {
 		r = clk_prepare_enable(phy->rf_clk);
 		if (r)
@@ -101,7 +104,7 @@ static int st_nci_i2c_enable(void *phy_id)
 		usleep_range(80000, 85000);
 	}
 
-	if (phy->ndlc->powered == 0 && phy->irq_active == 0) {
+	if (!phy->irq_active) {
 		enable_irq(phy->i2c_dev->irq);
 		phy->irq_active = true;
 	}
@@ -109,17 +112,36 @@ static int st_nci_i2c_enable(void *phy_id)
 	return 0;
 }
 
-static void st_nci_i2c_disable(void *phy_id)
+static void __st_nci_i2c_disable_locked(struct st_nci_i2c_phy *phy,
+					bool from_irq)
 {
-	struct st_nci_i2c_phy *phy = phy_id;
+	lockdep_assert_held(&phy->power_lock);
 
-	disable_irq_nosync(phy->i2c_dev->irq);
-	phy->irq_active = false;
+	if (phy->irq_active) {
+		/*
+		 * Wait out a read still in flight, so it cannot overlap the
+		 * next reset -- except from the interrupt's own thread, which
+		 * cannot wait for itself.
+		 */
+		if (from_irq)
+			disable_irq_nosync(phy->i2c_dev->irq);
+		else
+			disable_irq(phy->i2c_dev->irq);
+		phy->irq_active = false;
+	}
 
 	if (phy->clk_enabled) {
 		clk_disable_unprepare(phy->rf_clk);
 		phy->clk_enabled = false;
 	}
+}
+
+static void st_nci_i2c_disable(void *phy_id)
+{
+	struct st_nci_i2c_phy *phy = phy_id;
+
+	guard(mutex)(&phy->power_lock);
+	__st_nci_i2c_disable_locked(phy, false);
 }
 
 /*
@@ -276,7 +298,15 @@ static irqreturn_t st_nci_irq_thread_fn(int irq, void *phy_id)
 		return IRQ_HANDLED;
 
 	if (!phy->ndlc->powered) {
-		st_nci_i2c_disable(phy);
+		/*
+		 * A frame after power-down.  If the lock is taken, a disable
+		 * is already under way and will mask this interrupt before it
+		 * waits for this thread, so there is nothing left to do.
+		 */
+		if (mutex_trylock(&phy->power_lock)) {
+			__st_nci_i2c_disable_locked(phy, true);
+			mutex_unlock(&phy->power_lock);
+		}
 		return IRQ_HANDLED;
 	}
 
@@ -317,6 +347,10 @@ static int st_nci_i2c_probe(struct i2c_client *client)
 	phy = devm_kzalloc_obj(dev, struct st_nci_i2c_phy);
 	if (!phy)
 		return -ENOMEM;
+
+	r = devm_mutex_init(dev, &phy->power_lock);
+	if (r)
+		return r;
 
 	phy->i2c_dev = client;
 
