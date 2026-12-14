@@ -920,6 +920,9 @@ struct s5xxx_modem {
 	 * the channel belongs to user space.
 	 */
 	struct completion	gnss_rsp;
+	/* A codeload is running: boot-channel replies are its, not user space's */
+	bool			gnss_codeload_active;
+	struct mutex		gnss_codeload_lock;
 	u8			gnss_rsp_buf[8];
 	u8			gnss_rsp_len;
 
@@ -3100,7 +3103,7 @@ static void s5xxx_drain_raw_rxq(struct s5xxx_modem *sm, u32 intval)
 			had_raw = true;
 		} else if (ch == S5XXX_CH_GNSS_BOOT) {
 			had_raw = true;
-			if (sm->gnss_port) {
+			if (sm->gnss_port && !READ_ONCE(sm->gnss_codeload_active)) {
 				/* Runtime: the channel belongs to user space. */
 				port = sm->gnss_port;
 				max = SZ_2K;
@@ -4809,7 +4812,25 @@ static void s5xxx_drive_partial_rst(struct s5xxx_modem *sm)
  * without it the receiver simply never starts, which does not affect the modem,
  * so a missing image is a note rather than an error.
  */
+static void s5xxx_load_gnss_fw_locked(struct s5xxx_modem *sm);
+
+/*
+ * The codeload paces itself on the CP's boot-channel replies and branches on
+ * the receiver state an INIT reply reports.  After boot those replies would go
+ * to the user-space gnss_boot port instead, leaving the codeload to read a
+ * stale state -- and POWER_ON sent to a receiver that is already reset wedges
+ * it until the CP reboots.  Claim the replies for the duration.
+ */
 static void s5xxx_load_gnss_fw(struct s5xxx_modem *sm)
+{
+	mutex_lock(&sm->gnss_codeload_lock);
+	WRITE_ONCE(sm->gnss_codeload_active, true);
+	s5xxx_load_gnss_fw_locked(sm);
+	WRITE_ONCE(sm->gnss_codeload_active, false);
+	mutex_unlock(&sm->gnss_codeload_lock);
+}
+
+static void s5xxx_load_gnss_fw_locked(struct s5xxx_modem *sm)
 {
 	const struct firmware *fw;
 	char path[S5XXX_FW_PATH_MAX];
@@ -5746,6 +5767,9 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	init_completion(&sm->cp_release);
 	init_completion(&sm->gnss_rsp);
 	INIT_WORK(&sm->boot_work, s5xxx_boot_work);
+	ret = devm_mutex_init(&pdev->dev, &sm->gnss_codeload_lock);
+	if (ret)
+		return ret;
 	INIT_WORK(&sm->pm_work, s5xxx_pm_work);
 	init_waitqueue_head(&sm->fmt_tx_wq);
 	INIT_LIST_HEAD(&sm->fmt_tx_queue);
