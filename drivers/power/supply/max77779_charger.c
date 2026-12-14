@@ -41,7 +41,8 @@
 
 /*
  * How often to re-evaluate the charge tier while charging. The battery moves
- * between tiers over minutes, and each evaluation is two I2C reads.
+ * between tiers over minutes, and each evaluation is two I2C reads -- which
+ * is why the work is freezable: it must not run while the bus is suspended.
  */
 #define CHG_TIER_POLL_MS			30000
 /* Three times the CHG_CV_PRM step, as the vendor policy uses. */
@@ -407,7 +408,7 @@ static int charger_set_bypass(struct max77779_charger *chg, bool bypass)
 	chg->tier_temp_idx = -1;
 	chg->tier_volt_idx = -1;
 	if (chg->fg_psy)
-		mod_delayed_work(system_dfl_wq, &chg->tier_work, 0);
+		mod_delayed_work(system_freezable_wq, &chg->tier_work, 0);
 	power_supply_changed(chg->psy);
 
 	return 0;
@@ -773,8 +774,8 @@ static void tier_work_item(struct work_struct *work)
 	chg->tier_volt_idx = vi;
 
 rearm:
-	schedule_delayed_work(&chg->tier_work,
-			      msecs_to_jiffies(CHG_TIER_POLL_MS));
+	queue_delayed_work(system_freezable_wq, &chg->tier_work,
+			   msecs_to_jiffies(CHG_TIER_POLL_MS));
 }
 
 /*
@@ -882,7 +883,7 @@ static void psy_work_item(struct work_struct *work)
 		charger_set_mode(chg, MAX77779_CHGR_MODE_CHGR_BUCK_ON);
 
 		if (chg->fg_psy)
-			mod_delayed_work(system_wq, &chg->tier_work, 0);
+			mod_delayed_work(system_freezable_wq, &chg->tier_work, 0);
 	} else {
 		cancel_delayed_work(&chg->tier_work);
 		chg->tier_temp_idx = -1;
