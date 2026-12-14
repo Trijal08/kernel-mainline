@@ -60,6 +60,8 @@ struct exynos_s2mpu {
 	void __iomem *base;
 	struct notifier_block genpd_nb;
 	unsigned int num_ctx;
+	bool has_pd;		/* follows a power domain, see genpd_notify() */
+	bool pd_on;		/* that domain is powered, as genpd last told us */
 };
 
 static void exynos_s2mpu_install(struct exynos_s2mpu *s2mpu)
@@ -127,8 +129,15 @@ static int exynos_s2mpu_genpd_notify(struct notifier_block *nb,
 	struct exynos_s2mpu *s2mpu = container_of(nb, struct exynos_s2mpu,
 						  genpd_nb);
 
-	if (action == GENPD_NOTIFY_ON)
+	switch (action) {
+	case GENPD_NOTIFY_ON:
 		exynos_s2mpu_install(s2mpu);
+		WRITE_ONCE(s2mpu->pd_on, true);
+		break;
+	case GENPD_NOTIFY_PRE_OFF:
+		WRITE_ONCE(s2mpu->pd_on, false);
+		break;
+	}
 
 	return NOTIFY_OK;
 }
@@ -179,6 +188,10 @@ static int exynos_s2mpu_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot watch the power domain\n");
 
+	/* Probe runs with the domain powered: the install above just used it. */
+	s2mpu->has_pd = true;
+	s2mpu->pd_on = true;
+
 	/*
 	 * Nothing here ever takes a reference: the unit has no clients of its
 	 * own, and the masters it guards keep the domain up while they run.
@@ -205,7 +218,23 @@ static int exynos_s2mpu_probe(struct platform_device *pdev)
  */
 static int __maybe_unused exynos_s2mpu_resume_early(struct device *dev)
 {
-	exynos_s2mpu_install(dev_get_drvdata(dev));
+	struct exynos_s2mpu *s2mpu = dev_get_drvdata(dev);
+
+	if (!s2mpu)
+		return 0;
+
+	/*
+	 * A unit whose domain is off cannot be touched -- the access would be
+	 * an SError -- and needs nothing now: it is reinstalled from
+	 * GENPD_NOTIFY_ON whenever the domain powers back up.  One whose
+	 * domain stayed on across the sleep lost its state all the same, as
+	 * firmware powers the whole SoC down, and genpd sends it no notifier,
+	 * so it is reinstalled here like the always-on units.
+	 */
+	if (s2mpu->has_pd && !READ_ONCE(s2mpu->pd_on))
+		return 0;
+
+	exynos_s2mpu_install(s2mpu);
 	return 0;
 }
 
