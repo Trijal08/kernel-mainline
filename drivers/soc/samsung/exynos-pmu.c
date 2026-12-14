@@ -1064,8 +1064,22 @@ static int zumapro_sys_sleep_suspend(void *data)
 
 static void zumapro_sys_sleep_resume(void *data)
 {
+	u32 stat = 0, stat2 = 0;
+
 	if (pm_suspend_target_state != PM_SUSPEND_MEM)
 		return;
+
+	/*
+	 * Report what brought the SoC back, as downstream's
+	 * exynos_show_wakeup_reason() does, before the noirq resume clears
+	 * these with the wakeup mask.  All-zero means the firmware returned
+	 * without a wake source latched: it declined the power-down rather
+	 * than waking from it.
+	 */
+	regmap_read(pmu_context->pmureg, GS101_WAKEUP_STAT, &stat);
+	regmap_read(pmu_context->pmureg, 0x3970, &stat2);
+	pr_info("zumapro: SYS_SLEEP exit, WAKEUP_STAT %#010x WAKEUP2_STAT %#010x\n",
+		stat, stat2);
 
 	zumapro_sys_sleep_disarm();
 	zumapro_restore_sleep_exit_drcg();
