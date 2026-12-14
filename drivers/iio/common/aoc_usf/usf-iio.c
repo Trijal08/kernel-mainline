@@ -112,6 +112,7 @@ struct usf_sensor {
 	u32 handle;		/* USF sensor handle (dst for Create/Reconfig) */
 	u32 client_id;		/* AP-chosen opaque id echoed in samples */
 	u32 sampling_id;	/* live stream id (0 = not streaming) */
+	bool sleep_paused;	/* stopped for system sleep, restart on resume */
 	s64 period_ns;
 	int samp_freq;		/* requested rate in Hz (sampling_frequency) */
 	u8 ndata;		/* data channels (1 scalar, 3 vector) */
@@ -955,11 +956,60 @@ static const struct of_device_id usf_iio_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, usf_iio_of_match);
 
+/*
+ * Pause every live stream across system sleep.  Each sample is an AoC mailbox
+ * message, and an AoC mailbox interrupt wakes the SoC from suspend-to-RAM, so
+ * an accelerometer left streaming at 100 Hz (iio-sensor-proxy does, for screen
+ * rotation) brought komodo straight back out of every deep sleep, about half a
+ * second in.  Downstream gets the same effect from the Android sensor service
+ * stopping non-wakeup sensors when the screen goes off; nothing does that
+ * here, so do it at suspend and restart the same streams on resume.  The IIO
+ * buffers stay enabled throughout: their readers just see a gap.
+ */
+static int usf_iio_suspend(struct device *dev)
+{
+	struct usf_iio *usf = dev_get_drvdata(dev);
+	int i;
+
+	for (i = 0; i < usf->nsensors; i++) {
+		struct usf_sensor *s = usf->sensors[i];
+
+		s->sleep_paused = READ_ONCE(s->sampling_id) != 0;
+		if (s->sleep_paused)
+			usf_stop_sampling(s);
+	}
+
+	return 0;
+}
+
+static int usf_iio_resume(struct device *dev)
+{
+	struct usf_iio *usf = dev_get_drvdata(dev);
+	int i, ret;
+
+	for (i = 0; i < usf->nsensors; i++) {
+		struct usf_sensor *s = usf->sensors[i];
+
+		if (!s->sleep_paused)
+			continue;
+		s->sleep_paused = false;
+		ret = usf_start_sampling(s);
+		if (ret)
+			dev_warn(dev, "%s: cannot restart streaming: %d\n",
+				 s->indio->name, ret);
+	}
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(usf_iio_pm_ops, usf_iio_suspend, usf_iio_resume);
+
 static struct platform_driver usf_iio_driver = {
 	.driver = {
 		.name = "aoc-usf-iio",
 		.of_match_table = usf_iio_of_match,
 		.dev_groups = usf_iio_groups,
+		.pm = pm_sleep_ptr(&usf_iio_pm_ops),
 	},
 	.probe = usf_iio_probe,
 	.remove = usf_iio_remove,
