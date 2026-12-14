@@ -4370,6 +4370,142 @@
 			power-domains = <&pd_hsi1>;
 		};
 
+		/*
+		 * HSI1's stage-2 protection unit, in front of the modem's PCIe
+		 * root complex.  Unlike the DPU and AoC units this one is
+		 * always on, so the genpd notifier that reopens those never
+		 * fires for it -- firmware resets it to blocking across system
+		 * sleep and nothing would reopen it.  The root complex names it
+		 * in access-controllers so the resume order is right: without
+		 * it the CP's first shared-memory DMA after resume faults, and
+		 * the CP stops consuming its queue while the link looks healthy.
+		 */
+		s2mpu_s0_hsi1: s2mpu@12090000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x12090000 0x10000>;
+			#access-controller-cells = <0>;
+		};
+
+		/*
+		 * The S2MPUs below sit in blocks that lose power in suspend-to-RAM.
+		 * Each resets to deny-all when its block powers back up, and
+		 * nothing but this driver reopens it: the bootloader only leaves
+		 * them transparent at boot, and downstream relies on its pKVM
+		 * hypervisor to restore them on resume.  Left out, the first DMA
+		 * after a real SYS_SLEEP dies -- for UFS behind HSI2 that is a
+		 * system-bus fatal error and a read-only root filesystem.
+		 *
+		 * HSI2, MISC and CPUCL0 are powered whenever the SoC is up, so only
+		 * system sleep resets them and resume_early restores them, ahead
+		 * of any consumer's resume.  The others follow a power domain,
+		 * and are restored each time it powers on.  Addresses are
+		 * downstream's zuma-s2mpu.dtsi, which zumapro includes unchanged.
+		 */
+		s2mpu_s0_hsi2: s2mpu@131f0000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x131f0000 0x10000>;
+		};
+
+		s2mpu_s0_misc: s2mpu@101f0000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x101f0000 0x10000>;
+		};
+
+		s2mpu_s0_cpucl0: s2mpu@29c50000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x29c50000 0x10000>;
+		};
+
+		s2mpu_s0_aur: s2mpu@20a80000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x20a80000 0x10000>;
+			power-domains = <&pd_aur>;
+		};
+
+		s2mpu_s0_bw: s2mpu@1a670000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1a670000 0x10000>;
+			power-domains = <&pd_bw>;
+		};
+
+		s2mpu_s0_eh: s2mpu@16c70000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x16c70000 0x10000>;
+			power-domains = <&pd_eh>;
+		};
+
+		s2mpu_s0_g2d: s2mpu@1a8a0000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1a8a0000 0x10000>;
+			power-domains = <&pd_g2d>;
+		};
+
+		s2mpu_s0_g3d: s2mpu@1ee70000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1ee70000 0x10000>;
+			power-domains = <&pd_g3d>;
+		};
+
+		s2mpu_s0_gdc: s2mpu@1d4f0000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1d4f0000 0x10000>;
+			power-domains = <&pd_gdc>;
+		};
+
+		s2mpu_s0_gse: s2mpu@1d8a0000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1d8a0000 0x10000>;
+			power-domains = <&pd_gse>;
+		};
+
+		s2mpu_s0_mcsc: s2mpu@1d0d0000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1d0d0000 0x10000>;
+			power-domains = <&pd_mcsc>;
+		};
+
+		s2mpu_s0_rgbp: s2mpu@1c4d0000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1c4d0000 0x10000>;
+			power-domains = <&pd_rgbp>;
+		};
+
+		s2mpu_s1_rgbp: s2mpu@1c510000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1c510000 0x10000>;
+			power-domains = <&pd_rgbp>;
+		};
+
+		s2mpu_s0_tnr: s2mpu@1ccb0000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1ccb0000 0x10000>;
+			power-domains = <&pd_tnr>;
+		};
+
+		s2mpu_s1_tnr: s2mpu@1ccf0000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1ccf0000 0x10000>;
+			power-domains = <&pd_tnr>;
+		};
+
+		s2mpu_s2_tnr: s2mpu@1cd30000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1cd30000 0x10000>;
+			power-domains = <&pd_tnr>;
+		};
+
+		s2mpu_s0_tpu: s2mpu@1a370000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1a370000 0x10000>;
+			power-domains = <&pd_tpu>;
+		};
+
+		s2mpu_s0_yuvp: s2mpu@1c8a0000 {
+			compatible = "google,s2mpu-v9";
+			reg = <0x1c8a0000 0x10000>;
+			power-domains = <&pd_yuvp>;
+		};
+
 		sysreg_hsi1: syscon@12020000 {
 			compatible = "google,gs101-hsi1-sysreg", "syscon";
 			reg = <0x12020000 0x2000>;
