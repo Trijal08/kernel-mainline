@@ -106,13 +106,17 @@ struct max77779_charger {
 	struct regulator_dev *otg_rdev;
 	/* Optional external VBUS boost enable (e.g. komodo extbst-ctl). */
 	struct gpio_desc *ext_bst_ctl;
-	struct mutex lock; /* protects mode */
+	struct mutex lock; /* protects mode and bypass */
 	enum max77779_chgr_mode mode;
+	/* An external charge pump (direct charging) has the battery */
+	bool bypass;
 	struct max77779_chg_profile profile;
 	struct power_supply *fg_psy;
 	struct delayed_work tier_work;
 	int tier_temp_idx;
 	int tier_volt_idx;
+	/* The tier's own charge current, which may exceed what CHGCC holds */
+	int tier_cc_ua;
 };
 
 /* The CHG_CNFG_* registers CHGPROT gates drop writes silently while locked. */
@@ -156,6 +160,11 @@ static int get_status(struct max77779_charger *chg)
 {
 	u32 val;
 	int ret;
+
+	scoped_guard(mutex, &chg->lock) {
+		if (chg->bypass)
+			return POWER_SUPPLY_STATUS_CHARGING;
+	}
 
 	ret = regmap_read(chg->regmap, MAX77779_CHGR_REG_CHG_DETAILS_01, &val);
 	if (ret)
@@ -323,6 +332,23 @@ static int charger_set_mode(struct max77779_charger *chg,
 
 	guard(mutex)(&chg->lock);
 
+	/* A charge pump owns the battery; only charger_set_bypass() ends that */
+	if (chg->bypass && mode != MAX77779_CHGR_MODE_ALL_OFF &&
+	    mode != MAX77779_CHGR_MODE_OTG_BOOST_ON)
+		return 0;
+
+	if (mode == MAX77779_CHGR_MODE_ALL_OFF ||
+	    mode == MAX77779_CHGR_MODE_OTG_BOOST_ON) {
+		if (chg->bypass) {
+			ret = regmap_clear_bits(chg->regmap,
+						MAX77779_CHGR_REG_CHG_CNFG_00,
+						MAX77779_CHGR_REG_CHG_CNFG_00_CP_EN);
+			if (ret)
+				return ret;
+			chg->bypass = false;
+		}
+	}
+
 	if (chg->mode == mode)
 		return 0;
 
@@ -335,7 +361,87 @@ static int charger_set_mode(struct max77779_charger *chg,
 	return 0;
 }
 
+/*
+ * Hand the battery to an external charge pump, or take it back.  Direct
+ * charging runs the input at twice the battery voltage or more, which the
+ * buck must not regulate against: the vendor stack parks the charger in
+ * ALLOW_BYP with CP_EN set for it, and so does this.
+ */
+static int charger_set_bypass(struct max77779_charger *chg, bool bypass)
+{
+	int ret;
+
+	scoped_guard(mutex, &chg->lock) {
+		if (chg->bypass == bypass)
+			return 0;
+
+		if (bypass) {
+			if (chg->mode != MAX77779_CHGR_MODE_CHGR_BUCK_ON &&
+			    chg->mode != MAX77779_CHGR_MODE_BUCK_ON)
+				return -EBUSY;
+			ret = regmap_update_bits(chg->regmap,
+						 MAX77779_CHGR_REG_CHG_CNFG_00,
+						 MAX77779_CHGR_REG_CHG_CNFG_00_MODE |
+						 MAX77779_CHGR_REG_CHG_CNFG_00_CP_EN,
+						 MAX77779_CHGR_MODE_ALLOW_BYP |
+						 MAX77779_CHGR_REG_CHG_CNFG_00_CP_EN);
+			if (ret)
+				return ret;
+			chg->mode = MAX77779_CHGR_MODE_ALLOW_BYP;
+		} else {
+			ret = regmap_update_bits(chg->regmap,
+						 MAX77779_CHGR_REG_CHG_CNFG_00,
+						 MAX77779_CHGR_REG_CHG_CNFG_00_MODE |
+						 MAX77779_CHGR_REG_CHG_CNFG_00_CP_EN,
+						 MAX77779_CHGR_MODE_BUCK_ON);
+			if (ret)
+				return ret;
+			chg->mode = MAX77779_CHGR_MODE_BUCK_ON;
+		}
+		chg->bypass = bypass;
+	}
+
+	dev_info(chg->dev, "%s direct charging\n", bypass ? "entering" : "leaving");
+
+	/* Back on the buck: let the charge tier pick the mode and limits again */
+	chg->tier_temp_idx = -1;
+	chg->tier_volt_idx = -1;
+	if (chg->fg_psy)
+		mod_delayed_work(system_dfl_wq, &chg->tier_work, 0);
+	power_supply_changed(chg->psy);
+
+	return 0;
+}
+
+static int get_charge_type(struct max77779_charger *chg)
+{
+	u32 val;
+	int ret;
+
+	scoped_guard(mutex, &chg->lock) {
+		if (chg->bypass)
+			return POWER_SUPPLY_CHARGE_TYPE_BYPASS;
+	}
+
+	ret = regmap_read(chg->regmap, MAX77779_CHGR_REG_CHG_DETAILS_01, &val);
+	if (ret)
+		return ret;
+
+	switch (FIELD_GET(MAX77779_CHGR_REG_CHG_DETAILS_01_CHG_DTLS, val)) {
+	case CHG_DTLS_DEAD_BATTERY:
+		return POWER_SUPPLY_CHARGE_TYPE_TRICKLE;
+	case CHG_DTLS_CC:
+		return POWER_SUPPLY_CHARGE_TYPE_FAST;
+	case CHG_DTLS_CV:
+	case CHG_DTLS_TOP_OFF:
+		return POWER_SUPPLY_CHARGE_TYPE_STANDARD;
+	default:
+		return POWER_SUPPLY_CHARGE_TYPE_NONE;
+	}
+}
+
 static const enum power_supply_property max77779_charger_props[] = {
+	POWER_SUPPLY_PROP_CHARGE_TYPE,
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_STATUS,
@@ -345,6 +451,8 @@ static const enum power_supply_property max77779_charger_props[] = {
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 };
 
+static bool tier_bypassed(struct max77779_charger *chg);
+
 static int max77779_charger_get_property(struct power_supply *psy,
 					 enum power_supply_property psp,
 					 union power_supply_propval *pval)
@@ -353,6 +461,9 @@ static int max77779_charger_get_property(struct power_supply *psy,
 	int ret;
 
 	switch (psp) {
+	case POWER_SUPPLY_PROP_CHARGE_TYPE:
+		ret = get_charge_type(chg);
+		break;
 	case POWER_SUPPLY_PROP_ONLINE:
 		ret = get_online(chg);
 		break;
@@ -366,7 +477,12 @@ static int max77779_charger_get_property(struct power_supply *psy,
 		ret = get_health(chg);
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
-		ret = get_fast_charge_current(chg);
+		/*
+		 * Bypassed, the buck's own limit is moot: report what the tier
+		 * asks for, which is the charge pump's target.
+		 */
+		ret = tier_bypassed(chg) ? READ_ONCE(chg->tier_cc_ua) :
+					   get_fast_charge_current(chg);
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
 		ret = get_float_voltage(chg);
@@ -397,6 +513,18 @@ static int max77779_charger_set_property(struct power_supply *psy,
 	struct max77779_charger *chg = power_supply_get_drvdata(psy);
 
 	switch (psp) {
+	case POWER_SUPPLY_PROP_CHARGE_TYPE:
+		switch (pval->intval) {
+		case POWER_SUPPLY_CHARGE_TYPE_BYPASS:
+			if (get_online(chg) <= 0)
+				return -ENODEV;
+			return charger_set_bypass(chg, true);
+		case POWER_SUPPLY_CHARGE_TYPE_FAST:
+		case POWER_SUPPLY_CHARGE_TYPE_STANDARD:
+			return charger_set_bypass(chg, false);
+		default:
+			return -EINVAL;
+		}
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
 		return set_fast_charge_current(chg, pval->intval);
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
@@ -412,6 +540,7 @@ static int max77779_charger_prop_is_writeable(struct power_supply *psy,
 					      enum power_supply_property psp)
 {
 	switch (psp) {
+	case POWER_SUPPLY_PROP_CHARGE_TYPE:
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
@@ -556,7 +685,14 @@ static bool tier_mode_is_ours(struct max77779_charger *chg)
 	guard(mutex)(&chg->lock);
 
 	return chg->mode == MAX77779_CHGR_MODE_CHGR_BUCK_ON ||
-	       chg->mode == MAX77779_CHGR_MODE_BUCK_ON;
+	       chg->mode == MAX77779_CHGR_MODE_BUCK_ON || chg->bypass;
+}
+
+static bool tier_bypassed(struct max77779_charger *chg)
+{
+	guard(mutex)(&chg->lock);
+
+	return chg->bypass;
 }
 
 static void tier_work_item(struct work_struct *work)
@@ -567,7 +703,9 @@ static void tier_work_item(struct work_struct *work)
 	union power_supply_propval temp, vbatt;
 	int ti, vi, cc_ua, ret;
 
-	if (!tier_mode_is_ours(chg) || get_online(chg) <= 0)
+	/* Bypassed, CHGIN_STS reads offline: the FET is open on purpose */
+	if (!tier_mode_is_ours(chg) ||
+	    (!tier_bypassed(chg) && get_online(chg) <= 0))
 		return;
 
 	ret = power_supply_get_property(chg->fg_psy, POWER_SUPPLY_PROP_TEMP,
@@ -589,6 +727,9 @@ static void tier_work_item(struct work_struct *work)
 				 "battery at %d.%d C is outside the charge profile; charging off\n",
 				 temp.intval / 10, abs(temp.intval % 10));
 		chg->tier_temp_idx = -1;
+		WRITE_ONCE(chg->tier_cc_ua, 0);
+		if (tier_bypassed(chg))
+			charger_set_bypass(chg, false);
 		charger_set_mode(chg, MAX77779_CHGR_MODE_BUCK_ON);
 		goto rearm;
 	}
@@ -596,6 +737,7 @@ static void tier_work_item(struct work_struct *work)
 	ti = tier_temp_idx(p, temp.intval);
 	vi = tier_volt_idx(p, vbatt.intval);
 	cc_ua = p->cc_limits[ti * p->n_volt + vi];
+	WRITE_ONCE(chg->tier_cc_ua, cc_ua);
 
 	if (ti == chg->tier_temp_idx && vi == chg->tier_volt_idx)
 		goto rearm;
@@ -606,6 +748,8 @@ static void tier_work_item(struct work_struct *work)
 			 p->volt_limits[vi] / 1000000,
 			 p->volt_limits[vi] % 1000000 / 1000,
 			 temp.intval / 10, abs(temp.intval % 10));
+		if (tier_bypassed(chg))
+			charger_set_bypass(chg, false);
 		charger_set_mode(chg, MAX77779_CHGR_MODE_BUCK_ON);
 	} else {
 		ret = set_float_voltage(chg, p->volt_limits[vi]);
