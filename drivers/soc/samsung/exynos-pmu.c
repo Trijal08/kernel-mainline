@@ -1065,6 +1065,36 @@ static int gs401_sys_sleep_suspend(void *data)
 	return 0;
 }
 
+/*
+ * GIC distributor, for reporting what aborted a SYS_SLEEP entry.  When the
+ * firmware declines the power-down because a wake event was already pending,
+ * it latches nothing in WAKEUP_STAT; downstream then dumps GICD_ISPENDR
+ * (its exynos-pm "gicd_ispendrn_base") to name the interrupt, and so do we.
+ */
+static void __iomem *gs401_gicd;
+#define GS401_GICD_ISPENDR(n)		(0x200 + 4 * (n))
+#define GS401_GIC_NR_PEND_REGS	32
+
+static void gs401_report_sleep_abort(void)
+{
+	char buf[160];
+	int len = 0, i, bit;
+
+	if (!gs401_gicd)
+		return;
+
+	/* ISPENDR0 is SGIs and PPIs, which always look pending around here. */
+	for (i = 1; i < GS401_GIC_NR_PEND_REGS && len < sizeof(buf) - 8; i++) {
+		unsigned long pend = readl(gs401_gicd + GS401_GICD_ISPENDR(i));
+
+		for_each_set_bit(bit, &pend, 32)
+			len += scnprintf(buf + len, sizeof(buf) - len, " %d",
+					 32 * i + bit);
+	}
+	pr_info("gs401: SYS_SLEEP aborted early, pending GIC INTIDs:%s\n",
+		len ? buf : " none");
+}
+
 static void gs401_sys_sleep_resume(void *data)
 {
 	u32 stat = 0, stat2 = 0;
@@ -1083,6 +1113,8 @@ static void gs401_sys_sleep_resume(void *data)
 	regmap_read(pmu_context->pmureg, 0x3970, &stat2);
 	pr_info("gs401: SYS_SLEEP exit, WAKEUP_STAT %#010x WAKEUP2_STAT %#010x\n",
 		stat, stat2);
+	if (!stat && !stat2)
+		gs401_report_sleep_abort();
 
 	gs401_sys_sleep_disarm();
 	gs401_restore_sleep_exit_drcg();
@@ -1534,6 +1566,13 @@ static int exynos_pmu_probe(struct platform_device *pdev)
 			return ret;
 		}
 		register_syscore(&gs401_sys_sleep_syscore);
+		{
+			struct device_node *gic __free(device_node) =
+				of_find_compatible_node(NULL, NULL, "arm,gic-v3");
+
+			if (gic)
+				gs401_gicd = of_iomap(gic, 0);
+		}
 	}
 
 	if (devm_of_platform_populate(dev))
