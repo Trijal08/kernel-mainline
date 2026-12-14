@@ -1004,7 +1004,14 @@ static int qbt_probe(struct platform_device *pdev)
 	if (rc)
 		return rc;
 
-	device_init_wakeup(dev, true);
+	/*
+	 * Capable of waking the system, but not enabled by default.  The IPC
+	 * line also fires on the sensor's own housekeeping, and armed it ended
+	 * every suspend-to-RAM on komodo within seconds -- tee-fprintd closes
+	 * the sensor before sleep, so there is no screen-off unlock for it to
+	 * serve.  Write "enabled" to power/wakeup to have it wake the system.
+	 */
+	device_set_wakeup_capable(dev, true);
 	dev_info(dev, "Qualcomm ultrasonic fingerprint IPC handler ready%s\n",
 		 drvdata->is_wuhb_connected ? " (WUHB connected)" : "");
 
@@ -1015,7 +1022,7 @@ static void qbt_remove(struct platform_device *pdev)
 {
 	struct qbt_drvdata *drvdata = platform_get_drvdata(pdev);
 
-	device_init_wakeup(&pdev->dev, false);
+	device_set_wakeup_capable(&pdev->dev, false);
 	qbt_destroy_devices(drvdata);
 }
 
