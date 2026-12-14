@@ -1019,6 +1019,7 @@ static int exynos_zuma_pcie_link_park(struct exynos_pcie *ep);
 static int exynos_zuma_pcie_suspend_noirq(struct exynos_pcie *ep)
 {
 	struct dw_pcie *pci = &ep->pci;
+	enum dw_pcie_ltssm ltssm;
 
 	ep->sleep_relink = false;
 
@@ -1028,7 +1029,17 @@ static int exynos_zuma_pcie_suspend_noirq(struct exynos_pcie *ep)
 		return 0;
 	}
 
-	if (ep->wifi_phy_off || !dw_pcie_link_up(pci))
+	if (ep->wifi_phy_off)
+		return 0;
+
+	/*
+	 * Not dw_pcie_link_up(): that asks for L0, and an idle Wi-Fi link sits
+	 * in ASPM L1.  Missing it here left the link up while the controller's
+	 * power domain went down underneath it, and the endpoint came back
+	 * inaccessible.  Anything from Recovery through L1 is a trained link.
+	 */
+	ltssm = exynos_zuma_pcie_get_ltssm(pci);
+	if (ltssm < DW_PCIE_LTSSM_RCVRY_LOCK || ltssm > DW_PCIE_LTSSM_L1_IDLE)
 		return 0;
 
 	ep->sleep_relink = true;
