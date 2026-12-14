@@ -1080,11 +1080,9 @@ static void gs401_report_sleep_abort(void)
 	char buf[160];
 	int len = 0, i, bit;
 
-	if (!gs401_gicd)
-		return;
-
 	/* ISPENDR0 is SGIs and PPIs, which always look pending around here. */
-	for (i = 1; i < GS401_GIC_NR_PEND_REGS && len < sizeof(buf) - 8; i++) {
+	for (i = 1; gs401_gicd && i < GS401_GIC_NR_PEND_REGS &&
+	     len < sizeof(buf) - 8; i++) {
 		unsigned long pend = readl(gs401_gicd + GS401_GICD_ISPENDR(i));
 
 		for_each_set_bit(bit, &pend, 32)
@@ -1093,6 +1091,26 @@ static void gs401_report_sleep_abort(void)
 	}
 	pr_info("gs401: SYS_SLEEP aborted early, pending GIC INTIDs:%s\n",
 		len ? buf : " none");
+
+	/*
+	 * An external interrupt asserted at a wake-enabled pin aborts the
+	 * entry at the PMU without ever pending in the GIC (it is masked at
+	 * the pin controller during suspend), so show the PMU's view of the
+	 * EINT inputs as well, against the wake masks pinctrl programmed.
+	 */
+	{
+		static const unsigned int in[] = { GS101_EINT_INT_IN,
+			GS101_EINT2_INT_IN, GS101_EINT3_INT_IN };
+		u32 v[3], m[3];
+
+		for (i = 0; i < 3; i++) {
+			regmap_read(pmu_context->pmureg, in[i], &v[i]);
+			regmap_read(pmu_context->pmureg,
+				    GS101_EINT_WAKEUP_MASK + 4 * i, &m[i]);
+		}
+		pr_info("gs401: EINT_IN %#010x %#010x %#010x, wake mask %#010x %#010x %#010x\n",
+			v[0], v[1], v[2], m[0], m[1], m[2]);
+	}
 }
 
 static void gs401_sys_sleep_resume(void *data)
