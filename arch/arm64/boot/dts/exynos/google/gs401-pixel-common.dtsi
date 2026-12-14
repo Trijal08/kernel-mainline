@@ -557,7 +557,7 @@
 						| PDO_FIXED_HIGHER_CAP
 						| PDO_FIXED_DUAL_ROLE))
 				     PDO_FIXED(9000, 2200, 0)
-				     PDO_PPS_APDO(5000, 11000, 3000)>;
+				     PDO_PPS_APDO(5000, 21000, 3000)>;
 			sink-vdos = <VDO_IDH(1, 1, IDH_PTYPE_PERIPH, 0,
 					     IDH_PTYPE_DFP_HOST, 2, 0x18d1)
 				     VDO_CERT(0x0)
@@ -702,7 +702,7 @@
 		/* OTG VBUS sourced via the TCPC's external-boost enable */
 		extbst-gpios = <&max77759tcpc 0 GPIO_ACTIVE_HIGH>;
 
-		charger {
+		max77779_chg: charger {
 			compatible = "maxim,max77779-charger";
 
 			monitored-battery = <&battery>;
