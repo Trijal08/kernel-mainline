@@ -1849,6 +1849,7 @@ S2MPG10_VOLTAGE_RANGE(s2mpg15_ldo, 10, 700000, 700000, 2275000, STEP_25_MV);
 	.vsel_mask	= GENMASK(5, 0),				\
 	.enable_reg	= S2MPG14_PMIC_L##_num##M_CTRL,			\
 	.enable_mask	= _emask,					\
+	.enable_val	= _emask,	/* operating mode ON, see below */	\
 }
 
 #define regulator_desc_s2mpg15_buck(_num, _supply, _range) {		\
@@ -1893,13 +1894,14 @@ S2MPG10_VOLTAGE_RANGE(s2mpg15_ldo, 10, 700000, 700000, 2275000, STEP_25_MV);
 	.vsel_mask	= _vmask,					\
 	.enable_reg	= _eregreg,					\
 	.enable_mask	= _emask,					\
+	.enable_val	= _emask,	/* operating mode ON, see below */	\
 }
 
 static const struct regulator_desc s2mpg14_regulators[] = {
 	regulator_desc_s2mpg14_buck(7, "vinb7m", s2mpg14_buck_vranges1),
-	regulator_desc_s2mpg14_ldo(4, "vinl4m", s2mpg14_ldo_vranges4, BIT(7)),
+	regulator_desc_s2mpg14_ldo(4, "vinl4m", s2mpg14_ldo_vranges4, GENMASK(7, 6)),
 	regulator_desc_s2mpg14_ldo(5, "vinl5m", s2mpg14_ldo_vranges5, GENMASK(7, 6)),
-	regulator_desc_s2mpg14_ldo(25, "vinl25m", s2mpg14_ldo_vranges5, BIT(7)),
+	regulator_desc_s2mpg14_ldo(25, "vinl25m", s2mpg14_ldo_vranges5, GENMASK(7, 6)),
 };
 
 /*
@@ -1918,7 +1920,16 @@ static const struct regulator_ops s2mpg15_reg_enable_only_ops = {
 	.disable		= regulator_disable_regmap,
 };
 
-/* LxS_CTRL bit 7 is the plain on/off enable; bits 5:0 are the selector. */
+/*
+ * S2MPG14/S2MPG15 LDO enables are two-bit operating modes, not on/off bits:
+ * 00 off, 01 on until the SoC drops PWREN for sleep, 10 on only while the SoC
+ * requests the TCXO, 11 on.  "Enabled" has to mean 11 (downstream's
+ * SEC_OPMODE_ON), so both bits are the mask and both are the value.  Setting
+ * only bit 7 left whatever the bootloader had in bit 6 -- 10, TCXO-controlled,
+ * on the GNSS rails -- which the regulator core read as on, and those rails
+ * then dropped with the TCXO in every suspend-to-RAM: the KEPLER receiver came
+ * back powered down.  Bits 5:0 are the voltage selector.
+ */
 #define regulator_desc_s2mpg15_ldo_en(_num) {				\
 	.name		= "ldo"#_num"s",				\
 	.of_match	= of_match_ptr("ldo"#_num"s"),			\
@@ -1928,7 +1939,8 @@ static const struct regulator_ops s2mpg15_reg_enable_only_ops = {
 	.type		= REGULATOR_VOLTAGE,				\
 	.owner		= THIS_MODULE,					\
 	.enable_reg	= S2MPG15_PMIC_L##_num##S_CTRL,			\
-	.enable_mask	= BIT(7),					\
+	.enable_mask	= GENMASK(7, 6),				\
+	.enable_val	= GENMASK(7, 6),				\
 	.enable_time	= 130,						\
 }
 
@@ -1968,13 +1980,13 @@ static const struct regulator_desc s2mpg15_regulators[] = {
 	/* GNSS core, RF and aux rails */
 	regulator_desc_s2mpg15_ldo(9, "vinl9s", s2mpg15_ldo_vranges9,
 				   GENMASK(5, 0), S2MPG15_PMIC_L9S_CTRL,
-				   BIT(7)),
+				   GENMASK(7, 6)),
 	regulator_desc_s2mpg15_ldo(10, "vinl10s", s2mpg15_ldo_vranges10,
 				   GENMASK(5, 0), S2MPG15_PMIC_L10S_CTRL,
-				   BIT(7)),
+				   GENMASK(7, 6)),
 	regulator_desc_s2mpg15_ldo(11, "vinl11s", s2mpg15_ldo_vranges10,
 				   GENMASK(5, 0), S2MPG15_PMIC_L11S_CTRL,
-				   BIT(7)),
+				   GENMASK(7, 6)),
 	/* AoC sensor rails; see s2mpg15_reg_enable_only_ops above */
 	regulator_desc_s2mpg15_ldo_en(5),
 	regulator_desc_s2mpg15_ldo_en(7),
