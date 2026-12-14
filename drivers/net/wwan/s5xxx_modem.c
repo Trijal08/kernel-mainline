@@ -50,6 +50,7 @@
 #include <linux/pci.h>
 #include <linux/pcie-zumapro.h>
 #include <linux/pm_wakeirq.h>
+#include <linux/suspend.h>
 #include <linux/reset.h>
 #include <linux/seq_file.h>
 #include <linux/sizes.h>
@@ -1131,6 +1132,8 @@ static void s5xxx_relink_restore(struct s5xxx_modem *sm)
 }
 
 #define S5XXX_PARK_SETTLE_MS	30
+/* How long system-sleep prepare waits for a busy CP to park its link. */
+#define S5XXX_PREPARE_PARK_MS	2000
 
 /*
  * The CP idle-parks its PCIe link aggressively (CP2AP_WAKEUP low ~1 s after it
@@ -6276,7 +6279,27 @@ static int s5xxx_prepare(struct device *dev)
 		return -EBUSY;
 	}
 
-	if (!gpiod_get_value(sm->cp2ap_wakeup))
+	/*
+	 * Give a CP that is just finishing up a moment to park first.  Right
+	 * before system sleep, ModemManager narrows the CP's indication filter
+	 * (and other userspace may talk to it too), so the CP has usually just
+	 * been woken to answer and still holds the link: it parks about a second
+	 * after it goes quiet.  Refusing at once turned nearly every
+	 * `systemctl suspend` into a failure, and unlike Android's autosleep
+	 * nothing retries one.  Stop waiting as soon as a real wakeup event
+	 * aborts the suspend anyway.
+	 */
+	if (gpiod_get_value_cansleep(sm->cp2ap_wakeup)) {
+		unsigned long until = jiffies +
+				      msecs_to_jiffies(S5XXX_PREPARE_PARK_MS);
+
+		do {
+			msleep(20);
+		} while (gpiod_get_value_cansleep(sm->cp2ap_wakeup) &&
+			 !pm_wakeup_pending() && time_before(jiffies, until));
+	}
+
+	if (!gpiod_get_value_cansleep(sm->cp2ap_wakeup))
 		return 0;
 
 	/*
