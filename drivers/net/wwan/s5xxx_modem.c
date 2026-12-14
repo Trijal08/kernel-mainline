@@ -6260,6 +6260,50 @@ static void s5xxx_remove(struct pci_dev *pdev)
  * in-kernel notion of call state; there is none here, so reject every high
  * level and let the suspend be retried once the CP parks.
  */
+/*
+ * Park the link ourselves once the CP has let go of it.  At runtime the pm
+ * worker parks on the CP2AP_WAKEUP falling edge, but by system-sleep prepare
+ * that worker is frozen, so a link the CP had only just released stayed up
+ * until the root complex tore it down in its noirq phase -- after PDA_ACTIVE
+ * had dropped -- and the CP answered that surprise teardown by raising
+ * CP2AP_WAKEUP again, which aborted the suspend.  Take the same orderly path
+ * the worker would, so the CP sees an ordinary idle park.
+ */
+static int s5xxx_park_for_sleep(struct s5xxx_modem *sm)
+{
+	unsigned long flags;
+	bool park;
+	int ret = 0;
+
+	mutex_lock(&sm->pcie_onoff_lock);
+	if (!sm->link_up)
+		goto out;
+
+	msleep(S5XXX_PARK_SETTLE_MS);
+	if (gpiod_get_value_cansleep(sm->cp2ap_wakeup)) {
+		ret = -EBUSY;
+		goto out;
+	}
+
+	spin_lock_irqsave(&sm->lock, flags);
+	park = !sm->main_armed || (!s5xxx_tx_pending(sm) && !sm->db_reserved);
+	if (park)
+		sm->link_up = false;
+	spin_unlock_irqrestore(&sm->lock, flags);
+
+	if (park)
+		reset_control_assert(sm->link_rst);
+	else
+		ret = -EBUSY;	/* an AP->CP frame is still in flight */
+out:
+	mutex_unlock(&sm->pcie_onoff_lock);
+	if (ret) {
+		dev_dbg(sm->dev, "CP link busy, aborting system suspend\n");
+		pm_wakeup_event(sm->dev, 0);
+	}
+	return ret;
+}
+
 static int s5xxx_prepare(struct device *dev)
 {
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
@@ -6300,7 +6344,7 @@ static int s5xxx_prepare(struct device *dev)
 	}
 
 	if (!gpiod_get_value_cansleep(sm->cp2ap_wakeup))
-		return 0;
+		return s5xxx_park_for_sleep(sm);
 
 	/*
 	 * Report it as a wakeup event rather than failing a later callback:
