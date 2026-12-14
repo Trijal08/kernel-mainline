@@ -6165,7 +6165,6 @@ static void s5xxx_remove(struct pci_dev *pdev)
 	 * the in-flight handler, so cancel_work_sync() then flushes the last relink
 	 * before the endpoint state it touches goes away.
 	 */
-	disable_irq_wake(sm->cp2ap_irq);
 	free_irq(sm->cp2ap_irq, sm);
 	if (sm->cp_active_irq >= 0)
 		free_irq(sm->cp_active_irq, sm);
@@ -6307,7 +6306,6 @@ static void s5xxx_shutdown(struct pci_dev *pdev)
 		if (sm->ndev[i])
 			netif_tx_disable(sm->ndev[i]);
 
-	disable_irq_wake(sm->cp2ap_irq);
 	free_irq(sm->cp2ap_irq, sm);
 	if (sm->cp_active_irq >= 0)
 		free_irq(sm->cp_active_irq, sm);
