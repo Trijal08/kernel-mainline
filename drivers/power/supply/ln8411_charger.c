@@ -1613,6 +1613,7 @@ static int ln8411_probe(struct i2c_client *client)
 		return ret;
 
 	INIT_DELAYED_WORK(&ln->work, ln8411_work);
+	i2c_set_clientdata(client, ln);
 	ln->nb.notifier_call = ln8411_psy_changed;
 	ret = power_supply_reg_notifier(&ln->nb);
 	if (ret)
