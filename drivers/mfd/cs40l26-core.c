@@ -10,6 +10,8 @@
 
 #include <linux/bitfield.h>
 #include <linux/cleanup.h>
+#include <linux/devm-helpers.h>
+#include <linux/firmware.h>
 #include <linux/firmware/cirrus/cs_dsp.h>
 #include <linux/firmware/cirrus/wmfw.h>
 #include <linux/mfd/core.h>
@@ -369,6 +371,8 @@ static int cs40l26_get_model(struct cs40l26 *cs40l26)
 	return 0;
 }
 
+static void cs40l26_recover_work(struct work_struct *work);
+
 static int cs40l26_pm_runtime_setup(struct device *dev)
 {
 	int ret;
@@ -389,6 +393,11 @@ int cs40l26_probe(struct cs40l26 *cs40l26)
 	int ret;
 
 	ret = devm_mutex_init(dev, &cs40l26->lock);
+	if (ret)
+		return ret;
+
+	ret = devm_work_autocancel(dev, &cs40l26->recover_work,
+				   cs40l26_recover_work);
 	if (ret)
 		return ret;
 
@@ -434,20 +443,78 @@ int cs40l26_probe(struct cs40l26 *cs40l26)
 }
 EXPORT_SYMBOL_GPL(cs40l26_probe);
 
+/*
+ * The part has lost the patched firmware -- it was reset, or lost power --
+ * so bring it up again from scratch, as probe does.  Downstream's driver
+ * makes the same "reset decision" when a hibernation exit fails.
+ */
+static void cs40l26_recover_work(struct work_struct *work)
+{
+	struct cs40l26 *cs40l26 = container_of(work, struct cs40l26, recover_work);
+	struct device *dev = cs40l26->dev;
+	int ret;
+
+	dev_warn(dev, "Not answering, resetting and reloading the firmware\n");
+
+	if (cs40l26->reset_gpio) {
+		gpiod_set_value_cansleep(cs40l26->reset_gpio, 1);
+		usleep_range(CS40L26_RESET_PULSE_US, CS40L26_RESET_PULSE_US + 100);
+		gpiod_set_value_cansleep(cs40l26->reset_gpio, 0);
+		usleep_range(CS40L26_CP_READY_US, CS40L26_CP_READY_US + 100);
+	}
+
+	ret = request_firmware(&cs40l26->fw, CS40L26_FW, dev);
+	if (ret) {
+		dev_err(dev, "Failed to request %s: %d\n", CS40L26_FW, ret);
+		return;
+	}
+	/* The wavetable is optional, as at probe */
+	if (firmware_request_nowarn(&cs40l26->bin, CS40L26_WT, dev))
+		cs40l26->bin = NULL;
+
+	ret = cs40l26_reset_dsp(cs40l26);
+	if (ret)
+		dev_err(dev, "Failed to recover the DSP: %d\n", ret);
+
+	release_firmware(cs40l26->bin);
+	release_firmware(cs40l26->fw);
+	cs40l26->bin = NULL;
+	cs40l26->fw = NULL;
+}
+
 static int cs40l26_runtime_suspend(struct device *dev)
 {
 	struct cs40l26 *cs40l26 = dev_get_drvdata(dev);
+	int ret;
 
 	/* No ACK: the part is free to stop answering as soon as this lands */
-	return regmap_write(cs40l26->regmap, CS40L26_DSP_VIRTUAL1_MBOX_1,
-			    CS40L26_ALLOW_HIBER);
+	ret = regmap_write(cs40l26->regmap, CS40L26_DSP_VIRTUAL1_MBOX_1,
+			   CS40L26_ALLOW_HIBER);
+	if (ret) {
+		/*
+		 * Failing to let it hibernate only means it stays awake.  Any
+		 * other error would mark the device broken for good, and every
+		 * later runtime resume -- every effect -- would fail with
+		 * -EINVAL: that is how komodo lost its haptics after a system
+		 * sleep.  Ask the PM core to try again later instead.
+		 */
+		dev_dbg(dev, "Cannot allow hibernation: %d\n", ret);
+		return -EAGAIN;
+	}
+
+	return 0;
 }
 
 static int cs40l26_runtime_resume(struct device *dev)
 {
 	struct cs40l26 *cs40l26 = dev_get_drvdata(dev);
+	int ret;
 
-	return cs40l26_dsp_write(dev, cs40l26->regmap, CS40L26_PREVENT_HIBER);
+	ret = cs40l26_dsp_write(dev, cs40l26->regmap, CS40L26_PREVENT_HIBER);
+	if (ret)
+		queue_work(system_long_wq, &cs40l26->recover_work);
+
+	return ret;
 }
 
 EXPORT_GPL_DEV_PM_OPS(cs40l26_pm_ops) = {
