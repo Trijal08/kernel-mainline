@@ -116,6 +116,9 @@
 #define PCIE_LINK_WAIT_US		50000
 #define PCIE_LINK_WAIT_STEP_US		10
 #define PCIE_PERST_DELAY_US		20000
+/* WL_REG_ON low/high hold times for an endpoint power cycle (downstream dhd) */
+#define PCIE_WLAN_OFF_MS		100
+#define PCIE_WLAN_ON_MS			200
 #define PCIE_GEN3_RELATED		0x890	/* DBI: GEN3 EQ control */
 #define   GEN3_EQ_OFF			0x12000	/* skip Gen3 EQ phases 2/3 */
 /* PMU PCIE_PHY control bit set during link bring-up */
@@ -1055,6 +1058,28 @@ static int exynos_zuma_pcie_resume_noirq(struct exynos_pcie *ep)
 
 	ep->sleep_relink = false;
 	ret = zumapro_pcie_wifi_link_up(ep->pci.dev);
+
+	/*
+	 * A short sleep leaves the endpoint where we parked it, and the relink
+	 * above is all it needs.  After a real suspend-to-RAM it does not
+	 * train at all (the LTSSM stops in Polling) although WL_REG_ON is held
+	 * through the sleep, while the full bring-up at probe -- which powers
+	 * the BCM4390 up from WL_REG_ON low -- always does.  Do what probe
+	 * does and power-cycle the endpoint, then relink once more.  Its
+	 * firmware is gone after that, and brcmfmac reloads it from its
+	 * resume callback.
+	 */
+	if (ret && ep->wlan_gpio) {
+		dev_warn(ep->pci.dev,
+			 "link did not come back after sleep (%d), power-cycling the endpoint\n",
+			 ret);
+		gpiod_set_value_cansleep(ep->perst_gpio, 0);
+		gpiod_set_value_cansleep(ep->wlan_gpio, 0);
+		msleep(PCIE_WLAN_OFF_MS);
+		gpiod_set_value_cansleep(ep->wlan_gpio, 1);
+		msleep(PCIE_WLAN_ON_MS);
+		ret = zumapro_pcie_wifi_link_up(ep->pci.dev);
+	}
 	if (ret)
 		dev_err(ep->pci.dev, "link did not come back after sleep: %d\n",
 			ret);
