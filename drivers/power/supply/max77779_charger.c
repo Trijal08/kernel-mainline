@@ -988,6 +988,11 @@ static void max77779_charger_clear_fship(struct max77779_charger *chg)
 		dev_info(chg->dev, "cleared ship-mode exit reason %u\n", val);
 }
 
+static void max77779_put_psy(void *psy)
+{
+	power_supply_put(psy);
+}
+
 static int max77779_charger_probe(struct platform_device *pdev)
 {
 	struct regulator_config config = { };
@@ -998,8 +1003,6 @@ static int max77779_charger_probe(struct platform_device *pdev)
 	u32 fast_chg_curr, fv;
 	u32 regval;
 	int ret;
-
-	device_set_of_node_from_dev(dev, dev->parent);
 
 	chg = devm_kzalloc(dev, sizeof(*chg), GFP_KERNEL);
 	if (!chg)
@@ -1022,7 +1025,14 @@ static int max77779_charger_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to initialize retry_lock\n");
 
-	chg->ext_bst_ctl = devm_gpiod_get_optional(dev, "extbst", GPIOD_OUT_LOW);
+	/*
+	 * The external boost and the OTG regulator are the PMIC's: they are
+	 * described on its node, beside this cell's own "charger" node.
+	 */
+	chg->ext_bst_ctl = devm_fwnode_gpiod_get_optional(dev,
+							  dev_fwnode(dev->parent),
+							  "extbst", GPIOD_OUT_LOW,
+							  "extbst");
 	if (IS_ERR(chg->ext_bst_ctl))
 		return dev_err_probe(dev, PTR_ERR(chg->ext_bst_ctl),
 				     "Failed to get extbst GPIO\n");
@@ -1034,9 +1044,9 @@ static int max77779_charger_probe(struct platform_device *pdev)
 
 	chg->mode = FIELD_GET(MAX77779_CHGR_REG_CHG_CNFG_00_MODE, regval);
 
-	config.dev = dev;
+	/* Looked up among the PMIC's nodes, where otg-regulator sits */
+	config.dev = dev->parent;
 	config.driver_data = chg;
-	config.of_node = dev_of_node(dev);
 
 	chg->otg_rdev = devm_regulator_register(dev, &max77779_otg_desc,
 						&config);
@@ -1068,13 +1078,22 @@ static int max77779_charger_probe(struct platform_device *pdev)
 		if (info->charge_full_design_uah > 0 &&
 		    !max77779_charger_parse_profile(chg,
 						    info->charge_full_design_uah)) {
-			chg->fg_psy = devm_power_supply_get_by_reference(dev,
-							       "fuel-gauge");
-			if (IS_ERR(chg->fg_psy)) {
+			chg->fg_psy = power_supply_get_by_reference(dev_fwnode(dev),
+								    "fuel-gauge");
+			if (IS_ERR_OR_NULL(chg->fg_psy)) {
+				if (!chg->fg_psy)
+					return dev_err_probe(dev, -EPROBE_DEFER,
+							     "waiting for the fuel gauge\n");
 				dev_warn(dev,
 					 "no fuel-gauge (%ld); charging at the profile ceiling\n",
 					 PTR_ERR(chg->fg_psy));
 				chg->fg_psy = NULL;
+			} else {
+				ret = devm_add_action_or_reset(dev,
+							       max77779_put_psy,
+							       chg->fg_psy);
+				if (ret)
+					return ret;
 			}
 		}
 	}
