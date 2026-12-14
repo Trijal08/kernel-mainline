@@ -764,6 +764,16 @@ struct s5xxx_modem {
 	 * it, so its config is saved once and restored after every bounce.
 	 */
 	struct pci_dev		*bridge;
+	/*
+	 * Known-good config of the endpoint and its root port, taken at boot
+	 * while the link is up.  Every relink restores from these, not from
+	 * pdev->saved_config_space: system suspend saves over that while the
+	 * link is parked, which reads back all-ones from the endpoint and
+	 * reset values from the root port, and pci_restore_state() empties it
+	 * after one use anyway.
+	 */
+	struct pci_saved_state	*pdev_cfg;
+	struct pci_saved_state	*bridge_cfg;
 	void __iomem		*doorbell;
 
 	const struct firmware	*pbl;
@@ -951,6 +961,31 @@ static const char *s5xxx_fw_path(struct s5xxx_modem *sm, char *buf,
 
 
 
+static void s5xxx_restore_ep_cfg(struct s5xxx_modem *sm)
+{
+	if (sm->pdev_cfg)
+		pci_load_saved_state(sm->pdev, sm->pdev_cfg);
+	pci_restore_state(sm->pdev);
+}
+
+static void s5xxx_restore_bridge_cfg(struct s5xxx_modem *sm)
+{
+	if (sm->bridge_cfg)
+		pci_load_saved_state(sm->bridge, sm->bridge_cfg);
+	pci_restore_state(sm->bridge);
+}
+
+/* Snapshot the known-good config; see struct s5xxx_modem::pdev_cfg. */
+static void s5xxx_store_cfg(struct s5xxx_modem *sm)
+{
+	pci_save_state(sm->pdev);
+	kfree(sm->pdev_cfg);
+	sm->pdev_cfg = pci_store_saved_state(sm->pdev);
+	pci_save_state(sm->bridge);
+	kfree(sm->bridge_cfg);
+	sm->bridge_cfg = pci_store_saved_state(sm->bridge);
+}
+
 /*
  * Ring the doorbell with the downstream retry shape: right after a (re)train
  * the EP's memory decode may not be settled yet, so an all-ones read-back
@@ -983,8 +1018,8 @@ static bool s5xxx_send_doorbell(struct s5xxx_modem *sm, u32 val)
 			pci_write_config_word(sm->pdev, PCI_COMMAND, cmd |
 					      PCI_COMMAND_MEMORY |
 					      PCI_COMMAND_MASTER);
-		pci_restore_state(sm->pdev);
-		pci_restore_state(sm->bridge);
+		s5xxx_restore_ep_cfg(sm);
+		s5xxx_restore_bridge_cfg(sm);
 		udelay(100);
 	}
 
@@ -1088,10 +1123,10 @@ static void s5xxx_send_ipc_irq(struct s5xxx_modem *sm, u32 val)
 static void s5xxx_relink_restore(struct s5xxx_modem *sm)
 {
 	pci_set_power_state(sm->pdev, PCI_D0);
-	pci_restore_state(sm->pdev);
+	s5xxx_restore_ep_cfg(sm);
 	pci_set_master(sm->pdev);
 	zumapro_pcie_set_msi_target(sm->rc_dev, sm->msi_phys);
-	pci_restore_state(sm->bridge);
+	s5xxx_restore_bridge_cfg(sm);
 	s5xxx_verify_msi_target(sm);
 }
 
@@ -4859,7 +4894,7 @@ static int s5xxx_boot_bootloader(struct s5xxx_modem *sm)
 			writel(0, sm->ipc + S5XXX_IPC_Q_HEAD_TAIL + 4 * i);
 
 		/* Config (forced BAR0, MSI cap) must survive the re-link. */
-		pci_save_state(pdev);
+		s5xxx_store_cfg(sm);
 
 		/*
 		 * The s5400 mask ROM boots in two stages (vendor
@@ -4926,9 +4961,9 @@ static int s5xxx_boot_bootloader(struct s5xxx_modem *sm)
 		 * boot_stage 0 and the crash reason is never decoded.
 		 */
 		pci_set_power_state(pdev, PCI_D0);
-		pci_restore_state(pdev);
+		s5xxx_restore_ep_cfg(sm);
 		pci_set_master(pdev);
-		pci_restore_state(sm->bridge);
+		s5xxx_restore_bridge_cfg(sm);
 		zumapro_pcie_set_msi_target(sm->rc_dev, sm->msi_phys);
 		s5xxx_verify_msi_target(sm);
 	}
@@ -5019,9 +5054,9 @@ static int s5xxx_dump_boot(struct s5xxx_modem *sm)
 		dev_err(sm->dev, "dump boot: reset/relink failed: %d\n", ret);
 		goto out;
 	}
-	pci_restore_state(sm->pdev);
+	s5xxx_restore_ep_cfg(sm);
 	pci_set_master(sm->pdev);
-	pci_restore_state(sm->bridge);
+	s5xxx_restore_bridge_cfg(sm);
 	zumapro_pcie_set_msi_target(sm->rc_dev, sm->msi_phys);
 	s5xxx_link_diag(sm, "after-dump-reset");
 
@@ -5069,10 +5104,10 @@ static int s5xxx_dump_boot(struct s5xxx_modem *sm)
 		goto out;
 	}
 	pci_set_power_state(sm->pdev, PCI_D0);
-	pci_restore_state(sm->pdev);
+	s5xxx_restore_ep_cfg(sm);
 	pci_set_master(sm->pdev);
 	zumapro_pcie_set_msi_target(sm->rc_dev, sm->msi_phys);
-	pci_restore_state(sm->bridge);
+	s5xxx_restore_bridge_cfg(sm);
 	s5xxx_verify_msi_target(sm);
 
 	buf = kmalloc(S5XXX_SRINFO_DUMP_MAX, GFP_KERNEL);
@@ -5488,7 +5523,7 @@ static void s5xxx_boot_work(struct work_struct *work)
 		goto out_fw;
 	}
 	pci_set_power_state(pdev, PCI_D0);
-	pci_restore_state(pdev);
+	s5xxx_restore_ep_cfg(sm);
 	pci_set_master(pdev);
 
 	/*
@@ -5501,7 +5536,7 @@ static void s5xxx_boot_work(struct work_struct *work)
 	 * re-open the bridge window and re-arm the endpoint-side MSI target.
 	 */
 	zumapro_pcie_set_msi_target(sm->rc_dev, sm->msi_phys);
-	pci_restore_state(sm->bridge);
+	s5xxx_restore_bridge_cfg(sm);
 	s5xxx_verify_msi_target(sm);
 
 	/*
@@ -5909,8 +5944,8 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	 * the endpoint's BARs, so that by the time anything is decoding there
 	 * is something to forward it.
 	 */
-	pci_restore_state(sm->bridge);
-	pci_restore_state(pdev);
+	s5xxx_restore_bridge_cfg(sm);
+	s5xxx_restore_ep_cfg(sm);
 
 	/*
 	 * Downstream keeps every form of link PM off for the whole CP boot
@@ -6204,6 +6239,8 @@ static void s5xxx_remove(struct pci_dev *pdev)
 	for (i = 0; i < S5XXX_OEM_PORTS; i++)
 		s5xxx_fmt_rx_reset(sm->oem[i].rx);
 	release_firmware(sm->pbl);
+	kfree(sm->pdev_cfg);
+	kfree(sm->bridge_cfg);
 	pci_free_irq_vectors(sm->pdev);
 	pci_disable_device(sm->pdev);
 	put_device(sm->rc_dev);
