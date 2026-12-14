@@ -779,6 +779,7 @@ struct s5xxx_modem {
 	struct completion	cp_release;
 	spinlock_t		lock;	/* orders ap2cp_msg word + doorbell */
 	bool			online;
+	bool			ever_online;	/* reached ONLINE at least once */
 
 	/*
 	 * CP-driven runtime PCIe power management (post-ONLINE): the CP parks its
@@ -4057,6 +4058,7 @@ static irqreturn_t s5xxx_irq_handler(int irq, void *data)
 				s5xxx_pktproc_ul_activate(sm);
 			s5xxx_init_ipc_queues(sm);
 			sm->online = true;
+			sm->ever_online = true;
 			/*
 			 * INIT_END is deferred to s5xxx_release_cp(), which runs
 			 * once the ports are published: it is what lets the CP
@@ -6221,6 +6223,21 @@ static void s5xxx_remove(struct pci_dev *pdev)
 static int s5xxx_prepare(struct device *dev)
 {
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
+
+	/*
+	 * Nor while the CP is booting or being recovered, as downstream's
+	 * suspend_cp() refuses whenever a CP that has been powered is not
+	 * ONLINE.  The boot worker bounces the link and is not frozen, so a
+	 * suspend that starts under it races the root complex's park: on
+	 * komodo that hung the late suspend phase outright.  A CP that never
+	 * came up at all (no firmware, say) does not hold suspend off.
+	 */
+	if (work_busy(&sm->boot_work) ||
+	    (READ_ONCE(sm->ever_online) && !READ_ONCE(sm->online))) {
+		dev_dbg(dev, "CP not online, aborting system suspend\n");
+		pm_wakeup_event(dev, 0);
+		return -EBUSY;
+	}
 
 	if (!gpiod_get_value(sm->cp2ap_wakeup))
 		return 0;
