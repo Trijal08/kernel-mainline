@@ -12,6 +12,7 @@
 #include <linux/module.h>
 #include <linux/notifier.h>
 #include <linux/platform_device.h>
+#include <linux/ratelimit.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/string.h>
@@ -37,6 +38,27 @@ struct trusty_log_state {
 	char line[TRUSTY_LINE_MAX];
 };
 
+/*
+ * Trusty's log is not copied into the kernel log by default, as downstream's
+ * driver defaults to log_to_dmesg=never: its applications report routine
+ * conditions at error level (storage, for one, logs an SG_ERR on every
+ * request it cannot serve yet), and on komodo that buried everything else in
+ * dmesg.  Set log_to_dmesg to see it, at most 100 lines a second as
+ * downstream allows.  A line about a Trusty panic is always shown.
+ */
+static bool log_to_dmesg;
+module_param(log_to_dmesg, bool, 0644);
+MODULE_PARM_DESC(log_to_dmesg, "Copy the Trusty log into the kernel log (default: off)");
+
+static DEFINE_RATELIMIT_STATE(trusty_log_ratelimit, HZ, 100);
+
+static void trusty_log_line(struct trusty_log_state *s)
+{
+	if (strstr(s->line, "panic") ||
+	    (READ_ONCE(log_to_dmesg) && __ratelimit(&trusty_log_ratelimit)))
+		dev_info(s->dev, "TZ: %s\n", s->line);
+}
+
 /* Drain [get, put) from the ring, emitting complete lines to the kernel log. */
 static void trusty_log_drain(struct trusty_log_state *s)
 {
@@ -58,7 +80,7 @@ static void trusty_log_drain(struct trusty_log_state *s)
 		if (c == '\n' || n == TRUSTY_LINE_MAX - 1) {
 			s->line[n] = '\0';
 			if (n)
-				dev_info(s->dev, "TZ: %s\n", s->line);
+				trusty_log_line(s);
 			n = 0;
 			if (c != '\n')
 				s->line[n++] = c;
@@ -68,7 +90,7 @@ static void trusty_log_drain(struct trusty_log_state *s)
 	}
 	if (n) {
 		s->line[n] = '\0';
-		dev_info(s->dev, "TZ: %s\n", s->line);
+		trusty_log_line(s);
 	}
 
 	s->get = get;
