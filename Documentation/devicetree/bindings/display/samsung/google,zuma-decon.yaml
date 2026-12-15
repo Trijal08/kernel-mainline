@@ -21,18 +21,24 @@ properties:
     const: google,zuma-decon
 
   reg:
+    minItems: 4
     items:
       - description: DECON_MAIN register block
       - description: DECON_WIN (window control) register block
       - description: DECON_SUB (DSC / DSIMIF) register block
       - description: DECON_WINCON (window configuration) register block
+      - description: DQE (display quality enhancer) register block
+      - description: DQE 3D lookup table
 
   reg-names:
+    minItems: 4
     items:
       - const: main
       - const: win
       - const: sub
       - const: wincon
+      - const: dqe
+      - const: dqe-cgc
 
   interrupts:
     minItems: 1

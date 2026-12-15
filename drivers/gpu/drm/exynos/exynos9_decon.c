@@ -1436,11 +1436,70 @@ decon_mode_valid(struct exynos_drm_crtc *crtc,
 	return MODE_OK;
 }
 
+static bool decon_plane_needs_10bpc(const struct drm_plane_state *state)
+{
+	if (!state->fb || !state->visible)
+		return false;
+
+	switch (state->fb->format->format) {
+	case DRM_FORMAT_ARGB2101010:
+	case DRM_FORMAT_ABGR2101010:
+	case DRM_FORMAT_RGBA1010102:
+	case DRM_FORMAT_BGRA1010102:
+	case DRM_FORMAT_P010:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static int decon_atomic_check(struct exynos_drm_crtc *crtc,
+			      struct drm_crtc_state *crtc_state)
+{
+	struct decon_context *ctx = crtc->ctx;
+	struct drm_atomic_commit *state = crtc_state->state;
+	const struct drm_plane_state *old, *new;
+	struct drm_plane *plane;
+	int i;
+
+	if (!ctx->cal_ops->set_in_bpc)
+		return 0;
+
+	/*
+	 * The pipe runs at one depth, set in every DPP. A plane coming or
+	 * going that needs 10 bits can change it, which the planes that are
+	 * not otherwise part of this commit have to hear about.
+	 */
+	for_each_oldnew_plane_in_state(state, plane, old, new, i)
+		if (decon_plane_needs_10bpc(old) != decon_plane_needs_10bpc(new))
+			return drm_atomic_add_affected_planes(state, &crtc->base);
+
+	return 0;
+}
+
+/* The depth the state now being committed calls for. */
+static unsigned int decon_pipe_bpc(struct decon_context *ctx)
+{
+	struct drm_plane *plane;
+
+	if (ctx->config.out_bpc == 10)
+		return 10;
+
+	drm_for_each_plane_mask(plane, ctx->drm_dev,
+				ctx->crtc->base.state->plane_mask)
+		if (decon_plane_needs_10bpc(plane->state))
+			return 10;
+
+	return 8;
+}
+
 static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
 {
 	struct decon_context *ctx = crtc->ctx;
 
 	ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
+
+	ctx->config.in_bpc = decon_pipe_bpc(ctx);
 }
 
 static enum decon_blend_mode to_decon_blend_mode(u16 drm_blend_mode)
@@ -1489,8 +1548,13 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
 	 */
 	decon_set_win_color_map(window, false);
 
-	dpp_update(window->dpp, state);
-	dpu_dma_update(dma_ctx, window->dpp->type, state);
+	if (window->dpp->ops) {
+		window->dpp->ops->update(window->dpp, dma_ctx, state,
+					 ctx->config.in_bpc);
+	} else {
+		dpp_update(window->dpp, state);
+		dpu_dma_update(dma_ctx, window->dpp->type, state);
+	}
 
 	ctx->cal_ops->enable_window(ctx, window->idx, config);
 
@@ -1660,6 +1724,9 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
 		ctx->cal_ops->win_update_req(ctx, window->idx);
 	}
 	ctx->disable_mask = 0;
+
+	if (ctx->cal_ops->set_in_bpc)
+		ctx->cal_ops->set_in_bpc(ctx);
 
 	/*
 	 * Always request a global shadow-update latch. Skipping it while a window
@@ -1911,6 +1978,7 @@ static const struct exynos_drm_crtc_ops decon_crtc_ops = {
 	.enable_vblank = decon_enable_vblank,
 	.disable_vblank = decon_disable_vblank,
 	.mode_valid = decon_mode_valid,
+	.atomic_check = decon_atomic_check,
 	.atomic_begin = decon_atomic_begin,
 	.update_plane = decon_update_plane,
 	.disable_plane = decon_disable_plane,
@@ -1951,14 +2019,7 @@ static const unsigned int capabilities[WINDOWS_NR] = {
 	[CURSOR_WIN] = DECON_WIN_BLEND_CAPS,
 };
 
-/*
- * 8-bit RGB + 565 only.  The IDMA can read the 10-bit (2101010/1010102)
- * orders, but the DPP block / DECON output bit-depth path is not wired for
- * 10bpc, so a 10-bit scanout buffer (e.g. KWin's AR30/ARGB2101010) renders as
- * garbage.  Advertising 8-bit only makes the compositor fall back to a format
- * that scans out correctly; re-add the 10-bit orders once the 10bpc pipe
- * (DECON output + DSC) is implemented.
- */
+/* What a DPP that does not describe itself is taken to support. */
 static const u32 dpp_gf_formats[] = {
 	DRM_FORMAT_ARGB8888,	DRM_FORMAT_ABGR8888,	DRM_FORMAT_RGBA8888,
 	DRM_FORMAT_BGRA8888,	DRM_FORMAT_XRGB8888,	DRM_FORMAT_XBGR8888,
@@ -2032,6 +2093,8 @@ static int decon_bind(struct device *dev, struct device *master, void *data)
 		win->plane_config.zpos = i;
 		win->plane_config.type = decon_win_types[i];
 		win->plane_config.capabilities = capabilities[i];
+		if (win->dpp->ops)
+			win->dpp->ops->init_plane(win->dpp, &win->plane_config);
 
 		ret = exynos_plane_init(drm_dev, &win->plane, i,
 					&win->plane_config);

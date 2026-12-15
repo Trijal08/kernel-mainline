@@ -268,9 +268,31 @@ enum dpp_state {
 	DPP_STATE_WAIT_OFF,
 };
 
+struct exynos_dpp_context;
+struct exynos_dpu_dma_context;
+struct platform_device;
+
+/* What a DPP that needs more than its format and size set provides. */
+struct exynos_dpp_ops {
+	int (*init)(struct exynos_dpp_context *dpp, struct platform_device *pdev);
+	void (*init_plane)(struct exynos_dpp_context *dpp,
+			   struct exynos_drm_plane_config *config);
+	/* programs the channel's DMA too; @pipe_bpc is the DECON's depth */
+	void (*update)(struct exynos_dpp_context *dpp,
+		       struct exynos_dpu_dma_context *dma,
+		       const struct exynos_drm_plane_state *state,
+		       unsigned int pipe_bpc);
+};
+
+extern const struct exynos_dpp_ops zuma_dpp_ops;
+
 struct exynos_dpp_context {
 	struct device *dev;
+	const struct exynos_dpp_ops *ops;
 	void __iomem *regs;
+	void __iomem *scl_coef;
+	void __iomem *sramc;
+	void __iomem *hdr_comm;
 
 	u32 type;
 	struct clk *aclk;

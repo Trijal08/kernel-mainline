@@ -33,6 +33,19 @@ struct exynos_dpu_dma_context {
 	void *dma_priv;
 };
 
+/* A fetch, for the SoCs whose DPP driver works out the details itself. */
+struct dpu_dma_config {
+	dma_addr_t addr[2];
+	u32 format;			/* as the DMA numbers them */
+	u32 fb_w, fb_h;			/* the whole buffer, in pixels */
+	u32 src_x, src_y, src_w, src_h;	/* the part of it to fetch */
+	bool afbc;
+	bool mirror_h, mirror_v;	/* left to right, top to bottom */
+	bool turn;			/* a quarter, clockwise */
+};
+
+void dpu_dma_configure(struct exynos_dpu_dma_context *ctx, unsigned int ch,
+		       const struct dpu_dma_config *cfg);
 int dpu_dma_update(struct exynos_dpu_dma_context *ctx, unsigned int idma,
 		   struct exynos_drm_plane_state *state);
 

@@ -386,6 +386,57 @@ int dpu_dma_update(struct exynos_dpu_dma_context *ctx, unsigned int idma,
 	return 0;
 }
 
+/*
+ * zuma keeps the Exynos Auto v9 register offsets used above, but not what the
+ * low bits of IN_CON mean.
+ */
+#define ZUMA_IDMA_MIRROR_V		BIT(4)
+#define ZUMA_IDMA_MIRROR_H		BIT(5)
+#define ZUMA_IDMA_TURN			BIT(6)
+#define ZUMA_IDMA_AFBC_EN		BIT(3)
+#define ZUMA_IDMA_MODE_MASK		GENMASK(6, 0)
+
+#define ZUMA_IDMA_AFBC_PARAM		0x0070
+#define ZUMA_IDMA_AFBC_BLK_16X16	0
+
+#define ZUMA_IDMA_RECOVERY_CTRL		0x0080
+#define ZUMA_IDMA_RECOVERY_NUM_MAX	GENMASK(31, 1)
+#define ZUMA_IDMA_RECOVERY_EN		BIT(0)
+
+void dpu_dma_configure(struct exynos_dpu_dma_context *ctx, unsigned int ch,
+		       const struct dpu_dma_config *cfg)
+{
+	u32 mode = 0;
+
+	dma_reg_init(ctx, ch, 0);
+
+	dma_write(ctx, ch, IDMA_IN_BASE_ADDR_Y, cfg->addr[0]);
+	dma_write(ctx, ch, IDMA_IN_BASE_ADDR_C, cfg->addr[1]);
+	dma_write(ctx, ch, IDMA_SRC_WIDTH, IDMA_SRC_WIDTH_F(cfg->fb_w));
+	dma_write(ctx, ch, IDMA_SRC_HEIGHT, IDMA_SRC_HEIGHT_F(cfg->fb_h));
+	dma_write(ctx, ch, IDMA_SRC_OFFSET, IDMA_SRC_OFFSET_Y(cfg->src_y) |
+					    IDMA_SRC_OFFSET_X(cfg->src_x));
+	dma_write(ctx, ch, IDMA_IMG_SIZE, IDMA_IMG_HEIGHT(cfg->src_h) |
+					  IDMA_IMG_WIDTH(cfg->src_w));
+
+	if (cfg->mirror_h)
+		mode |= ZUMA_IDMA_MIRROR_H;
+	if (cfg->mirror_v)
+		mode |= ZUMA_IDMA_MIRROR_V;
+	if (cfg->turn)
+		mode |= ZUMA_IDMA_TURN;
+	if (cfg->afbc)
+		mode |= ZUMA_IDMA_AFBC_EN;
+
+	dma_write_mask(ctx, ch, IDMA_IN_CON,
+		       IDMA_IMG_FORMAT(cfg->format) | mode,
+		       IDMA_IMG_FORMAT_MASK | ZUMA_IDMA_MODE_MASK);
+	dma_write(ctx, ch, ZUMA_IDMA_AFBC_PARAM, ZUMA_IDMA_AFBC_BLK_16X16);
+	dma_write(ctx, ch, ZUMA_IDMA_RECOVERY_CTRL,
+		  ZUMA_IDMA_RECOVERY_NUM_MAX |
+		  (cfg->afbc ? ZUMA_IDMA_RECOVERY_EN : 0));
+}
+
 static int dma_bind(struct device *dev, struct device *master, void *data)
 {
 	struct exynos_dpu_dma_context *ctx = dev_get_drvdata(dev);
