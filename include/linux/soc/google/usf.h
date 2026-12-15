@@ -137,17 +137,6 @@ int usf_session_start_sampling(struct usf_session *s, u32 handle,
 			       u32 client_id, u32 *sampling_id);
 
 /**
- * usf_session_reconfig() - retune a live stream
- * @enable: false does NOT stop the stream -- the firmware ignores it. Use
- *          usf_session_stop_sampling().
- *
- * Fire-and-forget: sent without waiting for a response, since a dropped retune
- * costs only the old rate.
- */
-int usf_session_reconfig(struct usf_session *s, u32 handle, u32 sampling_id,
-			 s64 period_ns, s64 max_latency_ns, bool enable);
-
-/**
  * usf_session_stop_sampling() - StopSampling on a live stream
  *
  * Must be this request and its response must be checked: the firmware silently

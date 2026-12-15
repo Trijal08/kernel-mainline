@@ -18,6 +18,7 @@
 #define pr_fmt(fmt) "usf-iio: " fmt
 
 #include <linux/ctype.h>
+#include <linux/devm-helpers.h>
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/kernel.h>
@@ -27,8 +28,10 @@
 #include <linux/platform_device.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
+#include <linux/sysfs.h>
 #include <linux/timekeeping.h>
 #include <linux/unaligned.h>
+#include <linux/wait.h>
 #include <linux/workqueue.h>
 
 #include <linux/iio/buffer.h>
@@ -63,6 +66,18 @@
  */
 #define USF_IIO_MODE		USF_MODE_FUSED
 
+/* How long a stream started by a one-shot read outlives the last such read. */
+#define USF_RAW_IDLE_MS		5000
+/* How long a one-shot read waits for a stream it started to deliver. */
+#define USF_RAW_WAIT_MS		300
+
+/*
+ * The proximity sensor reports a distance, and only ever one of two: this when
+ * nothing is there, and 0 when something is.
+ */
+#define USF_PROX_RANGE		5
+#define USF_PROX_NEAR_LEVEL	3
+
 static bool autopoll = true;
 module_param(autopoll, bool, 0644);
 MODULE_PARM_DESC(autopoll,
@@ -91,9 +106,9 @@ struct usf_iio {
 	struct usf_session *usf;
 
 	/*
-	 * Serialises this driver's stream transitions (start / stop / retune)
-	 * so a retune cannot race a stop into leaving the AoC streaming a
-	 * sampling_id nothing stops again. The session has its own lock for the
+	 * Serialises this driver's stream transitions, so two of them cannot
+	 * race into leaving the AoC streaming a sampling_id nothing stops
+	 * again. The session has its own lock for the
 	 * wire, which says nothing about the order of *our* state changes.
 	 */
 	struct mutex stream_lock;
@@ -109,13 +124,25 @@ struct usf_iio {
 struct usf_sensor {
 	struct usf_iio *usf;
 	struct iio_dev *indio;	/* owning IIO device */
-	u32 handle;		/* USF sensor handle (dst for Create/Reconfig) */
+	u32 handle;		/* USF sensor handle (dst for CreateSampling) */
 	u32 client_id;		/* AP-chosen opaque id echoed in samples */
 	u32 sampling_id;	/* live stream id (0 = not streaming) */
-	bool sleep_paused;	/* stopped for system sleep, restart on resume */
-	s64 period_ns;
+
+	/*
+	 * One AoC stream serves both the buffer and one-shot reads, and runs
+	 * while either wants it. Written under stream_lock; buffer_on is also
+	 * written under sample_lock, which is what lets the sample path test it.
+	 */
+	bool buffer_on;
+	bool raw_on;
+	bool sleep_paused;	/* held off for system sleep */
+	unsigned long raw_last_read;	/* jiffies */
+	struct delayed_work raw_idle_work;
+	wait_queue_head_t sample_wq;	/* woken on every sample */
+
 	int samp_freq;		/* requested rate in Hz (sampling_frequency) */
 	u8 ndata;		/* data channels (1 scalar, 3 vector) */
+	bool is_distance;	/* report USF_PROX_RANGE minus the value */
 
 	/*
 	 * Scale: samples quantise to raw = round(value / resolution), so raw is
@@ -194,6 +221,7 @@ static const unsigned long usf_scan_masks_2axis[] = { GENMASK(1, 0), 0 };
 	.type = _type,						\
 	.modified = 1,						\
 	.channel2 = IIO_MOD_##_mod,				\
+	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),		\
 	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE),	\
 	.info_mask_shared_by_all = BIT(IIO_CHAN_INFO_SAMP_FREQ),	\
 	.ext_info = usf_ext_info,				\
@@ -241,8 +269,38 @@ static const struct iio_chan_spec usf_magn_channels[] = {
 static const struct iio_chan_spec usf_light_channels[] = {
 	USF_SCALAR_CHANNELS(IIO_LIGHT),
 };
+
+static ssize_t usf_prox_near_level(struct iio_dev *indio_dev, uintptr_t priv,
+				   const struct iio_chan_spec *chan, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", USF_PROX_NEAR_LEVEL);
+}
+
+static const struct iio_chan_spec_ext_info usf_prox_ext_info[] = {
+	{
+		.name = "nearlevel",
+		.shared = IIO_SEPARATE,
+		.read = usf_prox_near_level,
+	},
+	{ }
+};
+
+/* Unitless, higher is closer: there is no scale to apply. */
 static const struct iio_chan_spec usf_prox_channels[] = {
-	USF_SCALAR_CHANNELS(IIO_PROXIMITY),
+	{
+		.type = IIO_PROXIMITY,
+		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),
+		.info_mask_shared_by_all = BIT(IIO_CHAN_INFO_SAMP_FREQ),
+		.ext_info = usf_prox_ext_info,
+		.scan_index = 0,
+		.scan_type = {
+			.sign = 's',
+			.realbits = 32,
+			.storagebits = 32,
+			.endianness = IIO_LE,
+		},
+	},
+	IIO_CHAN_SOFT_TIMESTAMP(1),
 };
 static const struct iio_chan_spec usf_pressure_channels[] = {
 	USF_SCALAR_CHANNELS(IIO_PRESSURE),
@@ -324,7 +382,59 @@ static const struct usf_type_map {
 	  ARRAY_SIZE(usf_temp_channels), 2, usf_scan_masks_2axis, 1000000000000ULL },
 };
 
-static int usf_start_sampling(struct usf_sensor *s);
+static int usf_update_stream(struct usf_sensor *s);
+static void usf_stop_sampling(struct usf_sensor *s);
+
+/*
+ * Keep the stream running for one-shot reads, starting it if need be. These
+ * share the AoC stream with the buffer rather than competing for it, so any
+ * number of readers can poll a sensor that something else is streaming.
+ */
+static int usf_raw_get(struct usf_sensor *s)
+{
+	struct usf_iio *usf = s->usf;
+	int ret = 0;
+
+	WRITE_ONCE(s->raw_last_read, jiffies);
+
+	if (READ_ONCE(s->raw_on))
+		return 0;
+
+	mutex_lock(&usf->stream_lock);
+	if (!s->raw_on) {
+		/* Whatever an earlier stream left behind is out of date. */
+		if (!s->sampling_id)
+			WRITE_ONCE(s->have_last, false);
+		WRITE_ONCE(s->raw_on, true);
+		ret = usf_update_stream(s);
+		if (ret)
+			WRITE_ONCE(s->raw_on, false);
+		else
+			schedule_delayed_work(&s->raw_idle_work,
+					      msecs_to_jiffies(USF_RAW_IDLE_MS));
+	}
+	mutex_unlock(&usf->stream_lock);
+
+	return ret;
+}
+
+static void usf_raw_idle_work(struct work_struct *work)
+{
+	struct usf_sensor *s = container_of(to_delayed_work(work),
+					    struct usf_sensor, raw_idle_work);
+	struct usf_iio *usf = s->usf;
+	unsigned long expires;
+
+	mutex_lock(&usf->stream_lock);
+	expires = READ_ONCE(s->raw_last_read) + msecs_to_jiffies(USF_RAW_IDLE_MS);
+	if (time_before(jiffies, expires)) {
+		schedule_delayed_work(&s->raw_idle_work, expires - jiffies);
+	} else {
+		WRITE_ONCE(s->raw_on, false);
+		usf_update_stream(s);
+	}
+	mutex_unlock(&usf->stream_lock);
+}
 
 static int usf_read_raw(struct iio_dev *indio_dev,
 			struct iio_chan_spec const *chan,
@@ -335,24 +445,27 @@ static int usf_read_raw(struct iio_dev *indio_dev,
 	switch (mask) {
 	case IIO_CHAN_INFO_RAW: {
 		int idx = chan->scan_index;
-		int ret;
+		long ret;
 
 		if (idx < 0 || idx >= ARRAY_SIZE(s->last))
 			return -EINVAL;
 
 		/*
-		 * Nothing streams until someone asks. Start on the first read
-		 * and leave it running: these are on-change sensors, so the
-		 * traffic is negligible and stopping between polls would mean
-		 * never having a value to return.
+		 * Nothing streams until someone asks. The stream then runs on
+		 * between reads: some of these sensors report only on change,
+		 * so stopping after each read would mean never having a value
+		 * to return.
 		 */
-		if (!READ_ONCE(s->sampling_id)) {
-			ret = usf_start_sampling(s);
-			if (ret)
-				return ret;
-		}
+		ret = usf_raw_get(s);
+		if (ret)
+			return ret;
 
-		if (!READ_ONCE(s->have_last))
+		ret = wait_event_interruptible_timeout(s->sample_wq,
+						       READ_ONCE(s->have_last),
+						       msecs_to_jiffies(USF_RAW_WAIT_MS));
+		if (ret < 0)
+			return ret;
+		if (!ret)
 			return -EAGAIN;
 
 		*val = READ_ONCE(s->last[idx]);
@@ -373,9 +486,10 @@ static int usf_read_raw(struct iio_dev *indio_dev,
 
 /*
  * Set the sampling rate. The AoC picks the nearest supported ODR, so the value
- * read back is what was requested, not necessarily what streams. A live stream
- * is retuned in place (ReconfigSampling keeps the sampling_id); otherwise the
- * rate takes effect at the next buffer enable.
+ * read back is what was requested, not necessarily what streams.
+ *
+ * A live stream is replaced with one at the new rate. The firmware has a
+ * request to retune a stream in place, but it stops sending samples after it.
  */
 static int usf_write_raw(struct iio_dev *indio_dev,
 			 struct iio_chan_spec const *chan,
@@ -383,44 +497,24 @@ static int usf_write_raw(struct iio_dev *indio_dev,
 {
 	struct usf_sensor *s = iio_priv(indio_dev);
 	struct usf_iio *usf = s->usf;
-	s64 period_ns;
-	u32 sid;
-	int ret;
+	int ret = 0;
 
 	if (mask != IIO_CHAN_INFO_SAMP_FREQ)
 		return -EINVAL;
 	if (val <= 0 || val > 1000000)		/* keep period_ns >= 1000 ns */
 		return -EINVAL;
 
-	s->samp_freq = val;
-	period_ns = 1000000000LL / val;
-
-	/*
-	 * Read sampling_id *inside* stream_lock, and hold it across the retune.
-	 * usf_stop_sampling() (buffer disable) clears sampling_id under the same
-	 * lock before it sends its StopSampling, so if we observe a live sid here
-	 * a concurrent stop cannot have disabled yet and its disable is
-	 * serialised after our enable. Otherwise we would risk leaving the AoC
-	 * streaming a sampling_id that nothing stops again.
-	 */
-	ret = 0;
 	mutex_lock(&usf->stream_lock);
-	spin_lock(&usf->sample_lock);
-	sid = s->sampling_id;
-	spin_unlock(&usf->sample_lock);
-	if (sid) {
-		ret = usf_session_reconfig(usf->usf, s->handle, sid, period_ns,
-					   0, true);
-		if (ret >= 0)
-			s->period_ns = period_ns;
+	if (s->samp_freq != val) {
+		s->samp_freq = val;
+		if (s->sampling_id) {
+			usf_stop_sampling(s);
+			ret = usf_update_stream(s);
+		}
 	}
 	mutex_unlock(&usf->stream_lock);
 
-	if (ret < 0) {
-		dev_warn(usf->dev, "ReconfigSampling(rate) failed: %d\n", ret);
-		return ret;
-	}
-	return 0;
+	return ret;
 }
 
 static const struct iio_info usf_iio_info = {
@@ -559,10 +653,11 @@ static void usf_handle_sample(struct usf_iio *usf, const u8 *pay, u32 plen)
 
 	/*
 	 * Hold sample_lock across the sampling_id lookup and the pushes:
-	 * usf_stop_sampling() clears sampling_id under the same lock on buffer
-	 * disable, so once it returns no push can be in flight to race the IIO
-	 * buffer teardown. iio_push_to_buffers is non-sleeping (kfifo), so this
-	 * is safe under a spinlock.
+	 * usf_buffer_predisable() clears buffer_on under the same lock, so once
+	 * it returns no push can be in flight to race the IIO buffer teardown,
+	 * even if the stream itself runs on for one-shot reads.
+	 * iio_push_to_buffers is non-sleeping (kfifo), so this is safe under a
+	 * spinlock.
 	 */
 	spin_lock(&usf->sample_lock);
 	for (k = 0; k < usf->nsensors; k++) {
@@ -599,12 +694,20 @@ static void usf_handle_sample(struct usf_iio *usf, const u8 *pay, u32 plen)
 			scan.chan[d] = usf_scale_sample(match,
 				get_unaligned_le32(pay + off + 8 + d * 4));
 
-		memcpy(match->last, scan.chan, sizeof(match->last));
-		match->have_last = true;
+		if (match->is_distance)
+			scan.chan[0] = USF_PROX_RANGE -
+				       clamp(scan.chan[0], 0, USF_PROX_RANGE);
 
-		iio_push_to_buffers_with_ts(indio, &scan, sizeof(scan), ts);
+		memcpy(match->last, scan.chan, sizeof(match->last));
+		WRITE_ONCE(match->have_last, true);
+
+		if (match->buffer_on)
+			iio_push_to_buffers_with_ts(indio, &scan, sizeof(scan),
+						    ts);
 	}
 	spin_unlock(&usf->sample_lock);
+
+	wake_up_interruptible(&match->sample_wq);
 }
 
 /*
@@ -629,51 +732,78 @@ static int usf_start_sampling(struct usf_sensor *s)
 	period_ns = 1000000000LL / (s->samp_freq > 0 ? s->samp_freq : 50);
 	s->client_id = 0xC0DE0000u | s->handle;
 
-	mutex_lock(&usf->stream_lock);
 	ret = usf_session_start_sampling(usf->usf, s->handle, USF_IIO_MODE,
 					 period_ns, s->client_id, &sid);
-	if (!ret) {
-		s->period_ns = period_ns;
-		spin_lock(&usf->sample_lock);
-		s->sampling_id = sid;
-		spin_unlock(&usf->sample_lock);
-	}
-	mutex_unlock(&usf->stream_lock);
-
 	if (ret)
 		return ret;
 
-	dev_info(usf->dev, "%s streaming: sampling_id=%u period=%lld ns\n",
-		 s->indio->name, sid, period_ns);
+	spin_lock(&usf->sample_lock);
+	s->sampling_id = sid;
+	spin_unlock(&usf->sample_lock);
+
+	dev_dbg(usf->dev, "%s streaming: sampling_id=%u period=%lld ns\n",
+		s->indio->name, sid, period_ns);
 	return 0;
 }
 
 /* StopSampling: end the AoC stream for this sensor. */
-static int usf_stop_sampling(struct usf_sensor *s)
+static void usf_stop_sampling(struct usf_sensor *s)
 {
 	struct usf_iio *usf = s->usf;
 	u32 sid;
 
-	mutex_lock(&usf->stream_lock);
 	spin_lock(&usf->sample_lock);
 	sid = s->sampling_id;
 	s->sampling_id = 0;		/* stop accepting samples immediately */
 	spin_unlock(&usf->sample_lock);
-	if (sid)
-		usf_session_stop_sampling(usf->usf, s->handle, sid);
-	mutex_unlock(&usf->stream_lock);
+
+	usf_session_stop_sampling(usf->usf, s->handle, sid);
+}
+
+/* Start or stop the AoC stream to match who wants it. */
+static int usf_update_stream(struct usf_sensor *s)
+{
+	bool want = (s->buffer_on || s->raw_on) && !s->sleep_paused;
+
+	lockdep_assert_held(&s->usf->stream_lock);
+
+	if (want && !s->sampling_id)
+		return usf_start_sampling(s);
+	if (!want && s->sampling_id)
+		usf_stop_sampling(s);
 
 	return 0;
 }
 
+static int usf_set_buffer_on(struct usf_sensor *s, bool on)
+{
+	struct usf_iio *usf = s->usf;
+	int ret;
+
+	mutex_lock(&usf->stream_lock);
+	spin_lock(&usf->sample_lock);
+	s->buffer_on = on;
+	spin_unlock(&usf->sample_lock);
+
+	ret = usf_update_stream(s);
+	if (ret) {
+		spin_lock(&usf->sample_lock);
+		s->buffer_on = false;
+		spin_unlock(&usf->sample_lock);
+	}
+	mutex_unlock(&usf->stream_lock);
+
+	return ret;
+}
+
 static int usf_buffer_postenable(struct iio_dev *indio_dev)
 {
-	return usf_start_sampling(iio_priv(indio_dev));
+	return usf_set_buffer_on(iio_priv(indio_dev), true);
 }
 
 static int usf_buffer_predisable(struct iio_dev *indio_dev)
 {
-	return usf_stop_sampling(iio_priv(indio_dev));
+	return usf_set_buffer_on(iio_priv(indio_dev), false);
 }
 
 static const struct iio_buffer_setup_ops usf_buffer_ops = {
@@ -722,6 +852,8 @@ static int usf_register_sensor(struct usf_iio *usf, u32 handle,
 	s->indio = indio;
 	s->handle = handle;
 	s->ndata = map->ndata;
+	s->is_distance = map->channels == usf_prox_channels;
+	init_waitqueue_head(&s->sample_wq);
 	s->samp_freq = rate > 0 ? rate : 50;
 	usf_set_scale(s, map, res_bits);
 
@@ -731,6 +863,12 @@ static int usf_register_sensor(struct usf_iio *usf, u32 handle,
 	indio->channels = map->channels;
 	indio->num_channels = map->num_channels;
 	indio->available_scan_masks = map->scan_masks;
+
+	/* Ahead of the registration, so it is cancelled after the last read. */
+	ret = devm_delayed_work_autocancel(usf->dev, &s->raw_idle_work,
+					   usf_raw_idle_work);
+	if (ret)
+		return ret;
 
 	ret = devm_iio_kfifo_buffer_setup(usf->dev, indio, &usf_buffer_ops);
 	if (ret)
@@ -974,9 +1112,10 @@ static int usf_iio_suspend(struct device *dev)
 	for (i = 0; i < usf->nsensors; i++) {
 		struct usf_sensor *s = usf->sensors[i];
 
-		s->sleep_paused = READ_ONCE(s->sampling_id) != 0;
-		if (s->sleep_paused)
-			usf_stop_sampling(s);
+		mutex_lock(&usf->stream_lock);
+		s->sleep_paused = true;
+		usf_update_stream(s);
+		mutex_unlock(&usf->stream_lock);
 	}
 
 	return 0;
@@ -990,10 +1129,10 @@ static int usf_iio_resume(struct device *dev)
 	for (i = 0; i < usf->nsensors; i++) {
 		struct usf_sensor *s = usf->sensors[i];
 
-		if (!s->sleep_paused)
-			continue;
+		mutex_lock(&usf->stream_lock);
 		s->sleep_paused = false;
-		ret = usf_start_sampling(s);
+		ret = usf_update_stream(s);
+		mutex_unlock(&usf->stream_lock);
 		if (ret)
 			dev_warn(dev, "%s: cannot restart streaming: %d\n",
 				 s->indio->name, ret);
