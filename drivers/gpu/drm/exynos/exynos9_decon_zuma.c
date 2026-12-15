@@ -217,6 +217,9 @@ static void __iomem *zd_main[ZD_MAX_DECON];
 static void __iomem *zd_win[ZD_MAX_DECON];
 static void __iomem *zd_sub[ZD_MAX_DECON];
 static void __iomem *zd_wincon[ZD_MAX_DECON];
+/* not every device tree describes these two */
+static void __iomem *zd_dqe[ZD_MAX_DECON];
+static void __iomem *zd_dqe_cgc[ZD_MAX_DECON];
 
 static inline u32 zd_main_read(u32 id, u32 off)
 {
@@ -841,6 +844,17 @@ static int zuma_decon_init(struct decon_context *ctx,
 		blocks[i].base[id] = base;
 	}
 
+	if (platform_get_resource_byname(pdev, IORESOURCE_MEM, "dqe")) {
+		zd_dqe[id] = devm_platform_ioremap_resource_byname(pdev, "dqe");
+		if (IS_ERR(zd_dqe[id]))
+			return PTR_ERR(zd_dqe[id]);
+
+		zd_dqe_cgc[id] = devm_platform_ioremap_resource_byname(pdev,
+								       "dqe-cgc");
+		if (IS_ERR(zd_dqe_cgc[id]))
+			return PTR_ERR(zd_dqe_cgc[id]);
+	}
+
 	return 0;
 }
 
@@ -889,6 +903,32 @@ static bool zuma_use_single_panel_dsc(const struct decon_context *ctx,
 	       dsc->slice_count == 2 && dsc->slice_width * 2 == dsc->pic_width &&
 	       (of_machine_is_compatible("google,tokay") ||
 		of_machine_is_compatible("google,komodo"));
+}
+
+/*
+ * Put every stage of the DQE in a known state, which is off. The bootloader
+ * may have left any of them on, and they all take effect together.
+ */
+static void zuma_reg_dqe_init(u32 id, u32 width, u32 height)
+{
+	static const u16 stages[] = {
+		ZQ_ATC_CONTROL, ZQ_HSC_CONTROL, ZQ_GAMMA_MATRIX_CON,
+		ZQ_DEGAMMA_CON, ZQ_LINEAR_MATRIX_CON, ZQ_REGAMMA_CON,
+		ZQ_CGC_DITHER, ZQ_DISP_DITHER,
+	};
+	void __iomem *dqe = zd_dqe[id];
+	int i;
+
+	writel(height << 16 | width, dqe + ZQ_TOP_IMG_SIZE);
+	writel(height << 16 | width, dqe + ZQ_TOP_FRM_SIZE);
+	writel(height * width, dqe + ZQ_TOP_FRM_PXL_NUM);
+	writel(0, dqe + ZQ_TOP_PARTIAL_START);
+	writel(0, dqe + ZQ_TOP_PARTIAL_CON);
+
+	for (i = 0; i < ARRAY_SIZE(stages); i++)
+		writel(0, dqe + stages[i]);
+
+	writel(0, zd_dqe_cgc[id] + ZQ_CGC_CON);
 }
 
 static int zuma_decon_enable(struct decon_context *ctx)
@@ -950,6 +990,8 @@ static int zuma_decon_enable(struct decon_context *ctx)
 		zuma_reg_set_outfifo_size(id, cfg->image_width,
 					  cfg->image_height);
 	}
+	if (zd_dqe[id])
+		zuma_reg_dqe_init(id, cfg->image_width, cfg->image_height);
 	zuma_reg_init_trigger(id, &cfg->mode);
 	zuma_reg_clear_int_all(id);
 
@@ -1109,6 +1151,34 @@ static u32 zuma_decon_clear_interrupt(struct decon_context *ctx,
 	return pend;
 }
 
+/*
+ * The panel link carries 8 bits a colour. Left to itself the output takes the
+ * bottom eight of a 10-bit pipe, which wraps around every quarter of the range,
+ * so something has to bring the depth down: the last stage of the DQE on
+ * DECON0, and a plain ditherer that needs no setting up on the others.
+ */
+static void zuma_decon_set_in_bpc(struct decon_context *ctx)
+{
+	const struct decon_config *cfg = &ctx->config;
+	bool dither = cfg->in_bpc == 10 && cfg->out_bpc == 8;
+	u32 path = dither ? ZD_ENHANCE_DITHER_ON : 0;
+	u32 id = ctx->idx;
+
+	zuma_reg_set_bpc(id, cfg->in_bpc);
+
+	if (!id && zd_dqe[id]) {
+		if (dither)
+			path |= ZD_ENHANCE_DQE_ON;
+		writel(dither ? ZQ_DITHER_EN : 0, zd_dqe[id] + ZQ_DISP_DITHER);
+		zd_main_write_mask(id, ZD_SHD_REG_UP_REQ, ~0,
+				   ZD_SHD_REG_UP_REQ_DQE);
+	}
+
+	zd_main_write_mask(id, ZD_DATA_PATH_CON_0, path,
+			   ZD_ENHANCE_DQE_ON | ZD_ENHANCE_DITHER_ON);
+}
+
+
 const struct decon_cal_ops zuma_decon_cal_ops = {
 	.init			= zuma_decon_init,
 	.enable			= zuma_decon_enable,
@@ -1121,5 +1191,6 @@ const struct decon_cal_ops zuma_decon_cal_ops = {
 	.win_status		= zuma_decon_win_status,
 	.win_update_req_get	= zuma_decon_win_update_req_get,
 	.update_req_global	= zuma_decon_update_req_global,
+	.set_in_bpc		= zuma_decon_set_in_bpc,
 	.clear_interrupt	= zuma_decon_clear_interrupt,
 };
