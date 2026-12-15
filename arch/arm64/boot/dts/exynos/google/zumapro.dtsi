@@ -5220,10 +5220,24 @@
 		 * (channel_map[0] = 5 -> base + 0x5000 = 0x19905000).
 		 */
 		dpu_dma: dma-controller@19900000 {
-			compatible = "samsung,exynosauto-dpu-dma";
+			compatible = "google,zuma-dpu-dma";
 			reg = <0x19900000 0x7000>,	/* DPUF0 ch0-6  */
 			      <0x19d00000 0x7000>;	/* DPUF1 ch7-13 */
-			interrupts = <GIC_SPI 261 IRQ_TYPE_LEVEL_HIGH 0>; /* IDMA GF0 (ch5) */
+			/* one per channel, in channel order */
+			interrupts = <GIC_SPI 256 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 257 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 258 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 259 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 260 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 261 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 262 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 283 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 284 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 285 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 286 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 287 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 288 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 289 IRQ_TYPE_LEVEL_HIGH 0>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>, <&pd_dpuf1>;
