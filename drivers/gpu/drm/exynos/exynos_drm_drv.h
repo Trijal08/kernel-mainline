@@ -105,6 +105,16 @@ struct exynos_drm_plane {
  * @pixel_formats: supported pixel formats.
  * @num_pixel_formats: number of elements in 'pixel_formats'.
  * @capabilities: supported features (see EXYNOS_DRM_PLANE_CAP_*)
+ *
+ * The rest is for hardware that does its own checking, and may be left out:
+ *
+ * @modifiers: supported format modifiers, ending in DRM_FORMAT_MOD_INVALID.
+ * @rotations: supported DRM_MODE_ROTATE_* and DRM_MODE_REFLECT_* bits.
+ * @color_encodings: supported YCbCr encodings, one bit each.
+ * @format_mod_supported: whether a format goes with a modifier.
+ * @atomic_check: validates a plane state and fills in its crtc rectangle, in
+ *	place of the common checks.
+ * @priv: for the two functions above.
  */
 
 struct exynos_drm_plane_config {
@@ -113,6 +123,16 @@ struct exynos_drm_plane_config {
 	const uint32_t *pixel_formats;
 	unsigned int num_pixel_formats;
 	unsigned int capabilities;
+
+	const u64 *modifiers;
+	unsigned int rotations;
+	unsigned int color_encodings;
+	bool (*format_mod_supported)(struct exynos_drm_plane *plane,
+				     u32 format, u64 modifier);
+	int (*atomic_check)(struct exynos_drm_plane *plane,
+			    struct exynos_drm_plane_state *state,
+			    struct drm_crtc_state *crtc_state);
+	void *priv;
 };
 
 /*
