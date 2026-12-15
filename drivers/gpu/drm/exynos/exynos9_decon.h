@@ -16,6 +16,7 @@
 #define _EXYNOS9_DECON_H_
 
 #include <linux/types.h>
+#include <linux/wait.h>
 #include <linux/workqueue.h>
 
 #include <video/videomode.h>
@@ -168,9 +169,15 @@ struct decon_context {
 	/* resets since the last good frame, and since boot */
 	atomic_t recovery_attempts;
 	unsigned int recovery_count;
+	/* the next frame is wanted in memory, and the last one was */
+	bool wb_requested;
+	bool wb_on;
+	/* the frame is still to be written, so is not over when it is sent */
+	atomic_t wb_pending;
 	int irq_ext; /* resource conflict and timeout, 0 if not wired up */
 	/* frames armed but not yet frame-done; the trigger masks at zero */
 	atomic_t frames_pending;
+	wait_queue_head_t frame_done_wq;
 
 	/* device ops */
 	const struct decon_cal_ops *cal_ops;
@@ -212,6 +219,8 @@ struct decon_cal_ops {
 	void (*update_req_global)(struct decon_context *ctx);
 	/* optional: apply config.in_bpc with the next update */
 	void (*set_in_bpc)(struct decon_context *ctx);
+	/* optional: feed the writeback path with the next update, or stop */
+	void (*set_writeback)(struct decon_context *ctx, bool on);
 	u32 (*clear_interrupt)(struct decon_context *ctx, enum decon_irq irq);
 };
 

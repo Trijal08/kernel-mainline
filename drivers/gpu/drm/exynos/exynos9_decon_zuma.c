@@ -354,14 +354,32 @@ static void zuma_reg_set_bpc(u32 id, u32 bpc)
 
 /*
  * Static SRAM assignment for bring-up (vendor: decon0 owns 11 instances,
- * decon1 the next 11, decon2 shares the rest dynamically). Only the primary
- * path is programmed; the secondary (CWB) path is left disabled.
+ * decon1 the next 11, decon2 shares the rest dynamically). decon2 is not used,
+ * so the rest goes to whichever DECON is writing frames back to memory.
  */
 static const u64 zd_pri_sram[ZD_MAX_DECON] = {
 	GENMASK_ULL(10, 0),
 	GENMASK_ULL(21, 11),
 	0,
 };
+
+#define ZD_SHARED_SRAM	GENMASK_ULL(32, 22)
+
+static void zuma_reg_set_writeback_sram(u32 id, bool on)
+{
+	u64 sram = on ? ZD_SHARED_SRAM : 0;
+	int i, j;
+
+	for (j = 0; j < ZD_SRAM_EN_OF_PRI_REG_CNT; j++) {
+		u32 val = 0;
+
+		for (i = 0; i < ZD_SRAM_EN_CNT; i++)
+			if (sram & BIT_ULL(8 * j + i))
+				val |= ZD_SRAM_EN_ID(i);
+		zd_main_write(id, ZD_SRAM_EN_OF_SEC(j), val);
+	}
+	zd_main_write(id, ZD_SRAM_EN_OF_SEC_4, on ? ZD_SRAM32_EN_F : 0);
+}
 
 static void zuma_reg_set_sram_enable(u32 id)
 {
@@ -1179,6 +1197,18 @@ static void zuma_decon_set_in_bpc(struct decon_context *ctx)
 }
 
 
+static void zuma_decon_set_writeback(struct decon_context *ctx, bool on)
+{
+	u32 id = ctx->idx;
+
+	zuma_reg_set_writeback_sram(id, on);
+	/* the source that is right at both depths, ahead of the colour stages */
+	zd_main_write_mask(id, ZD_DATA_PATH_CON_1,
+			   ZD_CWB_OF_IDX_F(ZD_CWB_OF_IDX_OF2) | ZD_CWB_SRC,
+			   ZD_CWB_SRC | ZD_CWB_OF_IDX_MASK | ZD_WB_SEL_IF_MASK);
+	zd_main_write_mask(id, ZD_DATA_PATH_CON_0, on ? ~0 : 0, ZD_OUTIF_WB);
+}
+
 const struct decon_cal_ops zuma_decon_cal_ops = {
 	.init			= zuma_decon_init,
 	.enable			= zuma_decon_enable,
@@ -1192,5 +1222,6 @@ const struct decon_cal_ops zuma_decon_cal_ops = {
 	.win_update_req_get	= zuma_decon_win_update_req_get,
 	.update_req_global	= zuma_decon_update_req_global,
 	.set_in_bpc		= zuma_decon_set_in_bpc,
+	.set_writeback		= zuma_decon_set_writeback,
 	.clear_interrupt	= zuma_decon_clear_interrupt,
 };
