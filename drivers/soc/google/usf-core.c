@@ -526,26 +526,6 @@ int usf_session_start_sampling(struct usf_session *s, u32 handle,
 }
 EXPORT_SYMBOL_GPL(usf_session_start_sampling);
 
-int usf_session_reconfig(struct usf_session *s, u32 handle, u32 sampling_id,
-			 s64 period_ns, s64 max_latency_ns, bool enable)
-{
-	const u8 *req;
-	size_t reqlen;
-	u32 txn;
-	int ret;
-
-	mutex_lock(&s->ctl_lock);
-	txn = s->txn++;
-	ret = usf_build_reconfig(s->fbb, txn, handle, sampling_id, period_ns,
-				 max_latency_ns, enable, &req, &reqlen);
-	if (!ret)
-		ret = aocc_kernel_write(s->wake, req, reqlen);
-	mutex_unlock(&s->ctl_lock);
-
-	return ret < 0 ? ret : 0;
-}
-EXPORT_SYMBOL_GPL(usf_session_reconfig);
-
 int usf_session_stop_sampling(struct usf_session *s, u32 handle,
 			      u32 sampling_id)
 {
