@@ -165,6 +165,8 @@
 #define IDMA_IN_REG_DEST_SEL_MASK (0x3 << 0)
 
 #define IDMA_S_CFG_ERR_STATE 0x0870
+/* zuma moved the status and reports more causes in it */
+#define ZUMA_IDMA_CFG_ERR_STATE 0x0740
 #define IDMA_S_CFG_ERR_IMG_AFBC BIT(13)
 #define IDMA_S_CFG_ERR_IMG_ROTATION BIT(12)
 #define IDMA_S_CFG_ERR_IMG_FORMAT BIT(11)
@@ -239,32 +241,35 @@ static u32 idma_reg_get_irq_and_clear(struct exynos_dpu_dma_context *ctx,
 	u32 val, cfg_err;
 
 	val = dma_read_mask(ctx, id, IDMA_IRQ, IDMA_ALL_IRQ);
+	if (!val)
+		return 0;
 
 	if (val & IDMA_AFBC_CONFLICT_IRQ)
-		dev_err_ratelimited(ctx->dev, "AFBC conflict\n");
+		dev_err_ratelimited(ctx->dev, "ch%u: AFBC conflict\n", id);
 
 	if (val & IDMA_VR_CONFLICT_IRQ)
-		dev_err_ratelimited(ctx->dev, "VR conflict\n");
+		dev_err_ratelimited(ctx->dev, "ch%u: VR conflict\n", id);
 
 	if (val & IDMA_RECOVERY_START_IRQ)
-		dev_err_ratelimited(ctx->dev, "recovery started\n");
+		dev_err_ratelimited(ctx->dev, "ch%u: recovery started\n", id);
 
 	if (val & IDMA_CONFIG_ERROR) {
-		cfg_err = dma_read(ctx, id, IDMA_S_CFG_ERR_STATE);
-		dev_err_ratelimited(ctx->dev, "config error (%#x)\n", cfg_err);
+		cfg_err = dma_read(ctx, id, ctx->data->cfg_err_state);
+		dev_err_ratelimited(ctx->dev, "ch%u: config error (%#x)\n",
+				    id, cfg_err);
 	}
 
 	if (val & IDMA_LOCAL_HW_RESET_DONE)
-		dev_err_ratelimited(ctx->dev, "local hw reset done\n");
+		dev_err_ratelimited(ctx->dev, "ch%u: local hw reset done\n", id);
 
 	if (val & IDMA_READ_SLAVE_ERROR)
-		dev_err_ratelimited(ctx->dev, "read slave error\n");
+		dev_err_ratelimited(ctx->dev, "ch%u: read slave error\n", id);
 
 	if (val & IDMA_STATUS_DEADLOCK_IRQ)
-		dev_err_ratelimited(ctx->dev, "status deadlock\n");
+		dev_err_ratelimited(ctx->dev, "ch%u: status deadlock\n", id);
 
 	if (val & IDMA_STATUS_FRAMEDONE_IRQ)
-		dev_dbg(ctx->dev, "frame done\n");
+		dev_dbg(ctx->dev, "ch%u: frame done\n", id);
 
 	dma_reg_clear_irq(ctx, id, val);
 
@@ -275,8 +280,13 @@ static u32 idma_reg_get_irq_and_clear(struct exynos_dpu_dma_context *ctx,
 static void dma_reg_init(struct exynos_dpu_dma_context *ctx, u32 id,
 			 const unsigned long attr)
 {
-	/* unmask + enable IRQs */
-	dma_write_mask(ctx, id, IDMA_IRQ, 0, IDMA_ALL_IRQ_MASK);
+	/*
+	 * Unmask + enable the error IRQs. Frame done stays masked: the DECON
+	 * reports it once for the whole frame, and leaving it on here would
+	 * cost an interrupt per plane per frame.
+	 */
+	dma_write_mask(ctx, id, IDMA_IRQ, IDMA_IRQ_FRAMEDONE_MASK,
+		       IDMA_ALL_IRQ_MASK);
 	dma_write_mask(ctx, id, IDMA_IRQ, ~0, IDMA_IRQ_ENABLE);
 
 	/* QoS look-up tables */
@@ -303,16 +313,19 @@ static void dma_reg_init(struct exynos_dpu_dma_context *ctx, u32 id,
 
 static irqreturn_t dma_irq_handler(int irq, void *priv)
 {
-	u32 val_dma = 0;
-	struct exynos_dpu_dma_context *ctx = priv;
+	struct dpu_dma_channel *ch = priv;
+	struct exynos_dpu_dma_context *ctx = ch->ctx;
+	u32 val;
 
-	val_dma = idma_reg_get_irq_and_clear(ctx, 5);
-
-	/* This interrupt is not mine */
-	if (!val_dma)
+	/* The registers fault if their power domain is already off. */
+	if (pm_runtime_get_if_active(ctx->dev) <= 0)
 		return IRQ_NONE;
 
-	return IRQ_HANDLED;
+	val = idma_reg_get_irq_and_clear(ctx, ch->id);
+
+	pm_runtime_put_autosuspend(ctx->dev);
+
+	return val ? IRQ_HANDLED : IRQ_NONE;
 }
 
 /*
@@ -503,6 +516,7 @@ static int dpu_dma_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct exynos_dpu_dma_context *ctx;
+	unsigned int i;
 	int ret;
 
 	ctx = devm_kzalloc(dev, sizeof(*ctx), GFP_KERNEL);
@@ -510,6 +524,7 @@ static int dpu_dma_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	ctx->dev = dev;
+	ctx->data = of_device_get_match_data(dev);
 
 	platform_set_drvdata(pdev, ctx);
 
@@ -558,15 +573,6 @@ static int dpu_dma_probe(struct platform_device *pdev)
 					     "cannot attach the power domains\n");
 	}
 
-	ctx->irq = platform_get_irq(pdev, 0);
-	if (ctx->irq < 0)
-		return ctx->irq;
-
-	ret = devm_request_irq(dev, ctx->irq, dma_irq_handler, 0, pdev->name,
-			       ctx);
-	if (ret)
-		return ret;
-
 	/*
 	 * No reference is taken here. The SysMMU is a supplier of this device,
 	 * so a resume pulls it up with us -- and holding one from probe pinned
@@ -577,11 +583,41 @@ static int dpu_dma_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	/* After runtime PM is up: the handler uses it to test for power. */
+	for (i = 0; i < ctx->data->num_irqs; i++) {
+		struct dpu_dma_channel *ch = &ctx->channels[i];
+		int irq = platform_get_irq(pdev, i);
+
+		if (irq < 0)
+			return irq;
+
+		ch->ctx = ctx;
+		ch->id = ctx->data->first_irq_channel + i;
+
+		ret = devm_request_irq(dev, irq, dma_irq_handler, 0,
+				       dev_name(dev), ch);
+		if (ret)
+			return ret;
+	}
+
 	return component_add(dev, &dma_component_ops);
 }
 
+static const struct dpu_dma_data exynosauto_dpu_dma = {
+	.cfg_err_state = IDMA_S_CFG_ERR_STATE,
+	.first_irq_channel = 5,
+	.num_irqs = 1,
+};
+
+static const struct dpu_dma_data zuma_dpu_dma = {
+	.cfg_err_state = ZUMA_IDMA_CFG_ERR_STATE,
+	.first_irq_channel = 0,
+	.num_irqs = DPU_DMA_MAX_CHANNELS,
+};
+
 static const struct of_device_id dpu_dma_of_match[] = {
-	{ .compatible = "samsung,exynosauto-dpu-dma" },
+	{ .compatible = "google,zuma-dpu-dma", .data = &zuma_dpu_dma },
+	{ .compatible = "samsung,exynosauto-dpu-dma", .data = &exynosauto_dpu_dma },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, dpu_dma_of_match);
