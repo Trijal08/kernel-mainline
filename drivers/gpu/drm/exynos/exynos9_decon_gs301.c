@@ -922,8 +922,8 @@ static int gs301_decon_enable(struct decon_context *ctx)
 	 * Handover reinit (vendor _decon_reinit_locked): clear any windows the
 	 * bootloader left enabled before reconfiguring.
 	 */
-	for (i = 0; i < 8; i++)
-		gs301_reg_set_win_enable(id, i, false);
+	for (i = 0; i < ctx->win_cnt; i++)
+		gs301_reg_set_win_enable(id, ctx->first_win + i, false);
 
 	/* init (vendor decon_reg_init) */
 	gs301_reg_set_clkgate_mode(id, false);

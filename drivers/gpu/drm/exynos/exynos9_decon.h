@@ -160,6 +160,13 @@ struct decon_context {
 	int te_irq; /* panel hardware TE, drives vblank in command mode */
 	/* completes the vblank when a command-mode frame never starts */
 	struct timer_list vblank_timer;
+	/* fires when an armed frame is never reported done */
+	struct timer_list frame_timer;
+	struct work_struct recovery_work;
+	/* resets since the last good frame, and since boot */
+	atomic_t recovery_attempts;
+	unsigned int recovery_count;
+	int irq_ext; /* resource conflict and timeout, 0 if not wired up */
 	/* frames armed but not yet frame-done; the trigger masks at zero */
 	atomic_t frames_pending;
 
