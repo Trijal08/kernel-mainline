@@ -384,30 +384,6 @@ int usf_build_create_sampling(struct usf_fbb *b, u32 txn, u32 sensor_handle,
 			     b->scratch_body, blen, out, out_len);
 }
 
-int usf_build_reconfig(struct usf_fbb *b, u32 txn, u32 sensor_handle,
-		       u32 sampling_id, s64 period_ns, s64 max_latency_ns,
-		       bool enable, const u8 **out, size_t *out_len)
-{
-	const u8 *body;
-	size_t blen;
-	u32 bt;
-
-	fbb_init(b);
-	fbb_start_table(b);
-	fbb_add_i32(b, 0, sampling_id);		/* fid0 sampling_id */
-	fbb_add_i64(b, 1, period_ns);		/* fid1 period_ns */
-	fbb_add_i64(b, 2, max_latency_ns);	/* fid2 max_latency_ns */
-	fbb_add_bool(b, 3, enable ? 1 : 0);	/* fid3 enable */
-	fbb_add_bool(b, 4, 1);			/* fid4 present */
-	bt = fbb_end_table(b);
-	fbb_finish(b, bt, &body, &blen);
-	if (b->overflow || blen > b->cap)
-		return -EOVERFLOW;
-	memcpy(b->scratch_body, body, blen);
-	return build_request(b, USF_MSG_RECONFIG, txn, sensor_handle,
-			     b->scratch_body, blen, out, out_len);
-}
-
 int usf_build_stop_sampling(struct usf_fbb *b, u32 txn, u32 sensor_handle,
 			    u32 sampling_id, const u8 **out, size_t *out_len)
 {

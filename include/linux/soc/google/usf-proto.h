@@ -117,9 +117,6 @@ int usf_build_no_body(struct usf_fbb *b, u32 msg_id, u32 txn, u32 dst,
 int usf_build_create_sampling(struct usf_fbb *b, u32 txn, u32 sensor_handle,
 			      enum usf_sampling_mode mode, s64 period_ns,
 			      u32 client_id, const u8 **out, size_t *out_len);
-int usf_build_reconfig(struct usf_fbb *b, u32 txn, u32 sensor_handle,
-		       u32 sampling_id, s64 period_ns, s64 max_latency_ns,
-		       bool enable, const u8 **out, size_t *out_len);
 int usf_build_stop_sampling(struct usf_fbb *b, u32 txn, u32 sensor_handle,
 			    u32 sampling_id, const u8 **out, size_t *out_len);
 int usf_build_load_script(struct usf_fbb *b, u32 txn, u32 reg_handle,
