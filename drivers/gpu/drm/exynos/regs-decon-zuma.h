@@ -46,6 +46,7 @@
 
 #define ZD_SHD_REG_UP_REQ			(0x0050)
 #define ZD_SHD_REG_UP_REQ_GLOBAL		(1 << 31)
+#define ZD_SHD_REG_UP_REQ_DQE			(1 << 24)
 #define ZD_SHD_REG_UP_REQ_CMP			(1 << 20)
 #define ZD_SHD_REG_UP_REQ_WIN(_win)		(1 << (_win))
 /* all per-window shadow-update requests (vendor SHD_REG_UP_REQ_FOR_DECON) */
@@ -74,6 +75,9 @@
 #define ZD_DATA_PATH_CON_0			(0x0200)
 #define ZD_COMP_OUTIF_PATH_F(_v)		((_v) << 0)
 #define ZD_COMP_OUTIF_PATH_MASK			(0xff << 0)
+/* what sits between the blender and the output */
+#define ZD_ENHANCE_DQE_ON			BIT(13)
+#define ZD_ENHANCE_DITHER_ON			BIT(12)
 /* outif + compression selectors written into DATA_PATH_CON_0 */
 #define ZD_OUTIF_DSI0				BIT(0)
 #define ZD_OUTIF_DSI1				BIT(1)
@@ -239,5 +243,23 @@
 #define ZD_DECON1_OFIFO0			0x2
 #define ZD_DECON2_OFIFO0			0x4
 #define ZD_DECON_OFIFO_NONE			0xF
+
+/* DQE: display quality enhancer, between the blender and the DSC encoders */
+#define ZQ_TOP_IMG_SIZE				0x0004
+#define ZQ_TOP_FRM_SIZE				0x0008
+#define ZQ_TOP_FRM_PXL_NUM			0x000c
+#define ZQ_TOP_PARTIAL_START			0x0010
+#define ZQ_TOP_PARTIAL_CON			0x0014
+#define ZQ_ATC_CONTROL				0x0400
+#define ZQ_HSC_CONTROL				0x0800
+#define ZQ_GAMMA_MATRIX_CON			0x1400
+#define ZQ_DEGAMMA_CON				0x1800
+#define ZQ_LINEAR_MATRIX_CON			0x1c00
+#define ZQ_REGAMMA_CON				0x2400
+#define ZQ_CGC_DITHER				0x2800
+#define ZQ_DISP_DITHER				0x2c00
+#define ZQ_DITHER_EN				BIT(0)
+
+#define ZQ_CGC_CON				0x0000	/* in the "dqe-cgc" region */
 
 #endif /* _REGS_DECON_ZUMA_H_ */

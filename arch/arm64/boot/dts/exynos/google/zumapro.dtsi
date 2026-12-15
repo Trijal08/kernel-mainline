@@ -5116,8 +5116,11 @@
 			reg = <0x19470000 0x6000>,	/* main   */
 			      <0x19480000 0xe000>,	/* win    */
 			      <0x19490000 0x10000>,	/* sub    */
-			      <0x194a0000 0xe000>;	/* wincon */
-			reg-names = "main", "win", "sub", "wincon";
+			      <0x194a0000 0xe000>,	/* wincon */
+			      <0x194d0000 0xf000>,	/* dqe    */
+			      <0x194f0000 0x10000>;	/* dqe 3D LUT */
+			reg-names = "main", "win", "sub", "wincon",
+				    "dqe", "dqe-cgc";
 			/* index 0 is the frame-done interrupt used by the driver */
 			interrupts = <GIC_SPI 242 IRQ_TYPE_LEVEL_HIGH 0>, /* frame_done */
 				     <GIC_SPI 243 IRQ_TYPE_LEVEL_HIGH 0>, /* frame_start */
@@ -5132,11 +5135,6 @@
 			 * first is the primary. GF0 keeps that job because it
 			 * is the channel the bootloader hands over already
 			 * feeding the panel; the G channels stack above it.
-			 *
-			 * Only GF0's IDMA interrupt is wired up (see the
-			 * dpu-dma node). The others fetch correctly without
-			 * it; what is lost is their error and recovery
-			 * reporting, not their pixels.
 			 */
 			dpps = <&dpp_l0>,
 			       <&dpp_l1>,
@@ -5185,8 +5183,11 @@
 			reg = <0x19471000 0x6000>,	/* main   */
 			      <0x19480000 0xe000>,	/* win    */
 			      <0x19490000 0x10000>,	/* sub    */
-			      <0x194b0000 0xe000>;	/* wincon */
-			reg-names = "main", "win", "sub", "wincon";
+			      <0x194b0000 0xe000>,	/* wincon */
+			      <0x194e0000 0xf000>,	/* dqe    */
+			      <0x19500000 0x10000>;	/* dqe 3D LUT */
+			reg-names = "main", "win", "sub", "wincon",
+				    "dqe", "dqe-cgc";
 			/* index 0 is the frame-done interrupt used by the driver */
 			interrupts = <GIC_SPI 247 IRQ_TYPE_LEVEL_HIGH 0>, /* frame_done */
 				     <GIC_SPI 248 IRQ_TYPE_LEVEL_HIGH 0>, /* frame_start */
@@ -5268,8 +5269,13 @@
 		 * 0x19d00000, and in its power domain.
 		 */
 		dpp_l0: dpp@19930000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19930000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19930000 0x1000>,
+			      <0x19940000 0x4000>,
+			      <0x19950000 0x1000>,
+			      <0x19960000 0x1000>,
+			      <0x19980000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <0>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5278,8 +5284,13 @@
 		};
 
 		dpp_l1: dpp@19931000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19931000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19931000 0x1000>,
+			      <0x19940000 0x4000>,
+			      <0x19951000 0x1000>,
+			      <0x19961000 0x1000>,
+			      <0x19981000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <1>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5288,8 +5299,13 @@
 		};
 
 		dpp_l2: dpp@19932000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19932000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19932000 0x1000>,
+			      <0x19940000 0x4000>,
+			      <0x19952000 0x1000>,
+			      <0x19962000 0x1000>,
+			      <0x19982000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <2>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5298,8 +5314,13 @@
 		};
 
 		dpp_l3: dpp@19933000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19933000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19933000 0x1000>,
+			      <0x19940000 0x4000>,
+			      <0x19953000 0x1000>,
+			      <0x19963000 0x1000>,
+			      <0x19983000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <3>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5308,8 +5329,13 @@
 		};
 
 		dpp_l4: dpp@19934000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19934000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19934000 0x1000>,
+			      <0x19940000 0x4000>,
+			      <0x19954000 0x1000>,
+			      <0x19964000 0x1000>,
+			      <0x19984000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <4>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5318,8 +5344,13 @@
 		};
 
 		dpp_l5: dpp@19935000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19935000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19935000 0x1000>,
+			      <0x19940000 0x4000>,
+			      <0x19955000 0x1000>,
+			      <0x19965000 0x1000>,
+			      <0x19985000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <5>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5328,8 +5359,13 @@
 		};
 
 		dpp_l6: dpp@19936000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19936000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19936000 0x1000>,
+			      <0x19940000 0x4000>,
+			      <0x19956000 0x1000>,
+			      <0x19966000 0x1000>,
+			      <0x19986000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <6>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5338,8 +5374,13 @@
 		};
 
 		dpp_l7: dpp@19d30000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19d30000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19d30000 0x1000>,
+			      <0x19d40000 0x4000>,
+			      <0x19d50000 0x1000>,
+			      <0x19d60000 0x1000>,
+			      <0x19d80000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <7>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5348,8 +5389,13 @@
 		};
 
 		dpp_l8: dpp@19d31000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19d31000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19d31000 0x1000>,
+			      <0x19d40000 0x4000>,
+			      <0x19d51000 0x1000>,
+			      <0x19d61000 0x1000>,
+			      <0x19d81000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <8>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5358,8 +5404,13 @@
 		};
 
 		dpp_l9: dpp@19d32000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19d32000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19d32000 0x1000>,
+			      <0x19d40000 0x4000>,
+			      <0x19d52000 0x1000>,
+			      <0x19d62000 0x1000>,
+			      <0x19d82000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <9>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5368,8 +5419,13 @@
 		};
 
 		dpp_l10: dpp@19d33000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19d33000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19d33000 0x1000>,
+			      <0x19d40000 0x4000>,
+			      <0x19d53000 0x1000>,
+			      <0x19d63000 0x1000>,
+			      <0x19d83000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <10>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5378,8 +5434,13 @@
 		};
 
 		dpp_l11: dpp@19d34000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19d34000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19d34000 0x1000>,
+			      <0x19d40000 0x4000>,
+			      <0x19d54000 0x1000>,
+			      <0x19d64000 0x1000>,
+			      <0x19d84000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <11>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5388,8 +5449,13 @@
 		};
 
 		dpp_l12: dpp@19d35000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19d35000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19d35000 0x1000>,
+			      <0x19d40000 0x4000>,
+			      <0x19d55000 0x1000>,
+			      <0x19d65000 0x1000>,
+			      <0x19d85000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <12>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
@@ -5398,8 +5464,13 @@
 		};
 
 		dpp_l13: dpp@19d36000 {
-			compatible = "samsung,exynosauto-dpp";
-			reg = <0x19d36000 0x1000>;
+			compatible = "google,zuma-dpp";
+			reg = <0x19d36000 0x1000>,
+			      <0x19d40000 0x4000>,
+			      <0x19d56000 0x1000>,
+			      <0x19d66000 0x1000>,
+			      <0x19d86000 0x1000>;
+			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <13>;
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";

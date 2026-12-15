@@ -36,6 +36,7 @@
 #define DPP_YUV_IMG_HEIGHT_ALIGN 2
 
 static const struct of_device_id dpp_of_match[] = {
+	{ .compatible = "google,zuma-dpp", .data = &zuma_dpp_ops },
 	{ .compatible = "samsung,exynosauto-dpp" },
 	{ /* sentinel */ }
 };
@@ -98,6 +99,7 @@ static int dpp_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	dpp->dev = dev;
+	dpp->ops = of_device_get_match_data(dev);
 
 	/*
 	 * Physical DPU channel this DPP/IDMA drives, and the one number the
@@ -117,6 +119,12 @@ static int dpp_probe(struct platform_device *pdev)
 	dpp->regs = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(dpp->regs))
 		return PTR_ERR(dpp->regs);
+
+	if (dpp->ops) {
+		ret = dpp->ops->init(dpp, pdev);
+		if (ret)
+			return dev_err_probe(dev, ret, "cannot map registers\n");
+	}
 
 	platform_set_drvdata(pdev, dpp);
 
