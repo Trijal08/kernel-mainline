@@ -145,7 +145,8 @@ exynos_drm_plane_duplicate_state(struct drm_plane *plane)
 	struct exynos_drm_plane_state *copy;
 
 	exynos_state = to_exynos_plane_state(plane->state);
-	copy = kzalloc_obj(*exynos_state);
+	/* The rectangles too: a plane can be added after the plane checks. */
+	copy = kmemdup(exynos_state, sizeof(*exynos_state), GFP_KERNEL);
 	if (!copy)
 		return NULL;
 
@@ -162,6 +163,28 @@ static void exynos_drm_plane_destroy_state(struct drm_plane *plane,
 	kfree(old_exynos_state);
 }
 
+static bool exynos_drm_plane_format_mod_supported(struct drm_plane *plane,
+						  u32 format, u64 modifier)
+{
+	struct exynos_drm_plane *exynos_plane = to_exynos_plane(plane);
+	const struct exynos_drm_plane_config *config = exynos_plane->config;
+	unsigned int i;
+
+	if (config->format_mod_supported)
+		return config->format_mod_supported(exynos_plane, format,
+						    modifier);
+
+	/* What the core does for a driver that has no say in the matter. */
+	if (!plane->modifier_count)
+		return true;
+
+	for (i = 0; i < plane->modifier_count; i++)
+		if (plane->modifiers[i] == modifier)
+			return true;
+
+	return false;
+}
+
 static struct drm_plane_funcs exynos_plane_funcs = {
 	.update_plane	= drm_atomic_helper_update_plane,
 	.disable_plane	= drm_atomic_helper_disable_plane,
@@ -169,6 +192,7 @@ static struct drm_plane_funcs exynos_plane_funcs = {
 	.atomic_create_state = exynos_drm_plane_create_state,
 	.atomic_duplicate_state = exynos_drm_plane_duplicate_state,
 	.atomic_destroy_state = exynos_drm_plane_destroy_state,
+	.format_mod_supported = exynos_drm_plane_format_mod_supported,
 };
 
 static int
@@ -239,6 +263,12 @@ static int exynos_plane_atomic_check(struct drm_plane *plane,
 	if (!new_plane_state->crtc || !new_plane_state->fb)
 		return 0;
 
+	if (exynos_plane->config->atomic_check)
+		return exynos_plane->config->atomic_check(exynos_plane,
+				exynos_state,
+				drm_atomic_get_new_crtc_state(state,
+							      new_plane_state->crtc));
+
 	/* translate state into exynos_state */
 	exynos_plane_mode_set(exynos_state);
 
@@ -260,6 +290,13 @@ static void exynos_plane_atomic_update(struct drm_plane *plane,
 
 	if (!new_state->crtc)
 		return;
+
+	/* Only the common check helper says whether any of the plane shows. */
+	if (exynos_plane->config->atomic_check && !new_state->visible) {
+		if (exynos_crtc->ops->disable_plane)
+			exynos_crtc->ops->disable_plane(exynos_crtc, exynos_plane);
+		return;
+	}
 
 	if (exynos_crtc->ops->update_plane)
 		exynos_crtc->ops->update_plane(exynos_crtc, exynos_plane);
@@ -304,21 +341,22 @@ int exynos_plane_init(struct drm_device *dev,
 				       BIT(DRM_MODE_BLEND_COVERAGE);
 	struct drm_plane *plane = &exynos_plane->base;
 
+	/* Registering the plane asks it which formats go with which modifiers. */
+	exynos_plane->index = index;
+	exynos_plane->config = config;
+
 	err = drm_universal_plane_init(dev, &exynos_plane->base,
 				       1 << dev->mode_config.num_crtc,
 				       &exynos_plane_funcs,
 				       config->pixel_formats,
 				       config->num_pixel_formats,
-				       NULL, config->type, NULL);
+				       config->modifiers, config->type, NULL);
 	if (err) {
 		DRM_DEV_ERROR(dev->dev, "failed to initialize plane\n");
 		return err;
 	}
 
 	drm_plane_helper_add(&exynos_plane->base, &plane_helper_funcs);
-
-	exynos_plane->index = index;
-	exynos_plane->config = config;
 
 	exynos_plane_attach_zpos_property(&exynos_plane->base, config->zpos,
 			   !(config->capabilities & EXYNOS_DRM_PLANE_CAP_ZPOS));
@@ -328,6 +366,25 @@ int exynos_plane_init(struct drm_device *dev,
 
 	if (config->capabilities & EXYNOS_DRM_PLANE_CAP_WIN_BLEND)
 		drm_plane_create_alpha_property(plane);
+
+	if (config->rotations) {
+		err = drm_plane_create_rotation_property(plane,
+							 DRM_MODE_ROTATE_0,
+							 config->rotations);
+		if (err)
+			return err;
+	}
+
+	if (config->color_encodings) {
+		err = drm_plane_create_color_properties(plane,
+				config->color_encodings,
+				BIT(DRM_COLOR_YCBCR_LIMITED_RANGE) |
+				BIT(DRM_COLOR_YCBCR_FULL_RANGE),
+				DRM_COLOR_YCBCR_BT601,
+				DRM_COLOR_YCBCR_LIMITED_RANGE);
+		if (err)
+			return err;
+	}
 
 	return 0;
 }
