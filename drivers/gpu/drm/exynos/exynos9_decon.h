@@ -98,6 +98,8 @@ struct decon_config {
 	unsigned int image_height;
 	unsigned int image_width;
 	unsigned int out_bpc;
+	/* depth from the DPPs to the blender, 10 if any plane needs it */
+	unsigned int in_bpc;
 	struct decon_mode mode;
 	unsigned int fps;
 	const struct drm_dsc_config *dsc;
@@ -208,6 +210,8 @@ struct decon_cal_ops {
 	u32 (*win_status)(struct decon_context *ctx, u32 win_idx);
 	u32 (*win_update_req_get)(struct decon_context *ctx, u32 win_idx);
 	void (*update_req_global)(struct decon_context *ctx);
+	/* optional: apply config.in_bpc with the next update */
+	void (*set_in_bpc)(struct decon_context *ctx);
 	u32 (*clear_interrupt)(struct decon_context *ctx, enum decon_irq irq);
 };
 
