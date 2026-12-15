@@ -1477,6 +1477,22 @@ static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 	return 0;
 }
 
+/* Still more than three TE periods at 60 Hz. See decon_vblank_timeout(). */
+#define DECON_VBLANK_TIMEOUT_MS	60
+
+/*
+ * Let the frame that is out, or armed, finish. Commits are paced by the
+ * vblank, which says nothing about that.
+ */
+static void decon_wait_frame_done(struct decon_context *ctx)
+{
+	if (!wait_event_timeout(ctx->frame_done_wq,
+				!atomic_read(&ctx->frames_pending) &&
+				!atomic_read(&ctx->wb_pending),
+				msecs_to_jiffies(DECON_VBLANK_TIMEOUT_MS)))
+		drm_dbg_kms(ctx->drm_dev, "DECON%u is still busy\n", ctx->idx);
+}
+
 /* The depth the state now being committed calls for. */
 static unsigned int decon_pipe_bpc(struct decon_context *ctx)
 {
@@ -1496,6 +1512,10 @@ static unsigned int decon_pipe_bpc(struct decon_context *ctx)
 static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
 {
 	struct decon_context *ctx = crtc->ctx;
+
+	/* The writeback path must not be taken from under a frame using it. */
+	if (ctx->wb_on && !ctx->wb_requested)
+		decon_wait_frame_done(ctx);
 
 	ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
 
@@ -1597,8 +1617,6 @@ static void decon_disable_plane(struct exynos_drm_crtc *crtc,
  * Damage control, not a cure: the frame did not scan out, completing the vblank
  * only keeps the pipeline moving.
  */
-#define DECON_VBLANK_TIMEOUT_MS	60
-
 static void decon_vblank_timeout(struct timer_list *t)
 {
 	struct decon_context *ctx = timer_container_of(ctx, t, vblank_timer);
@@ -1728,6 +1746,12 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
 	if (ctx->cal_ops->set_in_bpc)
 		ctx->cal_ops->set_in_bpc(ctx);
 
+	if (ctx->wb_on != ctx->wb_requested) {
+		ctx->cal_ops->set_writeback(ctx, ctx->wb_requested);
+		ctx->wb_on = ctx->wb_requested;
+	}
+	ctx->wb_requested = false;
+
 	/*
 	 * Always request a global shadow-update latch. Skipping it while a window
 	 * is already running (the old req_global optimisation) leaves a freshly
@@ -1756,6 +1780,41 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
 			  jiffies + msecs_to_jiffies(DECON_FRAME_TIMEOUT_MS));
 
 	exynos_crtc_handle_event(crtc);
+}
+
+static unsigned int decon_request_writeback(struct exynos_drm_crtc *crtc)
+{
+	struct decon_context *ctx = crtc->ctx;
+
+	/* The caller is about to program what the last frame may still use. */
+	decon_wait_frame_done(ctx);
+
+	ctx->wb_requested = ctx->cal_ops->set_writeback;
+	atomic_set(&ctx->wb_pending, ctx->wb_requested);
+
+	return decon_pipe_bpc(ctx);
+}
+
+/*
+ * The frame is over: sent, and written if it was to be. Both ends come through
+ * here in whichever order they happen, and the second one finds the other done.
+ */
+static void decon_frame_over(struct decon_context *ctx)
+{
+	if (atomic_read(&ctx->frames_pending) || atomic_read(&ctx->wb_pending))
+		return;
+
+	if (decon_oneshot)
+		ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
+	wake_up(&ctx->frame_done_wq);
+}
+
+static void decon_writeback_done(struct exynos_drm_crtc *crtc)
+{
+	struct decon_context *ctx = crtc->ctx;
+
+	if (atomic_xchg(&ctx->wb_pending, 0) && ctx->enabled)
+		decon_frame_over(ctx);
 }
 
 static void decon_config_print(struct decon_config *config)
@@ -1896,6 +1955,8 @@ static void decon_enable(struct exynos_drm_crtc *crtc)
 	if (ctx->irq_ext)
 		enable_irq(ctx->irq_ext);
 	ctx->enabled = true;
+	ctx->wb_on = false;
+	atomic_set(&ctx->wb_pending, 0);
 	atomic_set(&ctx->frames_pending, 0);
 
 	decon_config_print(&ctx->config);
@@ -1983,6 +2044,8 @@ static const struct exynos_drm_crtc_ops decon_crtc_ops = {
 	.update_plane = decon_update_plane,
 	.disable_plane = decon_disable_plane,
 	.atomic_flush = decon_atomic_flush,
+	.request_writeback = decon_request_writeback,
+	.writeback_done = decon_writeback_done,
 	.debugfs_init = decon_debugfs_init,
 };
 
@@ -2168,8 +2231,11 @@ static irqreturn_t decon_irq_handler(int irq, void *dev_id)
 	atomic_set(&ctx->recovery_attempts, 0);
 	if (atomic_dec_if_positive(&ctx->frames_pending) <= 0) {
 		timer_delete(&ctx->frame_timer);
-		if (decon_oneshot)
-			ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
+		/*
+		 * The writeback path can join in a frame late. The trigger then
+		 * stays armed, and the next TE sends the same frame again.
+		 */
+		decon_frame_over(ctx);
 	}
 
 	return IRQ_HANDLED;
@@ -2225,6 +2291,7 @@ static int decon_probe(struct platform_device *pdev)
 
 	timer_setup(&ctx->vblank_timer, decon_vblank_timeout, 0);
 	timer_setup(&ctx->frame_timer, decon_frame_timeout, 0);
+	init_waitqueue_head(&ctx->frame_done_wq);
 	INIT_WORK(&ctx->recovery_work, decon_recovery_work);
 
 	ctx->irq_fd = platform_get_irq(pdev, 0);
