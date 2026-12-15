@@ -86,6 +86,13 @@
 #define ZD_COMP_DSC(_id)			BIT((_id) + 4)
 #define ZD_COMP_DSCC				BIT(7)
 
+#define ZD_DATA_PATH_CON_1			(0x0204)
+#define ZD_CWB_SRC				BIT(7)
+#define ZD_CWB_OF_IDX_F(_v)			((_v) << 4)
+#define ZD_CWB_OF_IDX_MASK			(0x7 << 4)
+#define ZD_CWB_OF_IDX_OF2			2
+#define ZD_WB_SEL_IF_MASK			(0x3 << 0)
+
 #define ZD_BLD_BG_IMG_SIZE_PRI			(0x0220)
 #define ZD_BLENDER_BG_HEIGHT_F(_v)		((_v) << 16)
 #define ZD_BLENDER_BG_WIDTH_F(_v)		((_v) << 0)
@@ -130,7 +137,7 @@
 #define ZD_DTA_HIGH_TH_F(_v)			((_v) << 16)
 #define ZD_DTA_LOW_TH_F(_v)			((_v) << 0)
 
-/* SRAM enable banks: primary path (secondary = CWB, unused at bring-up) */
+/* SRAM enable banks: primary path, and secondary for writeback */
 #define ZD_SRAM_EN_OF_PRI_REG_CNT		4
 #define ZD_SRAM_EN_CNT				8
 #define ZD_SRAM_EN_ID(_id)			(1 << ((_id) * 4))

@@ -190,6 +190,9 @@ static struct exynos_drm_driver_info exynos_drm_drivers[] = {
 		DRV_PTR(gs301_dsim_driver, CONFIG_DRM_EXYNOS9_DECON),
 		DRM_COMPONENT_DRIVER
 	}, {
+		DRV_PTR(gs301_writeback_driver, CONFIG_DRM_EXYNOS9_DECON),
+		DRM_COMPONENT_DRIVER
+	}, {
 		DRV_PTR(mixer_driver, CONFIG_DRM_EXYNOS_MIXER),
 		DRM_COMPONENT_DRIVER
 	}, {
