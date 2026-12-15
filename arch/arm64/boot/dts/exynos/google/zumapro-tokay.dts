@@ -190,6 +190,10 @@
 	status = "okay";
 };
 
+&writeback0 {
+	status = "okay";
+};
+
 &dpp_l0 {
 	status = "okay";
 };

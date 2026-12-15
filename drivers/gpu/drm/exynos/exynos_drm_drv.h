@@ -171,6 +171,10 @@ struct exynos_drm_crtc_ops {
 			      struct exynos_drm_plane *plane);
 	void (*atomic_flush)(struct exynos_drm_crtc *crtc);
 	void (*te_handler)(struct exynos_drm_crtc *crtc);
+	/* write the next frame to memory as well; returns the depth it has */
+	unsigned int (*request_writeback)(struct exynos_drm_crtc *crtc);
+	/* it was written, or is not going to be; may be called from an interrupt */
+	void (*writeback_done)(struct exynos_drm_crtc *crtc);
 	void (*debugfs_init)(struct exynos_drm_crtc *crtc, struct dentry *root);
 };
 
@@ -281,6 +285,7 @@ extern struct platform_driver decon_driver;
 extern struct platform_driver dp_driver;
 extern struct platform_driver dsi_driver;
 extern struct platform_driver zuma_dsim_driver;
+extern struct platform_driver zuma_writeback_driver;
 extern struct platform_driver mixer_driver;
 extern struct platform_driver hdmi_driver;
 extern struct platform_driver vidi_driver;
