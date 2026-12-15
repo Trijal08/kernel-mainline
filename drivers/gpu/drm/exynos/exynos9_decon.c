@@ -2,6 +2,7 @@
 
 #include <linux/clk.h>
 #include <linux/component.h>
+#include <linux/debugfs.h>
 #include <linux/console.h>
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
@@ -22,8 +23,10 @@
 #include <drm/drm_mode.h>
 #include <drm/drm_blend.h>
 #include <drm/drm_fourcc.h>
+#include <drm/drm_modeset_lock.h>
 #include <drm/drm_atomic.h>
 #include <drm/drm_connector.h>
+#include <drm/drm_drv.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_print.h>
 #include <video/videomode.h>
@@ -1557,6 +1560,92 @@ static void decon_vblank_timeout(struct timer_list *t)
 	drm_crtc_handle_vblank(&ctx->crtc->base);
 }
 
+/*
+ * The panel's TE keeps completing vblanks whether or not the DECON sends
+ * anything, so a DECON that has stopped looks healthy from the outside while
+ * the panel goes on showing the last frame it was given. Frame done is the only
+ * evidence that a frame went out: if none follows a commit, reset the pipe.
+ *
+ * Long enough for a TE at the panel's lowest refresh rate to come round first.
+ */
+#define DECON_FRAME_TIMEOUT_MS	500
+
+/* Give up on a pipe that resets do not help, rather than blink forever. */
+#define DECON_RECOVERY_ATTEMPTS	3
+
+static void decon_recovery_work(struct work_struct *work)
+{
+	struct decon_context *ctx =
+		container_of(work, struct decon_context, recovery_work);
+	struct drm_modeset_acquire_ctx acquire_ctx;
+	int ret;
+
+	DRM_MODESET_LOCK_ALL_BEGIN(ctx->drm_dev, acquire_ctx, 0, ret);
+	/* decon_disable() runs under the same locks, so this cannot go stale */
+	if (!ret && ctx->enabled)
+		ret = drm_atomic_helper_reset_crtc(&ctx->crtc->base,
+						   &acquire_ctx);
+	else if (!ret)
+		ret = -ENODEV;
+	DRM_MODESET_LOCK_ALL_END(ctx->drm_dev, acquire_ctx, ret);
+
+	if (ret == -ENODEV)
+		return;
+
+	if (ret) {
+		drm_err(ctx->drm_dev, "DECON%u reset failed: %d\n", ctx->idx,
+			ret);
+		return;
+	}
+
+	ctx->recovery_count++;
+	drm_info(ctx->drm_dev, "DECON%u was reset\n", ctx->idx);
+}
+
+static void decon_frame_timeout(struct timer_list *t)
+{
+	struct decon_context *ctx = timer_container_of(ctx, t, frame_timer);
+
+	if (atomic_inc_return(&ctx->recovery_attempts) > DECON_RECOVERY_ATTEMPTS) {
+		dev_err_ratelimited(ctx->dev,
+				    "DECON%u sends no frames and resets do not help\n",
+				    ctx->idx);
+		return;
+	}
+
+	dev_err(ctx->dev, "DECON%u sent no frame for %u ms, resetting it\n",
+		ctx->idx, DECON_FRAME_TIMEOUT_MS);
+	schedule_work(&ctx->recovery_work);
+}
+
+static int decon_recovery_get(void *data, u64 *val)
+{
+	struct decon_context *ctx = data;
+
+	*val = ctx->recovery_count;
+
+	return 0;
+}
+
+static int decon_recovery_set(void *data, u64 val)
+{
+	struct decon_context *ctx = data;
+
+	schedule_work(&ctx->recovery_work);
+
+	return 0;
+}
+
+DEFINE_DEBUGFS_ATTRIBUTE(decon_recovery_fops, decon_recovery_get,
+			 decon_recovery_set, "%llu\n");
+
+static void decon_debugfs_init(struct exynos_drm_crtc *crtc,
+			       struct dentry *root)
+{
+	debugfs_create_file_unsafe("recovery", 0600, root, crtc->ctx,
+				   &decon_recovery_fops);
+}
+
 static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
 {
 	struct decon_context *ctx = crtc->ctx;
@@ -1593,6 +1682,11 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
 	 */
 	mod_timer(&ctx->vblank_timer,
 		  jiffies + msecs_to_jiffies(DECON_VBLANK_TIMEOUT_MS));
+
+	/* A DisplayPort sink can vanish mid-frame; its own hotplug handles that. */
+	if (ctx->config.mode.op_mode == DECON_MIPI_COMMAND_MODE)
+		mod_timer(&ctx->frame_timer,
+			  jiffies + msecs_to_jiffies(DECON_FRAME_TIMEOUT_MS));
 
 	exynos_crtc_handle_event(crtc);
 }
@@ -1732,6 +1826,8 @@ static void decon_enable(struct exynos_drm_crtc *crtc)
 	ctx->cal_ops->enable(ctx);
 
 	enable_irq(ctx->irq_fd);
+	if (ctx->irq_ext)
+		enable_irq(ctx->irq_ext);
 	ctx->enabled = true;
 	atomic_set(&ctx->frames_pending, 0);
 
@@ -1757,7 +1853,10 @@ static void decon_disable(struct exynos_drm_crtc *crtc)
 	ctx->enabled = false;
 
 	disable_irq(ctx->irq_fd);
+	if (ctx->irq_ext)
+		disable_irq(ctx->irq_ext);
 	timer_delete_sync(&ctx->vblank_timer);
+	timer_delete_sync(&ctx->frame_timer);
 
 	/*
 	 * The next enable quiesces with a per-frame off, which retires at a frame
@@ -1816,6 +1915,7 @@ static const struct exynos_drm_crtc_ops decon_crtc_ops = {
 	.update_plane = decon_update_plane,
 	.disable_plane = decon_disable_plane,
 	.atomic_flush = decon_atomic_flush,
+	.debugfs_init = decon_debugfs_init,
 };
 
 static const enum drm_plane_type decon_win_types[WINDOWS_NR] = {
@@ -1960,7 +2060,9 @@ static int decon_bind(struct device *dev, struct device *master, void *data)
 static void decon_unbind(struct device *dev, struct device *master, void *data)
 {
 	struct decon_context *ctx = dev_get_drvdata(dev);
+
 	decon_disable(ctx->crtc);
+	cancel_work_sync(&ctx->recovery_work);
 }
 
 static const struct component_ops decon_component_ops = {
@@ -2000,8 +2102,25 @@ static irqreturn_t decon_irq_handler(int irq, void *dev_id)
 	 * the TE keeps completing vblanks, so nothing upstream notices; the last
 	 * frame of an animation stays stale until the next commit.
 	 */
-	if (decon_oneshot && atomic_dec_if_positive(&ctx->frames_pending) <= 0)
-		ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
+	atomic_set(&ctx->recovery_attempts, 0);
+	if (atomic_dec_if_positive(&ctx->frames_pending) <= 0) {
+		timer_delete(&ctx->frame_timer);
+		if (decon_oneshot)
+			ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
+	}
+
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t decon_ext_irq_handler(int irq, void *dev_id)
+{
+	struct decon_context *ctx = dev_id;
+	u32 pend = ctx->cal_ops->int_pend(ctx);
+
+	ctx->cal_ops->clear_interrupt(ctx, DECON_IRQ_EXT);
+	dev_err_ratelimited(ctx->dev,
+			    "DECON%u resource conflict or timeout (%#x)\n",
+			    ctx->idx, pend);
 
 	return IRQ_HANDLED;
 }
@@ -2042,6 +2161,8 @@ static int decon_probe(struct platform_device *pdev)
 				     "cannot get aclk\n");
 
 	timer_setup(&ctx->vblank_timer, decon_vblank_timeout, 0);
+	timer_setup(&ctx->frame_timer, decon_frame_timeout, 0);
+	INIT_WORK(&ctx->recovery_work, decon_recovery_work);
 
 	ctx->irq_fd = platform_get_irq(pdev, 0);
 	if (ctx->irq_fd < 0)
@@ -2053,6 +2174,17 @@ static int decon_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret,
 				     "cannot request the frame-done irq\n");
+
+	ret = platform_get_irq_byname_optional(pdev, "extra");
+	if (ret > 0 && ctx->cal_ops->int_pend) {
+		ctx->irq_ext = ret;
+		irq_set_status_flags(ctx->irq_ext, IRQ_NOAUTOEN);
+		ret = devm_request_irq(dev, ctx->irq_ext, decon_ext_irq_handler,
+				       0, dev_name(dev), ctx);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "cannot request the extra irq\n");
+	}
 
 	/*
 	 * Command-mode vblank source: the panel's hardware TE.  The te-gpio lives
