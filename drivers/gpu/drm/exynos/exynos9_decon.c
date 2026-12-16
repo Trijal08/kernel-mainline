@@ -1399,11 +1399,6 @@ static const struct of_device_id decon_driver_dt_match[] = {
 
 MODULE_DEVICE_TABLE(of, decon_driver_dt_match);
 
-static struct decon_win *plane_to_decon_win(struct drm_plane *e)
-{
-	return container_of(to_exynos_plane(e), struct decon_win, plane);
-}
-
 /* ARGB value - opaque red (alpha 0xff, else the window blends to transparent) */
 #define COLOR_MAP_VALUE 0xffff0000
 
@@ -1765,6 +1760,8 @@ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
 	if (ctx->wb_on && !ctx->wb_requested)
 		decon_wait_frame_done(ctx);
 
+	decon_bw_begin(ctx);
+
 	ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
 
 	decon_pipe_signal(ctx, NULL, &ctx->config.signal);
@@ -1981,6 +1978,7 @@ static void decon_debugfs_init(struct exynos_drm_crtc *crtc,
 
 	debugfs_create_file_unsafe("recovery", 0600, root, ctx,
 				   &decon_recovery_fops);
+	debugfs_create_u32("late-frames", 0444, root, &ctx->late_frames);
 	if (ctx->cal_ops->debugfs_init)
 		ctx->cal_ops->debugfs_init(ctx, root);
 }
@@ -2257,6 +2255,7 @@ static void decon_disable(struct exynos_drm_crtc *crtc)
 	 * boundary that one frame per commit no longer guarantees. Stop it here.
 	 */
 	ctx->cal_ops->disable(ctx);
+	decon_bw_stop(ctx);
 
 	pm_runtime_put_sync(ctx->dev);
 	pm_runtime_put_sync(priv->dma_dev);
@@ -2272,6 +2271,8 @@ static irqreturn_t decon_te_irq_handler(int irq, void *dev_id)
 	 * of whether the DECON emitted a frame this cycle.
 	 */
 	timer_delete(&ctx->vblank_timer);
+	if (!ctx->frame_start && atomic_read(&ctx->frames_pending))
+		ctx->frame_start = ktime_get();
 
 	if (ctx->crtc)
 		drm_crtc_handle_vblank(&ctx->crtc->base);
@@ -2471,6 +2472,20 @@ static const struct component_ops decon_component_ops = {
 	.unbind = decon_unbind,
 };
 
+/*
+ * The panel starts to show a frame while it is still coming in. One that takes
+ * longer to send than to show is overtaken, and has the last one below a line.
+ */
+static void decon_check_late(struct decon_context *ctx)
+{
+	if (ctx->frame_start && ctx->config.fps &&
+	    ktime_us_delta(ktime_get(), ctx->frame_start) >
+	    USEC_PER_SEC / ctx->config.fps)
+		ctx->late_frames++;
+
+	ctx->frame_start = 0;
+}
+
 static irqreturn_t decon_irq_handler(int irq, void *dev_id)
 {
 	struct decon_context *ctx = dev_id;
@@ -2504,6 +2519,7 @@ static irqreturn_t decon_irq_handler(int irq, void *dev_id)
 	 * frame of an animation stays stale until the next commit.
 	 */
 	atomic_set(&ctx->recovery_attempts, 0);
+	decon_check_late(ctx);
 	if (atomic_dec_if_positive(&ctx->frames_pending) <= 0) {
 		timer_delete(&ctx->frame_timer);
 		/*
@@ -2563,6 +2579,10 @@ static int decon_probe(struct platform_device *pdev)
 	if (IS_ERR(ctx->aclk))
 		return dev_err_probe(dev, PTR_ERR(ctx->aclk),
 				     "cannot get aclk\n");
+
+	ret = decon_bw_init(ctx);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot get memory path\n");
 
 	timer_setup(&ctx->vblank_timer, decon_vblank_timeout, 0);
 	timer_setup(&ctx->frame_timer, decon_frame_timeout, 0);
