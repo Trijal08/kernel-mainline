@@ -1755,14 +1755,18 @@ static unsigned int decon_pipe_bpc(struct decon_context *ctx)
 /* The check lets a new refresh rate through without a modeset. */
 static void decon_update_refresh(struct decon_context *ctx)
 {
-	const struct drm_display_mode *mode = &ctx->crtc->base.state->adjusted_mode;
-	unsigned int fps = drm_mode_vrefresh(mode);
+	const struct drm_crtc_state *state = ctx->crtc->base.state;
+	unsigned int fps = drm_mode_vrefresh(&state->adjusted_mode);
 
-	if (!ctx->enabled || ctx->config.fps == fps)
+	if (!ctx->enabled || !ctx->crtc->set_refresh ||
+	    (ctx->config.fps == fps &&
+	     ctx->config.vrr_enabled == state->vrr_enabled))
 		return;
 
 	decon_wait_frame_done(ctx);
-	ctx->crtc->set_refresh(ctx->crtc, mode);
+	ctx->config.vrr = ctx->crtc->set_refresh(ctx->crtc, &state->adjusted_mode,
+						 state->vrr_enabled);
+	ctx->config.vrr_enabled = state->vrr_enabled;
 	ctx->config.fps = fps;
 }
 
@@ -1888,6 +1892,8 @@ static void decon_vblank_timeout(struct timer_list *t)
 
 	if (!ctx->crtc)
 		return;
+
+	ctx->frame_start = 0;
 
 	/*
 	 * win_update_req_get() still set means the shadow -> active latch never
@@ -2219,6 +2225,10 @@ static void decon_enable(struct exynos_drm_crtc *crtc)
 	ctx->config.image_width = ctx->v_mode.hactive;
 	ctx->config.image_height = ctx->v_mode.vactive;
 	ctx->config.fps = drm_mode_vrefresh(&crtc->base.mode);
+	/* the panel starts out with a fixed rate */
+	ctx->config.vrr_enabled = false;
+	ctx->config.vrr = false;
+	ctx->frame_start = 0;
 	ctx->config.dsc = crtc->dsc;
 
 	decon_set_mode(crtc);
@@ -2285,6 +2295,14 @@ static irqreturn_t decon_te_irq_handler(int irq, void *dev_id)
 	 * continuous (every panel refresh) and synced to the panel, independent
 	 * of whether the DECON emitted a frame this cycle.
 	 */
+	/*
+	 * With a variable rate, the panel offers more times to start a frame
+	 * than it can show. While one is being sent they are no good, and an
+	 * event would say that the next is on the screen when it is not.
+	 */
+	if (ctx->config.vrr && ctx->frame_start)
+		return IRQ_HANDLED;
+
 	timer_delete(&ctx->vblank_timer);
 	if (!ctx->frame_start && atomic_read(&ctx->frames_pending))
 		ctx->frame_start = ktime_get();
