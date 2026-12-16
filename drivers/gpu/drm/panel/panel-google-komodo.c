@@ -45,6 +45,8 @@ struct komodo_panel {
 	 */
 	struct drm_connector *connector;
 	struct gpio_desc *reset_gpio;
+	/* the panel is in its high brightness mode */
+	bool hbm;
 };
 
 /*
@@ -147,6 +149,9 @@ static const struct drm_dsc_config komodo_fhd_dsc = {
 	.dsc_version_minor = 2,
 	.dsc_version_major = 1,
 };
+
+#define KOMODO_WRCTRLD_BCTRL	0x20
+#define KOMODO_WRCTRLD_HBM	0xc0
 
 static inline struct komodo_panel *to_komodo_panel(struct drm_panel *panel)
 {
@@ -441,8 +446,9 @@ static int komodo_panel_enable(struct drm_panel *panel)
 	komodo_set_refresh(dsi, km);
 	km4_feat(dsi, 0xF0, 0xA5, 0xA5);				/* lock */
 
-	/* WRCTRLD: enable brightness control (vendor km4_write_display_mode) */
-	km4_feat(dsi, 0x53, 0x20);
+	/* Brightness control on; the backlight picks high brightness later. */
+	ctx->hbm = false;
+	km4_feat(dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY, KOMODO_WRCTRLD_BCTRL);
 
 	mipi_dsi_dcs_set_display_on(dsi);
 
@@ -516,22 +522,30 @@ static const struct drm_panel_funcs komodo_panel_funcs = {
 };
 
 /*
- * Brightness: the panel level is a 12-bit DBV programmed over DSI (DCS 0x51,
- * MSB first - exactly mipi_dsi_dcs_set_display_brightness_large()). The enable
- * sequence already arms the brightness path (WRCTRLD BCTRL, 0x53 0x20).
- * Registering a backlight_device exposes /sys/class/backlight control, and
- * drm_panel enables/disables it around the panel so the DCS write only happens
- * while the link is up. The normal range tops out around DBV 3271; higher
- * values are the panel's HBM band, which needs its own enable sequence to
- * engage fully (not wired up yet).
+ * Brightness is a 12-bit level programmed over DSI. Up to 3271 the panel gives
+ * some 1250 nits. The levels above belong to its high brightness mode, which
+ * has to be switched on to get any more out of it. Compositors use that range
+ * to make room for the highlights of HDR content.
  */
-#define KOMODO_BRIGHTNESS_MAX	4095
-#define KOMODO_BRIGHTNESS_DEFAULT 1300
+#define KOMODO_BRIGHTNESS_MAX		4095
+#define KOMODO_BRIGHTNESS_DEFAULT	1300
+#define KOMODO_BRIGHTNESS_NORMAL_MAX	3271
 
 static int komodo_bl_update_status(struct backlight_device *bl)
 {
 	struct komodo_panel *ctx = bl_get_data(bl);
 	u16 brightness = backlight_get_brightness(bl);
+	bool hbm = brightness > KOMODO_BRIGHTNESS_NORMAL_MAX;
+	ssize_t ret;
+
+	if (hbm != ctx->hbm) {
+		ret = km4_feat(ctx->dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY,
+			       KOMODO_WRCTRLD_BCTRL |
+			       (hbm ? KOMODO_WRCTRLD_HBM : 0));
+		if (ret < 0)
+			return ret;
+		ctx->hbm = hbm;
+	}
 
 	return mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, brightness);
 }
@@ -547,6 +561,8 @@ static int komodo_panel_backlight_init(struct komodo_panel *ctx)
 		.type = BACKLIGHT_RAW,
 		.brightness = KOMODO_BRIGHTNESS_DEFAULT,
 		.max_brightness = KOMODO_BRIGHTNESS_MAX,
+		/* measured: the light goes with about the square of the level */
+		.scale = BACKLIGHT_SCALE_NON_LINEAR,
 	};
 	struct backlight_device *bl;
 
