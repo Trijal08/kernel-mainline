@@ -5129,6 +5129,9 @@
 			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>;
+			interconnects = <&bts ZUMAPRO_BTS_MASTER_DISP
+					 &bts ZUMAPRO_BTS_SLAVE_MIF>;
+			interconnect-names = "memory";
 			decon,id = <0>;
 			/*
 			 * One channel per window, in window order, so the
@@ -5580,15 +5583,17 @@
 		};
 
 		/*
-		 * The NoC QoS ports in front of the codec's two memory masters.
+		 * The NoC QoS ports in front of the memory masters of the codec
+		 * and the display, two each.
 		 * An interconnect provider rather than a driver-private poke, so
 		 * the codec's bandwidth request composes with whatever else votes
 		 * on MIF and INT.  Offsets from the downstream Zuma BTS tables.
 		 */
 		bts: interconnect@26c48380 {
 			compatible = "google,zumapro-bts";
-			reg = <0x26c48380 0x80>, <0x26c48400 0x80>;
-			reg-names = "mfc0", "mfc1";
+			reg = <0x26c48380 0x80>, <0x26c48400 0x80>,
+			      <0x26c48000 0x80>, <0x26c48080 0x80>;
+			reg-names = "mfc0", "mfc1", "dpu0", "dpu1";
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_MIF>,
 				 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
 			clock-names = "mif", "int";
