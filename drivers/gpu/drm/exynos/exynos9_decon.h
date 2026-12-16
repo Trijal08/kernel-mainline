@@ -15,6 +15,7 @@
 #ifndef _EXYNOS9_DECON_H_
 #define _EXYNOS9_DECON_H_
 
+#include <linux/mutex.h>
 #include <linux/types.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
@@ -144,6 +145,15 @@ struct decon_win {
 #define PRIMARY_WIN	0
 #define CURSOR_WIN	(WINDOWS_NR - 1)
 
+/* what is read and written, and the most of it at either port, in kB/s */
+struct decon_bw {
+	u32 total;
+	u32 peak;
+	bool urgent;
+};
+
+struct icc_path;
+
 struct decon_context {
 	u32 idx;
 	u32 plane_mask;
@@ -194,6 +204,17 @@ struct decon_context {
 	/* device ops */
 	const struct decon_cal_ops *cal_ops;
 
+	struct icc_path *icc_path;
+	/* guards the two below */
+	struct mutex bw_lock;
+	struct decon_bw bw_set, bw_wanted;
+	struct delayed_work bw_work;
+
+	/* when the panel asked for the frame that is being sent */
+	ktime_t frame_start;
+	/* took too long to get there, since boot */
+	u32 late_frames;
+
 	void __iomem *regs[3]; /* main, sub0, sub1*/
 };
 
@@ -242,5 +263,14 @@ struct decon_cal_ops {
 
 extern const struct decon_cal_ops zuma_decon_cal_ops;
 
+
+static inline struct decon_win *plane_to_decon_win(struct drm_plane *plane)
+{
+	return container_of(to_exynos_plane(plane), struct decon_win, plane);
+}
+
+int decon_bw_init(struct decon_context *ctx);
+void decon_bw_begin(struct decon_context *ctx);
+void decon_bw_stop(struct decon_context *ctx);
 
 #endif /* _EXYNOS9_DECON_H_ */
