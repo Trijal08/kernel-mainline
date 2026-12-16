@@ -20,6 +20,7 @@
 #include <linux/timer.h>
 
 #include <drm/drm_atomic_helper.h>
+#include <drm/drm_edid.h>
 #include <drm/drm_vblank.h>
 #include <drm/drm_mode.h>
 #include <drm/drm_blend.h>
@@ -1438,12 +1439,96 @@ decon_mode_valid(struct exynos_drm_crtc *crtc,
 	return MODE_OK;
 }
 
+/* Multiplies by the inverse of @m, for matrices with coefficients around 1. */
+static bool decon_solve(const s64 *m, const s64 *in, unsigned int cols, s64 *out)
+{
+	const unsigned int f = EXYNOS_DPP_GAMUT_FRAC;
+	s64 inv[9], det = 0;
+	unsigned int i, j;
+
+	for (i = 0; i < 9; i++) {
+		unsigned int r = i % 3, c = i / 3;
+		unsigned int r1 = (r + 1) % 3, r2 = (r + 2) % 3;
+		unsigned int c1 = (c + 1) % 3, c2 = (c + 2) % 3;
+
+		inv[i] = (m[r1 * 3 + c1] * m[r2 * 3 + c2] -
+			  m[r1 * 3 + c2] * m[r2 * 3 + c1]) >> f;
+	}
+
+	for (i = 0; i < 3; i++)
+		det += (m[i] * inv[i * 3]) >> f;
+	/* the primaries are on a line, or close to it */
+	if (det < BIT(f) / 64)
+		return false;
+
+	for (i = 0; i < 3; i++)
+		for (j = 0; j < cols; j++)
+			out[i * cols + j] = div64_s64(inv[i * 3] * in[j] +
+						      inv[i * 3 + 1] * in[cols + j] +
+						      inv[i * 3 + 2] * in[2 * cols + j],
+						      det);
+
+	return true;
+}
+
+/* The matrix that takes light from BT.2020 to the primaries in an EDID. */
+static bool decon_gamut(const struct edid *edid, s64 *gamut)
+{
+	/* BT.2020 to CIE XYZ, with a white of D65 */
+	static const s64 bt2020[] = {
+		10686581, 2426310, 2833356,
+		 4407370, 11374840, 995006,
+		       0,   470983, 17800770,
+	};
+	/* chromaticities as a fraction of 1024, in the order of the EDID */
+	const unsigned int xy[][2] = {
+		{ edid->red_x << 2 | edid->red_green_lo >> 6,
+		  edid->red_y << 2 | (edid->red_green_lo >> 4 & 3) },
+		{ edid->green_x << 2 | (edid->red_green_lo >> 2 & 3),
+		  edid->green_y << 2 | (edid->red_green_lo & 3) },
+		{ edid->blue_x << 2 | edid->blue_white_lo >> 6,
+		  edid->blue_y << 2 | (edid->blue_white_lo >> 4 & 3) },
+		{ edid->white_x << 2 | (edid->blue_white_lo >> 2 & 3),
+		  edid->white_y << 2 | (edid->blue_white_lo & 3) },
+	};
+	const unsigned int shift = EXYNOS_DPP_GAMUT_FRAC - 10;
+	s64 primaries[9], white[3], lum[3];
+	unsigned int i;
+
+	if (!xy[3][1])
+		return false;
+
+	for (i = 0; i < 3; i++) {
+		primaries[i] = (s64)xy[i][0] << shift;
+		primaries[3 + i] = (s64)xy[i][1] << shift;
+		primaries[6 + i] = (1024LL - xy[i][0] - xy[i][1]) << shift;
+	}
+	white[0] = div_s64((s64)xy[3][0] << EXYNOS_DPP_GAMUT_FRAC, xy[3][1]);
+	white[1] = BIT(EXYNOS_DPP_GAMUT_FRAC);
+	white[2] = div_s64((1024LL - xy[3][0] - xy[3][1]) << EXYNOS_DPP_GAMUT_FRAC,
+			   xy[3][1]);
+
+	/* how much of each primary it takes to make white */
+	if (!decon_solve(primaries, white, 1, lum) ||
+	    !decon_solve(primaries, bt2020, 3, gamut))
+		return false;
+
+	for (i = 0; i < 9; i++) {
+		if (lum[i / 3] <= 0)
+			return false;
+		gamut[i] = div64_s64(gamut[i] << EXYNOS_DPP_GAMUT_FRAC, lum[i / 3]);
+	}
+
+	return true;
+}
+
 /*
- * How bright the panel gets if userspace wants an HDR signal shown on it, and 0
- * if not. The connector carries the properties of an HDR monitor, but there is
- * no such signal on a DSI link: the DPPs make of it what the panel takes.
+ * The connector of a DSI panel carries the properties of an HDR monitor, but
+ * there is no such signal on that link. Work out what userspace is sending, for
+ * the DPPs to make of it what the panel takes.
  */
-static unsigned int decon_hdr_peak(const struct drm_connector_state *state)
+static void decon_signal(const struct drm_connector_state *state,
+			 struct exynos_dpp_signal *signal)
 {
 	/* 50 * 2^(n / 32), as CTA-861 has it */
 	static const u8 nits[] = {
@@ -1454,24 +1539,64 @@ static unsigned int decon_hdr_peak(const struct drm_connector_state *state)
 	const struct hdr_output_metadata *metadata;
 	u8 code;
 
+	signal->type = EXYNOS_DPP_SIGNAL_PANEL;
+	signal->peak = 0;
+
 	if (connector->connector_type != DRM_MODE_CONNECTOR_DSI ||
 	    state->colorspace != DRM_MODE_COLORIMETRY_BT2020_RGB ||
-	    !state->hdr_output_metadata)
-		return 0;
+	    !connector->edid_blob_ptr ||
+	    !decon_gamut(connector->edid_blob_ptr->data, signal->gamut))
+		return;
+
+	signal->type = EXYNOS_DPP_SIGNAL_BT2020;
+
+	if (!state->hdr_output_metadata)
+		return;
 
 	metadata = state->hdr_output_metadata->data;
-	if (metadata->hdmi_metadata_type1.eotf != HDMI_EOTF_SMPTE_ST2084)
-		return 0;
+	if (metadata->hdmi_metadata_type1.eotf == HDMI_EOTF_SMPTE_ST2084) {
+		code = connector->display_info.hdr_sink_metadata.hdmi_type1.max_cll;
+		signal->type = EXYNOS_DPP_SIGNAL_PQ;
+		signal->peak = nits[code % 32] << (code / 32);
+	}
+}
 
-	code = connector->display_info.hdr_sink_metadata.hdmi_type1.max_cll;
+/* The signal of the DECON's panel, as of @state or, if NULL, the present. */
+static void decon_pipe_signal(struct decon_context *ctx,
+			      struct drm_atomic_commit *state,
+			      struct exynos_dpp_signal *signal)
+{
+	const struct drm_connector_state *conn_state;
+	struct drm_connector_list_iter iter;
+	struct drm_connector *connector;
 
-	return nits[code % 32] << (code / 32);
+	signal->type = EXYNOS_DPP_SIGNAL_PANEL;
+
+	drm_connector_list_iter_begin(ctx->drm_dev, &iter);
+	drm_for_each_connector_iter(connector, &iter) {
+		conn_state = state ?
+			drm_atomic_get_new_connector_state(state, connector) : NULL;
+		if (!conn_state)
+			conn_state = connector->state;
+		if (!conn_state || conn_state->crtc != &ctx->crtc->base)
+			continue;
+
+		/* A writeback can be on the same CRTC. It gets what the panel gets. */
+		decon_signal(conn_state, signal);
+		if (signal->type != EXYNOS_DPP_SIGNAL_PANEL)
+			break;
+	}
+	drm_connector_list_iter_end(&iter);
 }
 
 static bool decon_plane_needs_10bpc(const struct drm_plane_state *state)
 {
 	if (!state->fb || !state->visible)
 		return false;
+
+	/* Light takes more bits than the code it is made from. */
+	if (state->color_pipeline)
+		return true;
 
 	switch (state->fb->format->format) {
 	case DRM_FORMAT_ARGB2101010:
@@ -1497,6 +1622,30 @@ static bool decon_state_needs_10bpc(const struct drm_crtc_state *crtc_state)
 	return false;
 }
 
+/* Some compositors leave a table in place that does nothing. */
+static bool decon_lut_is_identity(const struct drm_property_blob *blob)
+{
+	const struct drm_color_lut *lut;
+	int i, size;
+
+	if (!blob)
+		return true;
+
+	lut = blob->data;
+	size = drm_color_lut_size(blob);
+	for (i = 0; i < size; i++) {
+		int want = i * U16_MAX / (size - 1);
+
+		/* to within half a step of a 10-bit pipe */
+		if (abs(lut[i].red - want) > 32 ||
+		    abs(lut[i].green - want) > 32 ||
+		    abs(lut[i].blue - want) > 32)
+			return false;
+	}
+
+	return true;
+}
+
 static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 			      struct drm_crtc_state *crtc_state)
 {
@@ -1504,9 +1653,11 @@ static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 	struct drm_atomic_commit *state = crtc_state->state;
 	const struct drm_connector_state *old_conn, *new_conn;
 	const struct drm_plane_state *old, *new;
+	const struct drm_plane_state *plane_state;
+	struct exynos_dpp_signal signal, new_signal;
 	struct drm_connector *connector;
 	struct drm_plane *plane;
-	int i;
+	int i, ret;
 
 	if (ctx->lut_size && crtc_state->color_mgmt_changed) {
 		const struct drm_property_blob *luts[] = {
@@ -1525,11 +1676,39 @@ static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 	if (crtc_state->degamma_lut && decon_state_needs_10bpc(crtc_state))
 		return -EINVAL;
 
+	decon_pipe_signal(ctx, state, &signal);
+
+	/*
+	 * These come after the blender, where a signal has been converted for
+	 * the panel already, but userspace means them to make that signal.
+	 */
+	if (signal.type != EXYNOS_DPP_SIGNAL_PANEL &&
+	    (crtc_state->degamma_lut || crtc_state->ctm ||
+	     !decon_lut_is_identity(crtc_state->gamma_lut)))
+		return -EINVAL;
+
+	drm_atomic_crtc_state_for_each_plane_state(plane, plane_state, crtc_state) {
+		const struct exynos_dpp_context *dpp = plane_to_decon_win(plane)->dpp;
+
+		if (!plane_state->fb || !plane_state->visible || !dpp->ops)
+			continue;
+
+		ret = dpp->ops->check_signal(plane_state, &signal);
+		if (ret)
+			return ret;
+	}
+
 	/* Switching to HDR or back changes how every plane is set up. */
-	for_each_oldnew_connector_in_state(state, connector, old_conn, new_conn, i)
-		if (new_conn->crtc == &crtc->base &&
-		    decon_hdr_peak(old_conn) != decon_hdr_peak(new_conn))
+	for_each_oldnew_connector_in_state(state, connector, old_conn, new_conn, i) {
+		if (new_conn->crtc != &crtc->base)
+			continue;
+
+		decon_signal(old_conn, &signal);
+		decon_signal(new_conn, &new_signal);
+		if (signal.type != new_signal.type ||
+		    signal.peak != new_signal.peak)
 			return drm_atomic_add_affected_planes(state, &crtc->base);
+	}
 
 	/*
 	 * The pipe runs at one depth, set in every DPP. A plane coming or
@@ -1559,28 +1738,13 @@ static void decon_wait_frame_done(struct decon_context *ctx)
 		drm_dbg_kms(ctx->drm_dev, "DECON%u is still busy\n", ctx->idx);
 }
 
-/* The same, for the state now being committed. */
-static unsigned int decon_pipe_hdr_peak(struct decon_context *ctx)
-{
-	struct drm_connector_list_iter iter;
-	struct drm_connector *connector;
-	unsigned int peak = 0;
-
-	drm_connector_list_iter_begin(ctx->drm_dev, &iter);
-	drm_for_each_connector_iter(connector, &iter)
-		if (connector->state && connector->state->crtc == &ctx->crtc->base)
-			peak = max(peak, decon_hdr_peak(connector->state));
-	drm_connector_list_iter_end(&iter);
-
-	return peak;
-}
-
 /* The depth the state now being committed calls for. */
 static unsigned int decon_pipe_bpc(struct decon_context *ctx)
 {
 	struct drm_plane *plane;
 
-	if (ctx->config.out_bpc == 10 || decon_pipe_hdr_peak(ctx))
+	if (ctx->config.out_bpc == 10 ||
+	    ctx->config.signal.type != EXYNOS_DPP_SIGNAL_PANEL)
 		return 10;
 
 	drm_for_each_plane_mask(plane, ctx->drm_dev,
@@ -1601,8 +1765,8 @@ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
 
 	ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
 
+	decon_pipe_signal(ctx, NULL, &ctx->config.signal);
 	ctx->config.in_bpc = decon_pipe_bpc(ctx);
-	ctx->config.hdr_peak = decon_pipe_hdr_peak(ctx);
 }
 
 static enum decon_blend_mode to_decon_blend_mode(u16 drm_blend_mode)
@@ -1654,7 +1818,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
 	if (window->dpp->ops) {
 		const struct exynos_dpp_pipe pipe = {
 			.bpc = ctx->config.in_bpc,
-			.hdr_peak = ctx->config.hdr_peak,
+			.signal = ctx->config.signal,
 		};
 
 		window->dpp->ops->update(window->dpp, dma_ctx, state, &pipe);
