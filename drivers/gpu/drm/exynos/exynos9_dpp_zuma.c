@@ -232,6 +232,9 @@ static const struct zuma_dpp_format zuma_dpp_formats[] = {
 	{ DRM_FORMAT_ABGR2101010, 17, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
 	{ DRM_FORMAT_RGBA1010102, 18, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
 	{ DRM_FORMAT_BGRA1010102, 19, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
+	/* the DMA makes 10-bit codes of these, clipped to what they can hold */
+	{ DRM_FORMAT_ARGB16161616F, 32, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
+	{ DRM_FORMAT_ABGR16161616F, 33, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
 	{ DRM_FORMAT_NV21, 24, ZP_IO_FORMAT_YUV420_8P, ZP_SRAMC_FORMAT_YUV8, 8 },
 	{ DRM_FORMAT_NV12, 25, ZP_IO_FORMAT_YUV420_8P, ZP_SRAMC_FORMAT_YUV8, 8 },
 	{ DRM_FORMAT_P010, 29, ZP_IO_FORMAT_YUV420_P010, ZP_SRAMC_FORMAT_YUV10, 10 },
@@ -246,11 +249,12 @@ static const u32 zuma_dpp_fourccs[] = {
 	DRM_FORMAT_RGBX8888,	DRM_FORMAT_BGRX8888,	DRM_FORMAT_RGB565,
 	DRM_FORMAT_BGR565,	DRM_FORMAT_ARGB2101010,	DRM_FORMAT_ABGR2101010,
 	DRM_FORMAT_RGBA1010102,	DRM_FORMAT_BGRA1010102,
+	DRM_FORMAT_ARGB16161616F, DRM_FORMAT_ABGR16161616F,
 	DRM_FORMAT_NV12,	DRM_FORMAT_NV21,	DRM_FORMAT_NV16,
 	DRM_FORMAT_NV61,	DRM_FORMAT_P010,
 };
 
-#define ZP_NUM_RGB_FOURCCS	14
+#define ZP_NUM_RGB_FOURCCS	16
 
 /* The decoder does not undo the colour transform, so no AFBC_FORMAT_MOD_YTR. */
 static const u64 zuma_dpp_modifiers[] = {
@@ -282,6 +286,16 @@ static bool zuma_dpp_format_mod_supported(struct exynos_drm_plane *plane,
 	const struct zuma_dpp_format *format = zuma_dpp_find_format(fourcc);
 
 	if (!format)
+		return false;
+
+	/*
+	 * Half floats get no more than 10 bits here, at twice the bandwidth.
+	 * Compositors take the deepest format there is for what they draw
+	 * themselves, so only offer them for buffers of somebody else's.
+	 */
+	if (plane->config->type == DRM_PLANE_TYPE_PRIMARY &&
+	    (fourcc == DRM_FORMAT_ARGB16161616F ||
+	     fourcc == DRM_FORMAT_ABGR16161616F))
 		return false;
 
 	if (modifier == DRM_FORMAT_MOD_LINEAR)
