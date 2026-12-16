@@ -15,7 +15,7 @@ description: |
   bandwidth into minimum MIF and INT ACPM DVFS rates.
 
   The register resources describe the BTS blocks managed by this provider.
-  Initially these are the two MFC memory ports. Client bandwidth and workload
+  These are the two memory ports each of the MFC and the display. Client bandwidth and workload
   tags select per-master clock floors and outstanding-transaction profiles.
 
 properties:
@@ -26,11 +26,15 @@ properties:
     items:
       - description: MFC channel 0 BTS registers
       - description: MFC channel 1 BTS registers
+      - description: Display port 0 BTS registers
+      - description: Display port 1 BTS registers
 
   reg-names:
     items:
       - const: mfc0
       - const: mfc1
+      - const: dpu0
+      - const: dpu1
 
   clocks:
     items:
@@ -61,8 +65,9 @@ examples:
 
     interconnect@26c48380 {
         compatible = "google,zumapro-bts";
-        reg = <0x26c48380 0x80>, <0x26c48400 0x80>;
-        reg-names = "mfc0", "mfc1";
+        reg = <0x26c48380 0x80>, <0x26c48400 0x80>,
+              <0x26c48000 0x80>, <0x26c48080 0x80>;
+        reg-names = "mfc0", "mfc1", "dpu0", "dpu1";
         clocks = <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_MIF>,
                  <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_INT>;
         clock-names = "mif", "int";
