@@ -259,19 +259,19 @@ static const struct komodo_mode komodo_modes[] = {
 		KOMODO_MODE(1344, 80, 24, 42, 2992, 12, 4, 22,
 			    120, DRM_MODE_TYPE_PREFERRED),
 		.dsc = &komodo_wqhd_dsc, .image_conf = 0x0C, .depth_conf = 0x01,
-		.idle_hz = 30,
+		.idle_hz = 1,
 	}, {
 		KOMODO_MODE(1344, 80, 24, 42, 2992, 12, 4, 22, 60, 0),
 		.dsc = &komodo_wqhd_dsc, .image_conf = 0x0C, .depth_conf = 0x01,
-		.idle_hz = 30,
+		.idle_hz = 1,
 	}, {
 		KOMODO_MODE(1008, 80, 24, 38, 2244, 12, 4, 20, 120, 0),
 		.dsc = &komodo_fhd_dsc, .image_conf = 0x0D, .depth_conf = 0x81,
-		.idle_hz = 30,
+		.idle_hz = 1,
 	}, {
 		KOMODO_MODE(1008, 80, 24, 38, 2244, 12, 4, 20, 60, 0),
 		.dsc = &komodo_fhd_dsc, .image_conf = 0x0D, .depth_conf = 0x81,
-		.idle_hz = 30,
+		.idle_hz = 1,
 	},
 };
 
@@ -372,18 +372,18 @@ static void komodo_set_refresh(struct mipi_dsi_device *dsi,
 	/* Starting rate. */
 	km4_feat(dsi, 0xB0, 0x00, 0x92, 0xBD);
 	km4_feat(dsi, 0xBD, 0x00, hz == 60 ? 0x02 : 0x00);
-	/* Target rate: only 30Hz is used here, the mildest step the DDIC has. */
+	/* Target rate: 1 Hz, as low as it goes. */
 	km4_feat(dsi, 0xB0, 0x00, 0x12, 0xBD);
-	km4_feat(dsi, 0xBD, 0x00, 0x00, 0x06);
+	km4_feat(dsi, 0xBD, 0x00, 0x00, 0xEE);
 	/* The ladder of intermediate rates. */
 	km4_feat(dsi, 0xB0, 0x00, 0x9E, 0xBD);
 	km4_feat(dsi, 0xBD, 0x00, 0x02, 0x00, 0x06, 0x00, 0x16);
 	/* Which rungs of it this mode uses to reach the target. */
 	km4_feat(dsi, 0xB0, 0x00, 0xAE, 0xBD);
 	if (hz == 60)
-		km4_feat(dsi, 0xBD, 0x01, 0x00, 0x00);
+		km4_feat(dsi, 0xBD, 0x01, 0x01, 0x03);
 	else
-		km4_feat(dsi, 0xBD, 0x00, 0x00, 0x00);
+		km4_feat(dsi, 0xBD, 0x00, 0x01, 0x03);
 	/* Hand the rate over to the DDIC. */
 	km4_feat(dsi, 0xBD, 0xA3);
 	km4_feat(dsi, 0xF7, 0x0F);
