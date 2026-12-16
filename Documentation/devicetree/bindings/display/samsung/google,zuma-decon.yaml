@@ -64,6 +64,14 @@ properties:
   power-domains:
     maxItems: 1
 
+  interconnects:
+    items:
+      - description: path from the fetch channels to memory
+
+  interconnect-names:
+    items:
+      - const: memory
+
   ports:
     $ref: /schemas/graph.yaml#/properties/ports
     properties:
