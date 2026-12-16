@@ -106,6 +106,9 @@ struct decon_config {
 	/* depth from the DPPs to the blender, 10 if any plane needs it */
 	unsigned int in_bpc;
 	struct exynos_dpp_signal signal;
+	/* userspace asked for a variable refresh rate, and has got it */
+	bool vrr_enabled;
+	bool vrr;
 	struct decon_mode mode;
 	unsigned int fps;
 	const struct drm_dsc_config *dsc;
