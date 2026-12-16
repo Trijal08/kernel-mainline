@@ -1258,16 +1258,25 @@ static void zuma_dsim_attach_hdr_properties(struct zuma_dsim *dsim)
  * The panel is a drm_panel, which has no way to hear of a new mode without
  * being turned off. Those that can do without come with a bridge for it.
  */
-static void zuma_dsim_set_refresh(struct exynos_drm_crtc *crtc,
-				  const struct drm_display_mode *mode)
+static bool zuma_dsim_set_refresh(struct exynos_drm_crtc *crtc,
+				  const struct drm_display_mode *mode, bool vrr)
 {
 	struct zuma_dsim *dsim =
 		container_of(crtc->refresh_encoder, struct zuma_dsim, encoder);
 	struct drm_bridge *bridge = dsim->refresh_bridge;
+	struct drm_connector *connector =
+		drm_panel_bridge_connector(dsim->panel_bridge);
 
 	dsim->vrefresh = drm_mode_vrefresh(mode);
 	zuma_dsim_set_te_window(dsim);
 	bridge->funcs->mode_set(bridge, mode, mode);
+
+	/*
+	 * A panel with a variable rate takes a frame any time after it is done
+	 * with the last one, so there is no holding it to less than its most.
+	 */
+	return vrr && connector->vrr_capable_property &&
+	       dsim->vrefresh == connector->display_info.monitor_range.max_vfreq;
 }
 
 static int zuma_dsim_bind(struct device *dev, struct device *master, void *data)
@@ -1299,6 +1308,12 @@ static int zuma_dsim_bind(struct device *dev, struct device *master, void *data)
 		crtc->i80_mode = !(dsim->mode_flags & MIPI_DSI_MODE_VIDEO);
 		crtc->dsc = dsim->dsc;
 		if (dsim->refresh_bridge) {
+			/* whether the panel can is for its driver to say */
+			ret = drm_connector_attach_vrr_capable_property(
+				drm_panel_bridge_connector(dsim->panel_bridge));
+			if (ret)
+				return ret;
+
 			crtc->refresh_encoder = &dsim->encoder;
 			crtc->set_refresh = zuma_dsim_set_refresh;
 		}
