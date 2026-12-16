@@ -202,6 +202,10 @@ struct exynos_drm_crtc {
 	/* the attached panel's DSC config, NULL when the link is uncompressed */
 	const struct drm_dsc_config	*dsc;
 	bool				i80_mode : 1;
+	/* changes the refresh rate and nothing else, with the output on */
+	void				(*set_refresh)(struct exynos_drm_crtc *crtc,
+						       const struct drm_display_mode *mode);
+	struct drm_encoder		*refresh_encoder;
 };
 
 static inline void exynos_drm_pipe_clk_enable(struct exynos_drm_crtc *crtc,
