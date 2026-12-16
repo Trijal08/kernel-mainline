@@ -22,6 +22,7 @@
 #include <drm/drm_vblank.h>
 #include <drm/drm_mode.h>
 #include <drm/drm_blend.h>
+#include <drm/drm_color_mgmt.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_modeset_lock.h>
 #include <drm/drm_atomic.h>
@@ -1453,6 +1454,18 @@ static bool decon_plane_needs_10bpc(const struct drm_plane_state *state)
 	}
 }
 
+static bool decon_state_needs_10bpc(const struct drm_crtc_state *crtc_state)
+{
+	const struct drm_plane_state *plane_state;
+	struct drm_plane *plane;
+
+	drm_atomic_crtc_state_for_each_plane_state(plane, plane_state, crtc_state)
+		if (decon_plane_needs_10bpc(plane_state))
+			return true;
+
+	return false;
+}
+
 static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 			      struct drm_crtc_state *crtc_state)
 {
@@ -1462,8 +1475,22 @@ static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 	struct drm_plane *plane;
 	int i;
 
+	if (ctx->lut_size && crtc_state->color_mgmt_changed) {
+		const struct drm_property_blob *luts[] = {
+			crtc_state->degamma_lut, crtc_state->gamma_lut,
+		};
+
+		for (i = 0; i < ARRAY_SIZE(luts); i++)
+			if (luts[i] && drm_color_lut_size(luts[i]) != ctx->lut_size)
+				return -EINVAL;
+	}
+
 	if (!ctx->cal_ops->set_in_bpc)
 		return 0;
+
+	/* The degamma stage drops the top bits of what it makes of 10. */
+	if (crtc_state->degamma_lut && decon_state_needs_10bpc(crtc_state))
+		return -EINVAL;
 
 	/*
 	 * The pipe runs at one depth, set in every DPP. A plane coming or
@@ -1724,8 +1751,12 @@ DEFINE_DEBUGFS_ATTRIBUTE(decon_recovery_fops, decon_recovery_get,
 static void decon_debugfs_init(struct exynos_drm_crtc *crtc,
 			       struct dentry *root)
 {
-	debugfs_create_file_unsafe("recovery", 0600, root, crtc->ctx,
+	struct decon_context *ctx = crtc->ctx;
+
+	debugfs_create_file_unsafe("recovery", 0600, root, ctx,
 				   &decon_recovery_fops);
+	if (ctx->cal_ops->debugfs_init)
+		ctx->cal_ops->debugfs_init(ctx, root);
 }
 
 static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
@@ -1742,6 +1773,14 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
 		ctx->cal_ops->win_update_req(ctx, window->idx);
 	}
 	ctx->disable_mask = 0;
+
+	/* the tables are in units that depend on the depth of the pipe */
+	if (ctx->lut_size &&
+	    (ctx->color_bpc != ctx->config.in_bpc ||
+	     crtc->base.state->color_mgmt_changed)) {
+		ctx->cal_ops->set_color(ctx, crtc->base.state);
+		ctx->color_bpc = ctx->config.in_bpc;
+	}
 
 	if (ctx->cal_ops->set_in_bpc)
 		ctx->cal_ops->set_in_bpc(ctx);
@@ -1956,6 +1995,7 @@ static void decon_enable(struct exynos_drm_crtc *crtc)
 		enable_irq(ctx->irq_ext);
 	ctx->enabled = true;
 	ctx->wb_on = false;
+	ctx->color_bpc = 0;
 	atomic_set(&ctx->wb_pending, 0);
 	atomic_set(&ctx->frames_pending, 0);
 
@@ -2176,6 +2216,15 @@ static int decon_bind(struct device *dev, struct device *master, void *data)
 
 	if (IS_ERR(ctx->crtc))
 		return PTR_ERR(ctx->crtc);
+
+	if (ctx->lut_size) {
+		ret = drm_mode_crtc_set_gamma_size(&ctx->crtc->base,
+						   ctx->lut_size);
+		if (ret)
+			return ret;
+		drm_crtc_enable_color_mgmt(&ctx->crtc->base, ctx->lut_size,
+					   true, ctx->lut_size);
+	}
 
 	//encoder, connector init. not this way
 	ctx->crtc->base.port = of_graph_get_port_by_id(dev->of_node, 0);
