@@ -13,6 +13,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/io.h>
+#include <linux/log2.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 
@@ -466,10 +467,107 @@ static void zuma_dpp_set_csc(struct exynos_dpp_context *dpp,
 	writel(val | FIELD_PREP(ZP_CSC_TYPE_MASK, type), dpp->regs + ZP_CSC_CON);
 }
 
+/*
+ * Tables for the HDR block. It joins the points with straight lines, and does
+ * so correctly only if they are a power of two apart. The last point of each
+ * has to be out of reach, as the line to it is not drawn.
+ *
+ * The first two decode a 10-bit PQ signal to light, where full brightness is
+ * 10000 nits. The other two encode light for a panel with a gamma of 2.2,
+ * where it is the most that the panel can do.
+ */
+static const u16 zuma_eotf_in[] = {
+	    0,    32,    96,   160,   224,   256,   288,   304,
+	  336,   368,   400,   432,   464,   496,   528,   560,
+	  568,   600,   616,   632,   640,   672,   688,   704,
+	  712,   716,   732,   748,   764,   780,   788,   792,
+	  796,   812,   828,   892,  1020,  1022,  1023,  2047,
+};
+
+static const u16 zuma_eotf_out[] = {
+	    0, 10509, 18026, 22234, 25273, 26745, 27894, 28637,
+	29617, 30836, 31753, 32886, 33732, 34844, 35608, 36628,
+	36898, 37629, 38080, 38600, 38889, 39593, 40020, 40512,
+	40785, 40929, 41260, 41623, 42042, 42525, 42793, 42935,
+	43045, 43366, 43737, 45476, 49039, 49114, 49152, 49152,
+};
+
+static const u16 zuma_oetf_in[] = {
+	    0,  2048,  3072,  4096,  5120,  5632,  6144,  6656,
+	 7168,  7424,  7680,  7936,  8192,  8448,  8704,  8960,
+	 9216,  9344,  9472,  9728,  9856,  9984, 10112, 10240,
+	10368, 10496, 10624, 10752, 10816, 10944, 11072, 11200,
+	11264, 11328, 11392, 11456, 11584, 11712, 11776, 11840,
+	11904, 11968, 12032, 12096, 12224, 12288, 14336, 16383,
+};
+
+static const u16 zuma_oetf_out[] = {
+	    0,     2,     4,     7,    12,    17,    23,    32,
+	   44,    53,    60,    72,    82,    99,   113,   136,
+	  154,   171,   186,   212,   234,   255,   273,   290,
+	  321,   349,   374,   398,   419,   459,   496,   529,
+	  545,   575,   603,   630,   679,   725,   747,   788,
+	  826,   863,   898,   931,   993,  1023,  1023,  1023,
+};
+
+static const u16 zuma_bt2020_to_p3[] = {
+	0x7ac0, 0xe908, 0xd7b8, 0xd85c, 0x789b, 0xc2be, 0x338f, 0xca09, 0x7822,
+};
+
+static void zuma_dpp_write_table(struct exynos_dpp_context *dpp, u32 reg,
+				 const u16 *table, unsigned int len)
+{
+	unsigned int i;
+
+	for (i = 0; i < len; i += 2)
+		writel(table[i + 1] << 16 | table[i], dpp->hdr + reg + i * 2);
+}
+
+/*
+ * A panel that takes no HDR signal can still show one if it is bright enough.
+ * Play the part of the electronics an HDR monitor would have: turn the PQ and
+ * BT.2020 that userspace was told to send into what drives this panel to that
+ * brightness and colour, down to the nit.
+ */
+static void zuma_dpp_set_hdr(struct exynos_dpp_context *dpp,
+			     unsigned int peak_nits)
+{
+	unsigned int i, exp;
+	u32 ratio;
+
+	if (!peak_nits) {
+		writel(0, dpp->hdr + ZP_HDR_CON);
+		return;
+	}
+
+	zuma_dpp_write_table(dpp, ZP_HDR_EOTF_IN(0), zuma_eotf_in,
+			     ARRAY_SIZE(zuma_eotf_in));
+	zuma_dpp_write_table(dpp, ZP_HDR_EOTF_OUT(0), zuma_eotf_out,
+			     ARRAY_SIZE(zuma_eotf_out));
+	zuma_dpp_write_table(dpp, ZP_HDR_OETF_IN(0), zuma_oetf_in,
+			     ARRAY_SIZE(zuma_oetf_in));
+	zuma_dpp_write_table(dpp, ZP_HDR_OETF_OUT(0), zuma_oetf_out,
+			     ARRAY_SIZE(zuma_oetf_out));
+	for (i = 0; i < ARRAY_SIZE(zuma_bt2020_to_p3); i++)
+		writel(zuma_bt2020_to_p3[i], dpp->hdr + ZP_HDR_GM_COEFF(i));
+	for (i = 0; i < 3; i++)
+		writel(0, dpp->hdr + ZP_HDR_GM_OFFSET(i));
+
+	/* from a full brightness of 10000 nits to that of the panel */
+	ratio = DIV_ROUND_CLOSEST(10000 << ZP_HDR_MANTISSA_BITS, peak_nits);
+	exp = ilog2(ratio) - ZP_HDR_MANTISSA_BITS;
+	writel(ZP_HDR_SCALER_ONE + (exp << ZP_HDR_MANTISSA_BITS) +
+	       (ratio >> exp) - BIT(ZP_HDR_MANTISSA_BITS),
+	       dpp->hdr + ZP_HDR_EOTF_SCALER);
+
+	writel(ZP_HDR_EN | ZP_HDR_EOTF_EN | ZP_HDR_GM_EN | ZP_HDR_OETF_EN,
+	       dpp->hdr + ZP_HDR_CON);
+}
+
 static void zuma_dpp_update(struct exynos_dpp_context *dpp,
 			    struct exynos_dpu_dma_context *dma,
 			    const struct exynos_drm_plane_state *exynos_state,
-			    unsigned int pipe_bpc)
+			    const struct exynos_dpp_pipe *pipe)
 {
 	const struct drm_plane_state *state = &exynos_state->base;
 	struct drm_framebuffer *fb = state->fb;
@@ -525,7 +623,7 @@ static void zuma_dpp_update(struct exynos_dpp_context *dpp,
 	 * and everything feeding it have to agree on one.
 	 */
 	val = FIELD_PREP(ZP_IO_FORMAT_MASK, format->dpp_format);
-	if (pipe_bpc == 10)
+	if (pipe->bpc == 10)
 		val |= ZP_IO_TEN_BPC;
 	writel(val, dpp->hdr_comm + ZP_HDRC_IO_CON);
 	writel(ZP_SIZE(drm_rect_width(dst), drm_rect_height(dst)),
@@ -533,6 +631,8 @@ static void zuma_dpp_update(struct exynos_dpp_context *dpp,
 	if (info->has_alpha)
 		val |= ZP_IO_ALPHA_PER_PIXEL;
 	writel(val, dpp->regs + ZP_IO_CON);
+
+	zuma_dpp_set_hdr(dpp, pipe->hdr_peak);
 
 	cfg.format = format->dma_format;
 	cfg.addr[0] = exynos_drm_fb_dma_addr(fb, 0);
@@ -612,6 +712,10 @@ static int zuma_dpp_init(struct exynos_dpp_context *dpp,
 	dpp->hdr_comm = devm_platform_ioremap_resource_byname(pdev, "hdr-comm");
 	if (IS_ERR(dpp->hdr_comm))
 		return PTR_ERR(dpp->hdr_comm);
+
+	dpp->hdr = devm_platform_ioremap_resource_byname(pdev, "hdr");
+	if (IS_ERR(dpp->hdr))
+		return PTR_ERR(dpp->hdr);
 
 	return 0;
 }

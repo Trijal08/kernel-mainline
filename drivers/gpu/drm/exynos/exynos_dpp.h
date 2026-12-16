@@ -272,16 +272,26 @@ struct exynos_dpp_context;
 struct exynos_dpu_dma_context;
 struct platform_device;
 
+/* What every channel feeding a DECON has to agree on. */
+struct exynos_dpp_pipe {
+	unsigned int bpc;
+	/*
+	 * Userspace is sending PQ and BT.2020, to be shown on a panel that
+	 * goes up to this many nits. 0 if it sends what the panel takes.
+	 */
+	unsigned int hdr_peak;
+};
+
 /* What a DPP that needs more than its format and size set provides. */
 struct exynos_dpp_ops {
 	int (*init)(struct exynos_dpp_context *dpp, struct platform_device *pdev);
 	void (*init_plane)(struct exynos_dpp_context *dpp,
 			   struct exynos_drm_plane_config *config);
-	/* programs the channel's DMA too; @pipe_bpc is the DECON's depth */
+	/* programs the channel's DMA too */
 	void (*update)(struct exynos_dpp_context *dpp,
 		       struct exynos_dpu_dma_context *dma,
 		       const struct exynos_drm_plane_state *state,
-		       unsigned int pipe_bpc);
+		       const struct exynos_dpp_pipe *pipe);
 };
 
 extern const struct exynos_dpp_ops zuma_dpp_ops;
@@ -293,6 +303,7 @@ struct exynos_dpp_context {
 	void __iomem *scl_coef;
 	void __iomem *sramc;
 	void __iomem *hdr_comm;
+	void __iomem *hdr;
 
 	u32 type;
 	struct clk *aclk;

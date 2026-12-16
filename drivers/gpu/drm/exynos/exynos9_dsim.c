@@ -946,6 +946,30 @@ static void zuma_dsim_hotplug_work(struct work_struct *work)
 		drm_kms_helper_hotplug_event(dsim->encoder.dev);
 }
 
+/*
+ * What an HDR monitor would have. The DECON converts the signal they describe,
+ * so any panel will do; whether it is bright enough is for its EDID to say.
+ */
+static void zuma_dsim_attach_hdr_properties(struct zuma_dsim *dsim)
+{
+	struct drm_connector *connector =
+		drm_panel_bridge_connector(dsim->panel_bridge);
+	const u32 colorspaces = BIT(DRM_MODE_COLORIMETRY_BT2020_RGB);
+	int ret;
+
+	if (IS_ERR(connector))
+		return;
+
+	ret = drm_mode_create_hdmi_colorspace_property(connector, colorspaces);
+	if (ret) {
+		dev_warn(dsim->dev, "no colorspace property: %d\n", ret);
+		return;
+	}
+
+	drm_connector_attach_colorspace_property(connector);
+	drm_connector_attach_hdr_output_metadata_property(connector);
+}
+
 static int zuma_dsim_host_attach(struct mipi_dsi_host *host,
 				 struct mipi_dsi_device *device)
 {
@@ -965,7 +989,8 @@ static int zuma_dsim_host_attach(struct mipi_dsi_host *host,
 				     "failed to find panel bridge\n");
 	dsim->panel_bridge = bridge;
 
-	drm_bridge_attach(&dsim->encoder, &dsim->bridge, NULL, 0);
+	if (!drm_bridge_attach(&dsim->encoder, &dsim->bridge, NULL, 0))
+		zuma_dsim_attach_hdr_properties(dsim);
 
 	crtc = exynos_drm_crtc_get_by_type(dsim->encoder.dev,
 					   EXYNOS_DISPLAY_TYPE_LCD);
