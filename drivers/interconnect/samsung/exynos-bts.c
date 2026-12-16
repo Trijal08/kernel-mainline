@@ -43,7 +43,12 @@
 #define BTS_NOCL2A_CHANNELS	2U
 #define BTS_MIF_UTIL		65U
 #define BTS_INT_UTIL		65U
-#define BTS_RT_UTIL		40U
+/*
+ * Downstream has 40. With the GPU drawing at the same time, the display then
+ * takes so long to read a frame that the panel overtakes it: half of them at
+ * 4.2 GB/s and 676 MHz, but next to none from 1014 MHz.
+ */
+#define BTS_RT_UTIL		27U
 
 struct exynos_bts_profile {
 	u16 rmo;
@@ -140,9 +145,46 @@ static const struct exynos_bts_profile gs401_mfc_uhd = {
 	.qurgent_th_w = 0xff,
 };
 
+static const struct exynos_bts_profile gs401_dpu_default = {
+	.rmo = 0x60,
+	.wmo = 0x20,
+	.arqos = 0x8,
+	.awqos = 0x8,
+	.qurgent_th_r = 0x20,
+	.qurgent_th_w = 0x20,
+	.qurgent = true,
+};
+
+/* asks for priority a good deal sooner */
+static const struct exynos_bts_profile gs401_dpu_urgent = {
+	.rmo = 0x60,
+	.wmo = 0x20,
+	.arqos = 0x8,
+	.awqos = 0x8,
+	.qurgent_th_r = 0x0a,
+	.qurgent_th_w = 0x20,
+	.qurgent = true,
+};
+
 static const struct exynos_bts_block_data gs401_blocks[] = {
 	{ "mfc0", &gs401_mfc_default },
 	{ "mfc1", &gs401_mfc_default },
+	{ "dpu0", &gs401_dpu_default },
+	{ "dpu1", &gs401_dpu_default },
+};
+
+static const struct exynos_bts_override gs401_dpu_urgent_overrides[] = {
+	{ 2, &gs401_dpu_urgent },
+	{ 3, &gs401_dpu_urgent },
+};
+
+static const struct exynos_bts_policy gs401_disp_policies[] = {
+	{
+		.tag = GS401_BTS_DISP_URGENT,
+		.priority = 1,
+		.overrides = gs401_dpu_urgent_overrides,
+		.num_overrides = ARRAY_SIZE(gs401_dpu_urgent_overrides),
+	},
 };
 
 static const struct exynos_bts_override gs401_mfc_uhd_overrides[] = {
@@ -178,6 +220,14 @@ static const struct exynos_bts_master_data gs401_masters[] = {
 		.int_floor = 178000,
 		.policies = gs401_mfc_policies,
 		.num_policies = ARRAY_SIZE(gs401_mfc_policies),
+	},
+	{
+		.id = GS401_BTS_MASTER_DISP,
+		.name = "disp",
+		.bus_width = 32,
+		.realtime = true,
+		.policies = gs401_disp_policies,
+		.num_policies = ARRAY_SIZE(gs401_disp_policies),
 	},
 };
 
