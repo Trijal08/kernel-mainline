@@ -100,6 +100,7 @@ static struct zuma_writeback *encoder_to_zuma_wb(struct drm_encoder *encoder)
 static const u32 zuma_wb_formats[] = {
 	DRM_FORMAT_XRGB8888,	DRM_FORMAT_XBGR8888,
 	DRM_FORMAT_ARGB8888,	DRM_FORMAT_ABGR8888,
+	DRM_FORMAT_ARGB2101010,	DRM_FORMAT_ABGR2101010,
 };
 
 /* Numbered as the fetch DMA does it: see struct zuma_dpp_format. */
@@ -112,6 +113,10 @@ static u32 zuma_wb_dma_format(u32 fourcc)
 		return 1;
 	case DRM_FORMAT_XBGR8888:
 		return 5;
+	case DRM_FORMAT_ARGB2101010:
+		return 16;
+	case DRM_FORMAT_ABGR2101010:
+		return 17;
 	case DRM_FORMAT_XRGB8888:
 	default:
 		return 4;
@@ -160,6 +165,7 @@ static void zuma_wb_atomic_commit(struct drm_connector *connector,
 	u32 size = ZP_SIZE(fb->width, fb->height);
 	u32 fourcc = fb->format->format;
 	unsigned int pipe_bpc;
+	u32 dpp_format;
 
 	if (!wb->enabled)
 		return;
@@ -181,7 +187,10 @@ static void zuma_wb_atomic_commit(struct drm_connector *connector,
 	       wb->dma + WDMA_OUT_CTRL_0);
 
 	writel(size, wb->dpp + ZP_IMG_SIZE);
-	writel(FIELD_PREP(ZP_IO_FORMAT_MASK, ZP_IO_FORMAT_ARGB8888) |
+	dpp_format = fourcc == DRM_FORMAT_ARGB2101010 ||
+		     fourcc == DRM_FORMAT_ABGR2101010 ?
+			ZP_IO_FORMAT_ARGB8101010 : ZP_IO_FORMAT_ARGB8888;
+	writel(FIELD_PREP(ZP_IO_FORMAT_MASK, dpp_format) |
 	       (pipe_bpc == 10 ? ZP_IO_TEN_BPC : 0) |
 	       (fb->format->has_alpha ? ZP_IO_ALPHA_PER_PIXEL : 0),
 	       wb->dpp + ZP_IO_CON);
