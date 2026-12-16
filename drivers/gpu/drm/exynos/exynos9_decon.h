@@ -24,6 +24,8 @@
 #include "exynos_drm_drv.h"
 
 struct device;
+struct dentry;
+struct drm_crtc_state;
 struct drm_device;
 struct clk;
 struct platform_device;
@@ -174,6 +176,14 @@ struct decon_context {
 	bool wb_on;
 	/* the frame is still to be written, so is not over when it is sent */
 	atomic_t wb_pending;
+	/* entries in the gamma and degamma tables, 0 without colour management */
+	unsigned int lut_size;
+	/* some colour stage is in use */
+	bool color_on;
+	/* the in_bpc the colour stages were set up for, 0 after a reset */
+	unsigned int color_bpc;
+	/* the histogram is counting, which needs the DQE running too */
+	bool histogram_on;
 	int irq_ext; /* resource conflict and timeout, 0 if not wired up */
 	/* frames armed but not yet frame-done; the trigger masks at zero */
 	atomic_t frames_pending;
@@ -221,6 +231,10 @@ struct decon_cal_ops {
 	void (*set_in_bpc)(struct decon_context *ctx);
 	/* optional: feed the writeback path with the next update, or stop */
 	void (*set_writeback)(struct decon_context *ctx, bool on);
+	/* for a DECON with lut_size: apply the CRTC state's colour properties */
+	void (*debugfs_init)(struct decon_context *ctx, struct dentry *root);
+	void (*set_color)(struct decon_context *ctx,
+			  const struct drm_crtc_state *state);
 	u32 (*clear_interrupt)(struct decon_context *ctx, enum decon_irq irq);
 };
 
