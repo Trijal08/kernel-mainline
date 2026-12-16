@@ -386,5 +386,8 @@ int exynos_plane_init(struct drm_device *dev,
 			return err;
 	}
 
+	if (config->init_color)
+		return config->init_color(exynos_plane);
+
 	return 0;
 }

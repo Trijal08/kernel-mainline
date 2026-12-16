@@ -83,10 +83,15 @@
 /* tables, two entries to a register */
 #define ZP_HDR_EOTF_IN(_n)		(0x0010 + (_n) * 4)
 #define ZP_HDR_EOTF_OUT(_n)		(0x0060 + (_n) * 4)
+#define ZP_HDR_EOTF_POINTS		40
 /* a sign on top of the same kind of float, with 1.0 at 0x7800 */
+#define ZP_HDR_GM_NEGATIVE		BIT(15)
+#define ZP_HDR_GM_MAX			0x7fffU
+#define ZP_HDR_GM_BIAS			15
 #define ZP_HDR_GM_COEFF(_n)		(0x00b0 + (_n) * 4)
 #define ZP_HDR_GM_OFFSET(_n)		(0x00d4 + (_n) * 4)
 #define ZP_HDR_OETF_IN(_n)		(0x01bc + (_n) * 4)
 #define ZP_HDR_OETF_OUT(_n)		(0x021c + (_n) * 4)
+#define ZP_HDR_OETF_POINTS		48
 
 #endif /* _REGS_DPP_ZUMA_H_ */
