@@ -16,6 +16,9 @@
  * DQE, partial update, PLL-sleep and EWR are intentionally not ported.
  */
 
+#include <linux/arm-smccc.h>
+#include <linux/debugfs.h>
+#include <linux/seq_file.h>
 #include <linux/bits.h>
 #include <linux/delay.h>
 #include <linux/err.h>
@@ -27,6 +30,7 @@
 #include <linux/platform_device.h>
 #include <linux/unaligned.h>
 
+#include <drm/drm_modeset_lock.h>
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
 
@@ -220,6 +224,7 @@ static void __iomem *zd_wincon[ZD_MAX_DECON];
 /* not every device tree describes these two */
 static void __iomem *zd_dqe[ZD_MAX_DECON];
 static void __iomem *zd_dqe_cgc[ZD_MAX_DECON];
+static phys_addr_t zd_dqe_phys[ZD_MAX_DECON];
 
 static inline u32 zd_main_read(u32 id, u32 off)
 {
@@ -823,6 +828,9 @@ static void zuma_reg_set_win_enable(u32 id, u32 win, bool en)
 /* decon_cal_ops							      */
 /* ------------------------------------------------------------------ */
 
+/* What userspace gets, and what the hardware's points are picked from. */
+#define ZUMA_LUT_SIZE	256
+
 static int zuma_decon_init(struct decon_context *ctx,
 			   struct platform_device *pdev)
 {
@@ -835,6 +843,7 @@ static int zuma_decon_init(struct decon_context *ctx,
 		{ "sub", zd_sub },
 		{ "wincon", zd_wincon },
 	};
+	struct resource *dqe;
 	u32 id = ctx->idx;
 	int i;
 
@@ -862,7 +871,9 @@ static int zuma_decon_init(struct decon_context *ctx,
 		blocks[i].base[id] = base;
 	}
 
-	if (platform_get_resource_byname(pdev, IORESOURCE_MEM, "dqe")) {
+	dqe = platform_get_resource_byname(pdev, IORESOURCE_MEM, "dqe");
+	if (dqe) {
+		zd_dqe_phys[id] = dqe->start;
 		zd_dqe[id] = devm_platform_ioremap_resource_byname(pdev, "dqe");
 		if (IS_ERR(zd_dqe[id]))
 			return PTR_ERR(zd_dqe[id]);
@@ -871,6 +882,8 @@ static int zuma_decon_init(struct decon_context *ctx,
 								       "dqe-cgc");
 		if (IS_ERR(zd_dqe_cgc[id]))
 			return PTR_ERR(zd_dqe_cgc[id]);
+
+		ctx->lut_size = ZUMA_LUT_SIZE;
 	}
 
 	return 0;
@@ -1170,6 +1183,140 @@ static u32 zuma_decon_clear_interrupt(struct decon_context *ctx,
 }
 
 /*
+ * Where the points of a curve sit, for a stage that takes @bits of which the
+ * pixels leave the bottom @unused at zero.
+ *
+ * The hardware only joins two points correctly if they are a power of two
+ * apart, and a point can be no higher than the largest value that fits. So end
+ * on the largest value a pixel has: steps that double, from the smallest there
+ * is, come to one short of a 32nd of the range, and whole 32nds make up the
+ * rest, two at a time at the top where curves are straightest. The last point
+ * of all only marks the end, and the line to it is not drawn reliably.
+ */
+static void zuma_curve_points(u16 x[ZQ_CURVE_POINTS], unsigned int bits,
+			      unsigned int unused)
+{
+	const unsigned int segments = ZQ_CURVE_POINTS - 2;
+	const unsigned int unit = 1 << (bits - 5);
+	unsigned int small = bits - 5 - unused;
+	unsigned int i;
+
+	x[0] = 0;
+	for (i = 0; i < segments; i++) {
+		unsigned int step = unit;
+
+		if (i < small)
+			step = 1 << (unused + i);
+		else if (i >= segments - small)
+			step = 2 * unit;
+
+		x[i + 1] = x[i] + step;
+	}
+	x[ZQ_CURVE_POINTS - 1] = (1 << bits) - 1;
+}
+
+/*
+ * @channel is the offset of a colour in struct drm_color_lut. @unused goes for
+ * both axes: the next stage rounds, and a result any higher than the largest
+ * pixel value would wrap around to black.
+ */
+static void zuma_reg_set_curve(void __iomem *dqe, u32 con, unsigned int curve,
+			       const struct drm_color_lut *lut, size_t channel,
+			       unsigned int x_bits, unsigned int unused,
+			       unsigned int y_bits)
+{
+	u32 x_regs[ZQ_CURVE_REGS] = { }, y_regs[ZQ_CURVE_REGS] = { };
+	u16 x[ZQ_CURVE_POINTS];
+	const u32 y_max = round_down((1 << y_bits) - 1, 1 << unused);
+	unsigned int i, end;
+
+	zuma_curve_points(x, x_bits, unused);
+	end = x[ZQ_CURVE_POINTS - 2];
+
+	for (i = 0; i < ZQ_CURVE_POINTS; i++) {
+		/* between two entries of the table, more often than not */
+		unsigned int pos = min(x[i], end) * (ZUMA_LUT_SIZE - 1);
+		unsigned int entry = pos / end;
+		unsigned int frac = pos % end;
+		const u8 *lo = (const u8 *)&lut[entry] + channel;
+		const u8 *hi = frac ? lo + sizeof(*lut) : lo;
+		unsigned int shift = (i & 1) * 16;
+		u32 y;
+
+		y = *(const u16 *)lo * (end - frac) + *(const u16 *)hi * frac;
+		y = DIV_ROUND_CLOSEST(y, end);
+		y = DIV_ROUND_CLOSEST(y * y_max, U16_MAX);
+
+		x_regs[i / 2] |= x[i] << shift;
+		y_regs[i / 2] |= y << shift;
+	}
+
+	for (i = 0; i < ZQ_CURVE_REGS; i++) {
+		writel(x_regs[i], dqe + ZQ_CURVE_X(con, curve, i));
+		writel(y_regs[i], dqe + ZQ_CURVE_Y(con, curve, i));
+	}
+}
+
+/* 1.0 is 0x2000, in two's complement where DRM has a sign and a magnitude. */
+#define ZUMA_CTM_FRAC_BITS	13
+
+static u16 zuma_ctm_coeff(u64 s31_32)
+{
+	u64 mag = DIV_ROUND_CLOSEST_ULL(s31_32 & ~BIT_ULL(63),
+					BIT_ULL(32 - ZUMA_CTM_FRAC_BITS));
+	s32 val = min_t(u64, mag, S16_MAX);
+
+	return s31_32 & BIT_ULL(63) ? -val : val;
+}
+
+static void zuma_decon_set_color(struct decon_context *ctx,
+				 const struct drm_crtc_state *state)
+{
+	/* what degamma puts out has two bits more than what went in */
+	unsigned int bits = ctx->config.in_bpc, linear_bits = bits + 2;
+	void __iomem *dqe = zd_dqe[ctx->idx];
+	int i;
+
+	/* one curve for all three, as there is only one to set */
+	if (state->degamma_lut)
+		zuma_reg_set_curve(dqe, ZQ_DEGAMMA_CON, 0,
+				   state->degamma_lut->data,
+				   offsetof(struct drm_color_lut, green),
+				   bits, 0, linear_bits);
+	writel(state->degamma_lut ? ZQ_STAGE_EN : 0, dqe + ZQ_DEGAMMA_CON);
+
+	if (state->ctm) {
+		const struct drm_color_ctm *ctm = state->ctm->data;
+		u32 coeff[5] = { };
+
+		for (i = 0; i < ARRAY_SIZE(ctm->matrix); i++)
+			coeff[i / 2] |= (u32)zuma_ctm_coeff(ctm->matrix[i]) <<
+					((i & 1) * 16);
+		for (i = 0; i < ARRAY_SIZE(coeff); i++)
+			writel(coeff[i], dqe + ZQ_LINEAR_MATRIX_COEFF(i));
+		writel(0, dqe + ZQ_LINEAR_MATRIX_OFFSET(0));
+		writel(0, dqe + ZQ_LINEAR_MATRIX_OFFSET(1));
+	}
+	writel(state->ctm ? ZQ_STAGE_EN : 0, dqe + ZQ_LINEAR_MATRIX_CON);
+
+	if (state->gamma_lut) {
+		static const size_t channels[] = {
+			offsetof(struct drm_color_lut, red),
+			offsetof(struct drm_color_lut, green),
+			offsetof(struct drm_color_lut, blue),
+		};
+
+		for (i = 0; i < ARRAY_SIZE(channels); i++)
+			zuma_reg_set_curve(dqe, ZQ_REGAMMA_CON, i,
+					   state->gamma_lut->data, channels[i],
+					   linear_bits, 2, linear_bits);
+	}
+	writel(state->gamma_lut ? ZQ_STAGE_EN : 0, dqe + ZQ_REGAMMA_CON);
+
+	ctx->color_on = state->degamma_lut || state->ctm || state->gamma_lut;
+}
+
+/*
  * The panel link carries 8 bits a colour. Left to itself the output takes the
  * bottom eight of a 10-bit pipe, which wraps around every quarter of the range,
  * so something has to bring the depth down: the last stage of the DQE on
@@ -1185,7 +1332,7 @@ static void zuma_decon_set_in_bpc(struct decon_context *ctx)
 	zuma_reg_set_bpc(id, cfg->in_bpc);
 
 	if (!id && zd_dqe[id]) {
-		if (dither)
+		if (dither || ctx->color_on || ctx->histogram_on)
 			path |= ZD_ENHANCE_DQE_ON;
 		writel(dither ? ZQ_DITHER_EN : 0, zd_dqe[id] + ZQ_DISP_DITHER);
 		zd_main_write_mask(id, ZD_SHD_REG_UP_REQ, ~0,
@@ -1209,6 +1356,112 @@ static void zuma_decon_set_writeback(struct decon_context *ctx, bool on)
 	zd_main_write_mask(id, ZD_DATA_PATH_CON_0, on ? ~0 : 0, ZD_OUTIF_WB);
 }
 
+#define ZUMA_SMC_DQE_HISTOGRAM		0x82002013
+
+static u32 zuma_hist_read(struct decon_context *ctx, u32 reg)
+{
+	struct arm_smccc_res res;
+
+	arm_smccc_smc(ZUMA_SMC_DQE_HISTOGRAM, zd_dqe_phys[ctx->idx] + reg,
+		      0, 0, 0, 0, 0, 0, &res);
+
+	return res.a0;
+}
+
+static void zuma_hist_write(struct decon_context *ctx, u32 reg, u32 val)
+{
+	struct arm_smccc_res res;
+
+	arm_smccc_smc(ZUMA_SMC_DQE_HISTOGRAM, zd_dqe_phys[ctx->idx] + reg,
+		      1, val, 0, 0, 0, 0, &res);
+}
+
+static int zuma_histogram_show(struct seq_file *m, void *unused)
+{
+	struct decon_context *ctx = m->private;
+	struct drm_crtc *crtc = &ctx->crtc->base;
+	int i;
+
+	drm_modeset_lock(&crtc->mutex, NULL);
+	if (ctx->enabled && ctx->histogram_on) {
+		for (i = 0; i < ZQ_HIST_BINS / 2; i++) {
+			u32 val = zuma_hist_read(ctx, ZQ_HIST_BIN(i));
+
+			seq_printf(m, "%u\n%u\n", lower_16_bits(val),
+				   upper_16_bits(val));
+		}
+	}
+	drm_modeset_unlock(&crtc->mutex);
+
+	return 0;
+}
+
+static int zuma_histogram_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, zuma_histogram_show, inode->i_private);
+}
+
+/*
+ * "pre" or "post", for which side of the colour stages to look at, then the
+ * weights of red, green and blue out of 1024, and the rectangle to count as x,
+ * y, width and height. Anything else turns it off. Counts from the next frame.
+ */
+static ssize_t zuma_histogram_write(struct file *file, const char __user *ubuf,
+				    size_t len, loff_t *pos)
+{
+	struct decon_context *ctx = file_inode(file)->i_private;
+	struct drm_crtc *crtc = &ctx->crtc->base;
+	unsigned int r, g, b, x, y, w, h;
+	char buf[64], side[5];
+	ssize_t ret;
+	bool on;
+
+	ret = simple_write_to_buffer(buf, sizeof(buf) - 1, pos, ubuf, len);
+	if (ret < 0)
+		return ret;
+	buf[ret] = '\0';
+
+	on = sscanf(buf, "%4s %u %u %u %u %u %u %u", side, &r, &g, &b, &x, &y,
+		    &w, &h) == 8;
+
+	drm_modeset_lock(&crtc->mutex, NULL);
+	if (!ctx->enabled) {
+		len = -EAGAIN;
+	} else if (on) {
+		zuma_hist_write(ctx, ZQ_HIST_START, y << 16 | x);
+		zuma_hist_write(ctx, ZQ_HIST_SIZE, h << 16 | w);
+		zuma_hist_write(ctx, ZQ_HIST_WEIGHT_RG, g << 16 | r);
+		zuma_hist_write(ctx, ZQ_HIST_WEIGHT_B, b);
+		zuma_hist_write(ctx, ZQ_HIST_THRESHOLD, 0);
+		zuma_hist_write(ctx, ZQ_HIST_CON, ZQ_HIST_EN | ZQ_HIST_ROI_ON |
+				(strcmp(side, "pre") ? 0 : ZQ_HIST_PRE_DQE));
+		ctx->histogram_on = true;
+	} else {
+		zuma_hist_write(ctx, ZQ_HIST_CON, 0);
+		ctx->histogram_on = false;
+	}
+	drm_modeset_unlock(&crtc->mutex);
+
+	return len;
+}
+
+static const struct file_operations zuma_histogram_fops = {
+	.owner = THIS_MODULE,
+	.open = zuma_histogram_open,
+	.read = seq_read,
+	.write = zuma_histogram_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+static void zuma_decon_debugfs_init(struct decon_context *ctx,
+				    struct dentry *root)
+{
+	if (zd_dqe[ctx->idx])
+		debugfs_create_file("histogram", 0600, root, ctx,
+				    &zuma_histogram_fops);
+}
+
 const struct decon_cal_ops zuma_decon_cal_ops = {
 	.init			= zuma_decon_init,
 	.enable			= zuma_decon_enable,
@@ -1223,5 +1476,7 @@ const struct decon_cal_ops zuma_decon_cal_ops = {
 	.update_req_global	= zuma_decon_update_req_global,
 	.set_in_bpc		= zuma_decon_set_in_bpc,
 	.set_writeback		= zuma_decon_set_writeback,
+	.set_color		= zuma_decon_set_color,
+	.debugfs_init		= zuma_decon_debugfs_init,
 	.clear_interrupt	= zuma_decon_clear_interrupt,
 };

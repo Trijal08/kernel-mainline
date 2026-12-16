@@ -262,10 +262,42 @@
 #define ZQ_GAMMA_MATRIX_CON			0x1400
 #define ZQ_DEGAMMA_CON				0x1800
 #define ZQ_LINEAR_MATRIX_CON			0x1c00
+/* nine coefficients, then three offsets: 16 bits each, two to a register */
+#define ZQ_LINEAR_MATRIX_COEFF(_n)		(0x1c04 + (_n) * 4)
+#define ZQ_LINEAR_MATRIX_OFFSET(_n)		(0x1c18 + (_n) * 4)
 #define ZQ_REGAMMA_CON				0x2400
+/* the control register of each of these stages */
+#define ZQ_STAGE_EN				BIT(0)
+/*
+ * A curve is 33 points joined by straight lines, the X of them all and then
+ * the Y, two to a register. The degamma stage has one curve, regamma three.
+ */
+#define ZQ_CURVE_POINTS				33
+#define ZQ_CURVE_REGS				DIV_ROUND_UP(ZQ_CURVE_POINTS, 2)
+#define ZQ_CURVE_X(_con, _curve, _n)	\
+	((_con) + 0x04 + (_curve) * 0x88 + (_n) * 4)
+#define ZQ_CURVE_Y(_con, _curve, _n)	\
+	((_con) + 0x48 + (_curve) * 0x88 + (_n) * 4)
 #define ZQ_CGC_DITHER				0x2800
 #define ZQ_DISP_DITHER				0x2c00
 #define ZQ_DITHER_EN				BIT(0)
+
+/*
+ * Histogram: 256 bins of 16 bits, two to a register, over the weighted sum of
+ * the three colours. The weights add up to 1024. Only the secure firmware can
+ * reach these, so they are read and written through it.
+ */
+#define ZQ_HIST_CON				0x3400
+#define ZQ_HIST_PRE_DQE				BIT(3)
+#define ZQ_HIST_ROI_ON				BIT(1)
+#define ZQ_HIST_EN				BIT(0)
+#define ZQ_HIST_SIZE				0x3404
+#define ZQ_HIST_START				0x3408
+#define ZQ_HIST_WEIGHT_RG			0x340c
+#define ZQ_HIST_WEIGHT_B			0x3410
+#define ZQ_HIST_THRESHOLD			0x3414
+#define ZQ_HIST_BIN(_n)				(0x3800 + (_n) * 4)
+#define ZQ_HIST_BINS				256
 
 #define ZQ_CGC_CON				0x0000	/* in the "dqe-cgc" region */
 
