@@ -1752,6 +1752,20 @@ static unsigned int decon_pipe_bpc(struct decon_context *ctx)
 	return 8;
 }
 
+/* The check lets a new refresh rate through without a modeset. */
+static void decon_update_refresh(struct decon_context *ctx)
+{
+	const struct drm_display_mode *mode = &ctx->crtc->base.state->adjusted_mode;
+	unsigned int fps = drm_mode_vrefresh(mode);
+
+	if (!ctx->enabled || ctx->config.fps == fps)
+		return;
+
+	decon_wait_frame_done(ctx);
+	ctx->crtc->set_refresh(ctx->crtc, mode);
+	ctx->config.fps = fps;
+}
+
 static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
 {
 	struct decon_context *ctx = crtc->ctx;
@@ -1761,6 +1775,7 @@ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
 		decon_wait_frame_done(ctx);
 
 	decon_bw_begin(ctx);
+	decon_update_refresh(ctx);
 
 	ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
 

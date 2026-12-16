@@ -76,6 +76,7 @@ struct gs301_dsim {
 	struct drm_bridge bridge;
 	struct mipi_dsi_host dsi_host;
 	struct drm_bridge *panel_bridge;
+	struct drm_bridge *refresh_bridge;	/* optional, not in the chain */
 	struct clk *bus_clk;
 	void __iomem *regs;		/* "dsi" link registers */
 	void __iomem *phy_regs;		/* "dphy" DCPHY PLL/lane/timing */
@@ -760,9 +761,23 @@ static u32 gs301_dsim_calc_underrun(struct gs301_dsim *dsim, u32 hs_mbps,
 		     0xffff);
 }
 
+/* The time that a frame may start in goes by how often the panel asks. */
+static void gs301_dsim_set_te_window(struct gs301_dsim *dsim)
+{
+	u32 hs_mbps = dsim->hs_clk_mbps;
+	u32 vrefresh = dsim->vrefresh ?: DSIM_DEFAULT_VREFRESH;
+	u32 te_protect, te_tout;
+
+	te_protect = hs_mbps * (100 - DSIM_TE_MARGIN) * 100 / vrefresh / 16;
+	te_tout = hs_mbps * (100 + DSIM_TE_MARGIN * 2) * 100 / vrefresh / 16;
+	writel(DSIM_CMD_TE_CTRL1_TIME_TE_PROTECT_ON(te_protect) |
+	       DSIM_CMD_TE_CTRL1_TIME_TE_TOUT(te_tout),
+	       dsim->regs + DSIM_CMD_TE_CTRL1);
+}
+
 static void gs301_dsim_configure(struct gs301_dsim *dsim)
 {
-	u32 stable_vfp, te_protect, te_tout, hs_ready;
+	u32 stable_vfp, hs_ready;
 	u32 vrefresh = dsim->vrefresh ? dsim->vrefresh : DSIM_DEFAULT_VREFRESH;
 	u32 hs_mbps = dsim->hs_clk_mbps;
 
@@ -815,14 +830,9 @@ static void gs301_dsim_configure(struct gs301_dsim *dsim)
 		 dsim_te_cmd_allow ? DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW : 0,
 		 DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW);
 	stable_vfp = dsim->hactive * DSIM_STABLE_VFP_VALUE / 100;
-	/* TE protect/timeout windows scale with the frame period (vrefresh) */
-	te_protect = hs_mbps * (100 - DSIM_TE_MARGIN) * 100 / vrefresh / 16;
-	te_tout = hs_mbps * (100 + DSIM_TE_MARGIN * 2) * 100 / vrefresh / 16;
 	writel(DSIM_CMD_TE_CTRL0_TIME_STABLE_VFP(stable_vfp),
 	       dsim->regs + DSIM_CMD_TE_CTRL0);
-	writel(DSIM_CMD_TE_CTRL1_TIME_TE_PROTECT_ON(te_protect) |
-	       DSIM_CMD_TE_CTRL1_TIME_TE_TOUT(te_tout),
-	       dsim->regs + DSIM_CMD_TE_CTRL1);
+	gs301_dsim_set_te_window(dsim);
 
 	{
 		u32 cur = readl(dsim->regs + DSIM_UNDERRUN_CTRL);
@@ -937,6 +947,7 @@ static int gs301_dsim_host_attach(struct mipi_dsi_host *host,
 		return dev_err_probe(dsim->dev, PTR_ERR(bridge),
 				     "failed to find panel bridge\n");
 	dsim->panel_bridge = bridge;
+	dsim->refresh_bridge = of_drm_find_and_get_bridge(device->dev.of_node);
 
 	/* Nothing of the DRM device shows up until there is a panel. */
 	return component_add(dsim->dev, &gs301_dsim_component_ops);
@@ -945,7 +956,11 @@ static int gs301_dsim_host_attach(struct mipi_dsi_host *host,
 static int gs301_dsim_host_detach(struct mipi_dsi_host *host,
 				 struct mipi_dsi_device *device)
 {
-	component_del(host_to_dsim(host)->dev, &gs301_dsim_component_ops);
+	struct gs301_dsim *dsim = host_to_dsim(host);
+
+	component_del(dsim->dev, &gs301_dsim_component_ops);
+	drm_bridge_put(dsim->refresh_bridge);
+	dsim->refresh_bridge = NULL;
 
 	return 0;
 }
@@ -1239,6 +1254,22 @@ static void gs301_dsim_attach_hdr_properties(struct gs301_dsim *dsim)
 	drm_connector_attach_hdr_output_metadata_property(connector);
 }
 
+/*
+ * The panel is a drm_panel, which has no way to hear of a new mode without
+ * being turned off. Those that can do without come with a bridge for it.
+ */
+static void gs301_dsim_set_refresh(struct exynos_drm_crtc *crtc,
+				  const struct drm_display_mode *mode)
+{
+	struct gs301_dsim *dsim =
+		container_of(crtc->refresh_encoder, struct gs301_dsim, encoder);
+	struct drm_bridge *bridge = dsim->refresh_bridge;
+
+	dsim->vrefresh = drm_mode_vrefresh(mode);
+	gs301_dsim_set_te_window(dsim);
+	bridge->funcs->mode_set(bridge, mode, mode);
+}
+
 static int gs301_dsim_bind(struct device *dev, struct device *master, void *data)
 {
 	struct gs301_dsim *dsim = dev_get_drvdata(dev);
@@ -1267,6 +1298,10 @@ static int gs301_dsim_bind(struct device *dev, struct device *master, void *data
 	if (!IS_ERR(crtc)) {
 		crtc->i80_mode = !(dsim->mode_flags & MIPI_DSI_MODE_VIDEO);
 		crtc->dsc = dsim->dsc;
+		if (dsim->refresh_bridge) {
+			crtc->refresh_encoder = &dsim->encoder;
+			crtc->set_refresh = gs301_dsim_set_refresh;
+		}
 	}
 
 	return 0;
