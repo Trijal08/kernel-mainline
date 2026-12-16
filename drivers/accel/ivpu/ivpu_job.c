@@ -644,11 +644,9 @@ static struct ivpu_job *ivpu_job_signal(struct ivpu_device *vdev, u32 job_id, u3
 
 	lockdep_assert_held(&vdev->submitted_jobs_lock);
 
-	job = xa_load(&vdev->submitted_jobs_xa, job_id);
+	job = ivpu_job_remove_from_submitted_jobs(vdev, job_id);
 	if (!job)
 		return NULL;
-
-	ivpu_job_remove_from_submitted_jobs(vdev, job_id);
 
 	if (job->job_status == VPU_JSM_STATUS_SUCCESS) {
 		if (job->file_priv->has_mmu_faults)
