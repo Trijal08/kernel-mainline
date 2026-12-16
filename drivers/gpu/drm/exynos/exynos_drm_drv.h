@@ -114,7 +114,8 @@ struct exynos_drm_plane {
  * @format_mod_supported: whether a format goes with a modifier.
  * @atomic_check: validates a plane state and fills in its crtc rectangle, in
  *	place of the common checks.
- * @priv: for the two functions above.
+ * @init_color: adds a colour pipeline to the plane.
+ * @priv: for the functions above.
  */
 
 struct exynos_drm_plane_config {
@@ -132,6 +133,7 @@ struct exynos_drm_plane_config {
 	int (*atomic_check)(struct exynos_drm_plane *plane,
 			    struct exynos_drm_plane_state *state,
 			    struct drm_crtc_state *crtc_state);
+	int (*init_color)(struct exynos_drm_plane *plane);
 	void *priv;
 };
 
