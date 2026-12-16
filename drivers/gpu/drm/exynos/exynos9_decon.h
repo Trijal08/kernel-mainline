@@ -103,6 +103,8 @@ struct decon_config {
 	unsigned int out_bpc;
 	/* depth from the DPPs to the blender, 10 if any plane needs it */
 	unsigned int in_bpc;
+	/* see struct exynos_dpp_pipe */
+	unsigned int hdr_peak;
 	struct decon_mode mode;
 	unsigned int fps;
 	const struct drm_dsc_config *dsc;

@@ -5,6 +5,7 @@
 #include <linux/debugfs.h>
 #include <linux/console.h>
 #include <linux/gpio/consumer.h>
+#include <linux/hdmi.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/of.h>
@@ -1437,6 +1438,36 @@ decon_mode_valid(struct exynos_drm_crtc *crtc,
 	return MODE_OK;
 }
 
+/*
+ * How bright the panel gets if userspace wants an HDR signal shown on it, and 0
+ * if not. The connector carries the properties of an HDR monitor, but there is
+ * no such signal on a DSI link: the DPPs make of it what the panel takes.
+ */
+static unsigned int decon_hdr_peak(const struct drm_connector_state *state)
+{
+	/* 50 * 2^(n / 32), as CTA-861 has it */
+	static const u8 nits[] = {
+		50, 51, 52, 53, 55, 56, 57, 58, 59, 61, 62, 63, 65, 66, 68, 69,
+		71, 72, 74, 75, 77, 79, 81, 82, 84, 86, 88, 90, 92, 94, 96, 98
+	};
+	const struct drm_connector *connector = state->connector;
+	const struct hdr_output_metadata *metadata;
+	u8 code;
+
+	if (connector->connector_type != DRM_MODE_CONNECTOR_DSI ||
+	    state->colorspace != DRM_MODE_COLORIMETRY_BT2020_RGB ||
+	    !state->hdr_output_metadata)
+		return 0;
+
+	metadata = state->hdr_output_metadata->data;
+	if (metadata->hdmi_metadata_type1.eotf != HDMI_EOTF_SMPTE_ST2084)
+		return 0;
+
+	code = connector->display_info.hdr_sink_metadata.hdmi_type1.max_cll;
+
+	return nits[code % 32] << (code / 32);
+}
+
 static bool decon_plane_needs_10bpc(const struct drm_plane_state *state)
 {
 	if (!state->fb || !state->visible)
@@ -1471,7 +1502,9 @@ static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 {
 	struct decon_context *ctx = crtc->ctx;
 	struct drm_atomic_commit *state = crtc_state->state;
+	const struct drm_connector_state *old_conn, *new_conn;
 	const struct drm_plane_state *old, *new;
+	struct drm_connector *connector;
 	struct drm_plane *plane;
 	int i;
 
@@ -1491,6 +1524,12 @@ static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 	/* The degamma stage drops the top bits of what it makes of 10. */
 	if (crtc_state->degamma_lut && decon_state_needs_10bpc(crtc_state))
 		return -EINVAL;
+
+	/* Switching to HDR or back changes how every plane is set up. */
+	for_each_oldnew_connector_in_state(state, connector, old_conn, new_conn, i)
+		if (new_conn->crtc == &crtc->base &&
+		    decon_hdr_peak(old_conn) != decon_hdr_peak(new_conn))
+			return drm_atomic_add_affected_planes(state, &crtc->base);
 
 	/*
 	 * The pipe runs at one depth, set in every DPP. A plane coming or
@@ -1520,12 +1559,28 @@ static void decon_wait_frame_done(struct decon_context *ctx)
 		drm_dbg_kms(ctx->drm_dev, "DECON%u is still busy\n", ctx->idx);
 }
 
+/* The same, for the state now being committed. */
+static unsigned int decon_pipe_hdr_peak(struct decon_context *ctx)
+{
+	struct drm_connector_list_iter iter;
+	struct drm_connector *connector;
+	unsigned int peak = 0;
+
+	drm_connector_list_iter_begin(ctx->drm_dev, &iter);
+	drm_for_each_connector_iter(connector, &iter)
+		if (connector->state && connector->state->crtc == &ctx->crtc->base)
+			peak = max(peak, decon_hdr_peak(connector->state));
+	drm_connector_list_iter_end(&iter);
+
+	return peak;
+}
+
 /* The depth the state now being committed calls for. */
 static unsigned int decon_pipe_bpc(struct decon_context *ctx)
 {
 	struct drm_plane *plane;
 
-	if (ctx->config.out_bpc == 10)
+	if (ctx->config.out_bpc == 10 || decon_pipe_hdr_peak(ctx))
 		return 10;
 
 	drm_for_each_plane_mask(plane, ctx->drm_dev,
@@ -1547,6 +1602,7 @@ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
 	ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
 
 	ctx->config.in_bpc = decon_pipe_bpc(ctx);
+	ctx->config.hdr_peak = decon_pipe_hdr_peak(ctx);
 }
 
 static enum decon_blend_mode to_decon_blend_mode(u16 drm_blend_mode)
@@ -1596,8 +1652,12 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
 	decon_set_win_color_map(window, false);
 
 	if (window->dpp->ops) {
-		window->dpp->ops->update(window->dpp, dma_ctx, state,
-					 ctx->config.in_bpc);
+		const struct exynos_dpp_pipe pipe = {
+			.bpc = ctx->config.in_bpc,
+			.hdr_peak = ctx->config.hdr_peak,
+		};
+
+		window->dpp->ops->update(window->dpp, dma_ctx, state, &pipe);
 	} else {
 		dpp_update(window->dpp, state);
 		dpu_dma_update(dma_ctx, window->dpp->type, state);

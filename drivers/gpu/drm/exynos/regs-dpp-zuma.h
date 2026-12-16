@@ -65,4 +65,28 @@
 #define ZP_HDRC_IO_CON			0x000c
 #define ZP_HDRC_SIZE			0x0020
 
+/*
+ * HDR: decodes a transfer function, maps the gamut and encodes for the panel.
+ *
+ * In between, light is a 16-bit float with eleven bits of mantissa and no sign,
+ * where full brightness is 0xc000. The encoder only looks at the top 14 bits.
+ */
+#define ZP_HDR_CON			0x0000
+#define ZP_HDR_OETF_EN			BIT(28)
+#define ZP_HDR_GM_EN			BIT(20)
+#define ZP_HDR_EOTF_EN			BIT(16)
+#define ZP_HDR_EN			BIT(0)
+/* multiplies what is decoded: the same kind of float, with 1.0 at 0x8000 */
+#define ZP_HDR_EOTF_SCALER		0x0004
+#define ZP_HDR_SCALER_ONE		0x8000
+#define ZP_HDR_MANTISSA_BITS		11
+/* tables, two entries to a register */
+#define ZP_HDR_EOTF_IN(_n)		(0x0010 + (_n) * 4)
+#define ZP_HDR_EOTF_OUT(_n)		(0x0060 + (_n) * 4)
+/* a sign on top of the same kind of float, with 1.0 at 0x7800 */
+#define ZP_HDR_GM_COEFF(_n)		(0x00b0 + (_n) * 4)
+#define ZP_HDR_GM_OFFSET(_n)		(0x00d4 + (_n) * 4)
+#define ZP_HDR_OETF_IN(_n)		(0x01bc + (_n) * 4)
+#define ZP_HDR_OETF_OUT(_n)		(0x021c + (_n) * 4)
+
 #endif /* _REGS_DPP_ZUMA_H_ */
