@@ -76,9 +76,6 @@ struct zuma_dsim {
 	struct drm_bridge bridge;
 	struct mipi_dsi_host dsi_host;
 	struct drm_bridge *panel_bridge;
-	struct device *panel_dev;
-	struct delayed_work hotplug_work;
-	unsigned int hotplug_tries;
 	struct clk *bus_clk;
 	void __iomem *regs;		/* "dsi" link registers */
 	void __iomem *phy_regs;		/* "dphy" DCPHY PLL/lane/timing */
@@ -921,61 +918,13 @@ static const struct drm_bridge_funcs zuma_dsim_bridge_funcs = {
 /* mipi_dsi_host							      */
 /* ------------------------------------------------------------------ */
 
-/*
- * The modeset this kicks runs the panel's enable, so it must not run until the
- * panel driver's probe (which called mipi_dsi_attach()) has returned - a
- * half-probed panel times out every command it sends.
- */
-#define DSIM_HOTPLUG_MAX_TRIES	50
-
-static void zuma_dsim_hotplug_work(struct work_struct *work)
-{
-	struct zuma_dsim *dsim = container_of(to_delayed_work(work),
-					      struct zuma_dsim, hotplug_work);
-
-	if (dsim->panel_dev && !device_is_bound(dsim->panel_dev)) {
-		if (++dsim->hotplug_tries < DSIM_HOTPLUG_MAX_TRIES) {
-			schedule_delayed_work(&dsim->hotplug_work,
-					      msecs_to_jiffies(20));
-			return;
-		}
-		dev_warn(dsim->dev, "panel not bound, forcing hotplug\n");
-	}
-
-	if (dsim->encoder.dev)
-		drm_kms_helper_hotplug_event(dsim->encoder.dev);
-}
-
-/*
- * What an HDR monitor would have. The DECON converts the signal they describe,
- * so any panel will do; whether it is bright enough is for its EDID to say.
- */
-static void zuma_dsim_attach_hdr_properties(struct zuma_dsim *dsim)
-{
-	struct drm_connector *connector =
-		drm_panel_bridge_connector(dsim->panel_bridge);
-	const u32 colorspaces = BIT(DRM_MODE_COLORIMETRY_BT2020_RGB);
-	int ret;
-
-	if (IS_ERR(connector))
-		return;
-
-	ret = drm_mode_create_hdmi_colorspace_property(connector, colorspaces);
-	if (ret) {
-		dev_warn(dsim->dev, "no colorspace property: %d\n", ret);
-		return;
-	}
-
-	drm_connector_attach_colorspace_property(connector);
-	drm_connector_attach_hdr_output_metadata_property(connector);
-}
+static const struct component_ops zuma_dsim_component_ops;
 
 static int zuma_dsim_host_attach(struct mipi_dsi_host *host,
 				 struct mipi_dsi_device *device)
 {
 	struct zuma_dsim *dsim = host_to_dsim(host);
 	struct drm_bridge *bridge;
-	struct exynos_drm_crtc *crtc;
 
 	dsim->lanes = device->lanes;
 	dsim->format = device->format;
@@ -989,37 +938,15 @@ static int zuma_dsim_host_attach(struct mipi_dsi_host *host,
 				     "failed to find panel bridge\n");
 	dsim->panel_bridge = bridge;
 
-	if (!drm_bridge_attach(&dsim->encoder, &dsim->bridge, NULL, 0))
-		zuma_dsim_attach_hdr_properties(dsim);
-
-	crtc = exynos_drm_crtc_get_by_type(dsim->encoder.dev,
-					   EXYNOS_DISPLAY_TYPE_LCD);
-	if (!IS_ERR(crtc)) {
-		crtc->i80_mode = !(dsim->mode_flags & MIPI_DSI_MODE_VIDEO);
-		crtc->dsc = dsim->dsc;
-	}
-
-	/*
-	 * Cold modprobe: the panel attaches after drm_dev_register(), so the
-	 * fbdev client has already given up with "Cannot find any crtc or
-	 * sizes". Now that there is a connector with modes, kick it once the
-	 * panel has finished probing. On the reload path the device is not
-	 * registered yet and the normal initial config covers it.
-	 */
-	dsim->panel_dev = &device->dev;
-	if (dsim->encoder.dev && dsim->encoder.dev->registered) {
-		dsim->hotplug_tries = 0;
-		schedule_delayed_work(&dsim->hotplug_work,
-				      msecs_to_jiffies(20));
-	}
-
-	return 0;
+	/* Nothing of the DRM device shows up until there is a panel. */
+	return component_add(dsim->dev, &zuma_dsim_component_ops);
 }
 
 static int zuma_dsim_host_detach(struct mipi_dsi_host *host,
 				 struct mipi_dsi_device *device)
 {
-	cancel_delayed_work_sync(&host_to_dsim(host)->hotplug_work);
+	component_del(host_to_dsim(host)->dev, &zuma_dsim_component_ops);
+
 	return 0;
 }
 
@@ -1288,10 +1215,35 @@ static const struct drm_encoder_funcs zuma_dsim_encoder_funcs = {
 	.destroy = drm_encoder_cleanup,
 };
 
+/*
+ * What an HDR monitor would have. The DECON converts the signal they describe,
+ * so any panel will do; whether it is bright enough is for its EDID to say.
+ */
+static void zuma_dsim_attach_hdr_properties(struct zuma_dsim *dsim)
+{
+	struct drm_connector *connector =
+		drm_panel_bridge_connector(dsim->panel_bridge);
+	const u32 colorspaces = BIT(DRM_MODE_COLORIMETRY_BT2020_RGB);
+	int ret;
+
+	if (IS_ERR(connector))
+		return;
+
+	ret = drm_mode_create_hdmi_colorspace_property(connector, colorspaces);
+	if (ret) {
+		dev_warn(dsim->dev, "no colorspace property: %d\n", ret);
+		return;
+	}
+
+	drm_connector_attach_colorspace_property(connector);
+	drm_connector_attach_hdr_output_metadata_property(connector);
+}
+
 static int zuma_dsim_bind(struct device *dev, struct device *master, void *data)
 {
 	struct zuma_dsim *dsim = dev_get_drvdata(dev);
 	struct drm_device *drm_dev = data;
+	struct exynos_drm_crtc *crtc;
 	int ret;
 
 	ret = drm_encoder_init(drm_dev, &dsim->encoder,
@@ -1305,20 +1257,23 @@ static int zuma_dsim_bind(struct device *dev, struct device *master, void *data)
 	if (ret < 0)
 		return ret;
 
-	return mipi_dsi_host_register(&dsim->dsi_host);
-}
+	ret = drm_bridge_attach(&dsim->encoder, &dsim->bridge, NULL, 0);
+	if (ret)
+		return ret;
 
-static void zuma_dsim_unbind(struct device *dev, struct device *master,
-			     void *data)
-{
-	struct zuma_dsim *dsim = dev_get_drvdata(dev);
+	zuma_dsim_attach_hdr_properties(dsim);
 
-	mipi_dsi_host_unregister(&dsim->dsi_host);
+	crtc = exynos_drm_crtc_get_by_type(drm_dev, EXYNOS_DISPLAY_TYPE_LCD);
+	if (!IS_ERR(crtc)) {
+		crtc->i80_mode = !(dsim->mode_flags & MIPI_DSI_MODE_VIDEO);
+		crtc->dsc = dsim->dsc;
+	}
+
+	return 0;
 }
 
 static const struct component_ops zuma_dsim_component_ops = {
 	.bind = zuma_dsim_bind,
-	.unbind = zuma_dsim_unbind,
 };
 
 static int zuma_dsim_probe(struct platform_device *pdev)
@@ -1333,7 +1288,6 @@ static int zuma_dsim_probe(struct platform_device *pdev)
 		return PTR_ERR(dsim);
 
 	dsim->dev = dev;
-	INIT_DELAYED_WORK(&dsim->hotplug_work, zuma_dsim_hotplug_work);
 
 	dsim->regs = devm_platform_ioremap_resource_byname(pdev, "dsi");
 	if (IS_ERR(dsim->regs))
@@ -1382,7 +1336,7 @@ static int zuma_dsim_probe(struct platform_device *pdev)
 	 */
 	pm_runtime_enable(dev);
 
-	ret = component_add(dev, &zuma_dsim_component_ops);
+	ret = mipi_dsi_host_register(&dsim->dsi_host);
 	if (ret) {
 		pm_runtime_disable(dev);
 		return ret;
@@ -1393,10 +1347,10 @@ static int zuma_dsim_probe(struct platform_device *pdev)
 
 static void zuma_dsim_remove(struct platform_device *pdev)
 {
-	struct device *dev = &pdev->dev;
+	struct zuma_dsim *dsim = platform_get_drvdata(pdev);
 
-	component_del(dev, &zuma_dsim_component_ops);
-	pm_runtime_disable(dev);
+	mipi_dsi_host_unregister(&dsim->dsi_host);
+	pm_runtime_disable(&pdev->dev);
 }
 
 static const struct of_device_id zuma_dsim_of_match[] = {
