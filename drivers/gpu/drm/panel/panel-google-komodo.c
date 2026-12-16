@@ -29,6 +29,7 @@
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
 #include <drm/drm_connector.h>
+#include <drm/drm_bridge.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_edid.h>
 #include <drm/drm_mipi_dsi.h>
@@ -195,6 +196,12 @@ static const u8 komodo_edid[] = {
 
 #define KOMODO_WRCTRLD_BCTRL	0x20
 #define KOMODO_WRCTRLD_HBM	0xc0
+
+/* For the host to find by our node, and change the refresh rate through. */
+struct komodo_refresh {
+	struct drm_bridge bridge;
+	struct komodo_panel *ctx;
+};
 
 static inline struct komodo_panel *to_komodo_panel(struct drm_panel *panel)
 {
@@ -555,11 +562,30 @@ static const struct komodo_mode *komodo_cur_mode(struct komodo_panel *ctx)
 	cur = &conn->state->crtc->state->adjusted_mode;
 	for (i = 0; i < ARRAY_SIZE(komodo_modes); i++)
 		if (drm_mode_match(cur, &komodo_modes[i].mode,
-				   DRM_MODE_MATCH_TIMINGS))
+				   DRM_MODE_MATCH_TIMINGS |
+				   DRM_MODE_MATCH_CLOCK))
 			return &komodo_modes[i];
 
 	return &komodo_modes[0];
 }
+
+/* Only the refresh rate is new, and the panel is on. */
+static void komodo_refresh_mode_set(struct drm_bridge *bridge,
+				    const struct drm_display_mode *mode,
+				    const struct drm_display_mode *adjusted)
+{
+	struct komodo_refresh *refresh =
+		container_of(bridge, struct komodo_refresh, bridge);
+	struct mipi_dsi_device *dsi = refresh->ctx->dsi;
+
+	km4_feat(dsi, 0xF0, 0x5A, 0x5A);			/* unlock */
+	komodo_set_refresh(dsi, komodo_cur_mode(refresh->ctx));
+	km4_feat(dsi, 0xF0, 0xA5, 0xA5);			/* lock */
+}
+
+static const struct drm_bridge_funcs komodo_refresh_funcs = {
+	.mode_set = komodo_refresh_mode_set,
+};
 
 static const struct drm_panel_funcs komodo_panel_funcs = {
 	.prepare = komodo_panel_prepare,
@@ -626,6 +652,7 @@ static int komodo_panel_backlight_init(struct komodo_panel *ctx)
 static int komodo_panel_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
+	struct komodo_refresh *refresh;
 	struct komodo_panel *ctx;
 	int ret;
 
@@ -667,6 +694,17 @@ static int komodo_panel_probe(struct mipi_dsi_device *dsi)
 	dsi->mode_flags = MIPI_DSI_CLOCK_NON_CONTINUOUS;
 
 	ctx->panel.prepare_prev_first = true;
+
+	refresh = devm_drm_bridge_alloc(dev, struct komodo_refresh, bridge,
+					&komodo_refresh_funcs);
+	if (IS_ERR(refresh))
+		return PTR_ERR(refresh);
+
+	refresh->ctx = ctx;
+	refresh->bridge.of_node = dev->of_node;
+	ret = devm_drm_bridge_add(dev, &refresh->bridge);
+	if (ret)
+		return ret;
 
 	ret = komodo_panel_backlight_init(ctx);
 	if (ret)
