@@ -1599,6 +1599,8 @@ static bool decon_plane_needs_10bpc(const struct drm_plane_state *state)
 		return true;
 
 	switch (state->fb->format->format) {
+	case DRM_FORMAT_ARGB16161616F:
+	case DRM_FORMAT_ABGR16161616F:
 	case DRM_FORMAT_ARGB2101010:
 	case DRM_FORMAT_ABGR2101010:
 	case DRM_FORMAT_RGBA1010102:
