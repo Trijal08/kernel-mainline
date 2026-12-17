@@ -55,11 +55,18 @@ properties:
       - const: extra
 
   clocks:
-    maxItems: 1
+    minItems: 1
+    items:
+      - description: bus clock
+      - description: clock that the fetch channels and scalers run at
 
   clock-names:
+    minItems: 1
     items:
       - const: aclk
+      - const: dvfs
+
+  operating-points-v2: true
 
   power-domains:
     maxItems: 1
