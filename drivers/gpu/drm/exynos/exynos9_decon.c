@@ -406,6 +406,14 @@ static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 		ret = dpp->ops->check_signal(plane_state, &signal);
 		if (ret)
 			return ret;
+
+		if (!decon_clk_check(ctx, plane_state,
+				     &crtc_state->adjusted_mode)) {
+			drm_dbg_atomic(plane->dev,
+				       "[PLANE:%d:%s] cannot scale that much in time\n",
+				       plane->base.id, plane->name);
+			return -EINVAL;
+		}
 	}
 
 	/* Switching to HDR or back changes how every plane is set up. */
