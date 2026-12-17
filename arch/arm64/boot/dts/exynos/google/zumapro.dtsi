@@ -559,6 +559,38 @@
 	 * in mainline meters bus traffic, so MIF follows the CPU OPPs through
 	 * required-opps; the MFC's interconnect vote floors it from the BTS.
 	 */
+	disp_opp_table: opp-table-disp {
+		compatible = "operating-points-v2";
+
+		opp-143000000 {
+			opp-hz = /bits/ 64 <143000000>;
+		};
+
+		opp-267000000 {
+			opp-hz = /bits/ 64 <267000000>;
+		};
+
+		opp-332000000 {
+			opp-hz = /bits/ 64 <332000000>;
+		};
+
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+		};
+
+		opp-465000000 {
+			opp-hz = /bits/ 64 <465000000>;
+		};
+
+		opp-533000000 {
+			opp-hz = /bits/ 64 <533000000>;
+		};
+
+		opp-664000000 {
+			opp-hz = /bits/ 64 <664000000>;
+		};
+	};
+
 	mif_opp_table: opp-table-mif {
 		compatible = "operating-points-v2";
 
@@ -5126,12 +5158,14 @@
 				     <GIC_SPI 243 IRQ_TYPE_LEVEL_HIGH 0>, /* frame_start */
 				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH 0>; /* extra */
 			interrupt-names = "frame_done", "frame_start", "extra";
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
-			clock-names = "aclk";
+			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>,
+				 <&acpm_ipc GS101_CLK_ACPM_DVFS_DISP>;
+			clock-names = "aclk", "dvfs";
 			power-domains = <&pd_dpuf0>;
 			interconnects = <&bts ZUMAPRO_BTS_MASTER_DISP
 					 &bts ZUMAPRO_BTS_SLAVE_MIF>;
 			interconnect-names = "memory";
+			operating-points-v2 = <&disp_opp_table>;
 			decon,id = <0>;
 			/*
 			 * One channel per window, from the bottom to the top.
