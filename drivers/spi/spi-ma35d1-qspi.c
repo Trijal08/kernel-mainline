@@ -328,6 +328,9 @@ static int nuvoton_qspi_txrx(struct nuvoton_qspi *qspi, const void *txbuf,
 		val = nuvoton_qspi_read(qspi, NUVOTON_QSPI_RX_OFFSET);
 		if (rxbuf)
 			nuvoton_qspi_rx_byte(rxbuf, i, val);
+
+		if (i && !(i % NUVOTON_QSPI_MAX_TRANSFER_SIZE))
+			cond_resched();
 	}
 
 	ret = nuvoton_qspi_wait_ready(qspi);
@@ -598,8 +601,13 @@ static int nuvoton_qspi_transfer_one(struct spi_controller *ctlr,
 
 	ret = nuvoton_qspi_txrx(qspi, xfer->tx_buf, xfer->rx_buf,
 				xfer->len);
+	if (ret)
+		return ret;
 
-	return ret;
+	if (xfer->len == NUVOTON_QSPI_MAX_TRANSFER_SIZE)
+		cond_resched();
+
+	return 0;
 }
 
 static int nuvoton_qspi_probe(struct platform_device *pdev)
