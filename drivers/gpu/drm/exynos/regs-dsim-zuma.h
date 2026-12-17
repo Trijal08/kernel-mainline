@@ -34,7 +34,7 @@
 #define DSIM_CLK_CTRL_ESC_PRESCALER(x)		((x) << 0)
 #define DSIM_CLK_CTRL_ESC_PRESCALER_MASK	(0xff << 0)
 
-/* clock lane + N data lanes; komodo uses 4 data lanes -> 0x1f */
+/* clock lane + N data lanes */
 #define DSIM_LANE_CLOCK				(1 << 0)
 
 #define DSIM_DESKEW_CTRL		0x0024
@@ -56,9 +56,6 @@
 #define DSIM_NUM_OF_TRANSFER		0x0030
 #define DSIM_NUM_OF_TRANSFER_PER_FRAME(x)	((x) << 0)
 
-#define DSIM_UNDERRUN_CTRL		0x0034
-#define DSIM_UNDERRUN_CTRL_CM_UNDERRUN_LP_REF(x)	((x) << 0)
-#define DSIM_UNDERRUN_CTRL_CM_UNDERRUN_LP_REF_MASK	(0xffff << 0)
 
 #define DSIM_THRESHOLD			0x0038
 #define DSIM_THRESHOLD_LEVEL(x)			((x) << 0)
