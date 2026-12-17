@@ -9,6 +9,7 @@
 #define GS401_BTS_SLAVE_MIF		1
 #define GS401_BTS_MASTER_MFC		2
 #define GS401_BTS_MASTER_DISP		3
+#define GS401_BTS_MASTER_BIGWAVE	4
 
 /* MFC workload floors; zero selects the 100 MHz workload. */
 #define GS401_BTS_MFC_310		(1 << 0)
