@@ -19,17 +19,21 @@
  */
 
 #include <linux/backlight.h>
+#include <linux/cleanup.h>
 #include <linux/delay.h>
+#include <linux/devm-helpers.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/workqueue.h>
 
 #include <video/mipi_display.h>
 
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
-#include <drm/drm_connector.h>
 #include <drm/drm_bridge.h>
+#include <drm/drm_connector.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_edid.h>
 #include <drm/drm_mipi_dsi.h>
@@ -49,6 +53,12 @@ struct komodo_panel {
 	struct gpio_desc *reset_gpio;
 	/* the panel is in its high brightness mode */
 	bool hbm;
+	/* guards what follows, and sequences that change the refresh rate */
+	struct mutex lock;
+	struct delayed_work fade_work;
+	bool enabled;
+	bool fading;
+	u16 brightness;
 };
 
 /*
@@ -198,6 +208,7 @@ static const u8 komodo_edid[] = {
 #define KOMODO_MAX_HZ		120
 
 #define KOMODO_WRCTRLD_BCTRL	0x20
+#define KOMODO_WRCTRLD_FADE	0x08
 #define KOMODO_WRCTRLD_HBM	0xc0
 
 /* For the host to find by our node, and change the refresh rate through. */
@@ -309,6 +320,10 @@ static int komodo_panel_prepare(struct drm_panel *panel)
 static int komodo_panel_disable(struct drm_panel *panel)
 {
 	struct komodo_panel *ctx = to_komodo_panel(panel);
+
+	scoped_guard(mutex, &ctx->lock)
+		ctx->enabled = false;
+	cancel_delayed_work_sync(&ctx->fade_work);
 
 	mipi_dsi_dcs_set_display_off(ctx->dsi);
 	mipi_dsi_dcs_enter_sleep_mode(ctx->dsi);
@@ -522,6 +537,12 @@ static int komodo_panel_enable(struct drm_panel *panel)
 
 	mipi_dsi_dcs_set_display_on(dsi);
 
+	scoped_guard(mutex, &ctx->lock) {
+		ctx->enabled = true;
+		ctx->fading = false;
+		ctx->brightness = 0;
+	}
+
 	return 0;
 }
 
@@ -590,6 +611,33 @@ static const struct komodo_mode *komodo_cur_mode(struct komodo_panel *ctx)
 	return &komodo_modes[0];
 }
 
+static void komodo_apply_refresh(struct komodo_panel *ctx)
+{
+	const struct komodo_mode *km = komodo_cur_mode(ctx);
+	struct mipi_dsi_device *dsi = ctx->dsi;
+	bool vrr;
+
+	vrr = ctx->connector->state->crtc->state->vrr_enabled &&
+	      drm_mode_vrefresh(&km->mode) == KOMODO_MAX_HZ;
+
+	km4_feat(dsi, 0xF0, 0x5A, 0x5A);			/* unlock */
+	komodo_set_refresh(dsi, km, vrr);
+	km4_feat(dsi, 0xF0, 0xA5, 0xA5);			/* lock */
+}
+
+/* Scan at the full rate, whether there are frames or not. TE stays as it is. */
+static void komodo_hold_refresh(struct komodo_panel *ctx)
+{
+	const struct komodo_mode *km = komodo_cur_mode(ctx);
+	struct mipi_dsi_device *dsi = ctx->dsi;
+
+	km4_feat(dsi, 0xF0, 0x5A, 0x5A);			/* unlock */
+	km4_feat(dsi, 0xBD, 0x21);
+	km4_feat(dsi, 0x60, drm_mode_vrefresh(&km->mode) == 120 ? 0x00 : 0x01);
+	km4_feat(dsi, 0xF7, 0x0F);
+	km4_feat(dsi, 0xF0, 0xA5, 0xA5);			/* lock */
+}
+
 /* Only the refresh rate is new, or whether it varies, and the panel is on. */
 static void komodo_refresh_mode_set(struct drm_bridge *bridge,
 				    const struct drm_display_mode *mode,
@@ -597,16 +645,12 @@ static void komodo_refresh_mode_set(struct drm_bridge *bridge,
 {
 	struct komodo_refresh *refresh =
 		container_of(bridge, struct komodo_refresh, bridge);
-	const struct komodo_mode *km = komodo_cur_mode(refresh->ctx);
-	struct mipi_dsi_device *dsi = refresh->ctx->dsi;
-	bool vrr;
+	struct komodo_panel *ctx = refresh->ctx;
 
-	vrr = refresh->ctx->connector->state->crtc->state->vrr_enabled &&
-	      drm_mode_vrefresh(&km->mode) == KOMODO_MAX_HZ;
-
-	km4_feat(dsi, 0xF0, 0x5A, 0x5A);			/* unlock */
-	komodo_set_refresh(dsi, km, vrr);
-	km4_feat(dsi, 0xF0, 0xA5, 0xA5);			/* lock */
+	guard(mutex)(&ctx->lock);
+	/* a fade holds the old rate, and sets the new one when it is over */
+	if (!ctx->fading)
+		komodo_apply_refresh(ctx);
 }
 
 static const struct drm_bridge_funcs komodo_refresh_funcs = {
@@ -630,24 +674,74 @@ static const struct drm_panel_funcs komodo_panel_funcs = {
 #define KOMODO_BRIGHTNESS_MAX		4095
 #define KOMODO_BRIGHTNESS_DEFAULT	1300
 #define KOMODO_BRIGHTNESS_NORMAL_MAX	3271
+/* longer than any fade takes */
+#define KOMODO_FADE_MS			600
 
+static int komodo_write_control(struct komodo_panel *ctx)
+{
+	u8 val = KOMODO_WRCTRLD_BCTRL;
+
+	if (ctx->hbm)
+		val |= KOMODO_WRCTRLD_HBM;
+	if (ctx->fading)
+		val |= KOMODO_WRCTRLD_FADE;
+
+	return km4_feat(ctx->dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY, val);
+}
+
+static void komodo_fade_work(struct work_struct *work)
+{
+	struct komodo_panel *ctx = container_of(to_delayed_work(work),
+						struct komodo_panel, fade_work);
+
+	guard(mutex)(&ctx->lock);
+	if (!ctx->enabled || !ctx->fading)
+		return;
+
+	ctx->fading = false;
+	komodo_write_control(ctx);
+	komodo_apply_refresh(ctx);
+}
+
+/*
+ * The panel can fade from one level to another, a bit with every scan, so it
+ * must not idle in the meantime. Not so for high brightness: compositors go in
+ * and out of that together with what they draw, for it to look the same.
+ */
 static int komodo_bl_update_status(struct backlight_device *bl)
 {
 	struct komodo_panel *ctx = bl_get_data(bl);
 	u16 brightness = backlight_get_brightness(bl);
 	bool hbm = brightness > KOMODO_BRIGHTNESS_NORMAL_MAX;
-	ssize_t ret;
+	bool fade, hold;
+	int ret;
 
-	if (hbm != ctx->hbm) {
-		ret = km4_feat(ctx->dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY,
-			       KOMODO_WRCTRLD_BCTRL |
-			       (hbm ? KOMODO_WRCTRLD_HBM : 0));
+	guard(mutex)(&ctx->lock);
+
+	fade = ctx->enabled && ctx->brightness && brightness &&
+	       brightness != ctx->brightness && hbm == ctx->hbm;
+	hold = fade && !ctx->fading;
+
+	if (hbm != ctx->hbm || hold) {
+		ctx->hbm = hbm;
+		ctx->fading |= fade;
+		if (hold)
+			komodo_hold_refresh(ctx);
+		ret = komodo_write_control(ctx);
 		if (ret < 0)
 			return ret;
-		ctx->hbm = hbm;
 	}
 
-	return mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, brightness);
+	ret = mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, brightness);
+	if (ret < 0)
+		return ret;
+
+	ctx->brightness = brightness;
+	if (ctx->fading)
+		mod_delayed_work(system_wq, &ctx->fade_work,
+				 msecs_to_jiffies(KOMODO_FADE_MS));
+
+	return 0;
 }
 
 static const struct backlight_ops komodo_bl_ops = {
@@ -729,6 +823,14 @@ static int komodo_panel_probe(struct mipi_dsi_device *dsi)
 	refresh->ctx = ctx;
 	refresh->bridge.of_node = dev->of_node;
 	ret = devm_drm_bridge_add(dev, &refresh->bridge);
+	if (ret)
+		return ret;
+
+	ret = devm_mutex_init(dev, &ctx->lock);
+	if (ret)
+		return ret;
+
+	ret = devm_delayed_work_autocancel(dev, &ctx->fade_work, komodo_fade_work);
 	if (ret)
 		return ret;
 
