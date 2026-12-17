@@ -11408,6 +11408,13 @@ L:	linux-input@vger.kernel.org
 S:	Maintained
 F:	drivers/input/touchscreen/goodix*
 
+GOOGLE BIGWAVE VIDEO DECODER DRIVER
+M:	Trijal Saha <trijalsaha2012@gmail.com>
+L:	linux-media@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/media/google,zuma-bigwave.yaml
+F:	drivers/media/platform/google/bigwave/
+
 GOOGLE ETHERNET DRIVERS
 M:	Joshua Washington <joshwash@google.com>
 M:	Harshitha Ramamurthy <hramamurthy@google.com>
