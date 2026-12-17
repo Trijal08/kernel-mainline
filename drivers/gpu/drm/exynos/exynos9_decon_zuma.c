@@ -17,9 +17,8 @@
  */
 
 #include <linux/arm-smccc.h>
-#include <linux/debugfs.h>
-#include <linux/seq_file.h>
 #include <linux/bits.h>
+#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/io.h>
@@ -28,11 +27,12 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/seq_file.h>
 #include <linux/unaligned.h>
 
-#include <drm/drm_modeset_lock.h>
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
+#include <drm/drm_modeset_lock.h>
 
 #include "exynos9_decon.h"
 #include "exynos_drm_dp.h"
@@ -211,145 +211,130 @@ enum {
 #define ZD_DECON_RGB			0x0
 #define ZD_DECON_BGR			0x4
 
-/*
- * SFR block bases, per DECON instance. Each DECON is its own platform_device
- * with its own "main"/"win"/"sub"/"wincon" reg regions, so the per-instance
- * offset is already folded into the mapped base and only the per-window
- * stride (ZD_WIN_OFFSET) is applied on top.
- */
-static void __iomem *zd_main[ZD_MAX_DECON];
-static void __iomem *zd_win[ZD_MAX_DECON];
-static void __iomem *zd_sub[ZD_MAX_DECON];
-static void __iomem *zd_wincon[ZD_MAX_DECON];
-/* not every device tree describes these two */
-static void __iomem *zd_dqe[ZD_MAX_DECON];
-static void __iomem *zd_dqe_cgc[ZD_MAX_DECON];
-static phys_addr_t zd_dqe_phys[ZD_MAX_DECON];
-
-static inline u32 zd_main_read(u32 id, u32 off)
+static inline u32 zd_main_read(struct decon_context *ctx, u32 off)
 {
-	return readl(zd_main[id] + off);
+	return readl(ctx->zuma.main + off);
 }
 
-static inline void zd_main_write(u32 id, u32 off, u32 val)
+static inline void zd_main_write(struct decon_context *ctx, u32 off, u32 val)
 {
-	writel(val, zd_main[id] + off);
+	writel(val, ctx->zuma.main + off);
 }
 
-static inline void zd_main_write_mask(u32 id, u32 off, u32 val, u32 mask)
+static inline void zd_main_write_mask(struct decon_context *ctx, u32 off, u32 val, u32 mask)
 {
-	u32 old = zd_main_read(id, off);
+	u32 old = zd_main_read(ctx, off);
 
-	writel((val & mask) | (old & ~mask), zd_main[id] + off);
+	writel((val & mask) | (old & ~mask), ctx->zuma.main + off);
 }
 
-static inline u32 zd_win_read(u32 id, u32 off)
+static inline u32 zd_win_read(struct decon_context *ctx, u32 off)
 {
-	return readl(zd_win[id] + off);
+	return readl(ctx->zuma.win + off);
 }
 
-static inline void zd_win_write(u32 id, u32 off, u32 val)
+static inline void zd_win_write(struct decon_context *ctx, u32 off, u32 val)
 {
-	writel(val, zd_win[id] + off);
+	writel(val, ctx->zuma.win + off);
 }
 
-static inline void zd_win_write_mask(u32 id, u32 off, u32 val, u32 mask)
+static inline void zd_win_write_mask(struct decon_context *ctx, u32 off, u32 val, u32 mask)
 {
-	u32 old = zd_win_read(id, off);
+	u32 old = zd_win_read(ctx, off);
 
-	writel((val & mask) | (old & ~mask), zd_win[id] + off);
+	writel((val & mask) | (old & ~mask), ctx->zuma.win + off);
 }
 
-static inline void zd_sub_write(u32 id, u32 off, u32 val)
+static inline void zd_sub_write(struct decon_context *ctx, u32 off, u32 val)
 {
-	writel(val, zd_sub[id] + off);
+	writel(val, ctx->zuma.sub + off);
 }
 
-static inline void zd_wincon_write_mask(u32 id, u32 off, u32 val, u32 mask)
+static inline void zd_wincon_write_mask(struct decon_context *ctx, u32 off, u32 val, u32 mask)
 {
-	u32 old = readl(zd_wincon[id] + off);
+	u32 old = readl(ctx->zuma.wincon + off);
 
-	writel((val & mask) | (old & ~mask), zd_wincon[id] + off);
+	writel((val & mask) | (old & ~mask), ctx->zuma.wincon + off);
 }
 
 /* ------------------------------------------------------------------ */
 /* Global control							      */
 /* ------------------------------------------------------------------ */
 
-static int zuma_reg_reset(u32 id)
+static int zuma_reg_reset(struct decon_context *ctx)
 {
 	u32 val;
 	int ret;
 
-	zd_main_write_mask(id, ZD_GLOBAL_CON, ~0, ZD_GLOBAL_CON_SRESET);
-	ret = readl_poll_timeout_atomic(zd_main[id] + ZD_GLOBAL_CON, val,
+	zd_main_write_mask(ctx, ZD_GLOBAL_CON, ~0, ZD_GLOBAL_CON_SRESET);
+	ret = readl_poll_timeout_atomic(ctx->zuma.main + ZD_GLOBAL_CON, val,
 					!(val & ZD_GLOBAL_CON_SRESET), 10, 2000);
 	if (ret)
-		pr_err("decon%u: failed to reset\n", id);
+		pr_err("decon%u: failed to reset\n", ctx->idx);
 
 	return ret;
 }
 
-static void zuma_reg_set_operation_mode(u32 id, enum decon_op_mode mode)
+static void zuma_reg_set_operation_mode(struct decon_context *ctx, enum decon_op_mode mode)
 {
 	u32 val = (mode == DECON_MIPI_COMMAND_MODE) ?
 			  ZD_GLOBAL_CON_OPERATION_MODE_CMD_F :
 			  ZD_GLOBAL_CON_OPERATION_MODE_VIDEO_F;
 
-	zd_main_write_mask(id, ZD_GLOBAL_CON, val,
+	zd_main_write_mask(ctx, ZD_GLOBAL_CON, val,
 			   ZD_GLOBAL_CON_OPERATION_MODE_F);
 }
 
-static void zuma_reg_direct_on_off(u32 id, bool en)
+static void zuma_reg_direct_on_off(struct decon_context *ctx, bool en)
 {
 	u32 val = en ? ~0 : 0;
 
-	zd_main_write_mask(id, ZD_GLOBAL_CON, val,
+	zd_main_write_mask(ctx, ZD_GLOBAL_CON, val,
 			   ZD_GLOBAL_CON_DECON_EN | ZD_GLOBAL_CON_DECON_EN_F);
 }
 
-static void zuma_reg_per_frame_off(u32 id)
+static void zuma_reg_per_frame_off(struct decon_context *ctx)
 {
-	zd_main_write_mask(id, ZD_GLOBAL_CON, 0, ZD_GLOBAL_CON_DECON_EN_F);
+	zd_main_write_mask(ctx, ZD_GLOBAL_CON, 0, ZD_GLOBAL_CON_DECON_EN_F);
 }
 
-static bool zuma_reg_get_run_status(u32 id)
+static bool zuma_reg_get_run_status(struct decon_context *ctx)
 {
-	return !!(zd_main_read(id, ZD_GLOBAL_CON) & ZD_GLOBAL_CON_RUN_STATUS);
+	return !!(zd_main_read(ctx, ZD_GLOBAL_CON) & ZD_GLOBAL_CON_RUN_STATUS);
 }
 
-static int zuma_reg_wait_run_status(u32 id, unsigned long timeout_us)
+static int zuma_reg_wait_run_status(struct decon_context *ctx, unsigned long timeout_us)
 {
 	u32 val;
 
-	return readl_poll_timeout_atomic(zd_main[id] + ZD_GLOBAL_CON, val,
+	return readl_poll_timeout_atomic(ctx->zuma.main + ZD_GLOBAL_CON, val,
 					 (val & ZD_GLOBAL_CON_RUN_STATUS), 10,
 					 timeout_us);
 }
 
-static int zuma_reg_wait_run_is_off(u32 id, unsigned long timeout_us)
+static int zuma_reg_wait_run_is_off(struct decon_context *ctx, unsigned long timeout_us)
 {
 	u32 val;
 
-	return readl_poll_timeout_atomic(zd_main[id] + ZD_GLOBAL_CON, val,
+	return readl_poll_timeout_atomic(ctx->zuma.main + ZD_GLOBAL_CON, val,
 					 !(val & ZD_GLOBAL_CON_RUN_STATUS), 10,
 					 timeout_us);
 }
 
 /* clock gating is left disabled during bring-up */
-static void zuma_reg_set_clkgate_mode(u32 id, bool en)
+static void zuma_reg_set_clkgate_mode(struct decon_context *ctx, bool en)
 {
 	u32 val = en ? ~0 : 0;
 
-	zd_main_write_mask(id, ZD_CLOCK_CON(id), val,
+	zd_main_write_mask(ctx, ZD_CLOCK_CON(ctx->idx), val,
 			   ZD_CLOCK_CON_AUTO_CG_MASK | ZD_CLOCK_CON_QACTIVE_MASK);
 }
 
-static void zuma_reg_set_bpc(u32 id, u32 bpc)
+static void zuma_reg_set_bpc(struct decon_context *ctx, u32 bpc)
 {
 	u32 val = (bpc == 10) ? ZD_GLOBAL_CON_TEN_BPC_MODE_F : 0;
 
-	zd_main_write_mask(id, ZD_GLOBAL_CON, val,
+	zd_main_write_mask(ctx, ZD_GLOBAL_CON, val,
 			   ZD_GLOBAL_CON_TEN_BPC_MODE_MASK);
 }
 
@@ -370,7 +355,7 @@ static const u64 zd_pri_sram[ZD_MAX_DECON] = {
 
 #define ZD_SHARED_SRAM	GENMASK_ULL(32, 22)
 
-static void zuma_reg_set_writeback_sram(u32 id, bool on)
+static void zuma_reg_set_writeback_sram(struct decon_context *ctx, bool on)
 {
 	u64 sram = on ? ZD_SHARED_SRAM : 0;
 	int i, j;
@@ -381,12 +366,12 @@ static void zuma_reg_set_writeback_sram(u32 id, bool on)
 		for (i = 0; i < ZD_SRAM_EN_CNT; i++)
 			if (sram & BIT_ULL(8 * j + i))
 				val |= ZD_SRAM_EN_ID(i);
-		zd_main_write(id, ZD_SRAM_EN_OF_SEC(j), val);
+		zd_main_write(ctx, ZD_SRAM_EN_OF_SEC(j), val);
 	}
-	zd_main_write(id, ZD_SRAM_EN_OF_SEC_4, on ? ZD_SRAM32_EN_F : 0);
+	zd_main_write(ctx, ZD_SRAM_EN_OF_SEC_4, on ? ZD_SRAM32_EN_F : 0);
 }
 
-static void zuma_reg_set_sram_enable(u32 id)
+static void zuma_reg_set_sram_enable(struct decon_context *ctx)
 {
 	int i, j;
 
@@ -394,46 +379,46 @@ static void zuma_reg_set_sram_enable(u32 id)
 		u32 val = 0;
 
 		for (i = 0; i < ZD_SRAM_EN_CNT; i++) {
-			if (zd_pri_sram[id] & BIT_ULL(8 * j + i))
+			if (zd_pri_sram[ctx->idx] & BIT_ULL(8 * j + i))
 				val |= ZD_SRAM_EN_ID(i);
 		}
-		zd_main_write(id, ZD_SRAM_EN_OF_PRI(j), val);
-		zd_main_write(id, ZD_SRAM_EN_OF_SEC(j), 0);
+		zd_main_write(ctx, ZD_SRAM_EN_OF_PRI(j), val);
+		zd_main_write(ctx, ZD_SRAM_EN_OF_SEC(j), 0);
 	}
 
-	if (zd_pri_sram[id] & BIT_ULL(32))
-		zd_main_write(id, ZD_SRAM_EN_OF_PRI_4, ZD_SRAM32_EN_F);
+	if (zd_pri_sram[ctx->idx] & BIT_ULL(32))
+		zd_main_write(ctx, ZD_SRAM_EN_OF_PRI_4, ZD_SRAM32_EN_F);
 }
 
 /* ------------------------------------------------------------------ */
 /* OUTFIFO / blender / data path					      */
 /* ------------------------------------------------------------------ */
 
-static void zuma_reg_set_outfifo_size(u32 id, u32 width, u32 height)
+static void zuma_reg_set_outfifo_size(struct decon_context *ctx, u32 width, u32 height)
 {
-	zd_main_write(id, ZD_OF_SIZE_0,
+	zd_main_write(ctx, ZD_OF_SIZE_0,
 		      ZD_OUTFIFO_HEIGHT_F(height) | ZD_OUTFIFO_WIDTH_F(width));
-	zd_main_write_mask(id, ZD_OF_TH_TYPE, ZD_OUTFIFO_TH_1H_F,
+	zd_main_write_mask(ctx, ZD_OF_TH_TYPE, ZD_OUTFIFO_TH_1H_F,
 			   ZD_OUTFIFO_TH_MASK);
 }
 
-static void zuma_reg_set_rgb_order(u32 id, u32 order)
+static void zuma_reg_set_rgb_order(struct decon_context *ctx, u32 order)
 {
-	zd_main_write_mask(id, ZD_OF_PIXEL_ORDER,
+	zd_main_write_mask(ctx, ZD_OF_PIXEL_ORDER,
 			   ZD_OUTFIFO_PIXEL_ORDER_SWAP_F(order),
 			   ZD_OUTFIFO_PIXEL_ORDER_SWAP_MASK);
 }
 
-static void zuma_reg_set_blender_bg_size(u32 id, u32 width, u32 height)
+static void zuma_reg_set_blender_bg_size(struct decon_context *ctx, u32 width, u32 height)
 {
-	zd_main_write(id, ZD_BLD_BG_IMG_SIZE_PRI,
+	zd_main_write(ctx, ZD_BLD_BG_IMG_SIZE_PRI,
 		      ZD_BLENDER_BG_HEIGHT_F(height) |
 			      ZD_BLENDER_BG_WIDTH_F(width));
 }
 
-static void zuma_reg_set_latency_monitor_enable(u32 id, bool en)
+static void zuma_reg_set_latency_monitor_enable(struct decon_context *ctx, bool en)
 {
-	zd_main_write_mask(id, ZD_OF_LAT_MON, en ? ~0 : 0,
+	zd_main_write_mask(ctx, ZD_OF_LAT_MON, en ? ~0 : 0,
 			   ZD_LATENCY_COUNTER_ENABLE);
 }
 
@@ -444,17 +429,17 @@ static void zuma_reg_set_latency_monitor_enable(u32 id, bool en)
  * fifo underruns partway down the frame and frame_done never fires. Write path
  * urgent is unused (wr_en = 0).
  */
-static void zuma_reg_set_urgent(u32 id)
+static void zuma_reg_set_urgent(struct decon_context *ctx)
 {
-	zd_main_write_mask(id, ZD_OF_URGENT_EN, ZD_READ_URGENT_GENERATION_EN_F,
+	zd_main_write_mask(ctx, ZD_OF_URGENT_EN, ZD_READ_URGENT_GENERATION_EN_F,
 			   ZD_READ_URGENT_GENERATION_EN_F |
 			   ZD_WRITE_URGENT_GENERATION_EN_F);
-	zd_main_write(id, ZD_OF_RD_URGENT_0,
+	zd_main_write(ctx, ZD_OF_RD_URGENT_0,
 		      ZD_READ_URGENT_HIGH_THRESHOLD_F(0x800) |
 		      ZD_READ_URGENT_LOW_THRESHOLD_F(0x400));
-	zd_main_write(id, ZD_OF_RD_URGENT_1, ZD_READ_URGENT_WAIT_CYCLE_F(0x10));
-	zd_main_write_mask(id, ZD_OF_DTA_CONTROL, ZD_DTA_EN_F, ZD_DTA_EN_F);
-	zd_main_write(id, ZD_OF_DTA_THRESHOLD,
+	zd_main_write(ctx, ZD_OF_RD_URGENT_1, ZD_READ_URGENT_WAIT_CYCLE_F(0x10));
+	zd_main_write_mask(ctx, ZD_OF_DTA_CONTROL, ZD_DTA_EN_F, ZD_DTA_EN_F);
+	zd_main_write(ctx, ZD_OF_DTA_THRESHOLD,
 		      ZD_DTA_HIGH_TH_F(0x3200) | ZD_DTA_LOW_TH_F(0x600));
 }
 
@@ -463,42 +448,40 @@ static void zuma_reg_set_urgent(u32 id)
  * only OUTIF_DSI0 is used regardless of which physical DSIM drives the panel;
  * the DSIMIF_SEL register picks which DECON's OUTFIFO feeds the DSIMIF.
  */
-static void zuma_reg_set_data_path(u32 id, enum decon_out_type out_type,
-				   bool dsc, bool single_dsc)
+static void zuma_reg_set_data_path(struct decon_context *ctx, enum decon_out_type out_type,
+				   bool dsc)
 {
-	u32 sel = (id == 1) ? ZD_DECON1_OFIFO0 : ZD_DECON0_OFIFO0;
+	u32 sel = (ctx->idx == 1) ? ZD_DECON1_OFIFO0 : ZD_DECON0_OFIFO0;
 	u32 val;
 
 	if ((out_type & DECON_OUT_DSI0) && (out_type & DECON_OUT_DSI1)) {
 		/* dual DSI */
 		val = ZD_OUTIF_DSI0 | ZD_OUTIF_DSI1;
-		zd_sub_write(id, ZD_DSIMIF_SEL(0), ZD_SEL_DSIM(ZD_DECON0_OFIFO0));
-		zd_sub_write(id, ZD_DSIMIF_SEL(1), ZD_SEL_DSIM(ZD_DECON0_OFIFO1));
+		zd_sub_write(ctx, ZD_DSIMIF_SEL(0), ZD_SEL_DSIM(ZD_DECON0_OFIFO0));
+		zd_sub_write(ctx, ZD_DSIMIF_SEL(1), ZD_SEL_DSIM(ZD_DECON0_OFIFO1));
 	} else if (out_type & DECON_OUT_DSI1) {
 		val = ZD_OUTIF_DSI0;
-		zd_sub_write(id, ZD_DSIMIF_SEL(1), ZD_SEL_DSIM(sel));
+		zd_sub_write(ctx, ZD_DSIMIF_SEL(1), ZD_SEL_DSIM(sel));
 	} else if (out_type & DECON_OUT_DSI0) {
 		val = ZD_OUTIF_DSI0;
-		zd_sub_write(id, ZD_DSIMIF_SEL(0), ZD_SEL_DSIM(sel));
+		zd_sub_write(ctx, ZD_DSIMIF_SEL(0), ZD_SEL_DSIM(sel));
 	} else if (out_type & DECON_OUT_DP0) {
 		val = ZD_OUTIF_DPIF;
-		zd_sub_write(id, ZD_DPIF_SEL(0), ZD_SEL_DP(id));
+		zd_sub_write(ctx, ZD_DPIF_SEL(0), ZD_SEL_DP(ctx->idx));
 	} else if (out_type & DECON_OUT_DP1) {
 		val = ZD_OUTIF_DPIF;
-		zd_sub_write(id, ZD_DPIF_SEL(1), ZD_SEL_DP(id));
+		zd_sub_write(ctx, ZD_DPIF_SEL(1), ZD_SEL_DP(ctx->idx));
 	} else if (out_type & DECON_OUT_WB) {
 		val = ZD_OUTIF_WB;
 	} else {
 		val = ZD_OUTIF_DSI0;
-		zd_sub_write(id, ZD_DSIMIF_SEL(0), ZD_SEL_DSIM(sel));
+		zd_sub_write(ctx, ZD_DSIMIF_SEL(0), ZD_SEL_DSIM(sel));
 	}
 
-	if (single_dsc)
-		val |= ZD_COMP_DSC(0);
-	else if (dsc)
+	if (dsc)
 		val |= ZD_COMP_DSCC | ZD_COMP_DSC(1) | ZD_COMP_DSC(0);
 
-	zd_main_write_mask(id, ZD_DATA_PATH_CON_0, ZD_COMP_OUTIF_PATH_F(val),
+	zd_main_write_mask(ctx, ZD_DATA_PATH_CON_0, ZD_COMP_OUTIF_PATH_F(val),
 			   ZD_COMP_OUTIF_PATH_MASK);
 }
 
@@ -511,32 +494,6 @@ static void zuma_reg_set_data_path(u32 id, enum decon_out_type out_type,
  * (cal_common/exynos_panel.h decon_get_comp_dsc_width):
  *   DIV_ROUND_UP(DIV_ROUND_UP(slice_width * bpc, 8), 6) * 2
  */
-static int zuma_dsc_ds_en = -1;
-module_param_named(dsc_ds_en, zuma_dsc_ds_en, int, 0644);
-MODULE_PARM_DESC(dsc_ds_en, "DSC dual-slice enable (-1 = driver default)");
-
-static int zuma_dsc_sm_ch = -1;
-module_param_named(dsc_sm_ch, zuma_dsc_sm_ch, int, 0644);
-MODULE_PARM_DESC(dsc_sm_ch, "DSC slice-mode-change (-1 = driver default)");
-
-static int zuma_dsc_ctrl0 = ZD_DSC_CONTROL0_BOOT_VALUE;
-module_param_named(dsc_ctrl0, zuma_dsc_ctrl0, int, 0644);
-MODULE_PARM_DESC(dsc_ctrl0, "DSC_CONTROL0 value (bootloader uses 0xE)");
-
-static int zuma_dsc_dec_delay = -1;
-module_param_named(dsc_dec_delay, zuma_dsc_dec_delay, int, 0644);
-MODULE_PARM_DESC(dsc_dec_delay,
-		 "override initial_dec_delay in the encoder PPS (-1 = panel's)");
-
-static bool zuma_dsc_enable = true;
-module_param_named(dsc, zuma_dsc_enable, bool, 0644);
-MODULE_PARM_DESC(dsc, "compress the output when the panel advertises DSC");
-
-static bool zuma_panel_single_dsc;
-module_param_named(panel_single_dsc, zuma_panel_single_dsc, bool, 0444);
-MODULE_PARM_DESC(panel_single_dsc,
-		 "Use ENC0 for both internal DSC slices on Pixel 9 and Pixel 9 Pro XL");
-
 static u32 zuma_dsc_comp_width(const struct drm_dsc_config *cfg)
 {
 	u32 slice_px = DIV_ROUND_UP(cfg->slice_width * cfg->bits_per_component,
@@ -550,33 +507,33 @@ static u32 zuma_dsc_comp_width(const struct drm_dsc_config *cfg)
  * nothing else here resets them. Reset before programming (vendor
  * dsc_reg_swreset); the bit is self-clearing.
  */
-static void zuma_reg_dsc_swreset(u32 id, u32 dsc_id)
+static void zuma_reg_dsc_swreset(struct decon_context *ctx, u32 dsc_id)
 {
 	u32 val;
 
-	writel(ZD_DSC_SW_RESET, zd_sub[id] + ZD_DSC_CONTROL1(dsc_id));
-	if (readl_poll_timeout_atomic(zd_sub[id] + ZD_DSC_CONTROL1(dsc_id), val,
+	writel(ZD_DSC_SW_RESET, ctx->zuma.sub + ZD_DSC_CONTROL1(dsc_id));
+	if (readl_poll_timeout_atomic(ctx->zuma.sub + ZD_DSC_CONTROL1(dsc_id), val,
 				      !(val & ZD_DSC_SW_RESET), 10, 2000))
-		pr_warn("decon%u: DSC%u reset did not clear\n", id, dsc_id);
+		pr_warn("decon%u: DSC%u reset did not clear\n", ctx->idx, dsc_id);
 }
 
-static void zuma_reg_dsc_config_control(u32 id, u32 dsc_id, u32 ds_en,
+static void zuma_reg_dsc_config_control(struct decon_context *ctx, u32 dsc_id, u32 ds_en,
 					u32 sm_ch, u32 slice_width)
 {
 	u32 remainder = (slice_width % 3) ? (slice_width % 3) : 3;
 	u32 grpcntline = (slice_width + 2) / 3;
 
-	zuma_reg_dsc_swreset(id, dsc_id);
+	zuma_reg_dsc_swreset(ctx, dsc_id);
 
-	writel(zuma_dsc_ctrl0, zd_sub[id] + ZD_DSC_CONTROL0(dsc_id));
+	writel(ZD_DSC_CONTROL0_BOOT_VALUE, ctx->zuma.sub + ZD_DSC_CONTROL0(dsc_id));
 
 	writel(ZD_DSC_SWAP(0x0, 0x1, 0x0) | ZD_DSC_DUAL_SLICE_EN_F(ds_en) |
 		       ZD_DSC_SLICE_MODE_CH_F(sm_ch) |
 		       ZD_DSC_FLATNESS_DET_TH_F(0x2),
-	       zd_sub[id] + ZD_DSC_CONTROL1(dsc_id));
+	       ctx->zuma.sub + ZD_DSC_CONTROL1(dsc_id));
 
 	writel(ZD_DSC_REMAINDER_F(remainder) | ZD_DSC_GRPCNTLINE_F(grpcntline),
-	       zd_sub[id] + ZD_DSC_CONTROL3(dsc_id));
+	       ctx->zuma.sub + ZD_DSC_CONTROL3(dsc_id));
 }
 
 /*
@@ -585,7 +542,7 @@ static void zuma_reg_dsc_config_control(u32 id, u32 dsc_id, u32 ds_en,
  * With one slice per encoder, the encoder's picture width is the slice width.
  * With both slices on ENC0, use the full picture width from the panel PPS.
  */
-static void zuma_reg_dsc_set_pps(u32 id, u32 dsc_id,
+static void zuma_reg_dsc_set_pps(struct decon_context *ctx, u32 dsc_id,
 				 const struct drm_dsc_config *cfg, bool slice_local)
 {
 	struct drm_dsc_picture_parameter_set pps;
@@ -595,60 +552,44 @@ static void zuma_reg_dsc_set_pps(u32 id, u32 dsc_id,
 
 	if (slice_local)
 		enc_cfg.pic_width = cfg->slice_width;
-	if (zuma_dsc_dec_delay >= 0)
-		enc_cfg.initial_dec_delay = zuma_dsc_dec_delay;
 
 	drm_dsc_pps_payload_pack(&pps, &enc_cfg);
 
 	/* PPS bytes 0..87, 4 bytes (big-endian) per register from +0x40 */
 	for (i = 0; i < ZD_DSC_PPS_REG_CNT; i++)
 		writel(get_unaligned_be32(raw + i * 4),
-		       zd_sub[id] + ZD_DSC_PPS00_03(dsc_id) + i * 4);
+		       ctx->zuma.sub + ZD_DSC_PPS00_03(dsc_id) + i * 4);
 }
 
-static void zuma_reg_set_dsc(u32 id, const struct drm_dsc_config *cfg,
-			     bool single_dsc)
+static void zuma_reg_set_dsc(struct decon_context *ctx, const struct drm_dsc_config *cfg)
 {
-	/*
-	 * komodo: dsc_count == slice_count == 2, so each encoder handles one
-	 * slice (dual_slice disabled) and the slice-mode-change bit is set.
-	 * Unverified on caiman - the parameters exist to sweep it, since the
-	 * encoders wedge the DECON on the first frame when they disagree with
-	 * the stream and one rung then needs a fresh enable, not a poke.
-	 */
-	u32 ds_en = (zuma_dsc_ds_en >= 0) ? !!zuma_dsc_ds_en : 0;
-	u32 sm_ch = (zuma_dsc_sm_ch >= 0) ? !!zuma_dsc_sm_ch : 1;
+	/* an encoder to every slice, so none has to take turns */
+	u32 ds_en = 0;
+	u32 sm_ch = 1;
 	u32 dsc_id;
 
-	if (single_dsc) {
-		zuma_reg_dsc_config_control(id, 0, 1, 0, cfg->slice_width);
-		zuma_reg_dsc_set_pps(id, 0, cfg, false);
-		return;
-	}
-
 	for (dsc_id = 0; dsc_id < cfg->slice_count; dsc_id++) {
-		zuma_reg_dsc_config_control(id, dsc_id, ds_en, sm_ch,
+		zuma_reg_dsc_config_control(ctx, dsc_id, ds_en, sm_ch,
 					    cfg->slice_width);
-		zuma_reg_dsc_set_pps(id, dsc_id, cfg, true);
+		zuma_reg_dsc_set_pps(ctx, dsc_id, cfg, true);
 	}
 }
 
 /* OUTFIFO sizing for a DSC (compressed) output. */
-static void zuma_reg_set_outfifo_dsc(u32 id, const struct drm_dsc_config *cfg,
-				     u32 height, bool single_dsc)
+static void zuma_reg_set_outfifo_dsc(struct decon_context *ctx, const struct drm_dsc_config *cfg,
+				     u32 height)
 {
 	u32 comp_w = zuma_dsc_comp_width(cfg);
-	u32 fifo_w = single_dsc ? comp_w * cfg->slice_count : comp_w;
 
-	zd_main_write(id, ZD_OF_SIZE_0,
-		      ZD_OUTFIFO_HEIGHT_F(height) | ZD_OUTFIFO_WIDTH_F(fifo_w));
+	zd_main_write(ctx, ZD_OF_SIZE_0,
+		      ZD_OUTFIFO_HEIGHT_F(height) | ZD_OUTFIFO_WIDTH_F(comp_w));
 	/* dual DSC on decon0 uses the second outfifo too */
-	if (!single_dsc && cfg->slice_count == 2)
-		zd_main_write(id, ZD_OF_SIZE_1, ZD_OUTFIFO_1_WIDTH_F(comp_w));
-	zd_main_write(id, ZD_OF_SIZE_2,
+	if (cfg->slice_count == 2)
+		zd_main_write(ctx, ZD_OF_SIZE_1, ZD_OUTFIFO_1_WIDTH_F(comp_w));
+	zd_main_write(ctx, ZD_OF_SIZE_2,
 		      ZD_OUTFIFO_COMPRESSED_SLICE_HEIGHT_F(cfg->slice_height) |
 			      ZD_OUTFIFO_COMPRESSED_SLICE_WIDTH_F(comp_w));
-	zd_main_write_mask(id, ZD_OF_TH_TYPE, ZD_OUTFIFO_TH_1H_F,
+	zd_main_write_mask(ctx, ZD_OF_TH_TYPE, ZD_OUTFIFO_TH_1H_F,
 			   ZD_OUTFIFO_TH_MASK);
 }
 
@@ -656,7 +597,7 @@ static void zuma_reg_set_outfifo_dsc(u32 id, const struct drm_dsc_config *cfg,
 /* Triggers / shadow update / interrupts				      */
 /* ------------------------------------------------------------------ */
 
-static void zuma_reg_init_trigger(u32 id, const struct decon_mode *mode)
+static void zuma_reg_init_trigger(struct decon_context *ctx, const struct decon_mode *mode)
 {
 	u32 mask = ZD_HW_TRIG_EN | ZD_HW_TRIG_SEL_MASK | ZD_HW_TRIG_MASK_DECON;
 	u32 val;
@@ -676,10 +617,10 @@ static void zuma_reg_init_trigger(u32 id, const struct decon_mode *mode)
 		val |= ZD_HW_TRIG_MASK_DECON;
 	}
 
-	zd_main_write_mask(id, ZD_TRIG_CON, val, mask);
+	zd_main_write_mask(ctx, ZD_TRIG_CON, val, mask);
 }
 
-static void zuma_reg_set_trigger(u32 id, const struct decon_mode *mode,
+static void zuma_reg_set_trigger(struct decon_context *ctx, const struct decon_mode *mode,
 				 enum decon_set_trig trig)
 {
 	u32 val, mask;
@@ -697,10 +638,10 @@ static void zuma_reg_set_trigger(u32 id, const struct decon_mode *mode,
 		mask = ZD_HW_TRIG_EN | ZD_HW_TRIG_MASK_DECON;
 	}
 
-	zd_main_write_mask(id, ZD_TRIG_CON, val, mask);
+	zd_main_write_mask(ctx, ZD_TRIG_CON, val, mask);
 }
 
-static void zuma_reg_update_req_global(u32 id)
+static void zuma_reg_update_req_global(struct decon_context *ctx)
 {
 	/*
 	 * Request a shadow -> active latch on the next HW-TE trigger. In command
@@ -713,33 +654,33 @@ static void zuma_reg_update_req_global(u32 id)
 	 */
 	u32 mask = ZD_SHD_REG_UP_REQ_GLOBAL | ZD_SHD_REG_UP_REQ_FOR_DECON;
 
-	if (id != 2)
+	if (ctx->idx != 2)
 		mask |= ZD_SHD_REG_UP_REQ_CMP;
 
-	zd_main_write_mask(id, ZD_SHD_REG_UP_REQ, ~0, mask);
+	zd_main_write_mask(ctx, ZD_SHD_REG_UP_REQ, ~0, mask);
 }
 
-static void zuma_reg_clear_int_all(u32 id)
+static void zuma_reg_clear_int_all(struct decon_context *ctx)
 {
-	zd_main_write_mask(id, ZD_DECON_INT_PEND, ~0,
+	zd_main_write_mask(ctx, ZD_DECON_INT_PEND, ~0,
 			   ZD_INT_PEND_FRAME_DONE | ZD_INT_PEND_FRAME_START);
-	zd_main_write_mask(id, ZD_DECON_INT_PEND_EXTRA, ~0,
+	zd_main_write_mask(ctx, ZD_DECON_INT_PEND_EXTRA, ~0,
 			   ZD_INT_PEND_RESOURCE_CONFLICT | ZD_INT_PEND_TIME_OUT);
 }
 
-static void zuma_reg_set_interrupts(u32 id, bool en)
+static void zuma_reg_set_interrupts(struct decon_context *ctx, bool en)
 {
-	zuma_reg_clear_int_all(id);
+	zuma_reg_clear_int_all(ctx);
 
 	if (en) {
 		u32 val = ZD_INT_EN_FRAME_DONE | ZD_INT_EN_FRAME_START |
 			  ZD_INT_EN_EXTRA | ZD_INT_EN;
 
-		zd_main_write_mask(id, ZD_DECON_INT_EN, val, ZD_INT_EN_MASK);
-		zd_main_write(id, ZD_DECON_INT_EN_EXTRA,
+		zd_main_write_mask(ctx, ZD_DECON_INT_EN, val, ZD_INT_EN_MASK);
+		zd_main_write(ctx, ZD_DECON_INT_EN_EXTRA,
 			      ZD_INT_EN_RESOURCE_CONFLICT | ZD_INT_EN_TIME_OUT);
 	} else {
-		zd_main_write_mask(id, ZD_DECON_INT_EN, 0,
+		zd_main_write_mask(ctx, ZD_DECON_INT_EN, 0,
 				   ZD_INT_EN_EXTRA | ZD_INT_EN);
 	}
 }
@@ -748,7 +689,7 @@ static void zuma_reg_set_interrupts(u32 id, bool en)
 /* Window (blend / geometry / colormap / enable)			      */
 /* ------------------------------------------------------------------ */
 
-static void zuma_reg_set_win_bnd_function(u32 id, u32 win,
+static void zuma_reg_set_win_bnd_function(struct decon_context *ctx, u32 win,
 					  enum decon_blend_mode blend,
 					  u32 plane_alpha)
 {
@@ -771,16 +712,16 @@ static void zuma_reg_set_win_bnd_function(u32 id, u32 win,
 		ab_a = ZD_BND_COEF_1_M_ALPHA_MULT;
 	}
 
-	zd_win_write_mask(id, ZD_WIN_FUNC_CON_0(win),
+	zd_win_write_mask(ctx, ZD_WIN_FUNC_CON_0(win),
 			  ZD_WIN_ALPHA1_F(0) | ZD_WIN_ALPHA0_F(plane_alpha),
 			  ZD_WIN_ALPHA1_MASK | ZD_WIN_ALPHA0_MASK);
-	zd_win_write_mask(id, ZD_WIN_FUNC_CON_0(win),
+	zd_win_write_mask(ctx, ZD_WIN_FUNC_CON_0(win),
 			  ZD_WIN_ALPHA_MULT_SRC_SEL_F(ZD_ALPHA_MULT_SRC_SEL_AF),
 			  ZD_WIN_ALPHA_MULT_SRC_SEL_MASK);
-	zd_win_write_mask(id, ZD_WIN_FUNC_CON_0(win),
+	zd_win_write_mask(ctx, ZD_WIN_FUNC_CON_0(win),
 			  ZD_WIN_FUNC_F(ZD_PD_FUNC_USER_DEFINED),
 			  ZD_WIN_FUNC_MASK);
-	zd_win_write_mask(id, ZD_WIN_FUNC_CON_1(win),
+	zd_win_write_mask(ctx, ZD_WIN_FUNC_CON_1(win),
 			  ZD_WIN_FG_ALPHA_D_SEL_F(af_d) |
 				  ZD_WIN_BG_ALPHA_D_SEL_F(ab_d) |
 				  ZD_WIN_FG_ALPHA_A_SEL_F(af_a) |
@@ -790,37 +731,37 @@ static void zuma_reg_set_win_bnd_function(u32 id, u32 win,
 				  ZD_WIN_BG_ALPHA_A_SEL_MASK);
 }
 
-static void zuma_reg_set_winmap(u32 id, u32 win, u32 argb, bool en)
+static void zuma_reg_set_winmap(struct decon_context *ctx, u32 win, u32 argb, bool en)
 {
 	u32 a = (argb >> 24) & 0xff;
 	u32 r = (argb >> 16) & 0xff;
 	u32 g = (argb >> 8) & 0xff;
 	u32 b = (argb >> 0) & 0xff;
 
-	zd_wincon_write_mask(id, ZD_DECON_CON_WIN(win), en ? ~0 : 0,
+	zd_wincon_write_mask(ctx, ZD_DECON_CON_WIN(win), en ? ~0 : 0,
 			     ZD_WIN_MAPCOLOR_EN_F);
 
-	zd_win_write_mask(id, ZD_WIN_COLORMAP_0(win),
+	zd_win_write_mask(ctx, ZD_WIN_COLORMAP_0(win),
 			  ZD_WIN_MAPCOLOR_A_F(a) | ZD_WIN_MAPCOLOR_R_F(r),
 			  ZD_WIN_MAPCOLOR_A_MASK | ZD_WIN_MAPCOLOR_R_MASK);
-	zd_win_write_mask(id, ZD_WIN_COLORMAP_1(win),
+	zd_win_write_mask(ctx, ZD_WIN_COLORMAP_1(win),
 			  ZD_WIN_MAPCOLOR_G_F(g) | ZD_WIN_MAPCOLOR_B_F(b),
 			  ZD_WIN_MAPCOLOR_G_MASK | ZD_WIN_MAPCOLOR_B_MASK);
 }
 
-static void zuma_reg_config_win_channel(u32 id, u32 win, u32 ch)
+static void zuma_reg_config_win_channel(struct decon_context *ctx, u32 win, u32 ch)
 {
 	/* L7 layer is not present on zuma - skip the gap */
 	if (ch > 6)
 		ch++;
 
-	zd_wincon_write_mask(id, ZD_DECON_CON_WIN(win), ZD_WIN_CHMAP_F(ch),
+	zd_wincon_write_mask(ctx, ZD_DECON_CON_WIN(win), ZD_WIN_CHMAP_F(ch),
 			     ZD_WIN_CHMAP_MASK);
 }
 
-static void zuma_reg_set_win_enable(u32 id, u32 win, bool en)
+static void zuma_reg_set_win_enable(struct decon_context *ctx, u32 win, bool en)
 {
-	zd_wincon_write_mask(id, ZD_DECON_CON_WIN(win), en ? ~0 : 0,
+	zd_wincon_write_mask(ctx, ZD_DECON_CON_WIN(win), en ? ~0 : 0,
 			     ZD_WIN_EN_F);
 }
 
@@ -834,20 +775,19 @@ static void zuma_reg_set_win_enable(u32 id, u32 win, bool en)
 static int zuma_decon_init(struct decon_context *ctx,
 			   struct platform_device *pdev)
 {
-	static const struct {
+	const struct {
 		const char *name;
 		void __iomem **base;
 	} blocks[] = {
-		{ "main", zd_main },
-		{ "win", zd_win },
-		{ "sub", zd_sub },
-		{ "wincon", zd_wincon },
+		{ "main", &ctx->zuma.main },
+		{ "win", &ctx->zuma.win },
+		{ "sub", &ctx->zuma.sub },
+		{ "wincon", &ctx->zuma.wincon },
 	};
 	struct resource *dqe;
-	u32 id = ctx->idx;
 	int i;
 
-	if (id >= ZD_MAX_DECON)
+	if (ctx->idx >= ZD_MAX_DECON)
 		return -EINVAL;
 
 	/*
@@ -868,20 +808,20 @@ static int zuma_decon_init(struct decon_context *ctx,
 		base = devm_ioremap(ctx->dev, res->start, resource_size(res));
 		if (!base)
 			return -ENOMEM;
-		blocks[i].base[id] = base;
+		*blocks[i].base = base;
 	}
 
 	dqe = platform_get_resource_byname(pdev, IORESOURCE_MEM, "dqe");
 	if (dqe) {
-		zd_dqe_phys[id] = dqe->start;
-		zd_dqe[id] = devm_platform_ioremap_resource_byname(pdev, "dqe");
-		if (IS_ERR(zd_dqe[id]))
-			return PTR_ERR(zd_dqe[id]);
+		ctx->zuma.dqe_phys = dqe->start;
+		ctx->zuma.dqe = devm_platform_ioremap_resource_byname(pdev, "dqe");
+		if (IS_ERR(ctx->zuma.dqe))
+			return PTR_ERR(ctx->zuma.dqe);
 
-		zd_dqe_cgc[id] = devm_platform_ioremap_resource_byname(pdev,
+		ctx->zuma.dqe_cgc = devm_platform_ioremap_resource_byname(pdev,
 								       "dqe-cgc");
-		if (IS_ERR(zd_dqe_cgc[id]))
-			return PTR_ERR(zd_dqe_cgc[id]);
+		if (IS_ERR(ctx->zuma.dqe_cgc))
+			return PTR_ERR(ctx->zuma.dqe_cgc);
 
 		ctx->lut_size = ZUMA_LUT_SIZE;
 	}
@@ -901,7 +841,7 @@ zuma_decon_dsc(const struct decon_config *cfg)
 	};
 	unsigned int i;
 
-	if (!(cfg->out_type & DECON_OUT_DSI) || !zuma_dsc_enable)
+	if (!(cfg->out_type & DECON_OUT_DSI))
 		return NULL;
 
 	/*
@@ -923,31 +863,18 @@ zuma_decon_dsc(const struct decon_config *cfg)
 	return NULL;
 }
 
-static bool zuma_use_single_panel_dsc(const struct decon_context *ctx,
-				      const struct drm_dsc_config *dsc)
-{
-	const struct decon_config *cfg = &ctx->config;
-
-	return zuma_panel_single_dsc && !ctx->idx && dsc &&
-	       cfg->mode.dsi_mode == DSI_MODE_SINGLE &&
-	       (cfg->out_type == DECON_OUT_DSI0 || cfg->out_type == DECON_OUT_DSI1) &&
-	       dsc->slice_count == 2 && dsc->slice_width * 2 == dsc->pic_width &&
-	       (of_machine_is_compatible("google,tokay") ||
-		of_machine_is_compatible("google,komodo"));
-}
-
 /*
  * Put every stage of the DQE in a known state, which is off. The bootloader
  * may have left any of them on, and they all take effect together.
  */
-static void zuma_reg_dqe_init(u32 id, u32 width, u32 height)
+static void zuma_reg_dqe_init(struct decon_context *ctx, u32 width, u32 height)
 {
 	static const u16 stages[] = {
 		ZQ_ATC_CONTROL, ZQ_HSC_CONTROL, ZQ_GAMMA_MATRIX_CON,
 		ZQ_DEGAMMA_CON, ZQ_LINEAR_MATRIX_CON, ZQ_REGAMMA_CON,
 		ZQ_CGC_DITHER, ZQ_DISP_DITHER,
 	};
-	void __iomem *dqe = zd_dqe[id];
+	void __iomem *dqe = ctx->zuma.dqe;
 	int i;
 
 	writel(height << 16 | width, dqe + ZQ_TOP_IMG_SIZE);
@@ -959,17 +886,15 @@ static void zuma_reg_dqe_init(u32 id, u32 width, u32 height)
 	for (i = 0; i < ARRAY_SIZE(stages); i++)
 		writel(0, dqe + stages[i]);
 
-	writel(0, zd_dqe_cgc[id] + ZQ_CGC_CON);
+	writel(0, ctx->zuma.dqe_cgc + ZQ_CGC_CON);
 }
 
 static int zuma_decon_enable(struct decon_context *ctx)
 {
 	struct decon_config *cfg = &ctx->config;
-	u32 id = ctx->idx;
 	u32 bg_w = (cfg->mode.dsi_mode == DSI_MODE_DUAL_DSI) ?
 			   cfg->image_width * 2 : cfg->image_width;
 	const struct drm_dsc_config *dsc = zuma_decon_dsc(cfg);
-	bool single_dsc = zuma_use_single_panel_dsc(ctx, dsc);
 	/* compressed output uses RGB order; raw DSI uses BGR */
 	u32 order = ((cfg->out_type & DECON_OUT_DSI) && !dsc) ? ZD_DECON_BGR :
 								ZD_DECON_RGB;
@@ -984,47 +909,44 @@ static int zuma_decon_enable(struct decon_context *ctx)
 	 * so the next frame begins a fresh write_memory_start. The panel keeps its
 	 * image from GRAM self-refresh while the DECON is briefly stopped.
 	 */
-	zuma_reg_per_frame_off(id);
-	if (zuma_reg_wait_run_is_off(id, 20 * 1000))
+	zuma_reg_per_frame_off(ctx);
+	if (zuma_reg_wait_run_is_off(ctx, 20 * 1000))
 		pr_warn("decon%u: still running before reinit (GLOBAL_CON 0x%08x)\n",
-			id, zd_main_read(id, ZD_GLOBAL_CON));
+			ctx->idx, zd_main_read(ctx, ZD_GLOBAL_CON));
 
 	/*
 	 * Handover reinit (vendor _decon_reinit_locked): clear any windows the
 	 * bootloader left enabled before reconfiguring.
 	 */
 	for (i = 0; i < ctx->win_cnt; i++)
-		zuma_reg_set_win_enable(id, ctx->first_win + i, false);
+		zuma_reg_set_win_enable(ctx, ctx->first_win + i, false);
 
 	/* init (vendor decon_reg_init) */
-	zuma_reg_set_clkgate_mode(id, false);
+	zuma_reg_set_clkgate_mode(ctx, false);
 	/* vendor decon_reg_set_qactive_pll_mode(1) for DP: keep the PLL request up */
 	if (cfg->out_type & DECON_OUT_DP)
-		zd_main_write_mask(id, ZD_CLOCK_CON(id), ~0,
+		zd_main_write_mask(ctx, ZD_CLOCK_CON(ctx->idx), ~0,
 				   ZD_CLOCK_CON_QACTIVE_PLL_ON);
-	zuma_reg_set_sram_enable(id);
-	zuma_reg_set_operation_mode(id, cfg->mode.op_mode);
-	zuma_reg_set_blender_bg_size(id, bg_w, cfg->image_height);
-	zuma_reg_set_bpc(id, cfg->out_bpc);
-	zuma_reg_set_latency_monitor_enable(id, true);
-	zuma_reg_set_urgent(id);
-	zuma_reg_set_rgb_order(id, order);
-	zuma_reg_set_data_path(id, cfg->out_type, dsc != NULL, single_dsc);
+	zuma_reg_set_sram_enable(ctx);
+	zuma_reg_set_operation_mode(ctx, cfg->mode.op_mode);
+	zuma_reg_set_blender_bg_size(ctx, bg_w, cfg->image_height);
+	zuma_reg_set_bpc(ctx, cfg->out_bpc);
+	zuma_reg_set_latency_monitor_enable(ctx, true);
+	zuma_reg_set_urgent(ctx);
+	zuma_reg_set_rgb_order(ctx, order);
+	zuma_reg_set_data_path(ctx, cfg->out_type, dsc != NULL);
 	/* DSC path must be set up after the data path enables the encoders */
 	if (dsc) {
-		zuma_reg_set_dsc(id, dsc, single_dsc);
-		zuma_reg_set_outfifo_dsc(id, dsc, cfg->image_height, single_dsc);
-		if (single_dsc)
-			dev_info(ctx->dev, "panel DSC: ENC0, two slices (%ux%u)\n",
-				 dsc->pic_width, dsc->pic_height);
+		zuma_reg_set_dsc(ctx, dsc);
+		zuma_reg_set_outfifo_dsc(ctx, dsc, cfg->image_height);
 	} else {
-		zuma_reg_set_outfifo_size(id, cfg->image_width,
+		zuma_reg_set_outfifo_size(ctx, cfg->image_width,
 					  cfg->image_height);
 	}
-	if (zd_dqe[id])
-		zuma_reg_dqe_init(id, cfg->image_width, cfg->image_height);
-	zuma_reg_init_trigger(id, &cfg->mode);
-	zuma_reg_clear_int_all(id);
+	if (ctx->zuma.dqe)
+		zuma_reg_dqe_init(ctx, cfg->image_width, cfg->image_height);
+	zuma_reg_init_trigger(ctx, &cfg->mode);
+	zuma_reg_clear_int_all(ctx);
 
 	/*
 	 * Video mode (the DP) runs from the first flush instead, which comes
@@ -1032,17 +954,17 @@ static int zuma_decon_enable(struct decon_context *ctx)
 	 * every flush and never here.
 	 */
 	if (cfg->mode.op_mode == DECON_VIDEO_MODE) {
-		zuma_reg_set_interrupts(id, true);
+		zuma_reg_set_interrupts(ctx, true);
 		return 0;
 	}
 
 	/* start (vendor decon_reg_start) */
-	zuma_reg_direct_on_off(id, true);
-	zuma_reg_update_req_global(id);
-	zuma_reg_wait_run_status(id, 20 * 1000);
-	zuma_reg_set_trigger(id, &cfg->mode, DECON_TRIG_UNMASK);
+	zuma_reg_direct_on_off(ctx, true);
+	zuma_reg_update_req_global(ctx);
+	zuma_reg_wait_run_status(ctx, 20 * 1000);
+	zuma_reg_set_trigger(ctx, &cfg->mode, DECON_TRIG_UNMASK);
 
-	zuma_reg_set_interrupts(id, true);
+	zuma_reg_set_interrupts(ctx, true);
 
 	return 0;
 }
@@ -1050,35 +972,34 @@ static int zuma_decon_enable(struct decon_context *ctx)
 static int zuma_decon_disable(struct decon_context *ctx)
 {
 	const struct decon_mode *mode = &ctx->config.mode;
-	u32 id = ctx->idx;
 	/* one frame at 60fps + 20% margin, in us */
 	const unsigned long timeout_us = (1000 / 60 * 12 / 10 + 5) * 1000;
 	int ret;
 
-	zuma_reg_set_interrupts(id, false);
+	zuma_reg_set_interrupts(ctx, false);
 
-	if (!zuma_reg_get_run_status(id))
+	if (!zuma_reg_get_run_status(ctx))
 		return 0;
 
-	zuma_reg_set_trigger(id, mode, DECON_TRIG_MASK);
+	zuma_reg_set_trigger(ctx, mode, DECON_TRIG_MASK);
 
 	/* try a clean per-frame off first */
-	zuma_reg_per_frame_off(id);
-	zuma_reg_update_req_global(id);
+	zuma_reg_per_frame_off(ctx);
+	zuma_reg_update_req_global(ctx);
 
-	ret = zuma_reg_wait_run_is_off(id, timeout_us);
+	ret = zuma_reg_wait_run_is_off(ctx, timeout_us);
 	if (!ret) {
-		zuma_reg_reset(id);
+		zuma_reg_reset(ctx);
 		return 0;
 	}
 
 	/* per-frame off timed out: force instant off */
-	zuma_reg_direct_on_off(id, false);
-	zuma_reg_update_req_global(id);
-	ret = zuma_reg_wait_run_is_off(id, timeout_us);
-	zuma_reg_clear_int_all(id);
+	zuma_reg_direct_on_off(ctx, false);
+	zuma_reg_update_req_global(ctx);
+	ret = zuma_reg_wait_run_is_off(ctx, timeout_us);
+	zuma_reg_clear_int_all(ctx);
 	/* a frame cut off mid-way leaves lines in the OUTFIFO; the next start would emit them first */
-	zuma_reg_reset(id);
+	zuma_reg_reset(ctx);
 
 	return ret;
 }
@@ -1086,51 +1007,49 @@ static int zuma_decon_disable(struct decon_context *ctx)
 static void zuma_decon_set_te(struct decon_context *ctx,
 			      enum decon_set_trig trig)
 {
-	zuma_reg_set_trigger(ctx->idx, &ctx->config.mode, trig);
+	zuma_reg_set_trigger(ctx, &ctx->config.mode, trig);
 }
 
 static void zuma_decon_enable_window(struct decon_context *ctx, u32 win,
 				     struct decon_win_config *config)
 {
-	u32 id = ctx->idx;
 	u32 start_pos = ZD_WIN_STRPTR_Y_F(config->y) |
 			ZD_WIN_STRPTR_X_F(config->x);
 	u32 end_pos = ZD_WIN_ENDPTR_Y_F(config->y + config->h - 1) |
 		      ZD_WIN_ENDPTR_X_F(config->x + config->w - 1);
 
-	zuma_reg_set_win_bnd_function(id, win, config->blend_mode,
+	zuma_reg_set_win_bnd_function(ctx, win, config->blend_mode,
 				      config->alpha);
-	zd_win_write(id, ZD_WIN_START_POSITION(win), start_pos);
-	zd_win_write(id, ZD_WIN_END_POSITION(win), end_pos);
-	zd_win_write(id, ZD_WIN_START_TIME_CON(win), config->start_time);
-	zuma_reg_set_winmap(id, win, config->color_map.val,
+	zd_win_write(ctx, ZD_WIN_START_POSITION(win), start_pos);
+	zd_win_write(ctx, ZD_WIN_END_POSITION(win), end_pos);
+	zd_win_write(ctx, ZD_WIN_START_TIME_CON(win), config->start_time);
+	zuma_reg_set_winmap(ctx, win, config->color_map.val,
 			    config->color_map.en);
-	zuma_reg_config_win_channel(id, win, config->dpp_type);
-	zuma_reg_set_win_enable(id, win, true);
+	zuma_reg_config_win_channel(ctx, win, config->dpp_type);
+	zuma_reg_set_win_enable(ctx, win, true);
 }
 
 static void zuma_decon_disable_window(struct decon_context *ctx, u32 win)
 {
-	u32 id = ctx->idx;
 
-	zd_win_write(id, ZD_WIN_FUNC_CON_0(win), 0);
-	zd_win_write(id, ZD_WIN_FUNC_CON_1(win), 0);
-	zd_win_write(id, ZD_WIN_START_POSITION(win), 0);
-	zd_win_write(id, ZD_WIN_END_POSITION(win), 0);
-	zd_win_write(id, ZD_WIN_START_TIME_CON(win), 0);
-	zuma_reg_set_win_enable(id, win, false);
+	zd_win_write(ctx, ZD_WIN_FUNC_CON_0(win), 0);
+	zd_win_write(ctx, ZD_WIN_FUNC_CON_1(win), 0);
+	zd_win_write(ctx, ZD_WIN_START_POSITION(win), 0);
+	zd_win_write(ctx, ZD_WIN_END_POSITION(win), 0);
+	zd_win_write(ctx, ZD_WIN_START_TIME_CON(win), 0);
+	zuma_reg_set_win_enable(ctx, win, false);
 }
 
 static void zuma_decon_win_update_req(struct decon_context *ctx, u32 win)
 {
-	zd_main_write_mask(ctx->idx, ZD_SHD_REG_UP_REQ, ~0,
+	zd_main_write_mask(ctx, ZD_SHD_REG_UP_REQ, ~0,
 			   ZD_SHD_REG_UP_REQ_WIN(win));
 }
 
 static u32 zuma_decon_int_pend(struct decon_context *ctx)
 {
-	return zd_main_read(ctx->idx, ZD_DECON_INT_PEND) |
-	       zd_main_read(ctx->idx, ZD_DECON_INT_PEND_EXTRA) << 16;
+	return zd_main_read(ctx, ZD_DECON_INT_PEND) |
+	       zd_main_read(ctx, ZD_DECON_INT_PEND_EXTRA) << 16;
 }
 
 static u32 zuma_decon_win_status(struct decon_context *ctx, u32 win)
@@ -1140,14 +1059,14 @@ static u32 zuma_decon_win_status(struct decon_context *ctx, u32 win)
 	 * shadow copy of WIN_END_POSITION as the "window is live" indicator,
 	 * mirroring the exynos910 back-end.
 	 */
-	return zd_win_read(ctx->idx,
+	return zd_win_read(ctx,
 			   ZD_WIN_END_POSITION(win) + ZD_SHADOW_OFFSET) ?
 		       1 : 0;
 }
 
 static u32 zuma_decon_win_update_req_get(struct decon_context *ctx, u32 win)
 {
-	return zd_main_read(ctx->idx, ZD_SHD_REG_UP_REQ) &
+	return zd_main_read(ctx, ZD_SHD_REG_UP_REQ) &
 	       ZD_SHD_REG_UP_REQ_WIN(win);
 }
 
@@ -1155,28 +1074,27 @@ static void zuma_decon_update_req_global(struct decon_context *ctx)
 {
 	/* a video-mode DECON (the DP) runs from the flush, as the vendor's decon_atomic_flush */
 	if (ctx->config.mode.op_mode == DECON_VIDEO_MODE && ctx->enabled)
-		zuma_reg_direct_on_off(ctx->idx, true);
-	zuma_reg_update_req_global(ctx->idx);
+		zuma_reg_direct_on_off(ctx, true);
+	zuma_reg_update_req_global(ctx);
 }
 
 static u32 zuma_decon_clear_interrupt(struct decon_context *ctx,
 				      enum decon_irq irq)
 {
-	u32 id = ctx->idx;
-	u32 pend = zd_main_read(id, ZD_DECON_INT_PEND);
+	u32 pend = zd_main_read(ctx, ZD_DECON_INT_PEND);
 
 	if (irq == DECON_IRQ_FS && (pend & ZD_INT_PEND_FRAME_START))
-		zd_main_write(id, ZD_DECON_INT_PEND, ZD_INT_PEND_FRAME_START);
+		zd_main_write(ctx, ZD_DECON_INT_PEND, ZD_INT_PEND_FRAME_START);
 
 	if (irq == DECON_IRQ_FD && (pend & ZD_INT_PEND_FRAME_DONE))
-		zd_main_write(id, ZD_DECON_INT_PEND, ZD_INT_PEND_FRAME_DONE);
+		zd_main_write(ctx, ZD_DECON_INT_PEND, ZD_INT_PEND_FRAME_DONE);
 
 	if (irq == DECON_IRQ_EXT && (pend & ZD_INT_PEND_EXTRA)) {
-		u32 ext = zd_main_read(id, ZD_DECON_INT_PEND_EXTRA);
+		u32 ext = zd_main_read(ctx, ZD_DECON_INT_PEND_EXTRA);
 
-		zd_main_write(id, ZD_DECON_INT_PEND, ZD_INT_PEND_EXTRA);
+		zd_main_write(ctx, ZD_DECON_INT_PEND, ZD_INT_PEND_EXTRA);
 		if (ext)
-			zd_main_write(id, ZD_DECON_INT_PEND_EXTRA, ext);
+			zd_main_write(ctx, ZD_DECON_INT_PEND_EXTRA, ext);
 	}
 
 	return pend;
@@ -1274,7 +1192,7 @@ static void zuma_decon_set_color(struct decon_context *ctx,
 {
 	/* what degamma puts out has two bits more than what went in */
 	unsigned int bits = ctx->config.in_bpc, linear_bits = bits + 2;
-	void __iomem *dqe = zd_dqe[ctx->idx];
+	void __iomem *dqe = ctx->zuma.dqe;
 	/* the DPPs see to this if the signal is not the panel's */
 	const struct drm_property_blob *gamma_lut =
 		ctx->config.signal.type == EXYNOS_DPP_SIGNAL_PANEL ?
@@ -1331,33 +1249,30 @@ static void zuma_decon_set_in_bpc(struct decon_context *ctx)
 	const struct decon_config *cfg = &ctx->config;
 	bool dither = cfg->in_bpc == 10 && cfg->out_bpc == 8;
 	u32 path = dither ? ZD_ENHANCE_DITHER_ON : 0;
-	u32 id = ctx->idx;
 
-	zuma_reg_set_bpc(id, cfg->in_bpc);
+	zuma_reg_set_bpc(ctx, cfg->in_bpc);
 
-	if (!id && zd_dqe[id]) {
+	if (!ctx->idx && ctx->zuma.dqe) {
 		if (dither || ctx->color_on || ctx->histogram_on)
 			path |= ZD_ENHANCE_DQE_ON;
-		writel(dither ? ZQ_DITHER_EN : 0, zd_dqe[id] + ZQ_DISP_DITHER);
-		zd_main_write_mask(id, ZD_SHD_REG_UP_REQ, ~0,
+		writel(dither ? ZQ_DITHER_EN : 0, ctx->zuma.dqe + ZQ_DISP_DITHER);
+		zd_main_write_mask(ctx, ZD_SHD_REG_UP_REQ, ~0,
 				   ZD_SHD_REG_UP_REQ_DQE);
 	}
 
-	zd_main_write_mask(id, ZD_DATA_PATH_CON_0, path,
+	zd_main_write_mask(ctx, ZD_DATA_PATH_CON_0, path,
 			   ZD_ENHANCE_DQE_ON | ZD_ENHANCE_DITHER_ON);
 }
 
-
 static void zuma_decon_set_writeback(struct decon_context *ctx, bool on)
 {
-	u32 id = ctx->idx;
 
-	zuma_reg_set_writeback_sram(id, on);
+	zuma_reg_set_writeback_sram(ctx, on);
 	/* the source that is right at both depths, ahead of the colour stages */
-	zd_main_write_mask(id, ZD_DATA_PATH_CON_1,
+	zd_main_write_mask(ctx, ZD_DATA_PATH_CON_1,
 			   ZD_CWB_OF_IDX_F(ZD_CWB_OF_IDX_OF2) | ZD_CWB_SRC,
 			   ZD_CWB_SRC | ZD_CWB_OF_IDX_MASK | ZD_WB_SEL_IF_MASK);
-	zd_main_write_mask(id, ZD_DATA_PATH_CON_0, on ? ~0 : 0, ZD_OUTIF_WB);
+	zd_main_write_mask(ctx, ZD_DATA_PATH_CON_0, on ? ~0 : 0, ZD_OUTIF_WB);
 }
 
 #define ZUMA_SMC_DQE_HISTOGRAM		0x82002013
@@ -1366,7 +1281,7 @@ static u32 zuma_hist_read(struct decon_context *ctx, u32 reg)
 {
 	struct arm_smccc_res res;
 
-	arm_smccc_smc(ZUMA_SMC_DQE_HISTOGRAM, zd_dqe_phys[ctx->idx] + reg,
+	arm_smccc_smc(ZUMA_SMC_DQE_HISTOGRAM, ctx->zuma.dqe_phys + reg,
 		      0, 0, 0, 0, 0, 0, &res);
 
 	return res.a0;
@@ -1376,7 +1291,7 @@ static void zuma_hist_write(struct decon_context *ctx, u32 reg, u32 val)
 {
 	struct arm_smccc_res res;
 
-	arm_smccc_smc(ZUMA_SMC_DQE_HISTOGRAM, zd_dqe_phys[ctx->idx] + reg,
+	arm_smccc_smc(ZUMA_SMC_DQE_HISTOGRAM, ctx->zuma.dqe_phys + reg,
 		      1, val, 0, 0, 0, 0, &res);
 }
 
@@ -1461,7 +1376,7 @@ static const struct file_operations zuma_histogram_fops = {
 static void zuma_decon_debugfs_init(struct decon_context *ctx,
 				    struct dentry *root)
 {
-	if (zd_dqe[ctx->idx])
+	if (ctx->zuma.dqe)
 		debugfs_create_file("histogram", 0600, root, ctx,
 				    &zuma_histogram_fops);
 }
