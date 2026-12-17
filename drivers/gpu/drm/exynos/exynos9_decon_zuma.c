@@ -40,156 +40,6 @@
 
 #define ZD_MAX_DECON		3
 
-/*
- * DSC configuration for the komodo (google,gs-km4) panel: dual DSC, two
- * 672x34 slices, 8.0 bpp, taken verbatim from the vendor panel's
- * drm_dsc_config (wqhd_pps_config). The bootloader programs the panel's DSC
- * decoder from these same parameters, so the DECON encoder PPS must match.
- *
- * This is hardcoded for the single zuma DSI panel wired today (komodo). The
- * mainline-clean path is for the panel/connector to advertise its
- * drm_dsc_config and the DECON to read it; that is a follow-up.
- */
-static const struct drm_dsc_config komodo_wqhd_dsc = {
-	.line_buf_depth = 9,
-	.bits_per_component = 8,
-	.convert_rgb = true,
-	.slice_width = 672,
-	.slice_height = 34,
-	.slice_count = 2,
-	.simple_422 = false,
-	.pic_width = 1344,
-	.pic_height = 2992,
-	.rc_tgt_offset_high = 3,
-	.rc_tgt_offset_low = 3,
-	.bits_per_pixel = 128,
-	.rc_edge_factor = 6,
-	.rc_quant_incr_limit1 = 11,
-	.rc_quant_incr_limit0 = 11,
-	.initial_xmit_delay = 512,
-	.initial_dec_delay = 592,
-	.block_pred_enable = true,
-	.first_line_bpg_offset = 12,
-	.initial_offset = 6144,
-	.rc_buf_thresh = {
-		14, 28, 42, 56, 70, 84, 98, 105,
-		112, 119, 121, 123, 125, 126
-	},
-	.rc_range_params = {
-		{ 0, 4, 2 }, { 0, 4, 0 }, { 1, 5, 0 }, { 1, 6, 62 },
-		{ 3, 7, 60 }, { 3, 7, 58 }, { 3, 7, 56 }, { 3, 8, 56 },
-		{ 3, 9, 56 }, { 3, 10, 54 }, { 5, 11, 54 }, { 5, 12, 52 },
-		{ 5, 13, 52 }, { 7, 13, 52 }, { 13, 15, 52 }
-	},
-	.rc_model_size = 8192,
-	.flatness_min_qp = 3,
-	.flatness_max_qp = 12,
-	.initial_scale_value = 32,
-	.scale_decrement_interval = 9,
-	.scale_increment_interval = 932,
-	.nfl_bpg_offset = 745,
-	.slice_bpg_offset = 616,
-	.final_offset = 4336,
-	.vbr_enable = false,
-	.slice_chunk_size = 672,
-	.dsc_version_minor = 2,
-	.dsc_version_major = 1,
-};
-
-/* komodo FHD (1008x2244) DSC; see the panel driver for the shared derivation. */
-static const struct drm_dsc_config komodo_fhd_dsc = {
-	.line_buf_depth = 9,
-	.bits_per_component = 8,
-	.convert_rgb = true,
-	.slice_width = 504,
-	.slice_height = 34,
-	.slice_count = 2,
-	.simple_422 = false,
-	.pic_width = 1008,
-	.pic_height = 2244,
-	.rc_tgt_offset_high = 3,
-	.rc_tgt_offset_low = 3,
-	.bits_per_pixel = 128,
-	.rc_edge_factor = 6,
-	.rc_quant_incr_limit1 = 11,
-	.rc_quant_incr_limit0 = 11,
-	.initial_xmit_delay = 512,
-	.initial_dec_delay = 508,
-	.block_pred_enable = true,
-	.first_line_bpg_offset = 12,
-	.initial_offset = 6144,
-	.rc_buf_thresh = {
-		14, 28, 42, 56, 70, 84, 98, 105,
-		112, 119, 121, 123, 125, 126
-	},
-	.rc_range_params = {
-		{ 0, 4, 2 }, { 0, 4, 0 }, { 1, 5, 0 }, { 1, 6, 62 },
-		{ 3, 7, 60 }, { 3, 7, 58 }, { 3, 7, 56 }, { 3, 8, 56 },
-		{ 3, 9, 56 }, { 3, 10, 54 }, { 5, 11, 54 }, { 5, 12, 52 },
-		{ 5, 13, 52 }, { 7, 13, 52 }, { 13, 15, 52 }
-	},
-	.rc_model_size = 8192,
-	.flatness_min_qp = 3,
-	.flatness_max_qp = 12,
-	.initial_scale_value = 32,
-	.scale_decrement_interval = 7,
-	.scale_increment_interval = 810,
-	.nfl_bpg_offset = 745,
-	.slice_bpg_offset = 821,
-	.final_offset = 4336,
-	.vbr_enable = false,
-	.slice_chunk_size = 504,
-	.dsc_version_minor = 2,
-	.dsc_version_major = 1,
-};
-
-/* tokay TK4C (1080x2424), dual DSC with two 540x101 slices. */
-static const struct drm_dsc_config tokay_tk4c_dsc = {
-	.line_buf_depth = 9,
-	.bits_per_component = 8,
-	.convert_rgb = true,
-	.slice_width = 540,
-	.slice_height = 101,
-	.slice_count = 2,
-	.simple_422 = false,
-	.pic_width = 1080,
-	.pic_height = 2424,
-	.rc_tgt_offset_high = 3,
-	.rc_tgt_offset_low = 3,
-	.bits_per_pixel = 128,
-	.rc_edge_factor = 6,
-	.rc_quant_incr_limit1 = 11,
-	.rc_quant_incr_limit0 = 11,
-	.initial_xmit_delay = 512,
-	.initial_dec_delay = 526,
-	.block_pred_enable = true,
-	.first_line_bpg_offset = 12,
-	.initial_offset = 6144,
-	.rc_buf_thresh = {
-		14, 28, 42, 56, 70, 84, 98, 105,
-		112, 119, 121, 123, 125, 126
-	},
-	.rc_range_params = {
-		{ 0, 4, 2 }, { 0, 4, 0 }, { 1, 5, 0 }, { 1, 6, 62 },
-		{ 3, 7, 60 }, { 3, 7, 58 }, { 3, 7, 56 }, { 3, 8, 56 },
-		{ 3, 9, 56 }, { 3, 10, 54 }, { 5, 11, 54 }, { 5, 12, 52 },
-		{ 5, 13, 52 }, { 7, 13, 52 }, { 13, 15, 52 }
-	},
-	.rc_model_size = 8192,
-	.flatness_min_qp = 3,
-	.flatness_max_qp = 12,
-	.initial_scale_value = 32,
-	.scale_decrement_interval = 7,
-	.scale_increment_interval = 2517,
-	.nfl_bpg_offset = 246,
-	.slice_bpg_offset = 258,
-	.final_offset = 4336,
-	.vbr_enable = false,
-	.slice_chunk_size = 540,
-	.dsc_version_minor = 2,
-	.dsc_version_major = 1,
-};
-
 /* Porter-Duff window functions (WIN_FUNC_CON_0.WIN_FUNC_F) */
 enum {
 	ZD_PD_FUNC_COPY		= 0x1,
@@ -830,37 +680,19 @@ static int zuma_decon_init(struct decon_context *ctx,
 }
 
 /*
- * Return the DSC config for this output, or NULL for an uncompressed path.
- * Match each currently wired Pixel panel by its native resolution.
+ * The panel's DSC config, or NULL for an uncompressed output. It has to be for
+ * the mode being set: the panel is sent its own copy, and compressing to
+ * anything else than what it goes by makes for noise rather than an error.
  */
 static const struct drm_dsc_config *
 zuma_decon_dsc(const struct decon_config *cfg)
 {
-	static const struct drm_dsc_config *const dscs[] = {
-		&komodo_wqhd_dsc, &komodo_fhd_dsc, &tokay_tk4c_dsc,
-	};
-	unsigned int i;
-
-	if (!(cfg->out_type & DECON_OUT_DSI))
+	if (!(cfg->out_type & DECON_OUT_DSI) || !cfg->dsc ||
+	    cfg->dsc->pic_width != cfg->image_width ||
+	    cfg->dsc->pic_height != cfg->image_height)
 		return NULL;
 
-	/*
-	 * The panel's own config, published by the DSIM. It has to describe the
-	 * mode being set: the DECON's encoders and the DDIC's decoder are
-	 * programmed from separate copies (the panel driver sends its own PPS),
-	 * and compressing to a geometry the panel is not decoding puts noise on
-	 * the screen rather than failing.
-	 */
-	if (cfg->dsc && cfg->dsc->pic_width == cfg->image_width &&
-	    cfg->dsc->pic_height == cfg->image_height)
-		return cfg->dsc;
-
-	for (i = 0; i < ARRAY_SIZE(dscs); i++)
-		if (cfg->image_width == dscs[i]->pic_width &&
-		    cfg->image_height == dscs[i]->pic_height)
-			return dscs[i];
-
-	return NULL;
+	return cfg->dsc;
 }
 
 /*
