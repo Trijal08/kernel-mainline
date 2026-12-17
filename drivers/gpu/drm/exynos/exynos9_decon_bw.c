@@ -3,10 +3,14 @@
  * Memory bandwidth for the fetch channels of a DECON.
  *
  * The panel does not wait. If memory is too slow to keep up with it, the rest
- * of the frame is garbage, so ask for what the planes take.
+ * of the frame is garbage, so ask for what the planes take. The same goes for
+ * the clock that the channels run at.
  */
+#include <linux/clk.h>
 #include <linux/interconnect.h>
+#include <linux/iopoll.h>
 #include <linux/math64.h>
+#include <linux/pm_opp.h>
 #include <linux/workqueue.h>
 
 #include <dt-bindings/interconnect/google,zumapro.h>
@@ -34,6 +38,13 @@
 
 /* what AFBC leaves of a drawn image at worst, in percent */
 #define DECON_AFBC_RATIO	75
+
+/* of every DPP, and clocks between two lines of the panel */
+#define DECON_PIXELS_PER_CLK	2
+#define DECON_LINE_GAP		68
+
+/* for the firmware to act on a request for a clock */
+#define DECON_CLK_TIMEOUT_US	10000
 
 /* What a plane reads, in kB/s, while the part of the panel with it goes out. */
 static u32 decon_bw_plane(const struct drm_plane_state *state,
@@ -65,7 +76,54 @@ static u32 decon_bw_plane(const struct drm_plane_state *state,
 	return bw;
 }
 
-/* The most that is read at any line of the panel. */
+/*
+ * The clock, in kHz, that a channel needs to have each line ready in time. It
+ * has to go through all the lines of the source that make one of the panel, and
+ * through the full width of each.
+ */
+static u32 decon_clk_plane(const struct drm_plane_state *state,
+			   const struct drm_display_mode *mode)
+{
+	u32 src_w = drm_rect_width(&state->src) >> 16;
+	u32 src_h = drm_rect_height(&state->src) >> 16;
+	u32 dst_w = drm_rect_width(&state->dst);
+	u32 dst_h = drm_rect_height(&state->dst);
+	u32 width = mode->hdisplay, least, lines, part;
+	u64 cycles;
+
+	if (drm_rotation_90_or_270(state->rotation))
+		swap(src_w, src_h);
+
+	least = width + (src_w > dst_w ? src_w - dst_w : 0);
+	if (src_h > dst_h) {
+		/* some take a line more than others, so many out of 1000 */
+		lines = DIV_ROUND_UP(src_h, dst_h);
+		part = lines * 1000 - mult_frac(src_h, 1000, dst_h);
+		cycles = (u64)max((lines - 2) * src_w + max(src_w, dst_w),
+				  least) * part +
+			 (u64)max((lines - 1) * src_w + max(src_w, dst_w),
+				  least) * (1000 - part);
+	} else {
+		part = mult_frac(src_h, 1000, dst_h);
+		cycles = (u64)least * part + (u64)width * (1000 - part);
+	}
+
+	/* a tenth to spare, and what is lost between lines */
+	cycles = div_u64(cycles * (1100 + DECON_LINE_GAP * 1000 / width), 1000);
+
+	return div_u64(div_u64(cycles, 1000) * mode->vdisplay *
+		       drm_mode_vrefresh(mode), 1000 * DECON_PIXELS_PER_CLK);
+}
+
+/* Whether the clock goes up to what a plane needs. */
+bool decon_clk_check(struct decon_context *ctx,
+		     const struct drm_plane_state *state,
+		     const struct drm_display_mode *mode)
+{
+	return !ctx->max_clk || decon_clk_plane(state, mode) <= ctx->max_clk;
+}
+
+/* The most that is read at any line of the panel, and the clock for it. */
 static void decon_bw_calc(struct decon_context *ctx, struct decon_bw *bw)
 {
 	const struct drm_crtc_state *crtc_state = ctx->crtc->base.state;
@@ -79,6 +137,8 @@ static void decon_bw_calc(struct decon_context *ctx, struct decon_bw *bw)
 
 		if (!top->state->visible)
 			continue;
+
+		bw->clk = max(bw->clk, decon_clk_plane(top->state, mode));
 
 		/* it cannot grow but where a plane begins */
 		drm_for_each_plane_mask(plane, ctx->drm_dev, crtc_state->plane_mask)
@@ -101,9 +161,40 @@ static void decon_bw_calc(struct decon_context *ctx, struct decon_bw *bw)
 		     drm_mode_vrefresh(mode) >= DECON_URGENT_PIXEL_RATE;
 }
 
+static void decon_clk_apply(struct decon_context *ctx, u32 khz)
+{
+	unsigned long rate = khz * 1000UL, cur;
+	struct dev_pm_opp *opp;
+	int ret;
+
+	if (!ctx->max_clk || !khz)
+		return;
+
+	opp = dev_pm_opp_find_freq_ceil(ctx->dev, &rate);
+	if (IS_ERR(opp))
+		return;
+	dev_pm_opp_put(opp);
+
+	if (rate == ctx->clk_set)
+		return;
+
+	ret = dev_pm_opp_set_rate(ctx->dev, rate);
+	/* a frame that needs it must not start before it is there */
+	if (!ret && rate > ctx->clk_set)
+		ret = read_poll_timeout(clk_get_rate, cur, cur == rate, 50,
+					DECON_CLK_TIMEOUT_US, false, ctx->dvfs);
+	if (ret)
+		drm_warn_once(ctx->drm_dev, "no clock of %lu Hz: %d\n", rate, ret);
+
+	ctx->clk_set = ret ? 0 : rate;
+}
+
 static void decon_bw_apply(struct decon_context *ctx, const struct decon_bw *bw)
 {
 	int ret;
+
+	decon_clk_apply(ctx, bw->clk);
+	ctx->bw_set.clk = bw->clk;
 
 	if (bw->total == ctx->bw_set.total && bw->peak == ctx->bw_set.peak &&
 	    bw->urgent == ctx->bw_set.urgent)
@@ -143,10 +234,12 @@ void decon_bw_begin(struct decon_context *ctx)
 	/* the last frame may still be going out with what it needs */
 	bw.total = max(bw.total, ctx->bw_set.total);
 	bw.peak = max(bw.peak, ctx->bw_set.peak);
+	bw.clk = max(bw.clk, ctx->bw_set.clk);
 	bw.urgent |= ctx->bw_set.urgent;
 	decon_bw_apply(ctx, &bw);
 
 	if (ctx->bw_wanted.total < bw.total || ctx->bw_wanted.peak < bw.peak ||
+	    ctx->bw_wanted.clk < bw.clk ||
 	    ctx->bw_wanted.urgent != bw.urgent)
 		/* not put off by the next frame, or an animation would hold it up */
 		queue_delayed_work(system_wq, &ctx->bw_work,
@@ -166,6 +259,34 @@ void decon_bw_stop(struct decon_context *ctx)
 	decon_bw_apply(ctx, &ctx->bw_wanted);
 }
 
+/* Without a table of rates the clock stays as it is. */
+static int decon_clk_init(struct decon_context *ctx)
+{
+	unsigned long max = ULONG_MAX;
+	struct dev_pm_opp *opp;
+	int ret;
+
+	ctx->dvfs = devm_clk_get_optional(ctx->dev, "dvfs");
+	if (IS_ERR_OR_NULL(ctx->dvfs))
+		return PTR_ERR_OR_ZERO(ctx->dvfs);
+
+	ret = devm_pm_opp_set_clkname(ctx->dev, "dvfs");
+	if (ret)
+		return ret;
+
+	ret = devm_pm_opp_of_add_table(ctx->dev);
+	if (ret)
+		return ret;
+
+	opp = dev_pm_opp_find_freq_floor(ctx->dev, &max);
+	if (IS_ERR(opp))
+		return PTR_ERR(opp);
+	dev_pm_opp_put(opp);
+	ctx->max_clk = max / 1000;
+
+	return 0;
+}
+
 int decon_bw_init(struct decon_context *ctx)
 {
 	int ret;
@@ -178,6 +299,8 @@ int decon_bw_init(struct decon_context *ctx)
 
 	/* there is none if the DT does not mention it, which is fine */
 	ctx->icc_path = devm_of_icc_get(ctx->dev, "memory");
+	if (IS_ERR(ctx->icc_path))
+		return PTR_ERR(ctx->icc_path);
 
-	return PTR_ERR_OR_ZERO(ctx->icc_path);
+	return decon_clk_init(ctx);
 }

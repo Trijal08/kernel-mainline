@@ -148,10 +148,14 @@ struct decon_win {
 #define PRIMARY_WIN	0
 #define CURSOR_WIN	(WINDOWS_NR - 1)
 
-/* what is read and written, and the most of it at either port, in kB/s */
+/*
+ * what is read and written, and the most of it at either port, in kB/s, and the
+ * clock to go with it in kHz
+ */
 struct decon_bw {
 	u32 total;
 	u32 peak;
+	u32 clk;
 	bool urgent;
 };
 
@@ -209,6 +213,10 @@ struct decon_context {
 	const struct decon_cal_ops *cal_ops;
 
 	struct icc_path *icc_path;
+	/* what the channels run at, if it can be changed, and its limit in kHz */
+	struct clk *dvfs;
+	unsigned long clk_set;
+	u32 max_clk;
 	/* guards the two below */
 	struct mutex bw_lock;
 	struct decon_bw bw_set, bw_wanted;
@@ -279,6 +287,9 @@ static inline struct decon_win *plane_to_decon_win(struct drm_plane *plane)
 }
 
 int decon_bw_init(struct decon_context *ctx);
+bool decon_clk_check(struct decon_context *ctx,
+		     const struct drm_plane_state *state,
+		     const struct drm_display_mode *mode);
 void decon_bw_begin(struct decon_context *ctx);
 void decon_bw_stop(struct decon_context *ctx);
 
