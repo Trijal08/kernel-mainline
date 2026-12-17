@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-#define pr_fmt(fmt) "exynos-dpu: " fmt
-
 #include <linux/bits.h>
 #include <linux/clk.h>
 #include <linux/component.h>
@@ -21,27 +19,12 @@
 
 #include "exynos_dpu_dma.h"
 
-#define DMA_SHD_OFFSET 0x0800
-
-#define DPU_DMA_TEST_PATTERN0_3 0x0020
-#define DPU_DMA_TEST_PATTERN0_2 0x0024
-#define DPU_DMA_TEST_PATTERN0_1 0x0028
-#define DPU_DMA_TEST_PATTERN0_0 0x002C
-#define DPU_DMA_TEST_PATTERN1_3 0x0030
-#define DPU_DMA_TEST_PATTERN1_2 0x0034
-#define DPU_DMA_TEST_PATTERN1_1 0x0038
-#define DPU_DMA_TEST_PATTERN1_0 0x003C
-#define DPU_DMA_DEBUG_DATA 0x0104
-
 /*
  * 1.1 - IDMA Register
  *
  * One 0x1000 window per channel from the start of the block, so channel n is
  * at n * 0x1000 -- channel 0 included, there is no common region in front of
- * it. (An older comment here carried the Exynos Auto v9 layout, where the
- * window names are shifted by one against the channel numbers; on this SoC the
- * channel number and the window index are the same thing, which the vendor's
- * own description agrees with: its layer 5 names 0x19905000.)
+ * it.
  */
 
 #define IDMA_ENABLE 0x0000
@@ -57,7 +40,6 @@
 #define IDMA_READ_SLAVE_ERROR BIT(19)
 #define IDMA_STATUS_DEADLOCK_IRQ BIT(17)
 #define IDMA_STATUS_FRAMEDONE_IRQ BIT(16)
-#define IDMA_ALL_IRQ_CLEAR (0x3FB << 16)
 
 #define IDMA_ALL_IRQ                                                           \
 	(IDMA_AFBC_CONFLICT_IRQ | IDMA_VR_CONFLICT_IRQ |                       \
@@ -65,10 +47,6 @@
 	 IDMA_LOCAL_HW_RESET_DONE | IDMA_READ_SLAVE_ERROR |                    \
 	 IDMA_STATUS_DEADLOCK_IRQ | IDMA_STATUS_FRAMEDONE_IRQ)
 
-#define IDMA_AFBC_CONFLICT_MASK BIT(10)
-#define IDMA_CONFIG_ERROR_MASK BIT(6)
-#define IDMA_READ_SLAVE_ERROR_MASK BIT(4)
-#define IDMA_IRQ_DEADLOCK_MASK BIT(2)
 #define IDMA_IRQ_FRAMEDONE_MASK BIT(1)
 #define IDMA_ALL_IRQ_MASK (0x3FB << 1)
 #define IDMA_IRQ_ENABLE BIT(0)
@@ -80,28 +58,6 @@
 #define IDMA_IC_MAX_MASK (0xff << 16)
 #define IDMA_IMG_FORMAT(_v) ((_v) << 8)
 #define IDMA_IMG_FORMAT_MASK (0x3f << 8)
-/*
- * DRM fourccs are little-endian (DRM_FORMAT_XRGB8888 = 0xXXRRGGBB stored as
- * bytes B,G,R,X), so the IDMA format that consumes those bytes in order is the
- * one Samsung names "BGRX8888" - not "XRGB8888". Confirmed on hardware: fmt 7
- * leaks the X byte into blue, fmt 4 renders correctly.
- */
-#define IDMA_IMG_FORMAT_BGRA8888 (0)
-#define IDMA_IMG_FORMAT_RGBA8888 (1)
-#define IDMA_IMG_FORMAT_ABGR8888 (2)
-#define IDMA_IMG_FORMAT_ARGB8888 (3)
-#define IDMA_IMG_FORMAT_BGRX8888 (4)
-#define IDMA_IMG_FORMAT_RGBX8888 (5)
-#define IDMA_IMG_FORMAT_XBGR8888 (6)
-#define IDMA_IMG_FORMAT_XRGB8888 (7)
-#define IDMA_IMG_FORMAT_BGR565 (8)
-#define IDMA_IMG_FORMAT_RGB565 (9)
-#define IDMA_IMG_FORMAT_BGRA1010102 (16)
-#define IDMA_IMG_FORMAT_RGBA1010102 (17)
-#define IDMA_IMG_FORMAT_ABGR2101010 (18)
-#define IDMA_IMG_FORMAT_ARGB2101010 (19)
-
-#define IDMA_BLOCK_EN BIT(3)
 
 #define IDMA_QOS_LUT_LOW 0x0130
 #define IDMA_QOS_LUT_HIGH 0x0134
@@ -119,69 +75,23 @@
  */
 #define IDMA_SRC_WIDTH 0x0010
 #define IDMA_SRC_WIDTH_F(_v) ((_v) << 0)
-#define IDMA_SRC_WIDTH_MASK (0xFFFFFF << 0)
 
 #define IDMA_SRC_HEIGHT 0x0014
 #define IDMA_SRC_HEIGHT_F(_v) ((_v) << 0)
-#define IDMA_SRC_HEIGHT_MASK (0xFFFFFF << 0)
 
 #define IDMA_SRC_OFFSET 0x0018
 #define IDMA_SRC_OFFSET_Y(_v) ((_v) << 16)
-#define IDMA_SRC_OFFSET_Y_MASK (0xFFFF << 16)
 #define IDMA_SRC_OFFSET_X(_v) ((_v) << 0)
-#define IDMA_SRC_OFFSET_X_MASK (0xFFFF << 0)
 
 #define IDMA_IMG_SIZE 0x001C
 #define IDMA_IMG_HEIGHT(_v) ((_v) << 16)
-#define IDMA_IMG_HEIGHT_MASK (0xFFFF << 16)
 #define IDMA_IMG_WIDTH(_v) ((_v) << 0)
-#define IDMA_IMG_WIDTH_MASK (0xFFFF << 0)
-
-#define IDMA_BLOCK_OFFSET 0x0024
-#define IDMA_BLK_OFFSET_Y(_v) ((_v) << 16)
-#define IDMA_BLK_OFFSET_Y_MASK (0x1FFF << 16)
-#define IDMA_BLK_OFFSET_X(_v) ((_v) << 0)
-#define IDMA_BLK_OFFSET_X_MASK (0x1FFF << 0)
-
-#define IDMA_BLOCK_SIZE 0x0028
-#define IDMA_BLK_HEIGHT(_v) ((_v) << 16)
-#define IDMA_BLK_HEIGHT_MASK (0x1FFF << 16)
-#define IDMA_BLK_WIDTH(_v) ((_v) << 0)
-#define IDMA_BLK_WIDTH_MASK (0x1FFF << 0)
-
-#define IDMA_2BIT_STRIDE 0x0030
-#define IDMA_CHROMA_2B_STRIDE(_v) ((_v) << 16)
-#define IDMA_CHROMA_2B_STRIDE_MASK (0xFFFF << 16)
-#define IDMA_LUMA_2B_STRIDE(_v) ((_v) << 0)
-#define IDMA_LUMA_2B_STRIDE_MASK (0xFFFF << 0)
 
 #define IDMA_IN_BASE_ADDR_Y 0x0040
 #define IDMA_IN_BASE_ADDR_C 0x0044
-#define IDMA_IN_BASE_ADDR_Y2 0x0048
-#define IDMA_IN_BASE_ADDR_C2 0x004C
 
-#define IDMA_IN_REQ_DEST 0x0068
-#define IDMA_IN_REG_DEST_SEL(_v) ((_v) << 0)
-#define IDMA_IN_REG_DEST_SEL_MASK (0x3 << 0)
-
-#define IDMA_S_CFG_ERR_STATE 0x0870
 /* zuma moved the status and reports more causes in it */
 #define ZUMA_IDMA_CFG_ERR_STATE 0x0740
-#define IDMA_S_CFG_ERR_IMG_AFBC BIT(13)
-#define IDMA_S_CFG_ERR_IMG_ROTATION BIT(12)
-#define IDMA_S_CFG_ERR_IMG_FORMAT BIT(11)
-#define IDMA_S_CFG_ERR_SRC_WIDTH BIT(10)
-#define IDMA_S_CFG_ERR_CHROM_STRIDE BIT(9)
-#define IDMA_S_CFG_ERR_BASE_ADDR_Y BIT(8)
-#define IDMA_S_CFG_ERR_BASE_ADDR_C BIT(7)
-#define IDMA_S_CFG_ERR_IMG_WIDTH_AFBC BIT(6)
-#define IDMA_S_CFG_ERR_IMG_WIDTH BIT(5)
-#define IDMA_S_CFG_ERR_IMG_HEIGHT_ROTATION BIT(4)
-#define IDMA_S_CFG_ERR_IMG_HEIGHT BIT(3)
-#define IDMA_S_CFG_ERR_BLOCKING BIT(2)
-#define IDMA_S_CFG_ERR_SRC_OFFSET_X BIT(1)
-#define IDMA_S_CFG_ERR_SRC_OFFSET_Y BIT(0)
-#define IDMA_S_CFG_ERR_GET(_v) (((_v) >> 0) & 0x7FF)
 
 /*
  * The channels are split between two DPUF blocks, seven each, and the second
@@ -328,68 +238,7 @@ static irqreturn_t dma_irq_handler(int irq, void *priv)
 	return val ? IRQ_HANDLED : IRQ_NONE;
 }
 
-/*
- * The IDMA format field names the component order the block reads out of
- * memory; a DRM fourcc names a little-endian packed word, so the matching
- * IDMA format is the byte-reversed fourcc (DRM_FORMAT_XRGB8888 -> bytes
- * B,G,R,X -> IDMA BGRX8888).  Hardcoding one format only worked because the
- * fbdev console happens to be XRGB8888; a compositor picking any other format
- * (ARGB8888, a 10-bit XRGB2101010, ...) was read with the wrong channel order
- * or bit depth, which shows as garbage on screen.
- */
-static u32 idma_img_format(u32 fourcc)
-{
-	switch (fourcc) {
-	case DRM_FORMAT_ARGB8888:	return IDMA_IMG_FORMAT_BGRA8888;
-	case DRM_FORMAT_ABGR8888:	return IDMA_IMG_FORMAT_RGBA8888;
-	case DRM_FORMAT_RGBA8888:	return IDMA_IMG_FORMAT_ABGR8888;
-	case DRM_FORMAT_BGRA8888:	return IDMA_IMG_FORMAT_ARGB8888;
-	case DRM_FORMAT_XRGB8888:	return IDMA_IMG_FORMAT_BGRX8888;
-	case DRM_FORMAT_XBGR8888:	return IDMA_IMG_FORMAT_RGBX8888;
-	case DRM_FORMAT_RGBX8888:	return IDMA_IMG_FORMAT_XBGR8888;
-	case DRM_FORMAT_BGRX8888:	return IDMA_IMG_FORMAT_XRGB8888;
-	case DRM_FORMAT_RGB565:		return IDMA_IMG_FORMAT_BGR565;
-	case DRM_FORMAT_BGR565:		return IDMA_IMG_FORMAT_RGB565;
-	case DRM_FORMAT_ARGB2101010:	return IDMA_IMG_FORMAT_BGRA1010102;
-	case DRM_FORMAT_ABGR2101010:	return IDMA_IMG_FORMAT_RGBA1010102;
-	case DRM_FORMAT_RGBA1010102:	return IDMA_IMG_FORMAT_ABGR2101010;
-	case DRM_FORMAT_BGRA1010102:	return IDMA_IMG_FORMAT_ARGB2101010;
-	default:			return IDMA_IMG_FORMAT_BGRX8888;
-	}
-}
-
-/* @idma is the physical channel: GF0 is 5, GF1 is 6 (block at idma * 0x1000). */
-int dpu_dma_update(struct exynos_dpu_dma_context *ctx, unsigned int idma,
-		   struct exynos_drm_plane_state *state)
-{
-	struct drm_framebuffer *fb = state->base.fb;
-	dma_addr_t addr = exynos_drm_fb_dma_addr(fb, 0);
-
-	dma_reg_init(ctx, idma, 0);
-	dma_write(ctx, idma, IDMA_IN_BASE_ADDR_Y, addr);
-	/* full source buffer: width from the pitch, height from the fb */
-	dma_write(ctx, idma, IDMA_SRC_WIDTH,
-		  IDMA_SRC_WIDTH_F(fb->pitches[0] / fb->format->cpp[0]));
-	dma_write(ctx, idma, IDMA_SRC_HEIGHT,
-		  IDMA_SRC_HEIGHT_F(fb->height));
-	dma_write(ctx, idma, IDMA_SRC_OFFSET,
-		  IDMA_SRC_OFFSET_Y(state->src.y) |
-			  IDMA_SRC_OFFSET_X(state->src.x));
-	/* fetched region delivered to the blender */
-	dma_write(ctx, idma, IDMA_IMG_SIZE,
-		  IDMA_IMG_HEIGHT(state->src.h) | IDMA_IMG_WIDTH(state->src.w));
-
-	dma_write_mask(ctx, idma, IDMA_IN_CON,
-		       IDMA_IMG_FORMAT(idma_img_format(fb->format->format)),
-		       IDMA_IMG_FORMAT_MASK);
-
-	return 0;
-}
-
-/*
- * zuma keeps the Exynos Auto v9 register offsets used above, but not what the
- * low bits of IN_CON mean.
- */
+/* the low bits of IN_CON */
 #define ZUMA_IDMA_MIRROR_V		BIT(4)
 #define ZUMA_IDMA_MIRROR_H		BIT(5)
 #define ZUMA_IDMA_TURN			BIT(6)
@@ -461,13 +310,7 @@ static const struct component_ops dma_component_ops = {
 #define QUIESCE_IDLE_STATUS	BIT(5)
 #define QUIESCE_SRESET		BIT(28)
 
-static bool quiesce_boot_decon = true;
-module_param(quiesce_boot_decon, bool, 0444);
-MODULE_PARM_DESC(quiesce_boot_decon,
-		 "stop the bootloader's DECON before powering the DPU SysMMU");
-
 static const struct of_device_id quiesce_decon_match[] = {
-	{ .compatible = "samsung,exynos910-decon" },
 	{ .compatible = "google,zuma-decon" },
 	{ /* sentinel */ }
 };
@@ -554,9 +397,6 @@ out:
 void dpu_dma_quiesce_boot_decon(void)
 {
 	struct device_node *np;
-
-	if (!quiesce_boot_decon)
-		return;
 
 	for_each_matching_node(np, quiesce_decon_match)
 		if (of_device_is_available(np))
@@ -654,12 +494,6 @@ static int dpu_dma_probe(struct platform_device *pdev)
 	return component_add(dev, &dma_component_ops);
 }
 
-static const struct dpu_dma_data exynosauto_dpu_dma = {
-	.cfg_err_state = IDMA_S_CFG_ERR_STATE,
-	.first_irq_channel = 5,
-	.num_irqs = 1,
-};
-
 static const struct dpu_dma_data zuma_dpu_dma = {
 	.cfg_err_state = ZUMA_IDMA_CFG_ERR_STATE,
 	.first_irq_channel = 0,
@@ -668,7 +502,6 @@ static const struct dpu_dma_data zuma_dpu_dma = {
 
 static const struct of_device_id dpu_dma_of_match[] = {
 	{ .compatible = "google,zuma-dpu-dma", .data = &zuma_dpu_dma },
-	{ .compatible = "samsung,exynosauto-dpu-dma", .data = &exynosauto_dpu_dma },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, dpu_dma_of_match);

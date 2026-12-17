@@ -219,7 +219,12 @@ struct decon_context {
 	/* took too long to get there, since boot */
 	u32 late_frames;
 
-	void __iomem *regs[3]; /* main, sub0, sub1*/
+	struct {
+		void __iomem *main, *win, *sub, *wincon;
+		/* not all of them have these */
+		void __iomem *dqe, *dqe_cgc;
+		phys_addr_t dqe_phys;
+	} zuma;
 };
 
 /*

@@ -44,39 +44,16 @@
 /* fallback refresh rate until the first mode_set (any sane value works) */
 #define DSIM_DEFAULT_VREFRESH	60
 
-static bool dsim_pkt_go;
-module_param_named(pkt_go, dsim_pkt_go, bool, 0644);
-MODULE_PARM_DESC(pkt_go, "release commands with the PKT_GO handshake");
-
-/*
- * Vendor dsim_reg_set_cmd_ctrl() also programs DSIM_UNDERRUN_CTRL
- * (CM_UNDERRUN_LP_REF) for command mode; this driver never did. Whatever the
- * bootloader or reset left there is always logged next to what the vendor
- * formula gives. underrun=-1 writes the computed value, underrun=N writes N,
- * 0 (default) leaves the register alone.
- */
-static int dsim_underrun;
-module_param_named(underrun, dsim_underrun, int, 0644);
-MODULE_PARM_DESC(underrun, "DSIM_UNDERRUN_CTRL LP ref: 0 leave, -1 vendor formula, N explicit");
-
-/* TK4C panel values (downstream panel-gs-tk4c underrun_param) */
-static unsigned int dsim_underrun_te_idle_us = 350;
-module_param_named(underrun_te_idle_us, dsim_underrun_te_idle_us, uint, 0644);
-static unsigned int dsim_underrun_te_var = 1;
-module_param_named(underrun_te_var, dsim_underrun_te_var, uint, 0644);
-
-static bool dsim_te_cmd_allow;
-module_param_named(te_cmd_allow, dsim_te_cmd_allow, bool, 0644);
-MODULE_PARM_DESC(te_cmd_allow,
-		 "gate command transfers on the panel TE window (jams the FIFO)");
-
 struct zuma_dsim {
 	struct device *dev;
 	struct drm_encoder encoder;
 	struct drm_bridge bridge;
 	struct mipi_dsi_host dsi_host;
 	struct drm_bridge *panel_bridge;
-	struct drm_bridge *refresh_bridge;	/* optional, not in the chain */
+	/* told of every mode, even with the panel on; optional, not in the chain */
+	struct drm_bridge *refresh_bridge;
+	struct mipi_dsi_device *device;
+	struct exynos_drm_crtc *crtc;
 	struct clk *bus_clk;
 	void __iomem *regs;		/* "dsi" link registers */
 	void __iomem *phy_regs;		/* "dphy" DCPHY PLL/lane/timing */
@@ -583,8 +560,6 @@ static int zuma_dsim_dphy_enable_lanes(struct zuma_dsim *dsim)
 	return ret;
 }
 
-static int dsim_comp_align;
-module_param_named(comp_align, dsim_comp_align, int, 0644);
 MODULE_PARM_DESC(comp_align,
 		 "0 = vendor DSC line width formula (default); N = round the DECON compressed slice width up to N");
 
@@ -596,30 +571,12 @@ static void zuma_dsim_set_config(struct zuma_dsim *dsim)
 	/*
 	 * Derive the slice width from the active mode rather than dsc->slice_width
 	 * so a single attached DSC config (slice_count/bpc are resolution-agnostic)
-	 * serves every resolution the panel advertises (e.g. komodo WQHD and FHD).
+	 * serves every resolution the panel advertises.
 	 */
 	u32 slice_w = dsc ? DIV_ROUND_UP(dsim->hactive, slice_cnt) : 0;
-	u32 slice_px = dsc ? DIV_ROUND_UP(slice_w *
-					  dsc->bits_per_component, 8) : 0;
-	u32 comp_w = dsc ? DIV_ROUND_UP(slice_px, 6) * 2 : 0;
-	/*
-	 * Not the DECON's OUTFIFO width: the DSIM carries the compressed bytes
-	 * as RGB24 pixels. Vendor get_comp_dsc_width() (cal_9865):
-	 * ALIGN(DIV_ROUND_UP(slice_width, 3), 4) per slice. That reproduces the
-	 * 216/slice the bootloader programs where the DECON has 214, and gives
-	 * 180/slice (360 per line) on a 1080 wide TK4C, where rounding the DECON's
-	 * width up to 8 gave 184 (368). comp_align=N restores rounding to N.
-	 */
-	u32 width = dsc ? (dsim_comp_align ?
-			   roundup(comp_w, dsim_comp_align) :
-			   ALIGN(DIV_ROUND_UP(slice_w, 3), 4)) * slice_cnt :
+	/* Compressed, in units of three bytes as if they were RGB pixels. */
+	u32 width = dsc ? ALIGN(DIV_ROUND_UP(slice_w, 3), 4) * slice_cnt :
 			  dsim->hactive;
-
-	if (dsc)
-		dev_info(dsim->dev,
-			 "DSC line width: %u px (comp_align %d); vendor ALIGN(DIV_ROUND_UP(%u, 3), 4) * %u = %u px\n",
-			 width, dsim_comp_align, slice_w, slice_cnt,
-			 ALIGN(DIV_ROUND_UP(slice_w, 3), 4) * slice_cnt);
 
 	dsim_rmw(dsim, DSIM_SFR_CTRL, DSIM_SFR_CTRL_SHADOW_REG_READ_EN,
 		 DSIM_SFR_CTRL_SHADOW_REG_READ_EN);
@@ -632,8 +589,7 @@ static void zuma_dsim_set_config(struct zuma_dsim *dsim)
 	dsim_rmw(dsim, DSIM_ESCMODE,
 		 DSIM_ESCMODE_STOP_STATE_CNT(DSIM_STOP_STATE_CNT),
 		 DSIM_ESCMODE_STOP_STATE_CNT_MASK | DSIM_ESCMODE_CMD_LPDT);
-	dsim_rmw(dsim, DSIM_OPTION_SUITE,
-		 dsim_te_cmd_allow ? DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW : 0,
+	dsim_rmw(dsim, DSIM_OPTION_SUITE, 0,
 		 DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW);
 
 	writel(DSIM_THRESHOLD_LEVEL(width), dsim->regs + DSIM_THRESHOLD);
@@ -665,9 +621,7 @@ static void zuma_dsim_set_config(struct zuma_dsim *dsim)
 		       DSIM_SLICE01_SIZE_OF_SLICE1(slice_cnt > 1 ? slice_w : 0),
 		       dsim->regs + DSIM_SLICE01);
 	}
-	dsim_rmw(dsim, DSIM_CMD_CONFIG,
-		 dsim_pkt_go ? DSIM_CMD_CONFIG_PKT_GO_EN : 0,
-		 DSIM_CMD_CONFIG_PKT_GO_EN);
+	dsim_rmw(dsim, DSIM_CMD_CONFIG, 0, DSIM_CMD_CONFIG_PKT_GO_EN);
 }
 
 /* Full cold link init (vendor dsim_reg_init): own the DCPHY from scratch. */
@@ -727,40 +681,6 @@ static bool zuma_dsim_pll_is_stable(struct zuma_dsim *dsim)
 	       DSIM_PHY_PLL_STAT0_PLL_LOCK;
 }
 
-/*
- * Port of vendor dsim_calc_underrun(): longest time the DSIM may sit in LP
- * between frames, in units of 100 wclk (wclk = HS bit clock / 16). The
- * vendor's bpp is bpc * 3 = 24 for RGB888; w_threshold is the DSC-compressed
- * line width in 3-byte units.
- */
-static u32 zuma_dsim_calc_underrun(struct zuma_dsim *dsim, u32 hs_mbps,
-				   u32 vrefresh)
-{
-	u64 wclk = div_u64((u64)hs_mbps * 1000000, 16);
-	u32 w_threshold = dsim->hactive;
-	u64 max_frame_ns, frame_data, hdr, min_frame_ns, lp_ns;
-
-	if (!wclk || !dsim->lanes || !vrefresh)
-		return 0;
-
-	if (dsim->dsc)
-		w_threshold /= 3;
-
-	max_frame_ns = div_u64(NSEC_PER_SEC * 100ULL,
-			       vrefresh * (100 + dsim_underrun_te_var)) -
-		       (u64)NSEC_PER_USEC * dsim_underrun_te_idle_us;
-	frame_data = (u64)dsim->vactive * w_threshold * 24 / 8;
-	hdr = (u64)dsim->vactive * 7;
-	min_frame_ns = div64_u64((frame_data + hdr) * NSEC_PER_SEC,
-				 2ULL * dsim->lanes * wclk);
-	if (max_frame_ns < min_frame_ns)
-		return 0;
-
-	lp_ns = max_frame_ns - min_frame_ns;
-	return min_t(u64, DIV_ROUND_UP_ULL(div64_u64(lp_ns * wclk, NSEC_PER_SEC), 100),
-		     0xffff);
-}
-
 /* The time that a frame may start in goes by how often the panel asks. */
 static void zuma_dsim_set_te_window(struct zuma_dsim *dsim)
 {
@@ -778,7 +698,6 @@ static void zuma_dsim_set_te_window(struct zuma_dsim *dsim)
 static void zuma_dsim_configure(struct zuma_dsim *dsim)
 {
 	u32 stable_vfp, hs_ready;
-	u32 vrefresh = dsim->vrefresh ? dsim->vrefresh : DSIM_DEFAULT_VREFRESH;
 	u32 hs_mbps = dsim->hs_clk_mbps;
 
 	if (!dsim->regs || !hs_mbps || !dsim->hactive)
@@ -826,31 +745,12 @@ static void zuma_dsim_configure(struct zuma_dsim *dsim)
 	 * and (re)program the stable-VFP / TE protect+timeout. SFR-only, does not
 	 * touch the D-PHY, so the live HS link survives.
 	 */
-	dsim_rmw(dsim, DSIM_OPTION_SUITE,
-		 dsim_te_cmd_allow ? DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW : 0,
+	dsim_rmw(dsim, DSIM_OPTION_SUITE, 0,
 		 DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW);
 	stable_vfp = dsim->hactive * DSIM_STABLE_VFP_VALUE / 100;
 	writel(DSIM_CMD_TE_CTRL0_TIME_STABLE_VFP(stable_vfp),
 	       dsim->regs + DSIM_CMD_TE_CTRL0);
 	zuma_dsim_set_te_window(dsim);
-
-	{
-		u32 cur = readl(dsim->regs + DSIM_UNDERRUN_CTRL);
-		u32 calc = zuma_dsim_calc_underrun(dsim, hs_mbps, vrefresh);
-
-		dev_info(dsim->dev,
-			 "UNDERRUN_CTRL now 0x%x, vendor formula %u (0x%x) for %u Mbps x%u lanes %u Hz\n",
-			 cur, calc, calc, hs_mbps, dsim->lanes, vrefresh);
-
-		if (dsim_underrun) {
-			u32 ref = dsim_underrun > 0 ? (u32)dsim_underrun : calc;
-
-			ref = min_t(u32, ref, 0xffff);
-			writel(DSIM_UNDERRUN_CTRL_CM_UNDERRUN_LP_REF(ref),
-			       dsim->regs + DSIM_UNDERRUN_CTRL);
-			dev_info(dsim->dev, "UNDERRUN_CTRL programmed to 0x%x\n", ref);
-		}
-	}
 
 	/*
 	 * Vendor handover path (DSIM_STATE_HANDOVER): skip dsim_reg_init() but
@@ -912,6 +812,7 @@ static void zuma_dsim_bridge_mode_set(struct drm_bridge *bridge,
 	dsim->hactive = adjusted->hdisplay;
 	dsim->vactive = adjusted->vdisplay;
 	dsim->vrefresh = drm_mode_vrefresh(adjusted);
+
 }
 
 static const struct drm_bridge_funcs zuma_dsim_bridge_funcs = {
@@ -936,6 +837,7 @@ static int zuma_dsim_host_attach(struct mipi_dsi_host *host,
 	struct zuma_dsim *dsim = host_to_dsim(host);
 	struct drm_bridge *bridge;
 
+	dsim->device = device;
 	dsim->lanes = device->lanes;
 	dsim->format = device->format;
 	dsim->mode_flags = device->mode_flags;
@@ -1180,14 +1082,6 @@ static ssize_t zuma_dsim_host_transfer(struct mipi_dsi_host *host,
 		       DSIM_PKTHDR_DATA1(packet.header[2]),
 	       dsim->regs + DSIM_PKTHDR);
 
-	/*
-	 * With the DECON streaming, the header only leaves the FIFO once the
-	 * link opens a command window; the vendor releases it with PKT_GO.
-	 */
-	if (dsim_pkt_go)
-		dsim_rmw(dsim, DSIM_CMD_CONFIG, DSIM_CMD_CONFIG_PKT_GO_RDY,
-			 DSIM_CMD_CONFIG_PKT_GO_RDY);
-
 	/* wait for the header (and payload) FIFO to drain */
 	mask = DSIM_FIFOCTRL_EMPTY_PH_SFR;
 	if (packet.payload_length)
@@ -1304,19 +1198,24 @@ static int zuma_dsim_bind(struct device *dev, struct device *master, void *data)
 	zuma_dsim_attach_hdr_properties(dsim);
 
 	crtc = exynos_drm_crtc_get_by_type(drm_dev, EXYNOS_DISPLAY_TYPE_LCD);
-	if (!IS_ERR(crtc)) {
-		crtc->i80_mode = !(dsim->mode_flags & MIPI_DSI_MODE_VIDEO);
-		crtc->dsc = dsim->dsc;
-		if (dsim->refresh_bridge) {
-			/* whether the panel can is for its driver to say */
-			ret = drm_connector_attach_vrr_capable_property(
-				drm_panel_bridge_connector(dsim->panel_bridge));
-			if (ret)
-				return ret;
+	if (IS_ERR(crtc))
+		return PTR_ERR(crtc);
 
-			crtc->refresh_encoder = &dsim->encoder;
-			crtc->set_refresh = zuma_dsim_set_refresh;
-		}
+	crtc->i80_mode = !(dsim->mode_flags & MIPI_DSI_MODE_VIDEO);
+	crtc->dsc = dsim->dsc;
+	dsim->crtc = crtc;
+
+	if (dsim->refresh_bridge) {
+		struct drm_connector *connector =
+			drm_panel_bridge_connector(dsim->panel_bridge);
+
+		/* whether the panel can is for its driver to say */
+		ret = drm_connector_attach_vrr_capable_property(connector);
+		if (ret)
+			return ret;
+
+		crtc->refresh_encoder = &dsim->encoder;
+		crtc->set_refresh = zuma_dsim_set_refresh;
 	}
 
 	return 0;
