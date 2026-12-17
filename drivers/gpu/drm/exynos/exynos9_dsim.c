@@ -813,6 +813,13 @@ static void zuma_dsim_bridge_mode_set(struct drm_bridge *bridge,
 	dsim->vactive = adjusted->vdisplay;
 	dsim->vrefresh = drm_mode_vrefresh(adjusted);
 
+	/* the panel may need another DSC config for this mode */
+	if (dsim->refresh_bridge) {
+		dsim->refresh_bridge->funcs->mode_set(dsim->refresh_bridge, mode,
+						      adjusted);
+		dsim->dsc = dsim->device->dsc;
+		dsim->crtc->dsc = dsim->dsc;
+	}
 }
 
 static const struct drm_bridge_funcs zuma_dsim_bridge_funcs = {
