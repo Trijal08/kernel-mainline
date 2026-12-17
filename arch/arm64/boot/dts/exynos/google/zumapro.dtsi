@@ -1551,6 +1551,18 @@
 			interrupts = <GIC_SPI 752 IRQ_TYPE_LEVEL_HIGH 0>;
 		};
 
+		bigwave: video-codec@1a700000 {
+			compatible = "google,zuma-bigwave";
+			reg = <0x1a700000 0x860>;
+			interrupts = <GIC_SPI 164 IRQ_TYPE_LEVEL_HIGH 0>;
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_BW>;
+			interconnects = <&bts ZUMAPRO_BTS_MASTER_BIGWAVE
+					 &bts ZUMAPRO_BTS_SLAVE_MIF>;
+			interconnect-names = "memory";
+			power-domains = <&pd_bw>;
+			iommus = <&sysmmu_bw>;
+		};
+
 		sysmmu_bw: iommu@1A640000 {
 			compatible = "samsung,exynos-sysmmu";
 			reg = <0x1A640000 0x10000>;
