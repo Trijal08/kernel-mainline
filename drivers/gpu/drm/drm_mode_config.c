@@ -888,12 +888,26 @@ static void validate_blend_mode_for_alpha_formats(struct drm_plane *plane)
 		return;
 
 	for (i = 0; i < plane->format_count; i++) {
-		fmt = drm_format_info(plane->format_types[i]);
-		if (fmt->has_alpha) {
+		fmt = __drm_format_info(plane->format_types[i]);
+		if (fmt && fmt->has_alpha) {
 			drm_warn(plane->dev,
-				 "[PLANE:%d:%s] pixel format with alpha exposed but blend mode not setup. Please fix.\n",
+				 "[PLANE:%d:%s] pixel format with alpha exposed but blend mode not setup\n",
 				 plane->base.id, plane->name);
 			break;
+		}
+	}
+}
+
+static void validate_plane_formats(struct drm_plane *plane)
+{
+	u32 i;
+
+	for (i = 0; i < plane->format_count; i++) {
+		if (!__drm_format_info(plane->format_types[i])) {
+			drm_warn(plane->dev,
+				 "[PLANE:%d:%s] unknown pixel format %p4cc\n",
+				 plane->base.id, plane->name,
+				 &plane->format_types[i]);
 		}
 	}
 }
@@ -957,6 +971,7 @@ void drm_mode_config_validate(struct drm_device *dev)
 		if (plane->type == DRM_PLANE_TYPE_PRIMARY)
 			num_primary++;
 
+		validate_plane_formats(plane);
 		validate_blend_mode_for_alpha_formats(plane);
 	}
 
