@@ -1544,6 +1544,7 @@ static void decon_signal(const struct drm_connector_state *state,
 		return;
 
 	signal->type = EXYNOS_DPP_SIGNAL_BT2020;
+	signal->gain = BIT(EXYNOS_DPP_GAMUT_FRAC);
 
 	if (!state->hdr_output_metadata)
 		return;
@@ -1619,7 +1620,7 @@ static bool decon_state_needs_10bpc(const struct drm_crtc_state *crtc_state)
 	return false;
 }
 
-/* Some compositors leave a table in place that does nothing. */
+/* Whether a table, if there is one, leaves everything as it is. */
 static bool decon_lut_is_identity(const struct drm_property_blob *blob)
 {
 	const struct drm_color_lut *lut;
@@ -1641,6 +1642,38 @@ static bool decon_lut_is_identity(const struct drm_property_blob *blob)
 	}
 
 	return true;
+}
+
+/* Whether a table makes 16 steps or more of the first that goes in. */
+static bool decon_lut_is_steep(const struct drm_property_blob *blob)
+{
+	const struct drm_color_lut *lut;
+	int size;
+
+	if (!blob)
+		return false;
+
+	lut = blob->data;
+	size = drm_color_lut_size(blob);
+
+	return lut[1].green > 16 * U16_MAX / (size - 1);
+}
+
+/* Has the DPPs do what the CRTC's tables are for, or returns false. */
+static bool decon_signal_luts(const struct drm_crtc_state *state,
+			      struct exynos_dpp_signal *signal)
+{
+	if (signal->type == EXYNOS_DPP_SIGNAL_PANEL)
+		return true;
+
+	if (state->degamma_lut || state->ctm)
+		return false;
+
+	if (decon_lut_is_identity(state->gamma_lut))
+		return true;
+
+	return signal->type == EXYNOS_DPP_SIGNAL_PQ &&
+	       zuma_hdr_signal_lut(state->gamma_lut, signal);
 }
 
 static int decon_atomic_check(struct exynos_drm_crtc *crtc,
@@ -1679,10 +1712,20 @@ static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 	 * These come after the blender, where a signal has been converted for
 	 * the panel already, but userspace means them to make that signal.
 	 */
-	if (signal.type != EXYNOS_DPP_SIGNAL_PANEL &&
-	    (crtc_state->degamma_lut || crtc_state->ctm ||
-	     !decon_lut_is_identity(crtc_state->gamma_lut)))
+	if (!decon_signal_luts(crtc_state, &signal))
 		return -EINVAL;
+
+	/* That is light going in, which is more than there are bits for. */
+	if (signal.type == EXYNOS_DPP_SIGNAL_PANEL &&
+	    decon_lut_is_steep(crtc_state->gamma_lut))
+		return -EINVAL;
+
+	if (signal.type != EXYNOS_DPP_SIGNAL_PANEL &&
+	    crtc_state->color_mgmt_changed) {
+		ret = drm_atomic_add_affected_planes(state, &crtc->base);
+		if (ret)
+			return ret;
+	}
 
 	drm_atomic_crtc_state_for_each_plane_state(plane, plane_state, crtc_state) {
 		const struct exynos_dpp_context *dpp = plane_to_decon_win(plane)->dpp;
@@ -1784,6 +1827,7 @@ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
 	ctx->cal_ops->set_te(ctx, DECON_TRIG_MASK);
 
 	decon_pipe_signal(ctx, NULL, &ctx->config.signal);
+	decon_signal_luts(crtc->base.state, &ctx->config.signal);
 	ctx->config.in_bpc = decon_pipe_bpc(ctx);
 }
 
@@ -2022,9 +2066,11 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
 	/* the tables are in units that depend on the depth of the pipe */
 	if (ctx->lut_size &&
 	    (ctx->color_bpc != ctx->config.in_bpc ||
+	     ctx->color_signal != ctx->config.signal.type ||
 	     crtc->base.state->color_mgmt_changed)) {
 		ctx->cal_ops->set_color(ctx, crtc->base.state);
 		ctx->color_bpc = ctx->config.in_bpc;
+		ctx->color_signal = ctx->config.signal.type;
 	}
 
 	if (ctx->cal_ops->set_in_bpc)

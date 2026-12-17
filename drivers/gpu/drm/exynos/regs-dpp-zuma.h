@@ -80,6 +80,7 @@
 #define ZP_HDR_EOTF_SCALER		0x0004
 #define ZP_HDR_SCALER_ONE		0x8000
 #define ZP_HDR_MANTISSA_BITS		11
+#define ZP_HDR_FLOAT_ONE		0xc000
 /* tables, two entries to a register */
 #define ZP_HDR_EOTF_IN(_n)		(0x0010 + (_n) * 4)
 #define ZP_HDR_EOTF_OUT(_n)		(0x0060 + (_n) * 4)

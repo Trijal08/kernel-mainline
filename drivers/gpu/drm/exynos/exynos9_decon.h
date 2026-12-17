@@ -197,6 +197,7 @@ struct decon_context {
 	bool color_on;
 	/* the in_bpc the colour stages were set up for, 0 after a reset */
 	unsigned int color_bpc;
+	enum exynos_dpp_signal_type color_signal;
 	/* the histogram is counting, which needs the DQE running too */
 	bool histogram_on;
 	int irq_ext; /* resource conflict and timeout, 0 if not wired up */

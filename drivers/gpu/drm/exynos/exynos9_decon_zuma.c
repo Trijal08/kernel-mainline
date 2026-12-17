@@ -1275,6 +1275,10 @@ static void zuma_decon_set_color(struct decon_context *ctx,
 	/* what degamma puts out has two bits more than what went in */
 	unsigned int bits = ctx->config.in_bpc, linear_bits = bits + 2;
 	void __iomem *dqe = zd_dqe[ctx->idx];
+	/* the DPPs see to this if the signal is not the panel's */
+	const struct drm_property_blob *gamma_lut =
+		ctx->config.signal.type == EXYNOS_DPP_SIGNAL_PANEL ?
+		state->gamma_lut : NULL;
 	int i;
 
 	/* one curve for all three, as there is only one to set */
@@ -1299,7 +1303,7 @@ static void zuma_decon_set_color(struct decon_context *ctx,
 	}
 	writel(state->ctm ? ZQ_STAGE_EN : 0, dqe + ZQ_LINEAR_MATRIX_CON);
 
-	if (state->gamma_lut) {
+	if (gamma_lut) {
 		static const size_t channels[] = {
 			offsetof(struct drm_color_lut, red),
 			offsetof(struct drm_color_lut, green),
@@ -1308,12 +1312,12 @@ static void zuma_decon_set_color(struct decon_context *ctx,
 
 		for (i = 0; i < ARRAY_SIZE(channels); i++)
 			zuma_reg_set_curve(dqe, ZQ_REGAMMA_CON, i,
-					   state->gamma_lut->data, channels[i],
+					   gamma_lut->data, channels[i],
 					   linear_bits, 2, linear_bits);
 	}
-	writel(state->gamma_lut ? ZQ_STAGE_EN : 0, dqe + ZQ_REGAMMA_CON);
+	writel(gamma_lut ? ZQ_STAGE_EN : 0, dqe + ZQ_REGAMMA_CON);
 
-	ctx->color_on = state->degamma_lut || state->ctm || state->gamma_lut;
+	ctx->color_on = state->degamma_lut || state->ctm || gamma_lut;
 }
 
 /*
