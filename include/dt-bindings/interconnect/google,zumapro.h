@@ -9,6 +9,7 @@
 #define ZUMAPRO_BTS_SLAVE_MIF		1
 #define ZUMAPRO_BTS_MASTER_MFC		2
 #define ZUMAPRO_BTS_MASTER_DISP		3
+#define ZUMAPRO_BTS_MASTER_BIGWAVE	4
 
 /* MFC workload floors; zero selects the 100 MHz workload. */
 #define ZUMAPRO_BTS_MFC_310		(1 << 0)
