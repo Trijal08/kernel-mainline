@@ -607,30 +607,34 @@ static int komodo_panel_get_modes(struct drm_panel *panel,
 	return ARRAY_SIZE(komodo_modes);
 }
 
-/*
- * Find the descriptor for the active mode. drm_panel has no mode_set, so reach
- * the committed mode through the cached connector's atomic state (valid during
- * the enable phase of a modeset) and match it against the mode table. Defaults
- * to the preferred mode (index 0) if the state is not available.
- */
-static const struct komodo_mode *komodo_cur_mode(struct komodo_panel *ctx)
+/* The descriptor of a mode, or the preferred one if there is none. */
+static const struct komodo_mode *
+komodo_find_mode(const struct drm_display_mode *mode)
 {
-	struct drm_connector *conn = ctx->connector;
-	const struct drm_display_mode *cur;
 	unsigned int i;
 
-	if (!conn || !conn->state || !conn->state->crtc ||
-	    !conn->state->crtc->state)
-		return &komodo_modes[0];
-
-	cur = &conn->state->crtc->state->adjusted_mode;
 	for (i = 0; i < ARRAY_SIZE(komodo_modes); i++)
-		if (drm_mode_match(cur, &komodo_modes[i].mode,
+		if (drm_mode_match(mode, &komodo_modes[i].mode,
 				   DRM_MODE_MATCH_TIMINGS |
 				   DRM_MODE_MATCH_CLOCK))
 			return &komodo_modes[i];
 
 	return &komodo_modes[0];
+}
+
+/*
+ * The same for the active mode, which is in the state of the connector while
+ * the panel is on.
+ */
+static const struct komodo_mode *komodo_cur_mode(struct komodo_panel *ctx)
+{
+	struct drm_connector *conn = ctx->connector;
+
+	if (!conn || !conn->state || !conn->state->crtc ||
+	    !conn->state->crtc->state)
+		return &komodo_modes[0];
+
+	return komodo_find_mode(&conn->state->crtc->state->adjusted_mode);
 }
 
 static void komodo_apply_refresh(struct komodo_panel *ctx)
@@ -776,7 +780,10 @@ static void komodo_leave_low_power(struct komodo_panel *ctx)
 	komodo_write_level(ctx, ctx->brightness);
 }
 
-/* Only the refresh rate is new, or whether it varies, and the panel is on. */
+/*
+ * With the panel on, only the refresh rate is new, or whether it varies. If not,
+ * enabling it will do the rest.
+ */
 static void komodo_refresh_mode_set(struct drm_bridge *bridge,
 				    const struct drm_display_mode *mode,
 				    const struct drm_display_mode *adjusted)
@@ -785,9 +792,15 @@ static void komodo_refresh_mode_set(struct drm_bridge *bridge,
 		container_of(bridge, struct komodo_refresh, bridge);
 	struct komodo_panel *ctx = refresh->ctx;
 
-	const struct komodo_mode *km = komodo_cur_mode(ctx);
+	const struct komodo_mode *km = komodo_find_mode(adjusted);
+
+	/* the host wants to know this before it comes to enabling the panel */
+	ctx->dsi->dsc = (struct drm_dsc_config *)km->dsc;
 
 	guard(mutex)(&ctx->lock);
+
+	if (!ctx->enabled)
+		return;
 
 	if (km->low_power) {
 		if (!ctx->low_power)
