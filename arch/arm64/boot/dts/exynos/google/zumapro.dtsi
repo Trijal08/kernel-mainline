@@ -5134,25 +5134,25 @@
 			interconnect-names = "memory";
 			decon,id = <0>;
 			/*
-			 * One channel per window, in window order, so the
-			 * first is the primary. GF0 keeps that job because it
-			 * is the channel the bootloader hands over already
-			 * feeding the panel; the G channels stack above it.
+			 * One channel per window, from the bottom to the top.
+			 * GF0 is the first, as it is the one the bootloader
+			 * hands over already feeding the panel. Those that take
+			 * video go to the top, where it is most likely wanted.
 			 */
 			dpps = <&dpp_l0>,
-			       <&dpp_l1>,
 			       <&dpp_l2>,
-			       <&dpp_l3>,
 			       <&dpp_l4>,
-			       <&dpp_l5>,
 			       <&dpp_l6>,
 			       <&dpp_l7>,
-			       <&dpp_l8>,
 			       <&dpp_l9>,
-			       <&dpp_l10>,
 			       <&dpp_l11>,
-			       <&dpp_l12>,
-			       <&dpp_l13>;
+			       <&dpp_l13>,
+			       <&dpp_l1>,
+			       <&dpp_l3>,
+			       <&dpp_l5>,
+			       <&dpp_l8>,
+			       <&dpp_l10>,
+			       <&dpp_l12>;
 			/*
 			 * The DECON is the CRTC/blender/output block; it issues no
 			 * framebuffer DMA of its own. Memory reads are done by the
