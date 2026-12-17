@@ -29,14 +29,11 @@
 #define DECON_VBLANK_US		120
 #define DECON_ROT_UTIL		60
 
-/* what is left of a desktop by AFBC at worst, in percent */
-#define DECON_AFBC_RATIO	75
+/* pixels a second, from where on reads have to be served with priority */
+#define DECON_URGENT_PIXEL_RATE	480000000
 
-/* The fetch channels share two ports. */
-static unsigned int decon_bw_port(const struct exynos_dpp_context *dpp)
-{
-	return dpp->type >= 4 && dpp->type <= 10;
-}
+/* what AFBC leaves of a drawn image at worst, in percent */
+#define DECON_AFBC_RATIO	75
 
 /* What a plane reads, in kB/s, while the part of the panel with it goes out. */
 static u32 decon_bw_plane(const struct drm_plane_state *state,
@@ -78,7 +75,7 @@ static void decon_bw_calc(struct decon_context *ctx, struct decon_bw *bw)
 	*bw = (struct decon_bw) { };
 
 	drm_for_each_plane_mask(top, ctx->drm_dev, crtc_state->plane_mask) {
-		u32 port[2] = { };
+		u32 port[EXYNOS_DPP_PORTS] = { };
 
 		if (!top->state->visible)
 			continue;
@@ -88,7 +85,7 @@ static void decon_bw_calc(struct decon_context *ctx, struct decon_bw *bw)
 			if (plane->state->visible &&
 			    plane->state->dst.y1 <= top->state->dst.y1 &&
 			    plane->state->dst.y2 > top->state->dst.y1)
-				port[decon_bw_port(plane_to_decon_win(plane)->dpp)] +=
+				port[plane_to_decon_win(plane)->dpp->port] +=
 					decon_bw_plane(plane->state, mode);
 
 		bw->total = max(bw->total, port[0] + port[1]);
@@ -100,8 +97,8 @@ static void decon_bw_calc(struct decon_context *ctx, struct decon_bw *bw)
 		bw->total += div_u64((u64)mode->hdisplay * mode->vdisplay * 4 *
 				     drm_mode_vrefresh(mode), 1000);
 
-	bw->urgent = mode->hdisplay * mode->vdisplay >= 1344 * 2992 &&
-		     drm_mode_vrefresh(mode) >= 120;
+	bw->urgent = (u64)mode->hdisplay * mode->vdisplay *
+		     drm_mode_vrefresh(mode) >= DECON_URGENT_PIXEL_RATE;
 }
 
 static void decon_bw_apply(struct decon_context *ctx, const struct decon_bw *bw)
