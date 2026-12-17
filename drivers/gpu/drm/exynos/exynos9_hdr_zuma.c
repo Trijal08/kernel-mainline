@@ -15,6 +15,7 @@
 #include <linux/slab.h>
 
 #include <drm/drm_atomic.h>
+#include <drm/drm_color_mgmt.h>
 #include <drm/drm_colorop.h>
 #include <drm/drm_plane.h>
 #include <drm/drm_print.h>
@@ -33,11 +34,19 @@
 #define HDR_PQ_REF	80
 #define HDR_PQ_FULL	125
 
+/*
+ * Sizes of the tables that userspace can set. Light needs more, as they are
+ * evenly spaced and the eye is not.
+ */
+#define HDR_DECODE_LUT	1024
+#define HDR_ENCODE_LUT	4096
+
 enum zuma_hdr_curve {
 	HDR_LINEAR,
 	HDR_GAMMA22,
 	HDR_SRGB,
 	HDR_PQ,
+	HDR_LUT,	/* a table of userspace */
 };
 
 static const struct zuma_hdr_tables {
@@ -61,11 +70,96 @@ static const struct zuma_hdr_tables {
 	},
 };
 
+/* A curve by userspace. There is only one for all three colours. */
+struct zuma_hdr_lut {
+	const struct drm_color_lut32 *data;
+	unsigned int size;
+};
+
 struct zuma_hdr_config {
 	enum zuma_hdr_curve decode, encode;
+	struct zuma_hdr_lut decode_lut, encode_lut;
 	s64 matrix[9];
+	/* to add after the matrix, the same for all colours */
+	s64 offset;
 	bool on;
 };
+
+/* 1.0 of what follows, which works with 32 bits after the point */
+#define HDR_LIGHT_ONE	BIT_ULL(32)
+
+/* from the block's own float, where 1.0 is 0xc000 */
+static u64 hdr_float_to_light(u16 code)
+{
+	unsigned int exp = code >> ZP_HDR_MANTISSA_BITS;
+	u64 mantissa = code & (BIT(ZP_HDR_MANTISSA_BITS) - 1);
+
+	if (!exp)
+		return mantissa >> 2;
+
+	mantissa |= BIT(ZP_HDR_MANTISSA_BITS);
+
+	return exp >= 3 ? mantissa << (exp - 3) : mantissa >> (3 - exp);
+}
+
+static u16 hdr_light_to_float(u64 light)
+{
+	unsigned int top;
+	u64 mantissa;
+
+	light = min(light, HDR_LIGHT_ONE);
+	if (light < 512)
+		return light << 2;
+
+	top = fls64(light) - 1;
+	mantissa = top >= ZP_HDR_MANTISSA_BITS ?
+		   light >> (top - ZP_HDR_MANTISSA_BITS) :
+		   light << (ZP_HDR_MANTISSA_BITS - top);
+
+	return ((top - 9) << ZP_HDR_MANTISSA_BITS) + mantissa;
+}
+
+/* What a table has for @in, with both up to HDR_LIGHT_ONE. */
+static u64 hdr_lut(const struct zuma_hdr_lut *lut, s64 in)
+{
+	u64 pos = clamp(in, 0LL, (s64)HDR_LIGHT_ONE) * (lut->size - 1);
+	unsigned int i = pos >> 32;
+	s64 lo, hi;
+
+	if (i >= lut->size - 1)
+		return lut->data[lut->size - 1].green;
+
+	lo = lut->data[i].green;
+	hi = lut->data[i + 1].green;
+
+	return lo + (((hi - lo) * (s64)(lower_32_bits(pos) >> 16)) >> 16);
+}
+
+/* What one of our tables makes of a signal of 16 bits, as a float. */
+static u16 hdr_decode(enum zuma_hdr_curve curve, u16 val)
+{
+	const struct zuma_hdr_tables *tables = &zuma_hdr_tables[curve];
+	const u16 *in = tables->eotf_in, *out = tables->eotf_out;
+	u32 pos = val * 1023, start, len;
+	unsigned int i = 0;
+
+	if (val == U16_MAX)
+		return ZP_HDR_FLOAT_ONE;
+
+	while (pos >= in[i + 1] * U16_MAX)
+		i++;
+
+	start = in[i] * U16_MAX;
+	len = (in[i + 1] - in[i]) * U16_MAX;
+
+	return out[i] + div_u64((u64)(out[i + 1] - out[i]) * (pos - start), len);
+}
+
+/* To within 4%, which is about what the tables are good for. */
+static bool hdr_about_same(u64 a, u64 b)
+{
+	return max(a, b) - min(a, b) <= max(a, b) / 25;
+}
 
 static const struct drm_colorop_funcs zuma_colorop_funcs = {
 	.destroy = drm_colorop_destroy,
@@ -115,7 +209,99 @@ static int hdr_curve(const struct drm_colorop_state *state,
 	}
 }
 
-static int hdr_ctm(const struct drm_colorop_state *state, s64 *matrix)
+static int hdr_stage(const struct drm_colorop *colorop,
+		     const struct drm_colorop_state *state,
+		     enum zuma_hdr_curve *curve, struct zuma_hdr_lut *lut)
+{
+	unsigned int i;
+
+	if (colorop->type != DRM_COLOROP_1D_LUT || state->bypass)
+		return hdr_curve(state, curve);
+
+	if (!state->data)
+		return -EINVAL;
+
+	*curve = HDR_LUT;
+	lut->data = state->data->data;
+	lut->size = drm_color_lut32_size(state->data);
+	for (i = 0; i < lut->size; i++)
+		if (lut->data[i].red != lut->data[i].green ||
+		    lut->data[i].blue != lut->data[i].green)
+			return -EINVAL;
+
+	return 0;
+}
+
+/*
+ * Whether a table encodes light for a gamma of 2.2, but for a factor. That is
+ * what a conversion to the panel can be joined with.
+ */
+static bool hdr_lut_is_gamma22(const struct zuma_hdr_config *cfg, s64 *factor)
+{
+	u64 first = 0;
+	int i;
+
+	for (i = 10; i >= 0; i--) {
+		u64 light = HDR_LIGHT_ONE >> i;
+		u64 val = hdr_lut(&cfg->encode_lut,
+				  light + cfg->offset * (s64)BIT(32 - HDR_FRAC));
+
+		/* too dark to tell, with this few bits */
+		if (val < U32_MAX / 12)
+			continue;
+		/* all the light there is, and more has been cut off */
+		if (val >= U32_MAX - U32_MAX / 512)
+			break;
+
+		light = hdr_float_to_light(hdr_decode(HDR_GAMMA22, val >> 16));
+		light <<= i;
+		if (!first)
+			first = light;
+		else if (!hdr_about_same(light, first))
+			return false;
+	}
+
+	*factor = first >> (32 - HDR_FRAC);
+
+	return first;
+}
+
+/*
+ * The CRTC's gamma table can make PQ of planes that have a gamma of 2.2, once
+ * they are blended. With that gamma, scaling the light does not change how they
+ * blend, so it can be scaled for the panel before just as well.
+ */
+bool zuma_hdr_signal_lut(const struct drm_property_blob *blob,
+			 struct exynos_dpp_signal *signal)
+{
+	const struct drm_color_lut *lut = blob->data;
+	int i, size = drm_color_lut_size(blob);
+	u64 light, full;
+
+	/* a share of 10000 nits */
+	full = hdr_float_to_light(hdr_decode(HDR_PQ, lut[size - 1].green));
+
+	for (i = size - 1; i > size / 12; i -= size / 12) {
+		if (lut[i].red != lut[i].green || lut[i].blue != lut[i].green)
+			return false;
+
+		light = hdr_float_to_light(hdr_decode(HDR_GAMMA22,
+						      i * U16_MAX / (size - 1)));
+		if (!hdr_about_same(hdr_float_to_light(hdr_decode(HDR_PQ,
+								  lut[i].green)),
+				    (light * (full >> 8)) >> 24))
+			return false;
+	}
+
+	signal->type = EXYNOS_DPP_SIGNAL_BT2020;
+	signal->gain = div_u64((full >> (32 - HDR_FRAC)) * HDR_PQ_REF *
+			       HDR_PQ_FULL, signal->peak);
+
+	return true;
+}
+
+static int hdr_ctm(const struct drm_colorop_state *state, s64 *matrix,
+		   s64 *offset)
 {
 	const struct drm_color_ctm_3x4 *ctm;
 	int i;
@@ -131,9 +317,18 @@ static int hdr_ctm(const struct drm_colorop_state *state, s64 *matrix)
 		/* sign and magnitude, with 32 bits after the point */
 		s64 val = (ctm->matrix[i] & ~BIT_ULL(63)) >> (32 - HDR_FRAC);
 
-		/* the offsets, which the block has, but nobody knows how */
+		/*
+		 * The block has offsets as well, but nobody knows how to set
+		 * them. If they are the same, the next table can have it.
+		 */
 		if (i % 4 == 3) {
-			if (val > HDR_ONE / 4096)
+			if (val <= HDR_ONE / 65536)
+				val = 0;
+			if (ctm->matrix[i] & BIT_ULL(63))
+				val = -val;
+			if (i == 3)
+				*offset = val;
+			else if (abs(val - *offset) > HDR_ONE / 65536)
 				return -EINVAL;
 			continue;
 		}
@@ -187,13 +382,22 @@ static int zuma_hdr_resolve(const struct drm_plane_state *plane_state,
 			pipeline = true;
 
 		if (i == 0)
-			ret = hdr_curve(state, &cfg->decode);
+			ret = hdr_stage(colorop, state, &cfg->decode,
+					&cfg->decode_lut);
 		else if (i == 1)
-			ret = hdr_ctm(state, cfg->matrix);
+			ret = hdr_ctm(state, cfg->matrix, &cfg->offset);
 		else
-			ret = hdr_curve(state, &cfg->encode);
+			ret = hdr_stage(colorop, state, &cfg->encode,
+					&cfg->encode_lut);
 		if (ret)
 			return ret;
+	}
+
+	/* The curves have no way to take an offset. Less than a code is fine. */
+	if (cfg->encode != HDR_LUT) {
+		if (abs(cfg->offset) > HDR_ONE / 4096)
+			return -EINVAL;
+		cfg->offset = 0;
 	}
 
 	cfg->on = pipeline || signal->type != EXYNOS_DPP_SIGNAL_PANEL;
@@ -208,15 +412,22 @@ static int zuma_hdr_resolve(const struct drm_plane_state *plane_state,
 		 * Decoding the signal undoes the last step of a pipeline that
 		 * makes it, so the two can be left out.
 		 */
+		if (pipeline && cfg->encode == HDR_LUT &&
+		    hdr_lut_is_gamma22(cfg, &scale))
+			cfg->encode = HDR_GAMMA22;
+
 		if (!pipeline)
 			cfg->decode = curve;
 		else if (cfg->encode != curve)
 			return -EINVAL;
 
 		cfg->encode = HDR_GAMMA22;
+		cfg->offset = 0;
 		hdr_matrix_mul(cfg->matrix, signal->gamut, cfg->matrix);
 		if (curve == HDR_PQ)
 			scale = div_s64(HDR_ONE * HDR_PQ_REF, signal->peak);
+		else
+			scale = hdr_mul(scale, signal->gain);
 	} else if (cfg->encode == HDR_PQ) {
 		scale = div_s64(HDR_ONE, HDR_PQ_FULL);
 	}
@@ -277,11 +488,71 @@ static u32 hdr_coef(s64 val, int exp)
 	return min(coef, ZP_HDR_GM_MAX) | (val < 0 ? ZP_HDR_GM_NEGATIVE : 0);
 }
 
+/*
+ * For a table of userspace, take the points of one of ours that bends alike:
+ * the one for PQ if it is as steep as that, or else the one for a gamma.
+ */
+static void hdr_set_decoder(struct exynos_dpp_context *dpp,
+			    const struct zuma_hdr_config *cfg)
+{
+	const struct zuma_hdr_tables *tables;
+	u16 out[ZP_HDR_EOTF_POINTS];
+	bool steep;
+	int i;
+
+	if (cfg->decode != HDR_LUT) {
+		tables = &zuma_hdr_tables[cfg->decode];
+		memcpy(out, tables->eotf_out, sizeof(out));
+	} else {
+		steep = hdr_lut(&cfg->decode_lut, HDR_LIGHT_ONE / 2) <
+			HDR_LIGHT_ONE / 20;
+		tables = &zuma_hdr_tables[steep ? HDR_PQ : HDR_GAMMA22];
+		for (i = 0; i < ZP_HDR_EOTF_POINTS; i++)
+			out[i] = hdr_light_to_float(hdr_lut(&cfg->decode_lut,
+				div_u64(min(tables->eotf_in[i], 1023) *
+					HDR_LIGHT_ONE, 1023)));
+	}
+
+	hdr_write_table(dpp, ZP_HDR_EOTF_IN(0), tables->eotf_in,
+			ZP_HDR_EOTF_POINTS);
+	hdr_write_table(dpp, ZP_HDR_EOTF_OUT(0), out, ZP_HDR_EOTF_POINTS);
+}
+
+static void hdr_set_encoder(struct exynos_dpp_context *dpp,
+			    const struct zuma_hdr_config *cfg)
+{
+	s64 offset = cfg->offset * (s64)BIT(32 - HDR_FRAC);
+	const struct zuma_hdr_tables *tables;
+	u16 out[ZP_HDR_OETF_POINTS];
+	bool steep;
+	u64 light;
+	int i;
+
+	if (cfg->encode != HDR_LUT) {
+		tables = &zuma_hdr_tables[cfg->encode];
+		memcpy(out, tables->oetf_out, sizeof(out));
+	} else {
+		steep = hdr_lut(&cfg->encode_lut, HDR_LIGHT_ONE / 100 + offset) >
+			HDR_LIGHT_ONE / 3;
+		tables = &zuma_hdr_tables[steep ? HDR_PQ : HDR_GAMMA22];
+		for (i = 0; i < ZP_HDR_OETF_POINTS; i++) {
+			/* the encoder drops the two bits at the bottom */
+			light = hdr_float_to_light(min(tables->oetf_in[i] << 2,
+						       ZP_HDR_FLOAT_ONE));
+			light = hdr_lut(&cfg->encode_lut, light + offset);
+			out[i] = (light * 1023 + HDR_LIGHT_ONE / 2) >> 32;
+		}
+	}
+
+	hdr_write_table(dpp, ZP_HDR_OETF_IN(0), tables->oetf_in,
+			ZP_HDR_OETF_POINTS);
+	hdr_write_table(dpp, ZP_HDR_OETF_OUT(0), out, ZP_HDR_OETF_POINTS);
+}
+
 void zuma_hdr_update(struct exynos_dpp_context *dpp,
 		     const struct drm_plane_state *state,
 		     const struct exynos_dpp_signal *signal)
 {
-	const struct zuma_hdr_tables *tables;
 	struct zuma_hdr_config cfg;
 	int i, exp = 0;
 	s64 max = 0;
@@ -291,16 +562,8 @@ void zuma_hdr_update(struct exynos_dpp_context *dpp,
 		return;
 	}
 
-	tables = &zuma_hdr_tables[cfg.decode];
-	hdr_write_table(dpp, ZP_HDR_EOTF_IN(0), tables->eotf_in,
-			ZP_HDR_EOTF_POINTS);
-	hdr_write_table(dpp, ZP_HDR_EOTF_OUT(0), tables->eotf_out,
-			ZP_HDR_EOTF_POINTS);
-	tables = &zuma_hdr_tables[cfg.encode];
-	hdr_write_table(dpp, ZP_HDR_OETF_IN(0), tables->oetf_in,
-			ZP_HDR_OETF_POINTS);
-	hdr_write_table(dpp, ZP_HDR_OETF_OUT(0), tables->oetf_out,
-			ZP_HDR_OETF_POINTS);
+	hdr_set_decoder(dpp, &cfg);
+	hdr_set_encoder(dpp, &cfg);
 
 	/* No coefficient can reach 2, so have the decoder multiply as well. */
 	for (i = 0; i < 9; i++)
@@ -366,7 +629,12 @@ bool zuma_hdr_ycbcr(const struct drm_plane_state *state,
 	return true;
 }
 
-int zuma_hdr_init_plane(struct drm_plane *plane, bool ycbcr)
+/*
+ * Adds a pipeline of a YCbCr conversion, for the planes that can, a curve, a
+ * matrix and another curve, with the curves either of a kind or a table.
+ */
+static int hdr_add_pipeline(struct drm_plane *plane, bool ycbcr, bool luts,
+			    struct drm_prop_enum_list *pipeline)
 {
 	const u64 eotfs = BIT(DRM_COLOROP_1D_CURVE_SRGB_EOTF) |
 			  BIT(DRM_COLOROP_1D_CURVE_PQ_125_EOTF) |
@@ -381,7 +649,6 @@ int zuma_hdr_init_plane(struct drm_plane *plane, bool ycbcr)
 			     BIT(DRM_COLOROP_FM_YCBCR2020_NC_FULL_RGB) |
 			     BIT(DRM_COLOROP_FM_YCBCR2020_NC_LIMITED_RGB);
 	struct drm_device *dev = plane->dev;
-	struct drm_prop_enum_list pipeline = { };
 	struct drm_colorop *ops[4] = { };
 	int i, n = 0, ret;
 
@@ -401,6 +668,12 @@ int zuma_hdr_init_plane(struct drm_plane *plane, bool ycbcr)
 			ret = drm_plane_colorop_ctm_3x4_init(dev, op, plane,
 					&zuma_colorop_funcs,
 					DRM_COLOROP_FLAG_ALLOW_BYPASS);
+		else if (luts)
+			ret = drm_plane_colorop_curve_1d_lut_init(dev, op, plane,
+					&zuma_colorop_funcs,
+					i == 1 ? HDR_DECODE_LUT : HDR_ENCODE_LUT,
+					DRM_COLOROP_LUT1D_INTERPOLATION_LINEAR,
+					DRM_COLOROP_FLAG_ALLOW_BYPASS);
 		else
 			ret = drm_plane_colorop_curve_1d_init(dev, op, plane,
 					&zuma_colorop_funcs,
@@ -416,20 +689,34 @@ int zuma_hdr_init_plane(struct drm_plane *plane, bool ycbcr)
 		ops[n++] = op;
 	}
 
-	pipeline.type = ops[0]->base.id;
-	pipeline.name = kasprintf(GFP_KERNEL, "Color Pipeline %d", pipeline.type);
-	if (!pipeline.name) {
-		ret = -ENOMEM;
-		goto err;
-	}
-
-	ret = drm_plane_create_color_pipeline_property(plane, &pipeline, 1);
-	kfree(pipeline.name);
-	if (!ret)
+	pipeline->type = ops[0]->base.id;
+	pipeline->name = kasprintf(GFP_KERNEL, "Color Pipeline %d",
+				   pipeline->type);
+	if (pipeline->name)
 		return 0;
 
+	ret = -ENOMEM;
 err:
 	while (n--)
 		drm_colorop_destroy(ops[n]);
+	return ret;
+}
+
+int zuma_hdr_init_plane(struct drm_plane *plane, bool ycbcr)
+{
+	struct drm_prop_enum_list pipelines[2] = { };
+	int ret;
+
+	ret = hdr_add_pipeline(plane, ycbcr, false, &pipelines[0]);
+	if (!ret)
+		ret = hdr_add_pipeline(plane, ycbcr, true, &pipelines[1]);
+	if (!ret)
+		ret = drm_plane_create_color_pipeline_property(plane, pipelines,
+							       ARRAY_SIZE(pipelines));
+
+	/* the colorops go with the device */
+	kfree(pipelines[0].name);
+	kfree(pipelines[1].name);
+
 	return ret;
 }
