@@ -284,6 +284,7 @@ enum exynos_dpp_signal_type {
 struct exynos_dpp_signal {
 	enum exynos_dpp_signal_type type;
 	unsigned int peak;	/* how bright the panel gets, in nits */
+	s64 gain;		/* of that for 1.0 if not PQ, in fixed point */
 	s64 gamut[9];		/* BT.2020 to the panel, in fixed point */
 };
 
@@ -313,6 +314,10 @@ struct exynos_dpp_ops {
 
 extern const struct exynos_dpp_ops zuma_dpp_ops;
 
+struct drm_property_blob;
+
+bool zuma_hdr_signal_lut(const struct drm_property_blob *blob,
+			 struct exynos_dpp_signal *signal);
 int zuma_hdr_init_plane(struct drm_plane *plane, bool ycbcr);
 int zuma_hdr_check(const struct drm_plane_state *state,
 		   struct drm_atomic_commit *commit,
