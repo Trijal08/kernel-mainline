@@ -226,6 +226,12 @@ static const struct exynos_bts_master_data zumapro_masters[] = {
 		.num_policies = ARRAY_SIZE(zumapro_mfc_policies),
 	},
 	{
+		/* Its bandwidth alone tells how fast memory has to be */
+		.id = ZUMAPRO_BTS_MASTER_BIGWAVE,
+		.name = "bigwave",
+		.bus_width = 16,
+	},
+	{
 		.id = ZUMAPRO_BTS_MASTER_DISP,
 		.name = "disp",
 		.bus_width = 32,
