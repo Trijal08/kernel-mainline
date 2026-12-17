@@ -226,6 +226,12 @@ static const struct exynos_bts_master_data gs401_masters[] = {
 		.num_policies = ARRAY_SIZE(gs401_mfc_policies),
 	},
 	{
+		/* Its bandwidth alone tells how fast memory has to be */
+		.id = GS401_BTS_MASTER_BIGWAVE,
+		.name = "bigwave",
+		.bus_width = 16,
+	},
+	{
 		.id = GS401_BTS_MASTER_DISP,
 		.name = "disp",
 		.bus_width = 32,
