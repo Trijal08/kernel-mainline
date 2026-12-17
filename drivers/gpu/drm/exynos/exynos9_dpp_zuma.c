@@ -289,9 +289,8 @@ static bool zuma_dpp_format_mod_supported(struct exynos_drm_plane *plane,
 		return false;
 
 	/*
-	 * Half floats get no more than 10 bits here, at twice the bandwidth.
-	 * Compositors take the deepest format there is for what they draw
-	 * themselves, so only offer them for buffers of somebody else's.
+	 * The DMA makes 10-bit codes of half floats, for twice the bandwidth.
+	 * There is nothing to gain from that for a whole screen.
 	 */
 	if (plane->config->type == DRM_PLANE_TYPE_PRIMARY &&
 	    (fourcc == DRM_FORMAT_ARGB16161616F ||
@@ -422,7 +421,7 @@ static void zuma_dpp_set_scaler(struct exynos_dpp_context *dpp,
 {
 	unsigned int src_w = drm_rect_width(src), src_h = drm_rect_height(src);
 	unsigned int dst_w = drm_rect_width(dst), dst_h = drm_rect_height(dst);
-	/* four channels to a bank, as the downstream driver shares them out */
+	/* a bank is shared by four channels */
 	unsigned int bank = dpp->type / 4;
 	unsigned int set, phase, tap;
 	u32 h_ratio, v_ratio;
@@ -643,6 +642,9 @@ static int zuma_dpp_init(struct exynos_dpp_context *dpp,
 			 struct platform_device *pdev)
 {
 	struct resource *res;
+
+	/* as they are wired up, which is not by fetch block */
+	dpp->port = dpp->type >= 4 && dpp->type <= 10;
 
 	/* Shared by the seven channels of a fetch block, so not claimed. */
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "scl-coef");
