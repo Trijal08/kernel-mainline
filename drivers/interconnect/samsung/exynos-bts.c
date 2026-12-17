@@ -12,6 +12,7 @@
 #include <linux/devfreq.h>
 #include <linux/interconnect-provider.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -36,6 +37,9 @@
 #define BTS_XCON_QOS_OVERRIDE	BIT(8)
 #define BTS_XCON_QOS		GENMASK(15, 12)
 #define BTS_BLOCK_UPPER		GENMASK(15, 0)
+
+#define BTS_RATE_POLL_US	100
+#define BTS_RATE_TIMEOUT_US	20000
 
 #define BTS_NUM_CHANNELS	4U
 #define BTS_MIF_BUS_WIDTH	16U
@@ -399,16 +403,20 @@ static u32 exynos_bts_int_floor(u32 total_bw, u32 peak_freq)
 /* CCF can discard the provider's set_rate error; check the recalculated rate. */
 static int exynos_bts_set_rate(struct clk *clk, unsigned long rate)
 {
+	unsigned long cur;
 	int ret;
 
 	/* Refresh CCF before its same-rate shortcut, including after sleep. */
 	if (!clk_get_rate(clk))
 		return -EIO;
 	ret = clk_set_rate(clk, rate);
-
 	if (ret)
 		return ret;
-	return clk_get_rate(clk) == rate ? 0 : -EIO;
+
+	/* The firmware may take the request now and act on it in a while. */
+	return read_poll_timeout(clk_get_rate, cur, cur == rate,
+				 BTS_RATE_POLL_US, BTS_RATE_TIMEOUT_US, false,
+				 clk) ? -EIO : 0;
 }
 
 static int exynos_bts_set_active(struct exynos_bts *bts, u32 total_bw,
