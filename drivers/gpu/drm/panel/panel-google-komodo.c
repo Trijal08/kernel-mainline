@@ -58,6 +58,7 @@ struct komodo_panel {
 	struct delayed_work fade_work;
 	bool enabled;
 	bool fading;
+	bool low_power;
 	u16 brightness;
 };
 
@@ -208,6 +209,7 @@ static const u8 komodo_edid[] = {
 #define KOMODO_MAX_HZ		120
 
 #define KOMODO_WRCTRLD_BCTRL	0x20
+#define KOMODO_WRCTRLD_LOW_POWER	0x04
 #define KOMODO_WRCTRLD_FADE	0x08
 #define KOMODO_WRCTRLD_HBM	0xc0
 
@@ -243,6 +245,12 @@ struct komodo_mode {
 	 * frames, or zero to hold the mode's rate. See komodo_set_refresh().
 	 */
 	u8 idle_hz;
+	/*
+	 * Runs the panel in its low power state, where it has three levels of
+	 * brightness, with some 50 nits for the highest. Good for something
+	 * mostly black that is on all the time.
+	 */
+	bool low_power;
 };
 
 #define KOMODO_MODE(w, hfp, hsa, hbp, h, vfp, vsa, vbp, hz, flags)	\
@@ -263,7 +271,7 @@ struct komodo_mode {
 	}
 
 /*
- * WQHD (1344x2992) and FHD (1008x2244), each selectable at 60/120 Hz. WQHD
+ * WQHD (1344x2992) and FHD (1008x2244), each selectable at 30/60/120 Hz. WQHD
  * 120 Hz is the preferred/default; the others are reachable via a modeset. The
  * DDIC switches resolution through the image-size (0xC3) and bit-depth (0xF2)
  * selectors and a matching DSC PPS, all carried per-mode here.
@@ -286,6 +294,14 @@ static const struct komodo_mode komodo_modes[] = {
 		KOMODO_MODE(1008, 80, 24, 38, 2244, 12, 4, 20, 60, 0),
 		.dsc = &komodo_fhd_dsc, .image_conf = 0x0D, .depth_conf = 0x81,
 		.idle_hz = 1,
+	}, {
+		KOMODO_MODE(1344, 80, 24, 42, 2992, 12, 4, 22, 30, 0),
+		.dsc = &komodo_wqhd_dsc, .image_conf = 0x0C, .depth_conf = 0x01,
+		.idle_hz = 1, .low_power = true,
+	}, {
+		KOMODO_MODE(1008, 80, 24, 38, 2244, 12, 4, 20, 30, 0),
+		.dsc = &komodo_fhd_dsc, .image_conf = 0x0D, .depth_conf = 0x81,
+		.idle_hz = 1, .low_power = true,
 	},
 };
 
@@ -336,6 +352,7 @@ static int komodo_panel_disable(struct drm_panel *panel)
 				  sizeof((const u8[]){ seq }))
 
 static const struct komodo_mode *komodo_cur_mode(struct komodo_panel *ctx);
+static void komodo_enter_low_power(struct komodo_panel *ctx);
 
 /*
  * Tell the DDIC what to scan the panel at.
@@ -424,6 +441,49 @@ static void komodo_set_refresh(struct mipi_dsi_device *dsi,
 	km4_feat(dsi, 0xF7, 0x0F);
 }
 
+/* All that depends on the mode but the resolution, for a panel that is on. */
+static void komodo_set_features(struct mipi_dsi_device *dsi,
+				const struct komodo_mode *km)
+{
+	km4_feat(dsi, 0xF0, 0x5A, 0x5A);				/* unlock */
+	/* HBM / IRC (flat default) */
+	km4_feat(dsi, 0xB0, 0x02, 0x00, 0x92);
+	km4_feat(dsi, 0x92, 0x00, 0x00, 0xFF, 0xD0);
+	/* SP / burn-in settings */
+	km4_feat(dsi, 0xB0, 0x02, 0xF3, 0x68);
+	km4_feat(dsi, 0x68, 0x12, 0x16, 0x0B, 0x22, 0x23, 0x19);
+	/* operating mode: HS */
+	km4_feat(dsi, 0xF2, 0x01);
+	km4_feat(dsi, 0x60, 0x00);
+	/*
+	 * Left at the value the panel has always run with. These two are the
+	 * only part of the sequence the vendor driver makes conditional on its
+	 * "mrr v1" mode, which a shipping build does not use, so it leaves
+	 * them alone; this keeps the known state rather than inventing one.
+	 */
+	km4_feat(dsi, 0xB0, 0x00, 0x10, 0xBD);
+	km4_feat(dsi, 0xBD, 0x00);
+	km4_feat(dsi, 0xB0, 0x00, 0x82, 0xBD);
+	km4_feat(dsi, 0xBD, 0x00, 0x00, 0x00, 0x00);
+	/* manual FI off */
+	km4_feat(dsi, 0xB0, 0x00, 0x10, 0xBD);
+	km4_feat(dsi, 0xBD, 0x00);
+	km4_feat(dsi, 0xB0, 0x00, 0x82, 0xBD);
+	km4_feat(dsi, 0xBD, 0x00, 0x00);
+	km4_feat(dsi, 0xB0, 0x00, 0x80, 0xBD);
+	km4_feat(dsi, 0xBD, 0x16);
+	/* TSP sync */
+	km4_feat(dsi, 0xB0, 0x00, 0x3C, 0xB9);
+	km4_feat(dsi, 0xB9, 0x19, 0x09);
+	km4_feat(dsi, 0xB0, 0x00, 0x05, 0xF2);
+	km4_feat(dsi, 0xF2, 0xD0);
+	km4_feat(dsi, 0xB0, 0x00, 0x41, 0xB9);
+	km4_feat(dsi, 0xB9, 0x02);
+	/* TE, early exit and the scan rate itself. */
+	komodo_set_refresh(dsi, km, false);
+	km4_feat(dsi, 0xF0, 0xA5, 0xA5);				/* lock */
+}
+
 /*
  * The bootloader powered the panel and ran its full init, but the DECON now
  * drives a freshly-programmed dual-DSC command stream. (Re)program the panel's
@@ -488,48 +548,7 @@ static int komodo_panel_enable(struct drm_panel *panel)
 	km4_feat(dsi, 0xF2, km->depth_conf);			/* bit depth */
 	km4_feat(dsi, 0xF0, 0xA5, 0xA5);				/* lock */
 
-	/*
-	 * Full vendor km4_set_panel_feat() block for a fresh 60Hz HS enable
-	 * (mrr-v1, no idle/HBM/VRR, IRC flat default). Sent as flat DCS writes
-	 * to the running (bootloader-lit) panel.
-	 */
-	km4_feat(dsi, 0xF0, 0x5A, 0x5A);				/* unlock */
-	/* HBM / IRC (flat default) */
-	km4_feat(dsi, 0xB0, 0x02, 0x00, 0x92);
-	km4_feat(dsi, 0x92, 0x00, 0x00, 0xFF, 0xD0);
-	/* SP / burn-in settings */
-	km4_feat(dsi, 0xB0, 0x02, 0xF3, 0x68);
-	km4_feat(dsi, 0x68, 0x12, 0x16, 0x0B, 0x22, 0x23, 0x19);
-	/* operating mode: HS */
-	km4_feat(dsi, 0xF2, 0x01);
-	km4_feat(dsi, 0x60, 0x00);
-	/*
-	 * Left at the value the panel has always run with. These two are the
-	 * only part of the sequence the vendor driver makes conditional on its
-	 * "mrr v1" mode, which a shipping build does not use, so it leaves
-	 * them alone; this keeps the known state rather than inventing one.
-	 */
-	km4_feat(dsi, 0xB0, 0x00, 0x10, 0xBD);
-	km4_feat(dsi, 0xBD, 0x00);
-	km4_feat(dsi, 0xB0, 0x00, 0x82, 0xBD);
-	km4_feat(dsi, 0xBD, 0x00, 0x00, 0x00, 0x00);
-	/* manual FI off */
-	km4_feat(dsi, 0xB0, 0x00, 0x10, 0xBD);
-	km4_feat(dsi, 0xBD, 0x00);
-	km4_feat(dsi, 0xB0, 0x00, 0x82, 0xBD);
-	km4_feat(dsi, 0xBD, 0x00, 0x00);
-	km4_feat(dsi, 0xB0, 0x00, 0x80, 0xBD);
-	km4_feat(dsi, 0xBD, 0x16);
-	/* TSP sync */
-	km4_feat(dsi, 0xB0, 0x00, 0x3C, 0xB9);
-	km4_feat(dsi, 0xB9, 0x19, 0x09);
-	km4_feat(dsi, 0xB0, 0x00, 0x05, 0xF2);
-	km4_feat(dsi, 0xF2, 0xD0);
-	km4_feat(dsi, 0xB0, 0x00, 0x41, 0xB9);
-	km4_feat(dsi, 0xB9, 0x02);
-	/* TE, early exit and the scan rate itself. */
-	komodo_set_refresh(dsi, km, false);
-	km4_feat(dsi, 0xF0, 0xA5, 0xA5);				/* lock */
+	komodo_set_features(dsi, km);
 
 	/* Brightness control on; the backlight picks high brightness later. */
 	ctx->hbm = false;
@@ -540,7 +559,10 @@ static int komodo_panel_enable(struct drm_panel *panel)
 	scoped_guard(mutex, &ctx->lock) {
 		ctx->enabled = true;
 		ctx->fading = false;
+		ctx->low_power = false;
 		ctx->brightness = 0;
+		if (km->low_power)
+			komodo_enter_low_power(ctx);
 	}
 
 	return 0;
@@ -638,6 +660,122 @@ static void komodo_hold_refresh(struct komodo_panel *ctx)
 	km4_feat(dsi, 0xF0, 0xA5, 0xA5);			/* lock */
 }
 
+/*
+ * Brightness is a 12-bit level programmed over DSI. Up to 3271 the panel gives
+ * some 1250 nits. The levels above belong to its high brightness mode, which
+ * has to be switched on to get any more out of it. Compositors use that range
+ * to make room for the highlights of HDR content.
+ */
+#define KOMODO_BRIGHTNESS_MAX		4095
+#define KOMODO_BRIGHTNESS_DEFAULT	1300
+#define KOMODO_BRIGHTNESS_NORMAL_MAX	3271
+/* longer than any fade takes */
+#define KOMODO_FADE_MS			600
+
+/* what the low power state has to choose from, and up to where to take it */
+static const struct {
+	u16 max, level;
+} komodo_lp_levels[] = {
+	{ 240, 0x0b0 },		/* 2 nits */
+	{ 686, 0x16d },		/* 10 nits */
+	{ U16_MAX, 0x2f6 },	/* 50 nits */
+};
+
+static int komodo_write_control(struct komodo_panel *ctx)
+{
+	u8 val = KOMODO_WRCTRLD_BCTRL;
+
+	if (ctx->hbm)
+		val |= KOMODO_WRCTRLD_HBM;
+	if (ctx->fading)
+		val |= KOMODO_WRCTRLD_FADE;
+
+	return km4_feat(ctx->dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY, val);
+}
+
+/* Programs a level, and high brightness mode to go with it. */
+static int komodo_write_level(struct komodo_panel *ctx, u16 brightness)
+{
+	bool hbm = brightness > KOMODO_BRIGHTNESS_NORMAL_MAX;
+	unsigned int i = 0;
+	int ret;
+
+	if (ctx->low_power) {
+		while (brightness > komodo_lp_levels[i].max)
+			i++;
+		if (brightness)
+			brightness = komodo_lp_levels[i].level;
+	} else if (hbm != ctx->hbm) {
+		ctx->hbm = hbm;
+		ret = komodo_write_control(ctx);
+		if (ret < 0)
+			return ret;
+	}
+
+	return mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, brightness);
+}
+
+/* The longest that the panel takes for a frame with the full rate held. */
+#define KOMODO_LP_FRAME_US	33400
+
+static void komodo_enter_low_power(struct komodo_panel *ctx)
+{
+	struct mipi_dsi_device *dsi = ctx->dsi;
+
+	/* without this, the change is seen */
+	komodo_hold_refresh(ctx);
+	fsleep(KOMODO_LP_FRAME_US);
+
+	km4_feat(dsi, 0xF0, 0x5A, 0x5A);			/* unlock */
+	km4_feat(dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY,
+		 KOMODO_WRCTRLD_BCTRL | KOMODO_WRCTRLD_LOW_POWER);
+	km4_feat(dsi, 0xB9, 0x51);				/* TE: fixed */
+	/* early exit */
+	km4_feat(dsi, 0xB0, 0x00, 0xE8, 0xBD);
+	km4_feat(dsi, 0xBD, 0x00);
+	km4_feat(dsi, 0xB0, 0x00, 0x10, 0xBD);
+	km4_feat(dsi, 0xBD, 0x22);
+	km4_feat(dsi, 0xB0, 0x00, 0x82, 0xBD);
+	km4_feat(dsi, 0xBD, 0x22, 0x22, 0x22, 0x22);
+	km4_feat(dsi, 0xF7, 0x0F);
+	/* go down to 1 Hz without frames */
+	km4_feat(dsi, 0xB0, 0x00, 0x18, 0xBD);
+	km4_feat(dsi, 0xBD, 0x04, 0x00, 0x74);
+	km4_feat(dsi, 0xB0, 0x00, 0xB8, 0xBD);
+	km4_feat(dsi, 0xBD, 0x00, 0x08);
+	km4_feat(dsi, 0xB0, 0x00, 0xC8, 0xBD);
+	km4_feat(dsi, 0xBD, 0x03);
+	km4_feat(dsi, 0xBD, 0xA7);
+	km4_feat(dsi, 0xF7, 0x0F);
+	km4_feat(dsi, 0xF0, 0xA5, 0xA5);			/* lock */
+
+	ctx->low_power = true;
+	ctx->hbm = false;
+	ctx->fading = false;
+	komodo_write_level(ctx, ctx->brightness);
+}
+
+static void komodo_leave_low_power(struct komodo_panel *ctx)
+{
+	struct mipi_dsi_device *dsi = ctx->dsi;
+
+	km4_feat(dsi, 0xF0, 0x5A, 0x5A);			/* unlock */
+	km4_feat(dsi, 0xBD, 0x21);
+	km4_feat(dsi, 0xB0, 0x00, 0x01, 0x60);
+	km4_feat(dsi, 0x60, 0x00);
+	km4_feat(dsi, 0xF7, 0x0F);
+	km4_feat(dsi, 0xF0, 0xA5, 0xA5);			/* lock */
+
+	/* well after the frame that this is in has been shown */
+	fsleep(KOMODO_LP_FRAME_US + 5000);
+	km4_feat(dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY, KOMODO_WRCTRLD_BCTRL);
+	fsleep(KOMODO_LP_FRAME_US);
+
+	ctx->low_power = false;
+	komodo_set_features(dsi, komodo_cur_mode(ctx));
+	komodo_write_level(ctx, ctx->brightness);
+}
+
 /* Only the refresh rate is new, or whether it varies, and the panel is on. */
 static void komodo_refresh_mode_set(struct drm_bridge *bridge,
 				    const struct drm_display_mode *mode,
@@ -647,7 +785,19 @@ static void komodo_refresh_mode_set(struct drm_bridge *bridge,
 		container_of(bridge, struct komodo_refresh, bridge);
 	struct komodo_panel *ctx = refresh->ctx;
 
+	const struct komodo_mode *km = komodo_cur_mode(ctx);
+
 	guard(mutex)(&ctx->lock);
+
+	if (km->low_power) {
+		if (!ctx->low_power)
+			komodo_enter_low_power(ctx);
+		return;
+	}
+
+	if (ctx->low_power)
+		komodo_leave_low_power(ctx);
+
 	/* a fade holds the old rate, and sets the new one when it is over */
 	if (!ctx->fading)
 		komodo_apply_refresh(ctx);
@@ -664,30 +814,6 @@ static const struct drm_panel_funcs komodo_panel_funcs = {
 	.disable = komodo_panel_disable,
 	.get_modes = komodo_panel_get_modes,
 };
-
-/*
- * Brightness is a 12-bit level programmed over DSI. Up to 3271 the panel gives
- * some 1250 nits. The levels above belong to its high brightness mode, which
- * has to be switched on to get any more out of it. Compositors use that range
- * to make room for the highlights of HDR content.
- */
-#define KOMODO_BRIGHTNESS_MAX		4095
-#define KOMODO_BRIGHTNESS_DEFAULT	1300
-#define KOMODO_BRIGHTNESS_NORMAL_MAX	3271
-/* longer than any fade takes */
-#define KOMODO_FADE_MS			600
-
-static int komodo_write_control(struct komodo_panel *ctx)
-{
-	u8 val = KOMODO_WRCTRLD_BCTRL;
-
-	if (ctx->hbm)
-		val |= KOMODO_WRCTRLD_HBM;
-	if (ctx->fading)
-		val |= KOMODO_WRCTRLD_FADE;
-
-	return km4_feat(ctx->dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY, val);
-}
 
 static void komodo_fade_work(struct work_struct *work)
 {
@@ -713,26 +839,21 @@ static int komodo_bl_update_status(struct backlight_device *bl)
 	struct komodo_panel *ctx = bl_get_data(bl);
 	u16 brightness = backlight_get_brightness(bl);
 	bool hbm = brightness > KOMODO_BRIGHTNESS_NORMAL_MAX;
-	bool fade, hold;
 	int ret;
 
 	guard(mutex)(&ctx->lock);
 
-	fade = ctx->enabled && ctx->brightness && brightness &&
-	       brightness != ctx->brightness && hbm == ctx->hbm;
-	hold = fade && !ctx->fading;
-
-	if (hbm != ctx->hbm || hold) {
-		ctx->hbm = hbm;
-		ctx->fading |= fade;
-		if (hold)
-			komodo_hold_refresh(ctx);
+	if (ctx->enabled && !ctx->low_power && !ctx->fading &&
+	    ctx->brightness && brightness && brightness != ctx->brightness &&
+	    hbm == ctx->hbm) {
+		ctx->fading = true;
+		komodo_hold_refresh(ctx);
 		ret = komodo_write_control(ctx);
 		if (ret < 0)
 			return ret;
 	}
 
-	ret = mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, brightness);
+	ret = komodo_write_level(ctx, brightness);
 	if (ret < 0)
 		return ret;
 
