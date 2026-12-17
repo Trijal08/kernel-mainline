@@ -287,6 +287,9 @@ struct exynos_dpp_signal {
 	s64 gamut[9];		/* BT.2020 to the panel, in fixed point */
 };
 
+/* at most, for the channels of a DECON */
+#define EXYNOS_DPP_PORTS	2
+
 /* What every channel feeding a DECON has to agree on. */
 struct exynos_dpp_pipe {
 	unsigned int bpc;
@@ -332,6 +335,8 @@ struct exynos_dpp_context {
 	void __iomem *hdr;
 
 	u32 type;
+	/* to memory, shared with other channels */
+	unsigned int port;
 	struct clk *aclk;
 };
 
