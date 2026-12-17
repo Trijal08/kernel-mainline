@@ -815,6 +815,7 @@ struct s5p_mfc_fmt {
 	u32 num_planes;
 	u32 versions;
 	u32 flags;
+	bool is_10bit;
 };
 
 /*
@@ -897,7 +898,7 @@ static inline void s5p_mfc_dpb_plane_sizes_v16(const struct s5p_mfc_ctx *ctx,
 					       const struct s5p_mfc_fmt *fmt,
 					       int *luma, int *chroma)
 {
-	*luma = ctx->buf_width * ctx->buf_height;
+	*luma = ctx->buf_width * ctx->buf_height * (fmt->is_10bit ? 2 : 1);
 	*chroma = *luma / 2;
 	if (fmt->num_planes > 1) {
 		*luma = max_t(int, *luma, ctx->luma_dpb_min);
