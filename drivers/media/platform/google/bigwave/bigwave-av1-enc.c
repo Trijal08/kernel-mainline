@@ -469,16 +469,23 @@ static u32 bigwave_enc_target_bits(const struct bigwave_enc_params *p)
 	return div_u64((u64)p->bitrate * p->fps_den, max(p->fps_num, 1U));
 }
 
+/*
+ * The lowest segment is 15 below the frame's quantizer, and a segment at 0
+ * would be lossless, which the hardware does not code.
+ */
+#define BIGWAVE_ENC_MIN_QIDX		16U
+
 static u32 bigwave_enc_pick_qidx(struct bigwave_ctx *ctx)
 {
 	const struct bigwave_enc_params *p = &ctx->params;
 	struct bigwave_av1_enc *enc = &ctx->enc;
 
 	if (p->rc_mode == V4L2_MPEG_VIDEO_BITRATE_MODE_CQ)
-		return clamp((100 - p->quality) * 255 / 99, 1U, 255U);
+		return clamp((100 - p->quality) * 255 / 99, BIGWAVE_ENC_MIN_QIDX, 255U);
 
 	/* Key frames are worth more bits, as the frames after them build on them */
-	return enc->key ? max_t(int, enc->qidx_inter - 24, 1) : enc->qidx_inter;
+	return enc->key ? max_t(int, enc->qidx_inter - 24, BIGWAVE_ENC_MIN_QIDX) :
+			  enc->qidx_inter;
 }
 
 /*
@@ -509,7 +516,7 @@ static void bigwave_enc_rate_control(struct bigwave_ctx *ctx, u32 bytes)
 	if (p->rc_mode == V4L2_MPEG_VIDEO_BITRATE_MODE_VBR)
 		step = clamp(step, -6, 6);
 
-	enc->qidx_inter = clamp_t(int, enc->qidx_inter + step, 1, 255);
+	enc->qidx_inter = clamp_t(int, enc->qidx_inter + step, BIGWAVE_ENC_MIN_QIDX, 255);
 }
 
 /* ---- registers ---- */
