@@ -31,6 +31,7 @@
 
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
+#include <drm/drm_bridge.h>
 #include <drm/drm_connector.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_mipi_dsi.h>
@@ -59,10 +60,8 @@ struct caiman_panel {
 	 */
 	struct drm_connector *connector;
 	struct gpio_desc *reset_gpio;
-	/* mode the DDIC is currently programmed for; NULL before the first enable */
+	/* mode the DDIC is currently programmed for; NULL while the panel is off */
 	const struct caiman_mode *cur;
-	/* set by disable() when the pending modeset only changes the refresh rate */
-	bool rate_only;
 	/*
 	 * Frame-insertion floor in Hz, from the min_refresh_rate attribute. 0 or
 	 * anything not below the mode's rate means no insertion.
@@ -173,6 +172,12 @@ static const struct drm_dsc_config caiman_fhd_dsc = {
 	.dsc_version_major = 1,
 };
 
+/* For the host to find by our node, and change the refresh rate through. */
+struct caiman_refresh {
+	struct drm_bridge bridge;
+	struct caiman_panel *ctx;
+};
+
 static inline struct caiman_panel *to_caiman_panel(struct drm_panel *panel)
 {
 	return container_of(panel, struct caiman_panel, panel);
@@ -260,40 +265,24 @@ static int caiman_panel_prepare(struct drm_panel *panel)
 {
 	struct caiman_panel *ctx = to_caiman_panel(panel);
 
-	if (ctx->reset_gpio && !caiman_handoff && !ctx->rate_only)
+	if (ctx->reset_gpio && !caiman_handoff)
 		caiman_reset(ctx);
 	return 0;
 }
 
 /*
- * Sleep the panel down; the next enable fully re-initialises it.
- *
- * Except for a refresh-rate change. The DDIC switches 60/120 Hz through a
- * register write with the link untouched, and in command mode it keeps
- * self-refreshing its GRAM while the DECON and DSIM bounce, so tearing the
- * panel down here (display off, sleep in, hardware reset, full re-init, 120 ms)
- * is what makes an otherwise invisible switch blank the screen. Flag the
- * rate-only case and let prepare()/enable() take the short path.
- *
- * Same resolution means the DSC config, image-size and bit-depth selectors are
- * unchanged, so only the frequency select has to be re-sent.
+ * Sleep the panel down; the next enable fully re-initialises it. A change of
+ * refresh rate alone does not come through here: the host takes it to
+ * caiman_refresh_mode_set() with the panel on.
  */
 static int caiman_panel_disable(struct drm_panel *panel)
 {
 	struct caiman_panel *ctx = to_caiman_panel(panel);
-	const struct caiman_mode *next = caiman_cur_mode(ctx);
 
 	if (caiman_handoff)
 		return 0;
 
 	guard(mutex)(&ctx->lock);
-	ctx->rate_only = ctx->cur && next &&
-			 next->dsc == ctx->cur->dsc &&
-			 drm_mode_vrefresh(&next->mode) !=
-			 drm_mode_vrefresh(&ctx->cur->mode);
-	if (ctx->rate_only)
-		return 0;
-
 	mipi_dsi_dcs_set_display_off(ctx->dsi);
 	mipi_dsi_dcs_enter_sleep_mode(ctx->dsi);
 	ctx->cur = NULL;
@@ -445,20 +434,9 @@ static int caiman_panel_enable(struct drm_panel *panel)
 	if (caiman_handoff)
 		return 0;
 
-	if (!cm)
-		cm = &caiman_modes[0];
 	mode = &cm->mode;
 	xe = mode->hdisplay - 1;
 	ye = mode->vdisplay - 1;
-
-	/* Rate-only switch: the DDIC is still lit and configured, just retune. */
-	if (ctx->rate_only) {
-		guard(mutex)(&ctx->lock);
-		ctx->rate_only = false;
-		ctx->cur = cm;
-		caiman_apply_rate(ctx, cm);
-		return 0;
-	}
 
 	/*
 	 * Full power-on (vendor cm4_enable, needs_reset path): the panel was just
@@ -577,30 +555,69 @@ static int caiman_panel_get_modes(struct drm_panel *panel,
 }
 
 /*
- * Find the descriptor for the mode being committed. drm_panel has no mode_set,
- * so reach it through the cached connector's atomic state; the state is already
- * swapped by commit_tail, so this is the incoming mode during both the disable
- * and the enable phase of a modeset. NULL when the connector is not headed for
- * an active CRTC (a real power-off, not a mode change).
+ * The descriptor of a mode, or the preferred one if there is none. The modes
+ * at 60 and 120 Hz have the same timings and differ in the clock.
+ */
+static const struct caiman_mode *
+caiman_find_mode(const struct drm_display_mode *mode)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(caiman_modes); i++)
+		if (drm_mode_match(mode, &caiman_modes[i].mode,
+				   DRM_MODE_MATCH_TIMINGS |
+				   DRM_MODE_MATCH_CLOCK))
+			return &caiman_modes[i];
+
+	return &caiman_modes[0];
+}
+
+/*
+ * The same for the mode being enabled. drm_panel has no mode_set, so reach it
+ * through the cached connector's atomic state, which commit_tail has swapped
+ * in by the time enable() runs.
  */
 static const struct caiman_mode *caiman_cur_mode(struct caiman_panel *ctx)
 {
 	struct drm_connector *conn = ctx->connector;
-	const struct drm_display_mode *cur;
-	unsigned int i;
 
 	if (!conn || !conn->state || !conn->state->crtc ||
-	    !conn->state->crtc->state || !conn->state->crtc->state->active)
-		return NULL;
+	    !conn->state->crtc->state)
+		return &caiman_modes[0];
 
-	cur = &conn->state->crtc->state->adjusted_mode;
-	for (i = 0; i < ARRAY_SIZE(caiman_modes); i++)
-		if (drm_mode_match(cur, &caiman_modes[i].mode,
-				   DRM_MODE_MATCH_TIMINGS))
-			return &caiman_modes[i];
-
-	return NULL;
+	return caiman_find_mode(&conn->state->crtc->state->adjusted_mode);
 }
+
+/*
+ * The host tells of every mode here: ahead of a modeset, with the panel off,
+ * and in place of one when only the refresh rate is new, with the panel on.
+ * The DDIC changes rate from a register write with the link untouched, so the
+ * second case needs nothing else; enable() does the rest in the first.
+ */
+static void caiman_refresh_mode_set(struct drm_bridge *bridge,
+				    const struct drm_display_mode *mode,
+				    const struct drm_display_mode *adjusted)
+{
+	struct caiman_refresh *refresh =
+		container_of(bridge, struct caiman_refresh, bridge);
+	struct caiman_panel *ctx = refresh->ctx;
+	const struct caiman_mode *cm = caiman_find_mode(adjusted);
+
+	/* the host wants to know this before it comes to enabling the panel */
+	ctx->dsi->dsc = (struct drm_dsc_config *)cm->dsc;
+
+	guard(mutex)(&ctx->lock);
+
+	if (!ctx->cur)
+		return;
+
+	ctx->cur = cm;
+	caiman_apply_rate(ctx, cm);
+}
+
+static const struct drm_bridge_funcs caiman_refresh_funcs = {
+	.mode_set = caiman_refresh_mode_set,
+};
 
 static const struct drm_panel_funcs caiman_panel_funcs = {
 	.prepare = caiman_panel_prepare,
@@ -709,6 +726,7 @@ static const struct attribute_group caiman_attr_group = {
 static int caiman_panel_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
+	struct caiman_refresh *refresh;
 	struct caiman_panel *ctx;
 	int ret;
 
@@ -758,6 +776,21 @@ static int caiman_panel_probe(struct mipi_dsi_device *dsi)
 	dsi->mode_flags = MIPI_DSI_CLOCK_NON_CONTINUOUS;
 
 	ctx->panel.prepare_prev_first = true;
+
+	/*
+	 * Before drm_panel_add(): that puts the panel's own bridge under the
+	 * same node, and the host takes the first one it finds there.
+	 */
+	refresh = devm_drm_bridge_alloc(dev, struct caiman_refresh, bridge,
+					&caiman_refresh_funcs);
+	if (IS_ERR(refresh))
+		return PTR_ERR(refresh);
+
+	refresh->ctx = ctx;
+	refresh->bridge.of_node = dev->of_node;
+	ret = devm_drm_bridge_add(dev, &refresh->bridge);
+	if (ret)
+		return ret;
 
 	ret = caiman_panel_backlight_init(ctx);
 	if (ret)
