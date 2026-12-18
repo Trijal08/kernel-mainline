@@ -323,12 +323,14 @@ static const struct drm_plane_helper_funcs plane_helper_funcs = {
 };
 
 static void exynos_plane_attach_zpos_property(struct drm_plane *plane,
-					      int zpos, bool immutable)
+					      int zpos, unsigned int max_zpos,
+					      bool immutable)
 {
 	if (immutable)
 		drm_plane_create_zpos_immutable_property(plane, zpos);
 	else
-		drm_plane_create_zpos_property(plane, zpos, 0, MAX_PLANE - 1);
+		drm_plane_create_zpos_property(plane, zpos, 0,
+					       max_zpos ?: MAX_PLANE - 1);
 }
 
 int exynos_plane_init(struct drm_device *dev,
@@ -359,6 +361,7 @@ int exynos_plane_init(struct drm_device *dev,
 	drm_plane_helper_add(&exynos_plane->base, &plane_helper_funcs);
 
 	exynos_plane_attach_zpos_property(&exynos_plane->base, config->zpos,
+					  config->max_zpos,
 			   !(config->capabilities & EXYNOS_DRM_PLANE_CAP_ZPOS));
 
 	if (config->capabilities & EXYNOS_DRM_PLANE_CAP_PIX_BLEND)
