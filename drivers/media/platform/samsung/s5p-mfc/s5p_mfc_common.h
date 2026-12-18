@@ -271,6 +271,7 @@ struct s5p_mfc_variant {
 	bool		use_clock_gating;
 	const struct v4l2_frmsize_stepwise *enc_frmsize;
 	const struct v4l2_frmsize_stepwise *dec_frmsize;
+	const struct s5p_mfc_qos_data *qos;
 };
 
 /**
