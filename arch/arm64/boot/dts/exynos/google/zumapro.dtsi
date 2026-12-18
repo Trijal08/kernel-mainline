@@ -5180,12 +5180,13 @@
 			operating-points-v2 = <&disp_opp_table>;
 			decon,id = <0>;
 			/*
-			 * One channel per window, from the bottom to the top.
-			 * GF0 is the first, as it is the one the bootloader
-			 * hands over already feeding the panel. Those that take
-			 * video go to the top, where it is most likely wanted.
+			 * One channel per plane, the primary first. It can read
+			 * video, so that a video can go on it, or below it with
+			 * the rest above. Then those that only read RGB, and the
+			 * other ones that take video.
 			 */
-			dpps = <&dpp_l0>,
+			dpps = <&dpp_l1>,
+			       <&dpp_l0>,
 			       <&dpp_l2>,
 			       <&dpp_l4>,
 			       <&dpp_l6>,
@@ -5193,7 +5194,6 @@
 			       <&dpp_l9>,
 			       <&dpp_l11>,
 			       <&dpp_l13>,
-			       <&dpp_l1>,
 			       <&dpp_l3>,
 			       <&dpp_l5>,
 			       <&dpp_l8>,
