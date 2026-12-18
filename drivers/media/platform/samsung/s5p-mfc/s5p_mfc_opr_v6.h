@@ -49,7 +49,6 @@
 #define ENC_HEVC_LOOP_FILTER_MAX	12
 #define ENC_HEVC_LEVEL_MAX		62
 
-#define FRAME_DELTA_DEFAULT		1
 
 const struct s5p_mfc_hw_ops *s5p_mfc_init_hw_ops_v6(void);
 const struct s5p_mfc_regs *s5p_mfc_init_regs_v6_plus(struct s5p_mfc_dev *dev);
