@@ -13,6 +13,7 @@
 #include <linux/iopoll.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/wordpart.h>
 
 #include <drm/drm_drv.h>
 #include <drm/drm_managed.h>
@@ -62,6 +63,19 @@ static void panthor_gpu_coherency_set(struct panthor_device *ptdev)
 {
 	gpu_write(ptdev->gpu->iomem, GPU_COHERENCY_PROTOCOL,
 		  ptdev->gpu_info.selected_coherency);
+}
+
+static void panthor_gpu_sysc_alloc_set(struct panthor_device *ptdev)
+{
+	u32 val = REPEAT_BYTE_U32(GPU_SYSC_ALLOC_POLICY(GPU_SYSC_ALLOC_NEVER_ALLOC,
+							GPU_SYSC_ALLOC_NEVER_ALLOC));
+	unsigned int i;
+
+	if (!panthor_hw_sysc_never_alloc(ptdev))
+		return;
+
+	for (i = 0; i < GPU_SYSC_ALLOC_COUNT; i++)
+		gpu_write(ptdev->gpu->iomem, GPU_SYSC_ALLOC(i), val);
 }
 
 static void panthor_gpu_l2_config_set(struct panthor_device *ptdev)
@@ -330,6 +344,7 @@ int panthor_gpu_l2_power_on(struct panthor_device *ptdev)
 	/* Set the desired coherency mode and L2 config before the power up of L2 */
 	panthor_gpu_coherency_set(ptdev);
 	panthor_gpu_l2_config_set(ptdev);
+	panthor_gpu_sysc_alloc_set(ptdev);
 
 	return panthor_gpu_power_on(ptdev, L2, 1, 20000);
 }

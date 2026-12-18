@@ -4,6 +4,9 @@
 #ifndef __PANTHOR_GPU_REGS_H__
 #define __PANTHOR_GPU_REGS_H__
 
+#include <linux/bitfield.h>
+#include <linux/bits.h>
+
 #define GPU_ID						0x0
 #define   GPU_ARCH_MAJOR(x)				((x) >> 28)
 #define   GPU_ARCH_MINOR(x)				(((x) & GENMASK(27, 24)) >> 24)
@@ -114,5 +117,14 @@
 #define   GPU_COHERENCY_ACE_LITE			0
 #define   GPU_COHERENCY_ACE				1
 #define   GPU_COHERENCY_NONE				31
+
+#define GPU_SYSC_ALLOC_COUNT				8
+#define GPU_SYSC_ALLOC(n)				(0x340 + ((n) * 4))
+#define   GPU_SYSC_ALLOC_READ_POLICY			GENMASK(3, 0)
+#define   GPU_SYSC_ALLOC_WRITE_POLICY			GENMASK(7, 4)
+#define   GPU_SYSC_ALLOC_POLICY(read, write) \
+	(FIELD_PREP(GPU_SYSC_ALLOC_READ_POLICY, (read)) | \
+	 FIELD_PREP(GPU_SYSC_ALLOC_WRITE_POLICY, (write)))
+#define   GPU_SYSC_ALLOC_NEVER_ALLOC			2
 
 #endif /* __PANTHOR_GPU_REGS_H__ */

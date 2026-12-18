@@ -50,6 +50,12 @@ struct panthor_soc_data {
 
 	/** @devfreq_disabled: True if devfreq is handled external to Panthor */
 	bool devfreq_disabled;
+
+	/**
+	 * @sysc_never_alloc: True if GPU accesses must not allocate into the
+	 * system-level cache.
+	 */
+	bool sysc_never_alloc;
 };
 
 /**
