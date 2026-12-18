@@ -4,7 +4,8 @@
  *
  * Copyright (C) 2026 Trijal Saha <trijalsaha2012@gmail.com>
  *
- * A stateless decoder for AV1, found in Google Zuma and Zuma Pro SoCs.
+ * A stateless decoder and a stateful encoder for AV1, found in Google Zuma and
+ * Zuma Pro SoCs.
  */
 
 #include <linux/dma-mapping.h>
@@ -123,6 +124,30 @@ void bigwave_start(struct bigwave_ctx *ctx, const u32 *regs, u32 pixels)
 
 	writel(regs[BIGWAVE_REG_STATUS / 4] | BIGWAVE_STATUS_ENABLE,
 	       bw->regs + BIGWAVE_REG_STATUS);
+}
+
+int bigwave_alloc(struct bigwave_dev *bw, struct bigwave_buf *buf, size_t size,
+		  unsigned long attrs)
+{
+	size = PAGE_ALIGN(size);
+	if (buf->cpu && buf->size >= size)
+		return 0;
+
+	if (buf->cpu)
+		dma_free_attrs(bw->dev, buf->size, buf->cpu, buf->dma, buf->attrs);
+
+	buf->attrs = attrs;
+	buf->size = size;
+	buf->cpu = dma_alloc_attrs(bw->dev, size, &buf->dma, GFP_KERNEL, attrs);
+
+	return buf->cpu ? 0 : -ENOMEM;
+}
+
+void bigwave_free(struct bigwave_dev *bw, struct bigwave_buf *buf)
+{
+	if (buf->cpu)
+		dma_free_attrs(bw->dev, buf->size, buf->cpu, buf->dma, buf->attrs);
+	buf->cpu = NULL;
 }
 
 static u32 bigwave_decoded_fourcc(const struct bigwave_ctx *ctx)
@@ -536,10 +561,18 @@ static void bigwave_device_run(void *priv)
 {
 	struct bigwave_ctx *ctx = priv;
 	struct bigwave_dev *bw = ctx->dev;
-	struct vb2_v4l2_buffer *src = v4l2_m2m_next_src_buf(ctx->fh.m2m_ctx);
-	struct vb2_v4l2_buffer *dst = v4l2_m2m_next_dst_buf(ctx->fh.m2m_ctx);
-	struct media_request *req = src->vb2_buf.req_obj.req;
+	struct vb2_v4l2_buffer *src, *dst;
+	struct media_request *req;
 	int ret;
+
+	if (ctx->is_encoder) {
+		bigwave_enc_device_run(ctx);
+		return;
+	}
+
+	src = v4l2_m2m_next_src_buf(ctx->fh.m2m_ctx);
+	dst = v4l2_m2m_next_dst_buf(ctx->fh.m2m_ctx);
+	req = src->vb2_buf.req_obj.req;
 
 	v4l2_m2m_buf_copy_metadata(src, dst);
 
@@ -588,12 +621,32 @@ static irqreturn_t bigwave_irq(int irq, void *data)
 		return IRQ_HANDLED;
 
 	ctx = v4l2_m2m_get_curr_priv(bw->m2m_dev);
+	/* An encoded frame still needs its headers finished, which may take a while */
+	if (ctx->is_encoder) {
+		bw->irq_status = status;
+		return IRQ_WAKE_THREAD;
+	}
+
 	if (status & BIGWAVE_STATUS_FRAME_READY) {
 		bigwave_job_finish(ctx, VB2_BUF_STATE_DONE);
 	} else {
 		dev_err_ratelimited(bw->dev, "Failed to decode a frame, status %#x\n", status);
 		bigwave_job_finish(ctx, VB2_BUF_STATE_ERROR);
 	}
+
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t bigwave_irq_thread(int irq, void *data)
+{
+	struct bigwave_dev *bw = data;
+	struct bigwave_ctx *ctx = v4l2_m2m_get_curr_priv(bw->m2m_dev);
+	bool ok = bw->irq_status & BIGWAVE_STATUS_FRAME_READY;
+
+	if (!ok)
+		dev_err_ratelimited(bw->dev, "Failed to encode a frame, status %#x\n",
+				    bw->irq_status);
+	bigwave_enc_job_done(ctx, ok);
 
 	return IRQ_HANDLED;
 }
@@ -607,9 +660,12 @@ static void bigwave_watchdog(struct work_struct *work)
 	if (!ctx)
 		return;
 
-	dev_err(bw->dev, "Timed out decoding a frame\n");
+	dev_err(bw->dev, "Timed out on a frame\n");
 	bigwave_stop(bw, readl(bw->regs + BIGWAVE_REG_STATUS));
-	bigwave_job_finish(ctx, VB2_BUF_STATE_ERROR);
+	if (ctx->is_encoder)
+		bigwave_enc_job_done(ctx, false);
+	else
+		bigwave_job_finish(ctx, VB2_BUF_STATE_ERROR);
 }
 
 static int bigwave_init_ctrls(struct bigwave_ctx *ctx)
@@ -731,12 +787,18 @@ static int bigwave_v4l2_init(struct bigwave_dev *bw)
 	if (ret)
 		goto err_unregister_vdev;
 
-	ret = media_device_register(&bw->mdev);
+	ret = bigwave_enc_register(bw);
 	if (ret)
 		goto err_unregister_mc;
 
+	ret = media_device_register(&bw->mdev);
+	if (ret)
+		goto err_unregister_enc;
+
 	return 0;
 
+err_unregister_enc:
+	bigwave_enc_unregister(bw);
 err_unregister_mc:
 	v4l2_m2m_unregister_media_controller(bw->m2m_dev);
 err_unregister_vdev:
@@ -790,7 +852,8 @@ static int bigwave_probe(struct platform_device *pdev)
 	if (irq < 0)
 		return irq;
 
-	ret = devm_request_irq(dev, irq, bigwave_irq, 0, dev_name(dev), bw);
+	ret = devm_request_threaded_irq(dev, irq, bigwave_irq, bigwave_irq_thread,
+					IRQF_ONESHOT, dev_name(dev), bw);
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to request the interrupt\n");
 
@@ -813,6 +876,7 @@ static void bigwave_remove(struct platform_device *pdev)
 	struct bigwave_dev *bw = platform_get_drvdata(pdev);
 
 	media_device_unregister(&bw->mdev);
+	bigwave_enc_unregister(bw);
 	v4l2_m2m_unregister_media_controller(bw->m2m_dev);
 	video_unregister_device(&bw->vdev);
 	cancel_delayed_work_sync(&bw->watchdog_work);
@@ -888,5 +952,5 @@ static struct platform_driver bigwave_driver = {
 module_platform_driver(bigwave_driver);
 
 MODULE_AUTHOR("Trijal Saha <trijalsaha2012@gmail.com>");
-MODULE_DESCRIPTION("Google BigWave video decoder driver");
+MODULE_DESCRIPTION("Google BigWave video codec driver");
 MODULE_LICENSE("GPL");
