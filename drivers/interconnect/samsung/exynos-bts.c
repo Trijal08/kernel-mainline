@@ -149,6 +149,25 @@ static const struct exynos_bts_profile gs401_mfc_uhd = {
 	.qurgent_th_w = 0xff,
 };
 
+/* More outstanding transactions for the heavier workloads */
+static const struct exynos_bts_profile gs401_mfc_uhd_10bit = {
+	.rmo = 0x20,
+	.wmo = 0x20,
+	.arqos = 0x4,
+	.awqos = 0x4,
+	.qurgent_th_r = 0xff,
+	.qurgent_th_w = 0xff,
+};
+
+static const struct exynos_bts_profile gs401_mfc_8k = {
+	.rmo = 0x40,
+	.wmo = 0x40,
+	.arqos = 0x4,
+	.awqos = 0x4,
+	.qurgent_th_r = 0xff,
+	.qurgent_th_w = 0xff,
+};
+
 static const struct exynos_bts_profile gs401_dpu_default = {
 	.rmo = 0x60,
 	.wmo = 0x20,
@@ -196,9 +215,19 @@ static const struct exynos_bts_override gs401_mfc_uhd_overrides[] = {
 	{ 1, &gs401_mfc_uhd },
 };
 
+static const struct exynos_bts_override gs401_mfc_uhd_10bit_overrides[] = {
+	{ 0, &gs401_mfc_uhd_10bit },
+	{ 1, &gs401_mfc_uhd_10bit },
+};
+
+static const struct exynos_bts_override gs401_mfc_8k_overrides[] = {
+	{ 0, &gs401_mfc_8k },
+	{ 1, &gs401_mfc_8k },
+};
+
 /*
- * Upper MIF/INT floors of the downstream entries sharing each of the five
- * MFC clock rungs. The combined read/write ICC path also accounts for the
+ * Upper MIF/INT floors of the downstream entries sharing each MFC clock rung,
+ * and the entries for 10-bit UHD and for 8K at 30 fps (or UHD at 120 fps). The combined read/write ICC path also accounts for the
  * uncompressed traffic; these floors cover the workload's latency demand.
  */
 static const struct exynos_bts_policy gs401_mfc_policies[] = {
@@ -212,6 +241,30 @@ static const struct exynos_bts_policy gs401_mfc_policies[] = {
 		.priority = 1,
 		.overrides = gs401_mfc_uhd_overrides,
 		.num_overrides = ARRAY_SIZE(gs401_mfc_uhd_overrides),
+	},
+	{
+		.tag = GS401_BTS_MFC_664_10BIT,
+		.mif_floor = 1539000,
+		.int_floor = 533000,
+		.priority = 2,
+		.overrides = gs401_mfc_uhd_10bit_overrides,
+		.num_overrides = ARRAY_SIZE(gs401_mfc_uhd_10bit_overrides),
+	},
+	{
+		.tag = GS401_BTS_MFC_711,
+		.mif_floor = 1539000,
+		.int_floor = 533000,
+		.priority = 3,
+		.overrides = gs401_mfc_8k_overrides,
+		.num_overrides = ARRAY_SIZE(gs401_mfc_8k_overrides),
+	},
+	{
+		.tag = GS401_BTS_MFC_711_MAX,
+		.mif_floor = 2288000,
+		.int_floor = 1066000,
+		.priority = 3,
+		.overrides = gs401_mfc_8k_overrides,
+		.num_overrides = ARRAY_SIZE(gs401_mfc_8k_overrides),
 	},
 };
 
