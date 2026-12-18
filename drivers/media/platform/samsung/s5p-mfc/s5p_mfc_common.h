@@ -553,6 +553,8 @@ struct s5p_mfc_enc_params {
 	int rc_mb;
 	u32 rc_bitrate;
 	u16 rc_reaction_coeff;
+	enum v4l2_mpeg_video_bitrate_mode rc_mode;
+	u8 rc_quality;
 	u16 vbv_size;
 	u32 vbv_delay;
 
