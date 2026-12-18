@@ -46,6 +46,7 @@
 
 /* E_PICTURE_PROFILE: HEVC Main 10, and luma and chroma depths minus 8 */
 #define S5P_FIMV_E_PROFILE_HEVC_MAIN_10_V16	3
+#define S5P_FIMV_E_PROFILE_HEVC_MAIN_422_10_V16	4
 #define S5P_FIMV_E_BIT_DEPTH_10_V16		((2 << 17) | (2 << 20))
 
 #define S5P_FIMV_ENC_PROFILE_H264_BASELINE_V16	0
