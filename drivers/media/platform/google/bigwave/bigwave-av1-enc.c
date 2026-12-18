@@ -414,13 +414,14 @@ static void bigwave_enc_headers(struct bigwave_ctx *ctx, u8 *out)
 	end = len + 1 + 4 + fh;
 	pad = -end & (BIGWAVE_ENC_STREAM_ALIGN - 1);
 	if (pad) {
-		/* A padding OBU takes at least its header and size */
-		if (pad < 2)
+		/* A padding OBU takes its header, its size and trailing bits */
+		if (pad < 3)
 			pad += BIGWAVE_ENC_STREAM_ALIGN;
 		out[len++] = OBU_PADDING << 3 | BIT(1);
 		out[len++] = pad - 2;
-		memset(out + len, 0, pad - 2);
-		len += pad - 2;
+		memset(out + len, 0, pad - 3);
+		len += pad - 3;
+		out[len++] = 0x80;
 	}
 
 	out[len++] = OBU_FRAME << 3 | BIT(1);
