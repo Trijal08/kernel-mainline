@@ -254,48 +254,6 @@ static void bigwave_av1_get_superres(const struct v4l2_ctrl_av1_frame *frame,
 	sr->init_chroma_subpel_x = bigwave_av1_superres_subpel_x(from, to, sr->chroma_step);
 }
 
-static void bigwave_set(u32 *words, struct bigwave_field field, u32 val)
-{
-	u32 *word = words + field.pos / 32;
-	unsigned int shift = field.pos % 32;
-	u64 mask = GENMASK_ULL(field.width - 1, 0) << shift;
-	u64 bits = ((u64)val << shift) & mask;
-
-	word[0] = (word[0] & ~lower_32_bits(mask)) | lower_32_bits(bits);
-	if (upper_32_bits(mask))
-		word[1] = (word[1] & ~upper_32_bits(mask)) | upper_32_bits(bits);
-}
-
-static void bigwave_set_addr(u32 *regs, unsigned int reg, dma_addr_t addr)
-{
-	regs[reg - 1] = upper_32_bits(addr);
-	regs[reg] = lower_32_bits(addr);
-}
-
-static int bigwave_alloc(struct bigwave_dev *bw, struct bigwave_buf *buf,
-			 size_t size, unsigned long attrs)
-{
-	size = PAGE_ALIGN(size);
-	if (buf->cpu && buf->size >= size)
-		return 0;
-
-	if (buf->cpu)
-		dma_free_attrs(bw->dev, buf->size, buf->cpu, buf->dma, buf->attrs);
-
-	buf->attrs = attrs;
-	buf->size = size;
-	buf->cpu = dma_alloc_attrs(bw->dev, size, &buf->dma, GFP_KERNEL, attrs);
-
-	return buf->cpu ? 0 : -ENOMEM;
-}
-
-static void bigwave_free(struct bigwave_dev *bw, struct bigwave_buf *buf)
-{
-	if (buf->cpu)
-		dma_free_attrs(bw->dev, buf->size, buf->cpu, buf->dma, buf->attrs);
-	buf->cpu = NULL;
-}
-
 void bigwave_av1_exit(struct bigwave_ctx *ctx)
 {
 	struct bigwave_av1_ctx *hw = &ctx->av1;

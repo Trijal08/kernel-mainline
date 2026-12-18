@@ -16,6 +16,7 @@
 
 #include <linux/bits.h>
 #include <linux/types.h>
+#include <linux/wordpart.h>
 
 /* Those from 533 on read as all ones */
 #define BIGWAVE_NUM_REGS			533
@@ -48,6 +49,36 @@ struct bigwave_field {
 
 #define BW(_reg, _bit, _width) \
 	((struct bigwave_field) { .pos = (_reg) * 32 + (_bit), .width = (_width) })
+
+static inline void bigwave_set(u32 *words, struct bigwave_field field, u32 val)
+{
+	u32 *word = words + field.pos / 32;
+	unsigned int shift = field.pos % 32;
+	u64 mask = GENMASK_ULL(field.width - 1, 0) << shift;
+	u64 bits = ((u64)val << shift) & mask;
+
+	word[0] = (word[0] & ~lower_32_bits(mask)) | lower_32_bits(bits);
+	if (upper_32_bits(mask))
+		word[1] = (word[1] & ~upper_32_bits(mask)) | upper_32_bits(bits);
+}
+
+static inline u32 bigwave_get(const u32 *words, struct bigwave_field field)
+{
+	const u32 *word = words + field.pos / 32;
+	unsigned int shift = field.pos % 32;
+	u64 bits = word[0];
+
+	if (shift + field.width > 32)
+		bits |= (u64)word[1] << 32;
+
+	return (bits >> shift) & GENMASK_ULL(field.width - 1, 0);
+}
+
+static inline void bigwave_set_addr(u32 *regs, unsigned int reg, dma_addr_t addr)
+{
+	regs[reg - 1] = upper_32_bits(addr);
+	regs[reg] = lower_32_bits(addr);
+}
 
 /* Addresses have 64 bits, with the upper half first */
 #define BW_ADDR_STREAM				17
@@ -266,5 +297,90 @@ struct bigwave_field {
 #define bwt_high_bitdepth			BW(179, 31, 1)
 #define bwt_tail1				BW(180, 0, 32)
 #define BIGWAVE_REF_TABLE_SIZE			(181 * 4)
+
+/*
+ * The encoder takes the same string of bits, with the fields of the decoder
+ * where it has them, and those below besides. Where a field is named after its
+ * register, nothing more is known of it than what downstream puts in it.
+ */
+#define BIGWAVE_ENC_STATUS_DONE			(BIGWAVE_STATUS_FRAME_READY | BIGWAVE_STATUS_IRQ)
+/* From 172 on, what was written of each tile, in 24 bits each */
+#define BIGWAVE_REG_ENC_TILE_SIZES		172
+#define BIGWAVE_ENC_TILE_SIZE_REGS		6
+#define bwe_tile_size(i)			BW(0, 24 * (i), 24)
+#define BWE_ADDR_REF_INFO			81
+#define BWE_ADDR_INFO				95
+#define BWE_ADDR_REF_MVS(i)			((i) ? 153 : 69)
+#define BWE_ADDR_INPUT_Y			53
+#define BWE_ADDR_INPUT_C			55
+#define BWE_ADDR_INPUT_C_INTERLEAVED		57
+#define BWE_ADDR_STATS				19
+#define BWE_ADDR_ZERO0				29
+#define BWE_ADDR_ZERO1				97
+#define BWE_ADDR_ZERO2				159
+#define BWE_ADDR_ZERO3				161
+#define BWE_ADDR_LINES0				109
+#define BWE_ADDR_LINES1				111
+#define BWE_ADDR_LINES2				119
+#define BWE_ADDR_LINES3				163
+#define BWE_LINES1_OFFSET			0x2000
+#define BWE_LINES2_OFFSET			0x8000
+#define BWE_LINES_SIZE				0xa000
+#define BWE_LINES3_SIZE				0xc0000
+/* Where it may write no further, which keeps a page for itself */
+#define BWE_ADDR_STREAM_END			515
+
+#define bwe_small_frame				BW(3, 27, 1)
+#define bwe_stream_space			BW(10, 18, 20)
+#define bwe_width_al8_0				BW(185, 31, 14)
+#define bwe_width_al8_1				BW(188, 9, 14)
+#define bwe_width_al8_2				BW(298, 24, 13)
+#define bwe_height_al8_0			BW(188, 23, 14)
+#define bwe_height_al8_1			BW(298, 8, 13)
+#define bwe_height_al8_2			BW(299, 6, 12)
+#define bwe_width0				BW(189, 5, 14)
+#define bwe_width1				BW(190, 1, 14)
+#define bwe_width2				BW(344, 18, 14)
+#define bwe_height0				BW(189, 19, 13)
+#define bwe_height1				BW(190, 15, 13)
+#define bwe_height2				BW(297, 4, 13)
+#define bwe_sb_cols0				BW(199, 4, 8)
+#define bwe_sb_cols1				BW(199, 20, 8)
+#define bwe_sb_cols2				BW(200, 4, 8)
+#define bwe_sb_cols3				BW(296, 28, 8)
+#define bwe_sb_cols_minus_1_0			BW(300, 15, 7)
+#define bwe_sb_cols_minus_1_1			BW(301, 2, 7)
+#define bwe_sb_cols_minus_1_2			BW(301, 21, 7)
+#define bwe_cols8				BW(209, 24, 10)
+#define bwe_rows8				BW(210, 6, 10)
+#define bwe_tile_start(i)			BW(213, 10 + 7 * ((i) - 1), 7)
+#define bwe_tiles_x2_sb_rows			BW(445, 0, 28)
+#define bwe_area4096(i)				BW(383 + 4 * (i), 0, 12)
+#define bwe_blocks8				BW(419, 0, 27)
+#define BWE_BLOCKS8_INTER			BIT(26)
+#define bwe_multi_tile				BW(321, 31, 1)
+
+#define bwe_lambda0				BW(221, 10, 23)
+#define bwe_lambda1				BW(227, 13, 23)
+#define bwe_lambda2				BW(531, 29, 23)
+#define bwe_lambda_inter			BW(228, 13, 23)
+#define bwe_lambda_x2				BW(524, 16, 24)
+#define bwe_r219				BW(219, 10, 9)
+#define bwe_r220				BW(220, 10, 7)
+#define bwe_r222				BW(222, 10, 9)
+#define bwe_r242				BW(242, 10, 12)
+#define bwe_r247_hi				BW(247, 16, 14)
+#define bwe_r247_lo				BW(247, 0, 11)
+#define bwe_r248				BW(248, 1, 14)
+#define bwe_r246_flags				BW(246, 28, 3)
+#define bwe_r230				BW(230, 0, 5)
+#define bwe_r299				BW(299, 22, 10)
+#define bwe_r527				BW(527, 1, 12)
+#define bwe_r229_qbucket			BW(229, 17, 5)
+#define bwe_r229_dc				BW(229, 25, 12)
+#define bwe_r303_lo				BW(303, 0, 4)
+#define bwe_r303_hi				BW(303, 5, 8)
+#define bwe_r525				BW(525, 21, 6)
+#define bwe_target_bits				BW(264, 6, 19)
 
 #endif /* _BIGWAVE_REGS_H_ */
