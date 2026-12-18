@@ -15,6 +15,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/property.h>
 #include <linux/slab.h>
 #include <media/v4l2-common.h>
 #include <media/v4l2-event.h>
@@ -44,56 +45,47 @@ static const struct v4l2_frmsize_stepwise bigwave_frmsize = {
 	.step_height = 16,
 };
 
-/* How many pixels a second need which rate, in Hz */
-static const struct {
-	u32 pixels;
-	unsigned long rate;
-} bigwave_rates[] = {
-	{  62668800, 166000000 },
-	{ 125337600, 310000000 },
-	{ 265420800, 465000000 },
-	{ U32_MAX,   711000000 },
+/*
+ * Zuma's rates by how many pixels a second they decode, and what the decoder
+ * reads and writes at each on average and at most, in kB/s. These are
+ * downstream's numbers. Memory has to keep up, or the decoder waits for it.
+ */
+static const struct bigwave_perf zuma_perf[] = {
+	{  62668800, 166000000,   770000,   380000 },
+	{ 125337600, 310000000,  1540000,  1550000 },
+	{ 265420800, 465000000,  5700000,  5700000 },
+	{ U32_MAX,   711000000, 17880000, 17880000 },
 };
 
-/*
- * What it reads and writes on average, and at most, in kB/s, for that many
- * pixels a second. These are downstream's numbers. Memory has to keep up with
- * that, or the decoder waits for it.
- */
-static const struct {
-	u32 pixels;
-	u32 avg;
-	u32 peak;
-} bigwave_bandwidth[] = {
-	{  62668800,  770000,   380000 },
-	{ 125337600, 1540000,  1550000 },
-	{ 265420800, 5700000,  5700000 },
-	{ U32_MAX,  17880000, 17880000 },
+static const struct bigwave_variant zuma_variant = {
+	.perf = zuma_perf,
+	.num_perf = ARRAY_SIZE(zuma_perf),
 };
+
+static const struct bigwave_perf *bigwave_perf(struct bigwave_dev *bw, u64 load)
+{
+	const struct bigwave_variant *v = bw->variant;
+	unsigned int i;
+
+	for (i = 0; i < v->num_perf - 1; i++)
+		if (load <= v->perf[i].pixels)
+			break;
+	return &v->perf[i];
+}
 
 static void bigwave_set_rate(struct bigwave_dev *bw, u64 load)
 {
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(bigwave_rates) - 1; i++)
-		if (load <= bigwave_rates[i].pixels)
-			break;
-
-	if (clk_set_rate(bw->clk, bigwave_rates[i].rate))
+	if (clk_set_rate(bw->clk, bigwave_perf(bw, load)->rate))
 		dev_warn_once(bw->dev, "Failed to set the clock rate\n");
 }
 
 static void bigwave_set_bandwidth(struct bigwave_dev *bw, u64 load)
 {
 	u32 avg = 0, peak = 0;
-	int i;
 
 	if (load) {
-		for (i = 0; i < ARRAY_SIZE(bigwave_bandwidth) - 1; i++)
-			if (load <= bigwave_bandwidth[i].pixels)
-				break;
-		avg = bigwave_bandwidth[i].avg;
-		peak = bigwave_bandwidth[i].peak;
+		avg = bigwave_perf(bw, load)->avg;
+		peak = bigwave_perf(bw, load)->peak;
 	}
 
 	if (avg == bw->memory_bw)
@@ -823,6 +815,7 @@ static int bigwave_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, bw);
 	bw->dev = dev;
+	bw->variant = device_get_match_data(dev);
 	INIT_DELAYED_WORK(&bw->watchdog_work, bigwave_watchdog);
 
 	ret = devm_mutex_init(dev, &bw->vdev_lock);
@@ -935,7 +928,7 @@ static const struct dev_pm_ops bigwave_pm_ops = {
 };
 
 static const struct of_device_id bigwave_of_match[] = {
-	{ .compatible = "google,zuma-bigwave" },
+	{ .compatible = "google,zuma-bigwave", .data = &zuma_variant },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, bigwave_of_match);

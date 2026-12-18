@@ -27,8 +27,33 @@
 /* All that can be referred to, and the one being decoded */
 #define BIGWAVE_AV1_NUM_FRAMES		(V4L2_AV1_TOTAL_REFS_PER_FRAME + 1)
 
+/**
+ * struct bigwave_perf - a clock rate and memory bandwidth for a workload
+ * @pixels:	pixels a second that this rate keeps up with
+ * @rate:	clock rate in Hz
+ * @avg:	average memory bandwidth in kB/s
+ * @peak:	peak memory bandwidth in kB/s
+ */
+struct bigwave_perf {
+	u32 pixels;
+	unsigned long rate;
+	u32 avg;
+	u32 peak;
+};
+
+/**
+ * struct bigwave_variant - what differs between SoCs
+ * @perf:	rates and bandwidths, by increasing workload; the last for any
+ * @num_perf:	number of @perf entries
+ */
+struct bigwave_variant {
+	const struct bigwave_perf *perf;
+	unsigned int num_perf;
+};
+
 struct bigwave_dev {
 	struct device *dev;
+	const struct bigwave_variant *variant;
 	struct v4l2_device v4l2_dev;
 	struct media_device mdev;
 	struct video_device vdev;
