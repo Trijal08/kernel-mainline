@@ -67,7 +67,9 @@ struct caiman_panel {
 	 * anything not below the mode's rate means no insertion.
 	 */
 	unsigned int min_vrefresh;
-	/* guards cur/min_vrefresh against a concurrent attribute write */
+	/* the DDIC waits for frames rather than scanning at the mode's rate */
+	bool vrr;
+	/* guards cur/min_vrefresh/vrr against a concurrent attribute write */
 	struct mutex lock;
 };
 
@@ -407,12 +409,44 @@ static void caiman_set_freq(struct mipi_dsi_device *dsi, int vrefresh,
 	caiman_dcs(dsi, 0xF0, 0xA5, 0xA5);				/* lock */
 }
 
-/* Apply the rate configuration for @cm under the current min_vrefresh. */
+/* the rate that frames may come in at if it is variable, and no less */
+#define CAIMAN_MAX_HZ	120
+
+/*
+ * Variable rate: scan as rarely as possible, but at once when there is a
+ * frame. TE comes at 240 Hz, for that to be within 4 ms.
+ *
+ * Vendor cm4_set_panel_feat for a VRR mode in HS: multi TE, early exit, and
+ * manual 1 Hz with TE gated at 240 Hz.
+ */
+static void caiman_set_vrr(struct mipi_dsi_device *dsi)
+{
+	caiman_dcs(dsi, 0xF0, 0x5A, 0x5A);				/* unlock */
+	caiman_dcs(dsi, 0xB9, 0x61);					/* TE: 240 Hz */
+	caiman_dcs(dsi, 0xB0, 0x00, 0x08, 0xB9);			/* TE width */
+	caiman_dcs(dsi, 0xB9, 0x0B, 0x1F, 0x00, 0x1F, 0x05, 0x6F, 0x00, 0x1F);
+	caiman_dcs(dsi, 0xB0, 0x00, 0x01, 0xBD);			/* early exit */
+	caiman_dcs(dsi, 0xBD, 0x01);
+	caiman_dcs(dsi, 0xBD, 0x21, 0x41);				/* manual */
+	caiman_dcs(dsi, 0x60, caiman_freq_sel(1));
+	caiman_dcs(dsi, 0xF7, 0x0F);					/* freq update */
+	caiman_dcs(dsi, 0xF0, 0xA5, 0xA5);				/* lock */
+}
+
+/*
+ * Apply the rate configuration for @cm: variable if that was asked for, else
+ * fixed under the current min_vrefresh.
+ */
 static void caiman_apply_rate(struct caiman_panel *ctx,
 			      const struct caiman_mode *cm)
 {
 	int vrefresh = drm_mode_vrefresh(&cm->mode);
 	const struct caiman_fi *fi = NULL;
+
+	if (ctx->vrr) {
+		caiman_set_vrr(ctx->dsi);
+		return;
+	}
 
 	if (ctx->min_vrefresh && ctx->min_vrefresh < vrefresh)
 		fi = caiman_find_fi(ctx->min_vrefresh);
@@ -516,6 +550,8 @@ static int caiman_panel_enable(struct drm_panel *panel)
 	caiman_dcs(dsi, 0xF0, 0xA5, 0xA5);				/* lock */
 
 	scoped_guard(mutex, &ctx->lock) {
+		/* fixed to start with; the host asks for a variable rate later */
+		ctx->vrr = false;
 		caiman_apply_rate(ctx, cm);
 		ctx->cur = cm;
 	}
@@ -550,6 +586,14 @@ static int caiman_panel_get_modes(struct drm_panel *panel,
 
 	connector->display_info.width_mm = caiman_modes[0].mode.width_mm;
 	connector->display_info.height_mm = caiman_modes[0].mode.height_mm;
+
+	/*
+	 * There is no EDID to say what rates the panel takes, and the host
+	 * only lets frames come at any time at the highest of them.
+	 */
+	connector->display_info.monitor_range.min_vfreq = 1;
+	connector->display_info.monitor_range.max_vfreq = CAIMAN_MAX_HZ;
+	drm_connector_set_vrr_capable_property(connector, true);
 
 	return ARRAY_SIZE(caiman_modes);
 }
@@ -590,9 +634,10 @@ static const struct caiman_mode *caiman_cur_mode(struct caiman_panel *ctx)
 
 /*
  * The host tells of every mode here: ahead of a modeset, with the panel off,
- * and in place of one when only the refresh rate is new, with the panel on.
- * The DDIC changes rate from a register write with the link untouched, so the
- * second case needs nothing else; enable() does the rest in the first.
+ * and in place of one when only the refresh rate is new, or whether it varies,
+ * with the panel on. The DDIC changes rate from a register write with the link
+ * untouched, so the second case needs nothing else; enable() does the rest in
+ * the first.
  */
 static void caiman_refresh_mode_set(struct drm_bridge *bridge,
 				    const struct drm_display_mode *mode,
@@ -611,6 +656,9 @@ static void caiman_refresh_mode_set(struct drm_bridge *bridge,
 	if (!ctx->cur)
 		return;
 
+	/* on, so the connector has a CRTC, and its state is the one coming in */
+	ctx->vrr = ctx->connector->state->crtc->state->vrr_enabled &&
+		   drm_mode_vrefresh(&cm->mode) == CAIMAN_MAX_HZ;
 	ctx->cur = cm;
 	caiman_apply_rate(ctx, cm);
 }
@@ -679,7 +727,8 @@ static int caiman_panel_backlight_init(struct caiman_panel *ctx)
  * has nothing new to send. Writing a rate below the mode's puts the panel into
  * fixed-TE early-exit operation and lets it step itself down; 0 (or the mode's
  * own rate) turns insertion off. The DECON is unaffected either way - TE, and
- * so vblank, stays at the mode's rate.
+ * so vblank, stays at the mode's rate. With a variable rate the panel waits for
+ * frames at 1 Hz already, and the floor does nothing.
  *
  * The vendor stack drives the equivalent from the compositor's per-frame rate
  * vote (gs_panel refresh_ctrl); mainline has no such uAPI, so this is the knob.
