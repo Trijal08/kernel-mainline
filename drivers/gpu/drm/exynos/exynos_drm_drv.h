@@ -101,6 +101,7 @@ struct exynos_drm_plane {
  * Exynos DRM plane configuration structure.
  *
  * @zpos: initial z-position of the plane.
+ * @max_zpos: the highest z-position it can take, if not MAX_PLANE - 1.
  * @type: type of the plane (primary, cursor or overlay).
  * @pixel_formats: supported pixel formats.
  * @num_pixel_formats: number of elements in 'pixel_formats'.
@@ -120,6 +121,7 @@ struct exynos_drm_plane {
 
 struct exynos_drm_plane_config {
 	unsigned int zpos;
+	unsigned int max_zpos;
 	enum drm_plane_type type;
 	const uint32_t *pixel_formats;
 	unsigned int num_pixel_formats;
