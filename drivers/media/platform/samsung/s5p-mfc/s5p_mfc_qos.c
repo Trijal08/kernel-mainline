@@ -54,7 +54,7 @@ static const struct {
 static u32 s5p_mfc_qos_fps(struct s5p_mfc_ctx *ctx)
 {
 	struct s5p_mfc_qos *qos = &ctx->qos;
-	u64 interval = U64_MAX;
+	u64 interval = U64_MAX, seconds;
 	unsigned int i, j;
 
 	if (ctx->type == MFCINST_ENCODER)
@@ -72,11 +72,15 @@ static u32 s5p_mfc_qos_fps(struct s5p_mfc_ctx *ctx)
 		}
 	}
 	/*
-	 * Some clients use microsecond-spaced tracking IDs instead of PTS.
-	 * Treat intervals beyond 480 fps as unknown, as with absent timestamps.
+	 * Some clients use tracking IDs instead of PTS: microseconds apart, or
+	 * frame numbers in whole seconds. Treat intervals beyond 480 fps and
+	 * whole seconds as unknown, as with absent timestamps, and decode those
+	 * as fast as downstream does, which assumes 240 fps until it knows.
 	 */
-	if (interval == U64_MAX || interval < 2000000)
-		return 60;
+	seconds = interval;
+	if (interval == U64_MAX || interval < 2000000 ||
+	    !do_div(seconds, NSEC_PER_SEC))
+		return 240;
 	/* Downstream's cadence buckets tolerate timestamp quantisation/jitter. */
 	if (interval > 40000000)
 		return 24;
