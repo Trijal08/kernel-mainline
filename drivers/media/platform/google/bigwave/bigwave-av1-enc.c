@@ -174,6 +174,11 @@ static u32 bigwave_av1_level(u32 width, u32 height, const struct bigwave_enc_par
 	return 31;
 }
 
+static bool bigwave_enc_hbd(const struct bigwave_ctx *ctx)
+{
+	return ctx->decoded_fmt.pixelformat == V4L2_PIX_FMT_P010;
+}
+
 static u32 bigwave_enc_seq_header(struct bigwave_ctx *ctx, u8 *out)
 {
 	u32 width = ctx->decoded_fmt.width, height = ctx->decoded_fmt.height;
@@ -212,7 +217,7 @@ static u32 bigwave_enc_seq_header(struct bigwave_ctx *ctx, u8 *out)
 	bigwave_put(&b, 0, 1);		/* enable_superres */
 	bigwave_put(&b, 1, 1);		/* enable_cdef */
 	bigwave_put(&b, 0, 1);		/* enable_restoration */
-	bigwave_put(&b, 0, 1);		/* high_bitdepth */
+	bigwave_put(&b, bigwave_enc_hbd(ctx), 1);	/* high_bitdepth */
 	bigwave_put(&b, 0, 1);		/* mono_chrome */
 	bigwave_put(&b, 0, 1);		/* color_description_present_flag */
 	bigwave_put(&b, 0, 1);		/* color_range */
@@ -607,6 +612,8 @@ static void bigwave_enc_set_size(struct bigwave_ctx *ctx, u32 *regs)
 	u32 width = ctx->decoded_fmt.width, height = ctx->decoded_fmt.height;
 	u32 sb_cols = DIV_ROUND_UP(width, BIGWAVE_ENC_SB_SIZE);
 	u32 sb_rows = DIV_ROUND_UP(height, BIGWAVE_ENC_SB_SIZE);
+	u32 row64 = ctx->decoded_fmt.plane_fmt[0].bytesperline / 64;
+	bool hbd = bigwave_enc_hbd(ctx);
 	int i;
 
 	bigwave_set(regs, bwe_small_frame, width * height <= 1280 * 720);
@@ -622,13 +629,16 @@ static void bigwave_enc_set_size(struct bigwave_ctx *ctx, u32 *regs)
 	bigwave_set(regs, bwe_height0, height);
 	bigwave_set(regs, bwe_height1, height);
 	bigwave_set(regs, bwe_height2, height);
-	bigwave_set(regs, bwe_sb_cols0, sb_cols);
-	bigwave_set(regs, bwe_sb_cols1, sb_cols);
-	bigwave_set(regs, bwe_sb_cols2, sb_cols);
-	bigwave_set(regs, bwe_sb_cols3, sb_cols);
-	bigwave_set(regs, bwe_sb_cols_minus_1_0, sb_cols - 1);
-	bigwave_set(regs, bwe_sb_cols_minus_1_1, sb_cols - 1);
-	bigwave_set(regs, bwe_sb_cols_minus_1_2, sb_cols - 1);
+	bigwave_set(regs, bwe_row64_0, row64);
+	bigwave_set(regs, bwe_row64_1, row64);
+	bigwave_set(regs, bwe_row64_2, row64);
+	bigwave_set(regs, bwe_row64_minus_1_0, row64 - 1);
+	bigwave_set(regs, bwe_row64_minus_1_1, row64 - 1);
+	bigwave_set(regs, bwe_row64_minus_1_2, row64 - 1);
+	bigwave_set(regs, bwe_sb_cols, sb_cols);
+	bigwave_set(regs, bw_high_bitdepth, hbd);
+	bigwave_set(regs, bwe_depth_stages,
+		    hbd ? BWE_DEPTH_STAGES_10BIT : BWE_DEPTH_STAGES_8BIT);
 	if (!enc->key) {
 		bigwave_set(regs, bwe_cols8, DIV_ROUND_UP(width, 8));
 		bigwave_set(regs, bwe_rows8, DIV_ROUND_UP(height, 8));
@@ -642,9 +652,11 @@ static void bigwave_enc_set_size(struct bigwave_ctx *ctx, u32 *regs)
 
 	for (i = 0; i < V4L2_AV1_REFS_PER_FRAME; i++)
 		bigwave_set(regs, bwe_area4096(i), (width * height) >> 12);
+	/* In 8x8 blocks of 8 bits, so twice as many for 16-bit samples */
 	bigwave_set(regs, bwe_blocks8, enc->key ? 0 :
-		    BWE_BLOCKS8_INTER | (DIV_ROUND_UP(width, 8) * DIV_ROUND_UP(height, 8)));
+		    BWE_BLOCKS8_INTER | (DIV_ROUND_UP(width, 8) * DIV_ROUND_UP(height, 8) << hbd));
 
+	/* Larger frames have tuning of their own, whatever the depth */
 	if (width * height > 1280 * 720)
 		for (i = 0; i < ARRAY_SIZE(bigwave_enc_large); i++) {
 			const struct bigwave_enc_mask *m = &bigwave_enc_large[i];
@@ -690,6 +702,7 @@ static void bigwave_enc_set_reference(struct bigwave_ctx *ctx, u32 *regs,
 		bigwave_set(table, bwt_ref_order_cb(i), BIGWAVE_ENC_REC_ORDER_C);
 		bigwave_set(table, bwt_ref_order_cr(i), BIGWAVE_ENC_REC_ORDER_C);
 	}
+	bigwave_set(table, bwt_high_bitdepth, bigwave_enc_hbd(ctx));
 }
 
 /* ---- buffers ---- */
