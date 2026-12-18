@@ -541,6 +541,22 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
 		.signal = ctx->config.signal,
 	};
 
+	/*
+	 * Windows are blended in the order of their numbers, and each one can
+	 * take its pixels from any channel. So the plane goes to the window of
+	 * its place in the stack, which lets planes be ordered as asked.
+	 */
+	int hw = state->base.normalized_zpos;
+
+	if (window->hw_idx >= 0 && window->hw_idx != hw &&
+	    ctx->win_owner[window->hw_idx] == window) {
+		ctx->win_owner[window->hw_idx] = NULL;
+		ctx->win_stale |= BIT(window->hw_idx);
+	}
+	window->hw_idx = hw;
+	ctx->win_owner[hw] = window;
+	ctx->win_touched |= BIT(hw);
+
 	ctx->plane_mask |= drm_plane_mask(&plane->base);
 
 	config->x = state->crtc.x;
@@ -561,9 +577,9 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
 
 	window->dpp->ops->update(window->dpp, dma_ctx, state, &pipe);
 
-	ctx->cal_ops->enable_window(ctx, window->idx, config);
+	ctx->cal_ops->enable_window(ctx, ctx->first_win + hw, config);
 
-	drm_dbg(ctx->drm_dev, "WINDOW-%d(%s)(%4d, %4d, %4d, %4d)", window->idx,
+	drm_dbg(ctx->drm_dev, "WINDOW-%d(%s)(%4d, %4d, %4d, %4d)", ctx->first_win + hw,
 		dev_name(window->dpp->dev), rect->x, rect->y, rect->w, rect->h);
 }
 
@@ -575,12 +591,15 @@ static void decon_disable_plane(struct exynos_drm_crtc *crtc,
 
 	ctx->plane_mask |= drm_plane_mask(&plane->base);
 
-	ctx->cal_ops->disable_window(ctx, window->idx);
+	/* Another plane may have just moved into its window */
+	if (window->hw_idx >= 0 && ctx->win_owner[window->hw_idx] == window) {
+		ctx->win_owner[window->hw_idx] = NULL;
+		ctx->win_stale |= BIT(window->hw_idx);
+	}
 
-	ctx->disable_mask |= (1 << window->idx);
-
-	drm_dbg(ctx->drm_dev, "WINDOW-%d(%s)\n", window->idx,
+	drm_dbg(ctx->drm_dev, "WINDOW-%d(%s) off\n", window->hw_idx,
 		dev_name(window->dpp->dev));
+	window->hw_idx = -1;
 }
 
 /*
@@ -723,16 +742,26 @@ static void decon_debugfs_init(struct exynos_drm_crtc *crtc,
 static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
 {
 	struct decon_context *ctx = crtc->ctx;
-	struct drm_plane *plane;
+	int i;
 
 	synchronize_irq(ctx->irq_fd);
 
-	drm_for_each_plane_mask(plane, ctx->drm_dev, ctx->plane_mask) {
-		struct decon_win *window = plane_to_decon_win(plane);
-
-		/* window update first to guarantee dma stop during dpp_disable */
-		ctx->cal_ops->win_update_req(ctx, window->idx);
+	/* Windows that no plane is shown in any longer */
+	for (i = 0; i < WINDOWS_NR; i++) {
+		if (!(ctx->win_stale & BIT(i)) || ctx->win_owner[i])
+			continue;
+		ctx->cal_ops->disable_window(ctx, ctx->first_win + i);
+		ctx->disable_mask |= BIT(ctx->first_win + i);
+		ctx->win_touched |= BIT(i);
 	}
+
+	/* window update first to guarantee dma stop during dpp_disable */
+	for (i = 0; i < WINDOWS_NR; i++)
+		if (ctx->win_touched & BIT(i))
+			ctx->cal_ops->win_update_req(ctx, ctx->first_win + i);
+
+	ctx->win_touched = 0;
+	ctx->win_stale = 0;
 	ctx->disable_mask = 0;
 
 	/* the tables are in units that depend on the depth of the pipe */
@@ -1080,7 +1109,8 @@ static const enum drm_plane_type decon_win_types[WINDOWS_NR] = {
  * expose a blend mode to say what should be done with it.
  */
 #define DECON_WIN_BLEND_CAPS \
-	(EXYNOS_DRM_PLANE_CAP_WIN_BLEND | EXYNOS_DRM_PLANE_CAP_PIX_BLEND)
+	(EXYNOS_DRM_PLANE_CAP_WIN_BLEND | EXYNOS_DRM_PLANE_CAP_PIX_BLEND | \
+	 EXYNOS_DRM_PLANE_CAP_ZPOS)
 
 static const unsigned int capabilities[WINDOWS_NR] = {
 	[PRIMARY_WIN] = DECON_WIN_BLEND_CAPS,
@@ -1164,16 +1194,30 @@ static int decon_bind(struct device *dev, struct device *master, void *data)
 
 		win->dpp = decon_find_dpp(dev, i);
 		win->idx = ctx->first_win + i;
+		win->hw_idx = -1;
 
 		if (!win->dpp)
 			continue;
 
 		win->plane_config.pixel_formats = dpp_gf_formats;
 		win->plane_config.num_pixel_formats = ARRAY_SIZE(dpp_gf_formats);
-		win->plane_config.zpos = i;
 		win->plane_config.type = decon_win_types[i];
 		win->plane_config.capabilities = capabilities[i];
 		win->dpp->ops->init_plane(win->dpp, &win->plane_config);
+
+		/*
+		 * Any plane can be put above or below any other, and goes to the
+		 * window of its place. Those that can be highest are taken first
+		 * for what is on its own: the primary, so that it can go above a
+		 * video as well as hold one, then those that can read video.
+		 */
+		if (i == PRIMARY_WIN)
+			win->plane_config.max_zpos = ctx->win_cnt - 1;
+		else if (win->plane_config.color_encodings)
+			win->plane_config.max_zpos = ctx->win_cnt - 2;
+		else
+			win->plane_config.max_zpos = ctx->win_cnt - 3;
+		win->plane_config.zpos = min_t(unsigned int, i, win->plane_config.max_zpos);
 
 		ret = exynos_plane_init(drm_dev, &win->plane, i,
 					&win->plane_config);
