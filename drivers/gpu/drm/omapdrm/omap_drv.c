@@ -850,6 +850,9 @@ static int omap_drm_resume(struct device *dev)
 	struct omap_drm_private *priv = dev_get_drvdata(dev);
 	struct drm_device *drm_dev = priv->ddev;
 
+	if (drm_dev->mode_config.suspend_state)
+		omap_plane_drop_suspended_overlays(drm_dev->mode_config.suspend_state);
+
 	drm_mode_config_helper_resume(drm_dev);
 
 	return omap_gem_resume(drm_dev);

@@ -13,6 +13,7 @@
 
 enum drm_plane_type;
 
+struct drm_atomic_commit;
 struct drm_device;
 struct drm_mode_object;
 struct drm_plane;
@@ -23,5 +24,6 @@ struct drm_plane *omap_plane_init(struct drm_device *dev,
 void omap_plane_install_properties(struct drm_plane *plane,
 		struct drm_mode_object *obj);
 bool is_omap_plane_dual_overlay(struct drm_plane_state *state);
+void omap_plane_drop_suspended_overlays(struct drm_atomic_commit *state);
 
 #endif /* __OMAPDRM_PLANE_H__ */

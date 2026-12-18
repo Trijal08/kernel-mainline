@@ -43,6 +43,25 @@ bool is_omap_plane_dual_overlay(struct drm_plane_state *state)
 	return !!omap_state->r_overlay;
 }
 
+/*
+ * drm_atomic_helper_suspend() saves the plane states but not the global
+ * state, whose hw overlay map the suspend commit has cleared.  Drop the
+ * saved planes' hw overlays so that the resume commit assigns them again.
+ */
+void omap_plane_drop_suspended_overlays(struct drm_atomic_commit *state)
+{
+	struct drm_plane_state *plane_state;
+	struct drm_plane *plane;
+	int i;
+
+	for_each_new_plane_in_state(state, plane, plane_state, i) {
+		struct omap_plane_state *omap_state = to_omap_plane_state(plane_state);
+
+		omap_state->overlay = NULL;
+		omap_state->r_overlay = NULL;
+	}
+}
+
 static int omap_plane_prepare_fb(struct drm_plane *plane,
 				 struct drm_plane_state *new_state)
 {
