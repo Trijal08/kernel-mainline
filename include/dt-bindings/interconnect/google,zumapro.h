@@ -16,6 +16,9 @@
 #define ZUMAPRO_BTS_MFC_400		(1 << 1)
 #define ZUMAPRO_BTS_MFC_465		(1 << 2)
 #define ZUMAPRO_BTS_MFC_664		(1 << 3)
+#define ZUMAPRO_BTS_MFC_664_10BIT	(1 << 4)
+#define ZUMAPRO_BTS_MFC_711		(1 << 5)
+#define ZUMAPRO_BTS_MFC_711_MAX		(1 << 6)
 
 /* A large panel at a high refresh rate, which has little time for a line. */
 #define ZUMAPRO_BTS_DISP_URGENT		(1 << 0)
