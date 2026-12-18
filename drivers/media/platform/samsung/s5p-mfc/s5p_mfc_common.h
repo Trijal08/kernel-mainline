@@ -683,7 +683,7 @@ struct s5p_mfc_codec_ops {
  * @ctrl_handler:	handler for v4l2 framework
  * @scratch_buf_size:	scratch buffer size
  * @is_10bit:		state to check 10bit support
- * @is_422:		state to check YUV422 10bit format
+ * @is_422:		state to check a YUV 4:2:2 format
  * @chroma_size_1:	size of a chroma third plane
  * @stride:		size of stride for all planes
  */
