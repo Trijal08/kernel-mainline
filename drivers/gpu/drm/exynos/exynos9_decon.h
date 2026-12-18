@@ -131,6 +131,8 @@ struct decon_win_config {
 /* One window of the DECON's slice of the bank, and the channel feeding it. */
 struct decon_win {
 	u32 idx;
+	/* the window of the bank it is shown in, by its place in the stack */
+	int hw_idx;
 	struct decon_win_config config;
 	struct exynos_dpp_context *dpp;
 	struct exynos_drm_plane plane;
@@ -172,6 +174,10 @@ struct decon_context {
 	u32 win_cnt;
 	u32 first_win;
 	u32 disable_mask;
+	/* which plane is in each window, and windows that may have to be shut */
+	struct decon_win *win_owner[WINDOWS_NR];
+	u32 win_touched;
+	u32 win_stale;
 	struct videomode v_mode;
 	struct decon_config config;
 
