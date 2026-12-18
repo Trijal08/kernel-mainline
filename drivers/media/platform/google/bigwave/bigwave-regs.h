@@ -344,13 +344,18 @@ static inline void bigwave_set_addr(u32 *regs, unsigned int reg, dma_addr_t addr
 #define bwe_height0				BW(189, 19, 13)
 #define bwe_height1				BW(190, 15, 13)
 #define bwe_height2				BW(297, 4, 13)
-#define bwe_sb_cols0				BW(199, 4, 8)
-#define bwe_sb_cols1				BW(199, 20, 8)
-#define bwe_sb_cols2				BW(200, 4, 8)
-#define bwe_sb_cols3				BW(296, 28, 8)
-#define bwe_sb_cols_minus_1_0			BW(300, 15, 7)
-#define bwe_sb_cols_minus_1_1			BW(301, 2, 7)
-#define bwe_sb_cols_minus_1_2			BW(301, 21, 7)
+/* Source rows in units of 64 bytes, and that less one */
+#define bwe_row64_0				BW(199, 4, 8)
+#define bwe_row64_1				BW(199, 20, 8)
+#define bwe_row64_2				BW(200, 4, 8)
+#define bwe_row64_minus_1_0			BW(300, 15, 7)
+#define bwe_row64_minus_1_1			BW(301, 2, 7)
+#define bwe_row64_minus_1_2			BW(301, 21, 7)
+#define bwe_sb_cols				BW(296, 28, 8)
+/* The depth of the stages that take the source, for bw_high_bitdepth */
+#define bwe_depth_stages			BW(297, 18, 4)
+#define BWE_DEPTH_STAGES_8BIT			0x1
+#define BWE_DEPTH_STAGES_10BIT			0xf
 #define bwe_cols8				BW(209, 24, 10)
 #define bwe_rows8				BW(210, 6, 10)
 #define bwe_tile_start(i)			BW(213, 10 + 7 * ((i) - 1), 7)

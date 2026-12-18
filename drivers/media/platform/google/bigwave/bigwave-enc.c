@@ -45,9 +45,12 @@ static void bigwave_enc_fill_raw_fmt(struct v4l2_pix_format_mplane *pix_mp)
 	v4l2_apply_frmsize_constraints(&pix_mp->width, &pix_mp->height, &bigwave_enc_frmsize);
 	/* No more than a single row of tiles can describe */
 	pix_mp->height = min(pix_mp->height, 4096U * 2304U / pix_mp->width);
-	stride = ALIGN(pix_mp->width, BIGWAVE_ENC_STRIDE_ALIGN);
+	if (pix_mp->pixelformat != V4L2_PIX_FMT_P010)
+		pix_mp->pixelformat = V4L2_PIX_FMT_NV12;
+	/* Samples of 10 bits take 16 */
+	stride = ALIGN(pix_mp->width, BIGWAVE_ENC_STRIDE_ALIGN) *
+		 (pix_mp->pixelformat == V4L2_PIX_FMT_P010 ? 2 : 1);
 
-	pix_mp->pixelformat = V4L2_PIX_FMT_NV12;
 	pix_mp->field = V4L2_FIELD_NONE;
 	pix_mp->num_planes = 1;
 	plane->bytesperline = stride;
@@ -84,6 +87,7 @@ static int bigwave_enc_enum_framesizes(struct file *file, void *priv,
 				       struct v4l2_frmsizeenum *fsize)
 {
 	if (fsize->index || (fsize->pixel_format != V4L2_PIX_FMT_NV12 &&
+			     fsize->pixel_format != V4L2_PIX_FMT_P010 &&
 			     fsize->pixel_format != V4L2_PIX_FMT_AV1))
 		return -EINVAL;
 
@@ -95,10 +99,12 @@ static int bigwave_enc_enum_framesizes(struct file *file, void *priv,
 
 static int bigwave_enc_enum_fmt_out(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 {
-	if (f->index)
+	static const u32 formats[] = { V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_P010 };
+
+	if (f->index >= ARRAY_SIZE(formats))
 		return -EINVAL;
 
-	f->pixelformat = V4L2_PIX_FMT_NV12;
+	f->pixelformat = formats[f->index];
 
 	return 0;
 }
