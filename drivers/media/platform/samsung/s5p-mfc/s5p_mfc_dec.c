@@ -320,7 +320,7 @@ int s5p_mfc_dec_dpb_index(struct s5p_mfc_ctx *ctx)
 	if (available)
 		return __ffs(available);
 	/* A full reference set needs a display-only command to release DPBs. */
-	if (queued && hweight32(used) == ctx->pb_count + MFC_MAX_EXTRA_DPB)
+	if (queued && hweight32(used) == ctx->total_dpb_count)
 		return __ffs(queued);
 	return -EAGAIN;
 }
@@ -1184,10 +1184,15 @@ static int s5p_mfc_queue_setup(struct vb2_queue *vq,
 		   vq->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
 		*plane_count = ctx->dst_fmt->num_planes;
 
-		/* Setup buffer count */
+		/*
+		 * Setup buffer count. Dynamic DPBs are handed over with each
+		 * frame, so take as many as the client holds on to while
+		 * displaying them, else decoding stops for want of a buffer.
+		 */
 		if (*buf_count < ctx->pb_count)
 			*buf_count = ctx->pb_count;
-		if (*buf_count > ctx->pb_count + MFC_MAX_EXTRA_DPB)
+		if (!IS_MFCV16_PLUS(dev) &&
+		    *buf_count > ctx->pb_count + MFC_MAX_EXTRA_DPB)
 			*buf_count = ctx->pb_count + MFC_MAX_EXTRA_DPB;
 		if (*buf_count > MFC_MAX_BUFFERS)
 			*buf_count = MFC_MAX_BUFFERS;
