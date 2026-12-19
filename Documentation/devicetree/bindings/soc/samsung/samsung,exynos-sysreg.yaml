@@ -26,6 +26,7 @@ properties:
               - google,gs401-hsi2-sysreg
               - google,gs401-peric0-sysreg
               - google,gs401-peric1-sysreg
+              - google,gs401-tpu-sysreg
               - samsung,exynos2200-cmgp-sysreg
               - samsung,exynos2200-peric0-sysreg
               - samsung,exynos2200-peric1-sysreg
