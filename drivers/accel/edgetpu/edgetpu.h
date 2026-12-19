@@ -12,6 +12,7 @@
 #include <linux/irqreturn.h>
 #include <linux/kref.h>
 #include <linux/mutex.h>
+#include <linux/pm_qos.h>
 #include <linux/sizes.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
@@ -20,6 +21,8 @@
 #include <drm/drm_mm.h>
 #include <drm/gpu_scheduler.h>
 
+struct clk;
+struct devfreq;
 struct gsa_hwmgr;
 struct iommu_domain;
 struct sg_table;
@@ -207,9 +210,11 @@ struct edgetpu_ns_region {
  * @vii_lock: serialises its queues
  * @vii_tail: its command queue tail
  * @vii_head: its response queue head
- * @vii_seq: last command sequence number, across clients so that a late
- *	     response cannot match a later client's command
  * @dump: capture of mailbox traffic
+ * @mif: the memory bus, if the TPU can vote for its rate
+ * @mif_req: that vote
+ * @int_clk: the interconnect clock the TPU's traffic runs on, if it can vote
+ * @int_idle: its rate when the TPU asks for nothing
  * @kci_dump_seq: the KCI command whose data is captured again with its
  *		  response
  * @kci_dump_addr: where that data is
@@ -254,8 +259,11 @@ struct edgetpu_dev {
 	spinlock_t vii_lock;
 	u32 vii_tail;
 	u32 vii_head;
-	u64 vii_seq;
 	struct edgetpu_dump dump;
+	struct devfreq *mif;
+	struct dev_pm_qos_request mif_req;
+	struct clk *int_clk;
+	unsigned long int_idle;
 	u64 kci_dump_seq;
 	u64 kci_dump_addr;
 	u32 kci_dump_size;
@@ -278,12 +286,33 @@ struct edgetpu_dev {
  * @mm: allocator for addresses in it
  * @lock: protects @mm
  * @pasid: the IOMMU VM, which is also the firmware's ID of the client
+ * @attached: @domain is attached at @pasid
  */
 struct edgetpu_vm {
 	struct iommu_domain *domain;
 	struct drm_mm mm;
 	struct mutex lock;
 	u32 pasid;
+	bool attached;
+};
+
+/* Answers a client keeps, of its most recent commands */
+#define EDGETPU_RESULTS				256
+
+/**
+ * struct edgetpu_result - the firmware's answer to a command
+ * @job_id: the command's ID in its client
+ * @retval: the value the firmware answered with
+ * @code: its response code, or a DRM_EDGETPU_CODE_*
+ * @cluster: the TPU cluster that ran it
+ * @done: answered
+ */
+struct edgetpu_result {
+	u64 job_id;
+	u64 retval;
+	u16 code;
+	s8 cluster;
+	bool done;
 };
 
 /**
@@ -296,7 +325,11 @@ struct edgetpu_vm {
  * @fence_context: of its hardware fences
  * @fence_lock: for them, and @in_flight
  * @in_flight: jobs the firmware has and has not answered
- * @seq: last command sequence number
+ * @seq: last hardware fence sequence number
+ * @vii_seq: sequence number of its next command; protected by the VII lock
+ * @next_job_id: last job ID given out
+ * @results: answers to its recent commands, by job ID; protected by @fence_lock
+ * @result_wq: woken as answers arrive
  */
 struct edgetpu_file {
 	struct edgetpu_dev *etdev;
@@ -308,6 +341,10 @@ struct edgetpu_file {
 	spinlock_t fence_lock;
 	struct list_head in_flight;
 	u64 seq;
+	u64 vii_seq;
+	atomic64_t next_job_id;
+	struct edgetpu_result results[EDGETPU_RESULTS];
+	wait_queue_head_t result_wq;
 };
 
 /**
@@ -353,6 +390,7 @@ int edgetpu_client_activate(struct edgetpu_file *ef, bool first);
 int edgetpu_client_open(struct edgetpu_file *ef);
 void edgetpu_client_close(struct edgetpu_file *ef);
 int edgetpu_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *file);
+int edgetpu_ioctl_wait(struct drm_device *drm, void *data, struct drm_file *file);
 
 /* Memory */
 int edgetpu_mmu_init(struct edgetpu_dev *etdev);
@@ -372,6 +410,10 @@ void edgetpu_dump_payload(struct edgetpu_dev *etdev, u8 channel, bool rx, u64 se
 			  struct sg_table *sgt, size_t skip);
 struct drm_gem_object *edgetpu_vm_find_bo(struct edgetpu_vm *vm, u64 addr, u32 size,
 					  u64 *offset);
+
+/* Power */
+int edgetpu_pm_init(struct edgetpu_dev *etdev);
+void edgetpu_set_bus(struct edgetpu_dev *etdev, s32 int_khz, s32 mif_khz);
 
 /* Firmware */
 int edgetpu_fw_load(struct edgetpu_dev *etdev);
