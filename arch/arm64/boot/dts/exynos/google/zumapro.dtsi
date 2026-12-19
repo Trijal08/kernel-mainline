@@ -2168,8 +2168,11 @@
 			      <0x1a3f0000 0x10000>;
 			reg-names = "tpu", "ssmt0", "ssmt1";
 			/* The KCI mailbox's doorbell */
-			interrupts = <GIC_SPI 711 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupts = <GIC_SPI 711 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 712 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupt-names = "kci", "vii";
 			iommus = <&sysmmu_tpu>;
+			pasid-num-bits = <3>;
 			power-domains = <&pd_tpu>;
 			memory-region = <&tpu_fw_reserved_zumapro>;
 			samsung,sysreg = <&sysreg_tpu 0x700>;
