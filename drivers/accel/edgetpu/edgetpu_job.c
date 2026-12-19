@@ -138,6 +138,7 @@ static int vii_push(struct edgetpu_dev *etdev, struct vii_cmd *cmd)
 
 	cmd->seq = ++etdev->vii_seq;
 	vii_cmds(etdev)[etdev->vii_tail & (MBOX_WRAP - 1)] = *cmd;
+	edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_VII, false, cmd, sizeof(*cmd));
 	/* The command before the index that hands it over */
 	wmb();
 	etdev->vii_tail = edgetpu_mbox_inc(etdev->vii_tail, VII_QUEUE_SIZE);
@@ -209,6 +210,7 @@ irqreturn_t edgetpu_vii_irq(int irq, void *data)
 	while (etdev->vii_head != tail) {
 		struct vii_resp resp = vii_resps(etdev)[etdev->vii_head & (MBOX_WRAP - 1)];
 
+		edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_VII, true, &resp, sizeof(resp));
 		vii_handle_resp(etdev, &resp);
 		etdev->vii_head = edgetpu_mbox_inc(etdev->vii_head, VII_QUEUE_SIZE);
 		count++;
