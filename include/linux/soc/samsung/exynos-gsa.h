@@ -9,6 +9,7 @@
 #ifndef __LINUX_SOC_SAMSUNG_EXYNOS_GSA_H
 #define __LINUX_SOC_SAMSUNG_EXYNOS_GSA_H
 
+#include <linux/err.h>
 #include <linux/types.h>
 
 struct device;
@@ -68,5 +69,87 @@ int gsa_aoc_start(struct device *gsa);
  * Return: the GSA-reported AOC state (>= 0), or a negative errno.
  */
 int gsa_aoc_get_state(struct device *gsa);
+
+/**
+ * enum gsa_tpu_state - TPU state as the GSA reports it
+ * @GSA_TPU_STATE_INACTIVE: no image loaded, TPU in reset
+ * @GSA_TPU_STATE_LOADED: image loaded, TPU in reset
+ * @GSA_TPU_STATE_RUNNING: TPU running
+ * @GSA_TPU_STATE_SUSPENDED: TPU suspended
+ */
+enum gsa_tpu_state {
+	GSA_TPU_STATE_INACTIVE = 0,
+	GSA_TPU_STATE_LOADED,
+	GSA_TPU_STATE_RUNNING,
+	GSA_TPU_STATE_SUSPENDED,
+};
+
+/**
+ * enum gsa_tpu_cmd - TPU management commands
+ * @GSA_TPU_GET_STATE: report the state
+ * @GSA_TPU_START: take the TPU out of reset to run the loaded image
+ * @GSA_TPU_SUSPEND: suspend the TPU
+ * @GSA_TPU_RESUME: resume a suspended TPU
+ * @GSA_TPU_SHUTDOWN: put the TPU back in reset
+ */
+enum gsa_tpu_cmd {
+	GSA_TPU_GET_STATE = 0,
+	GSA_TPU_START,
+	GSA_TPU_SUSPEND,
+	GSA_TPU_RESUME,
+	GSA_TPU_SHUTDOWN,
+};
+
+/**
+ * gsa_load_tpu_fw_image() - have the GSA authenticate and load a TPU image
+ * @gsa:    the GSA device
+ * @header: DMA address of the image's authentication header
+ * @body:   physical address of the image body, staged in the TPU carveout
+ *
+ * Start the TPU after with the hardware manager.
+ *
+ * Return: 0 on success, or a negative errno.
+ */
+int gsa_load_tpu_fw_image(struct device *gsa, dma_addr_t header, phys_addr_t body);
+
+/*
+ * The GSA hardware manager, a Trusty application, starts and stops the
+ * coprocessors whose images the GSA loaded, and unloads the images.
+ */
+struct gsa_hwmgr;
+
+/**
+ * enum gsa_hwmgr_unit - coprocessors the hardware manager looks after
+ * @GSA_HWMGR_TPU: the EdgeTPU
+ * @GSA_HWMGR_AOC: the always-on compute core
+ * @GSA_HWMGR_DSP: the DSP
+ */
+enum gsa_hwmgr_unit {
+	GSA_HWMGR_TPU,
+	GSA_HWMGR_AOC,
+	GSA_HWMGR_DSP,
+};
+
+#if IS_ENABLED(CONFIG_EXYNOS_GSA_HWMGR)
+struct gsa_hwmgr *devm_gsa_hwmgr_get(struct device *dev, enum gsa_hwmgr_unit unit);
+int gsa_hwmgr_state(struct gsa_hwmgr *hw, u32 cmd);
+int gsa_hwmgr_unload(struct gsa_hwmgr *hw);
+#else
+static inline struct gsa_hwmgr *devm_gsa_hwmgr_get(struct device *dev,
+						   enum gsa_hwmgr_unit unit)
+{
+	return ERR_PTR(-ENODEV);
+}
+
+static inline int gsa_hwmgr_state(struct gsa_hwmgr *hw, u32 cmd)
+{
+	return -ENODEV;
+}
+
+static inline int gsa_hwmgr_unload(struct gsa_hwmgr *hw)
+{
+	return -ENODEV;
+}
+#endif
 
 #endif /* __LINUX_SOC_SAMSUNG_EXYNOS_GSA_H */
