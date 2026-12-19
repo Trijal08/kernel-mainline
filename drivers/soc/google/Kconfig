@@ -21,7 +21,7 @@ config GOOGLE_AOC
 config GOOGLE_AOC_TRUSTY
 	bool "Start the AOC through the Trusty GSA hardware manager"
 	depends on GOOGLE_AOC
-	depends on TRUSTY = y || TRUSTY = GOOGLE_AOC
+	depends on EXYNOS_GSA_HWMGR = y || EXYNOS_GSA_HWMGR = GOOGLE_AOC
 	default y
 	help
 	  Bring the AOC out of reset with the GSA hardware-manager Trusty

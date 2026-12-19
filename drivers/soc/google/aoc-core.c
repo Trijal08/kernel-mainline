@@ -501,7 +501,7 @@ static int aoc_boot_attach(struct aoc_data *aoc)
 
 static void aoc_boot_detach(struct aoc_data *aoc)
 {
-	if (aoc->boot && aoc->boot_priv)
+	if (aoc->boot && aoc->boot_priv && aoc->boot->detach)
 		aoc->boot->detach(aoc->boot_priv);
 }
 
