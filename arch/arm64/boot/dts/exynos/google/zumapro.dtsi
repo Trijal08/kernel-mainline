@@ -2156,6 +2156,26 @@
 			sysmmu,hide-page-fault;
 		};
 
+		sysreg_tpu: syscon@1a320000 {
+			compatible = "google,zumapro-tpu-sysreg", "syscon";
+			reg = <0x1a320000 0x1000>;
+		};
+
+		edgetpu: npu@1a000000 {
+			compatible = "google,zuma-edgetpu";
+			reg = <0x1a000000 0x300000>,
+			      <0x1a3e0000 0x10000>,
+			      <0x1a3f0000 0x10000>;
+			reg-names = "tpu", "ssmt0", "ssmt1";
+			/* The KCI mailbox's doorbell */
+			interrupts = <GIC_SPI 711 IRQ_TYPE_LEVEL_HIGH 0>;
+			iommus = <&sysmmu_tpu>;
+			power-domains = <&pd_tpu>;
+			memory-region = <&tpu_fw_reserved_zumapro>;
+			samsung,sysreg = <&sysreg_tpu 0x700>;
+			google,gsa = <&gsa>;
+		};
+
 		sysmmu_yuvp: iommu@1C870000 {
 			compatible = "samsung,exynos-sysmmu";
 			reg = <0x1C870000 0x10000>;
