@@ -87,8 +87,8 @@ static int edgetpu_gem_open(struct drm_gem_object *obj, struct drm_file *file)
 		goto err_remove;
 	}
 	list_add_tail(&map->node, &bo->mappings);
-	edgetpu_dump_mapping(ef->etdev, map->mm.start, obj->size, drm_gem_is_imported(obj),
-			     false);
+	edgetpu_dump_mapping(ef->etdev, vm->pasid, map->mm.start, obj->size,
+			     drm_gem_is_imported(obj), false);
 
 	return 0;
 
@@ -117,8 +117,8 @@ static void edgetpu_gem_close(struct drm_gem_object *obj, struct drm_file *file)
 	if (WARN_ON(!map) || --map->refs)
 		return;
 
-	edgetpu_dump_mapping(ef->etdev, map->mm.start, obj->size, drm_gem_is_imported(obj),
-			     true);
+	edgetpu_dump_mapping(ef->etdev, vm->pasid, map->mm.start, obj->size,
+			     drm_gem_is_imported(obj), true);
 	iommu_unmap(vm->domain, map->mm.start, obj->size);
 	scoped_guard(mutex, &vm->lock)
 		drm_mm_remove_node(&map->mm);
