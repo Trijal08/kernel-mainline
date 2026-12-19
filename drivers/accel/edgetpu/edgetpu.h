@@ -8,17 +8,25 @@
 #define __EDGETPU_H__
 
 #include <linux/completion.h>
+#include <linux/idr.h>
 #include <linux/irqreturn.h>
+#include <linux/kref.h>
 #include <linux/mutex.h>
+#include <linux/sizes.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
 #include <drm/drm_device.h>
+#include <drm/drm_gem_shmem_helper.h>
+#include <drm/drm_mm.h>
+#include <drm/gpu_scheduler.h>
 
 struct gsa_hwmgr;
+struct iommu_domain;
 struct regmap;
 
 /* TPU registers, from the start of the TPU block */
 #define EDGETPU_KCI_MBOX			0x30000
+#define EDGETPU_VII_MBOX			0x32000
 #define EDGETPU_LPM_IMEM_OPS(n)			(0x1c0800 + 4 * (n))
 #define EDGETPU_PSM_CFG(n)			(0x1c1700 + 0x1000 * (n))
 #define EDGETPU_PSM_START(n)			(0x1c1704 + 0x1000 * (n))
@@ -38,25 +46,25 @@ struct regmap;
 #define EDGETPU_TOP_CLOCK_GATE			0x1d0068
 #define   EDGETPU_TOP_CLOCK_GATE_EN		3
 
-/* KCI mailbox registers, from its base */
-#define KCI_CONTEXT_ENABLE			0x0000
-#define KCI_CMD_DOORBELL_ENABLE			0x0008
-#define KCI_CMD_DOORBELL_CLEAR			0x0010
-#define KCI_CMD_ADDR_LO				0x0014
-#define KCI_CMD_ADDR_HI				0x0018
-#define KCI_CMD_SIZE				0x001c
-#define KCI_RESP_DOORBELL_ENABLE		0x0020
-#define KCI_RESP_ADDR_LO			0x0028
-#define KCI_RESP_ADDR_HI			0x002c
-#define KCI_RESP_SIZE				0x0030
-#define KCI_SPARE(n)				(0x0034 + 4 * (n))
-#define KCI_CMD_DOORBELL_SET			0x1000
-#define KCI_CMD_HEAD				0x1008
-#define KCI_CMD_TAIL				0x100c
-#define KCI_RESP_DOORBELL_CLEAR			0x1804
-#define KCI_RESP_DOORBELL_STATUS		0x1808
-#define KCI_RESP_HEAD				0x180c
-#define KCI_RESP_TAIL				0x1810
+/* Mailbox registers, from the base of a mailbox */
+#define MBOX_CONTEXT_ENABLE			0x0000
+#define MBOX_CMD_DOORBELL_ENABLE			0x0008
+#define MBOX_CMD_DOORBELL_CLEAR			0x0010
+#define MBOX_CMD_ADDR_LO				0x0014
+#define MBOX_CMD_ADDR_HI				0x0018
+#define MBOX_CMD_SIZE				0x001c
+#define MBOX_RESP_DOORBELL_ENABLE		0x0020
+#define MBOX_RESP_ADDR_LO			0x0028
+#define MBOX_RESP_ADDR_HI			0x002c
+#define MBOX_RESP_SIZE				0x0030
+#define MBOX_SPARE(n)				(0x0034 + 4 * (n))
+#define MBOX_CMD_DOORBELL_SET			0x1000
+#define MBOX_CMD_HEAD				0x1008
+#define MBOX_CMD_TAIL				0x100c
+#define MBOX_RESP_DOORBELL_CLEAR			0x1804
+#define MBOX_RESP_DOORBELL_STATUS		0x1808
+#define MBOX_RESP_HEAD				0x180c
+#define MBOX_RESP_TAIL				0x1810
 
 /* SSMT stream ID tables */
 #define EDGETPU_SSMT_READ_VID(vid)		(0x1000 + 4 * (vid))
@@ -66,6 +74,26 @@ struct regmap;
 
 /* SYSREG shareability of the TPU's two AXI ports */
 #define EDGETPU_SHAREABLE			((1 << 13) | (1 << 12) | 1)
+
+/* Mailbox queue indices count elements and carry a wrap bit above them */
+#define MBOX_WRAP				BIT(10)
+
+/*
+ * What clients see of the TPU's address space: everything below is the
+ * firmware's, and the page tables reach 4 GiB.
+ */
+#define EDGETPU_VA_START			0x18000000ULL
+#define EDGETPU_VA_END				SZ_4G
+
+/* Firmware contexts for clients, and the VMs they translate through */
+#define EDGETPU_MAX_CLIENTS			7
+#define EDGETPU_NUM_VCIDS			16
+/* VCIDs below this are the firmware's own */
+#define EDGETPU_FIRST_VCID			2
+/* Commands a client may have with the firmware at once */
+#define EDGETPU_VII_CREDITS			8
+
+#define EDGETPU_MAX_NS_REGIONS			5
 
 /**
  * struct edgetpu_lpm_patch - a write to the LPM before it powers the TPU up
@@ -98,6 +126,18 @@ struct edgetpu_fw_info {
 } __packed;
 
 /**
+ * struct edgetpu_ns_region - memory the firmware wants mapped for it
+ * @tpu_addr: where the firmware expects it
+ * @size: its size
+ * @bo: the pages behind it
+ */
+struct edgetpu_ns_region {
+	u32 tpu_addr;
+	u32 size;
+	struct drm_gem_shmem_object *bo;
+};
+
+/**
  * struct edgetpu_dev - an EdgeTPU
  * @drm: the accel device
  * @dev: the platform device
@@ -119,9 +159,13 @@ struct edgetpu_fw_info {
  * @shared: the shared region, mapped
  * @fw_version: major, minor, VII and KCI versions from the image
  * @fw_loaded: the GSA holds an authenticated image
+ * @fw_warm: the firmware has been started once since it was loaded
  * @powered: the TPU block is up, so its registers can be read
  * @fw_running: the firmware has answered the handshake
  * @fw_info: the firmware's answer to the handshake
+ * @ns: memory the firmware wants mapped in its own context
+ * @num_ns: how many such regions there are
+ * @fw_domain: the firmware's context, which clients' contexts sit beside
  * @cmd_lock: serialises writes to the command queue
  * @wait_lock: serialises commands that wait for a response
  * @cmd_tail: command queue tail
@@ -130,6 +174,16 @@ struct edgetpu_fw_info {
  * @wait_seq: sequence number of the command being waited for
  * @resp_code: its response code
  * @resp_done: completed when that response arrives
+ * @clients_lock: protects @clients, @pasids and @vcids
+ * @clients: open clients, by PASID
+ * @pasids: PASIDs in use
+ * @vcids: VCIDs in use
+ * @vii: VII mailbox, which carries clients' commands
+ * @vii_lock: serialises its queues
+ * @vii_tail: its command queue tail
+ * @vii_head: its response queue head
+ * @vii_seq: last command sequence number, across clients so that a late
+ *	     response cannot match a later client's command
  */
 struct edgetpu_dev {
 	struct drm_device drm;
@@ -153,9 +207,24 @@ struct edgetpu_dev {
 	void *shared;
 	u32 fw_version[4];
 	bool fw_loaded;
+	bool fw_warm;
 	bool powered;
 	bool fw_running;
 	struct edgetpu_fw_info fw_info;
+	struct edgetpu_ns_region ns[EDGETPU_MAX_NS_REGIONS];
+	unsigned int num_ns;
+	struct iommu_domain *fw_domain;
+
+	struct mutex clients_lock;
+	struct edgetpu_file *clients[EDGETPU_MAX_CLIENTS + 1];
+	struct ida pasids;
+	struct ida vcids;
+
+	void __iomem *vii;
+	spinlock_t vii_lock;
+	u32 vii_tail;
+	u32 vii_head;
+	u64 vii_seq;
 
 	spinlock_t cmd_lock;		/* the command queue and @seq */
 	struct mutex wait_lock;		/* one waiting command at a time */
@@ -167,17 +236,96 @@ struct edgetpu_dev {
 	struct completion resp_done;
 };
 
+#define to_edgetpu_dev(drm)	container_of(drm, struct edgetpu_dev, drm)
+
+/**
+ * struct edgetpu_vm - a client's view of memory
+ * @domain: its page table, which the TPU reaches through @pasid
+ * @mm: allocator for addresses in it
+ * @lock: protects @mm
+ * @pasid: the IOMMU VM, which is also the firmware's ID of the client
+ */
+struct edgetpu_vm {
+	struct iommu_domain *domain;
+	struct drm_mm mm;
+	struct mutex lock;
+	u32 pasid;
+};
+
+/**
+ * struct edgetpu_file - an open accel device, which the firmware calls a client
+ * @etdev: the TPU
+ * @vm: its memory
+ * @vcid: the firmware's virtual context
+ * @sched: its queue of commands; the firmware schedules between clients
+ * @entity: what its jobs are pushed to
+ * @fence_context: of its hardware fences
+ * @fence_lock: for them, and @in_flight
+ * @in_flight: jobs the firmware has and has not answered
+ * @seq: last command sequence number
+ */
+struct edgetpu_file {
+	struct edgetpu_dev *etdev;
+	struct edgetpu_vm vm;
+	u32 vcid;
+	struct drm_gpu_scheduler sched;
+	struct drm_sched_entity entity;
+	u64 fence_context;
+	spinlock_t fence_lock;
+	struct list_head in_flight;
+	u64 seq;
+};
+
+/**
+ * struct edgetpu_bo - a buffer the TPU can reach
+ * @base: shmem object
+ * @lock: protects @mappings
+ * @mappings: where it is mapped, one per client that has a handle to it
+ */
+struct edgetpu_bo {
+	struct drm_gem_shmem_object base;
+	struct mutex lock;
+	struct list_head mappings;
+};
+
+#define to_edgetpu_bo(obj) \
+	container_of(to_drm_gem_shmem_obj(obj), struct edgetpu_bo, base)
+
+/* Mailboxes */
+u32 edgetpu_mbox_inc(u32 index, u32 size);
+void edgetpu_mbox_setup(void __iomem *mbox, u32 cmd, u32 resp, u32 size);
+
 /* KCI */
 #define KCI_CODE_SHUTDOWN			7
 #define KCI_CODE_EXCHANGE_INFO			11
 #define KCI_CODE_MAP_LOG_BUFFER			2
+#define KCI_CODE_ALLOCATE_VMBOX			15
+#define KCI_CODE_RELEASE_VMBOX			16
 #define KCI_CODE_RKCI_ACK			256
 
 void edgetpu_kci_setup(struct edgetpu_dev *etdev);
 int edgetpu_kci_send(struct edgetpu_dev *etdev, u16 code, u64 addr, u32 size);
+int edgetpu_kci_send_data(struct edgetpu_dev *etdev, u16 code, const void *data,
+			  u32 size);
 irqreturn_t edgetpu_kci_irq(int irq, void *data);
 void edgetpu_kci_print_log(struct edgetpu_dev *etdev);
 int edgetpu_kci_handshake(struct edgetpu_dev *etdev);
+
+/* Clients and jobs */
+void edgetpu_vii_setup(struct edgetpu_dev *etdev);
+irqreturn_t edgetpu_vii_irq(int irq, void *data);
+bool edgetpu_vii_rkci(struct edgetpu_dev *etdev, u16 code, u32 client_id);
+int edgetpu_client_activate(struct edgetpu_file *ef, bool first);
+int edgetpu_client_open(struct edgetpu_file *ef);
+void edgetpu_client_close(struct edgetpu_file *ef);
+int edgetpu_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *file);
+
+/* Memory */
+int edgetpu_mmu_init(struct edgetpu_dev *etdev);
+int edgetpu_mmu_map_ns(struct edgetpu_dev *etdev);
+struct drm_gem_object *edgetpu_gem_create_object(struct drm_device *drm, size_t size);
+int edgetpu_ioctl_create_bo(struct drm_device *drm, void *data, struct drm_file *file);
+int edgetpu_ioctl_bo_info(struct drm_device *drm, void *data, struct drm_file *file);
 
 /* Firmware */
 int edgetpu_fw_load(struct edgetpu_dev *etdev);
