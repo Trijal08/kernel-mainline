@@ -7,6 +7,8 @@
  * and starts; the host talks to the firmware through the KCI mailbox. This
  * driver powers the TPU and starts its firmware while the accel device is
  * open, and stops it and powers it down when it has been idle a while.
+ * Each open file is a client of the firmware, with buffers it can share by
+ * PRIME and commands it submits to the firmware through a scheduler.
  *
  * Copyright 2026 Trijal Saha <trijalsaha2012@gmail.com>
  */
@@ -26,7 +28,9 @@
 #include <drm/drm_drv.h>
 #include <drm/drm_file.h>
 #include <drm/drm_gem.h>
+#include <drm/drm_gem_shmem_helper.h>
 #include <drm/drm_ioctl.h>
+#include <drm/edgetpu_accel.h>
 
 #include "edgetpu.h"
 
@@ -34,20 +38,60 @@
 
 static int edgetpu_open(struct drm_device *drm, struct drm_file *file)
 {
-	return pm_runtime_resume_and_get(drm->dev);
+	struct edgetpu_file *ef;
+	int ret;
+
+	ef = kzalloc_obj(*ef);
+	if (!ef)
+		return -ENOMEM;
+	ef->etdev = to_edgetpu_dev(drm);
+
+	/* The firmware runs while it has clients */
+	ret = pm_runtime_resume_and_get(drm->dev);
+	if (ret)
+		goto err_free;
+	ret = edgetpu_client_open(ef);
+	if (ret)
+		goto err_put;
+	file->driver_priv = ef;
+
+	return 0;
+
+err_put:
+	pm_runtime_put_autosuspend(drm->dev);
+err_free:
+	kfree(ef);
+	return ret;
 }
 
 static void edgetpu_postclose(struct drm_device *drm, struct drm_file *file)
 {
+	struct edgetpu_file *ef = file->driver_priv;
+
+	edgetpu_client_close(ef);
+	kfree(ef);
 	pm_runtime_put_autosuspend(drm->dev);
 }
+
+static const struct drm_ioctl_desc edgetpu_ioctls[] = {
+#define EDGETPU_IOCTL(n, func) \
+	DRM_IOCTL_DEF_DRV(EDGETPU_##n, edgetpu_ioctl_##func, 0)
+	EDGETPU_IOCTL(CREATE_BO, create_bo),
+	EDGETPU_IOCTL(BO_INFO, bo_info),
+	EDGETPU_IOCTL(SUBMIT, submit),
+#undef EDGETPU_IOCTL
+};
 
 DEFINE_DRM_ACCEL_FOPS(edgetpu_fops);
 
 static const struct drm_driver edgetpu_drm_driver = {
-	.driver_features = DRIVER_COMPUTE_ACCEL,
+	.driver_features = DRIVER_COMPUTE_ACCEL | DRIVER_GEM | DRIVER_SYNCOBJ,
 	.open = edgetpu_open,
 	.postclose = edgetpu_postclose,
+	.gem_create_object = edgetpu_gem_create_object,
+	.gem_prime_import_sg_table = drm_gem_shmem_prime_import_sg_table,
+	.ioctls = edgetpu_ioctls,
+	.num_ioctls = ARRAY_SIZE(edgetpu_ioctls),
 	.fops = &edgetpu_fops,
 	.name = "edgetpu",
 	.desc = "Google EdgeTPU",
@@ -166,8 +210,12 @@ static int edgetpu_probe(struct platform_device *pdev)
 	etdev->variant = device_get_match_data(dev);
 	platform_set_drvdata(pdev, etdev);
 	spin_lock_init(&etdev->cmd_lock);
+	spin_lock_init(&etdev->vii_lock);
 	init_completion(&etdev->resp_done);
 	ret = devm_mutex_init(dev, &etdev->wait_lock);
+	if (ret)
+		return ret;
+	ret = devm_mutex_init(dev, &etdev->clients_lock);
 	if (ret)
 		return ret;
 
@@ -175,6 +223,7 @@ static int edgetpu_probe(struct platform_device *pdev)
 	if (IS_ERR(etdev->regs))
 		return PTR_ERR(etdev->regs);
 	etdev->kci = etdev->regs + EDGETPU_KCI_MBOX;
+	etdev->vii = etdev->regs + EDGETPU_VII_MBOX;
 	for (i = 0; i < EDGETPU_MAX_SSMTS; i++) {
 		char name[8];
 
@@ -209,10 +258,21 @@ static int edgetpu_probe(struct platform_device *pdev)
 	if (IS_ERR(etdev->hwmgr))
 		return PTR_ERR(etdev->hwmgr);
 
-	irq = platform_get_irq(pdev, 0);
+	ret = edgetpu_mmu_init(etdev);
+	if (ret)
+		return dev_err_probe(dev, ret, "no IOMMU context\n");
+
+	irq = platform_get_irq_byname(pdev, "kci");
 	if (irq < 0)
 		return irq;
 	ret = devm_request_threaded_irq(dev, irq, NULL, edgetpu_kci_irq, IRQF_ONESHOT,
+					dev_name(dev), etdev);
+	if (ret)
+		return ret;
+	irq = platform_get_irq_byname(pdev, "vii");
+	if (irq < 0)
+		return irq;
+	ret = devm_request_threaded_irq(dev, irq, NULL, edgetpu_vii_irq, IRQF_ONESHOT,
 					dev_name(dev), etdev);
 	if (ret)
 		return ret;
