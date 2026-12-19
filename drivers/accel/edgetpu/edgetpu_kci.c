@@ -149,6 +149,7 @@ static u64 kci_push(struct edgetpu_dev *etdev, u64 seq, u16 code, u64 addr, u32 
 	cmd->addr = addr;
 	cmd->size = size;
 	cmd->flags = 0;
+	edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_KCI, false, cmd, sizeof(*cmd));
 	/* The command before the index that hands it over */
 	wmb();
 	etdev->cmd_tail = edgetpu_mbox_inc(etdev->cmd_tail, KCI_QUEUE_SIZE);
@@ -257,6 +258,8 @@ irqreturn_t edgetpu_kci_irq(int irq, void *data)
 	rmb();
 	while (etdev->resp_head != tail) {
 		struct kci_resp resp = kci_resps(etdev)[etdev->resp_head & (MBOX_WRAP - 1)];
+
+		edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_KCI, true, &resp, sizeof(resp));
 
 		if (resp.seq & KCI_RKCI) {
 			kci_handle_rkci(etdev, &resp);
