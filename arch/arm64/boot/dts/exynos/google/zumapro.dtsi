@@ -641,6 +641,11 @@
 		mif_opp_3172: opp-3172000000 {
 			opp-hz = /bits/ 64 <3172000000>;
 		};
+
+		/* Above the CPUs' floors: only requests like the EdgeTPU's reach it */
+		mif_opp_3744: opp-3744000000 {
+			opp-hz = /bits/ 64 <3744000000>;
+		};
 	};
 
 	/*
