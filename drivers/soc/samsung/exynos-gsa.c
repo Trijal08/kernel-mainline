@@ -10,7 +10,7 @@
  *
  * This is a minimal bring-up port of the vendor google-modules GSA driver
  * (gsa_core.c + gsa_mbox.c): just enough to probe and round-trip a command.
- * The Trusty (HWMGR) service link, KDN/SJTAG/TPU
+ * The Trusty (HWMGR) service link, KDN/SJTAG
  * helpers, the log region, the char device and the pKVM S2MPU wakelock dance
  * are all omitted; the GSA S2MPU is a permissive google,s2mpu-v9 handled by its
  * own driver and is not needed for MMIO mailbox traffic.
@@ -70,6 +70,7 @@ MODULE_PARM_DESC(gsc_version, "Query the Titan/GSC firmware version at probe");
 
 /* Mailbox command opcodes (subset; full set in the vendor gsa_mbox.h). */
 enum gsa_mbox_cmd {
+	GSA_MB_CMD_LOAD_TPU_FW_IMG	= 50,
 	GSA_MB_CMD_GSC_NOS_CALL		= 65,
 	GSA_MB_CMD_LOAD_AOC_FW_IMG	= 90,
 	GSA_MB_CMD_AOC_CMD		= 91,
@@ -583,6 +584,30 @@ int gsa_aoc_get_state(struct device *gsa)
 	return state;
 }
 EXPORT_SYMBOL_GPL(gsa_aoc_get_state);
+
+/**
+ * gsa_load_tpu_fw_image() - have the GSA authenticate and load a TPU image
+ * @gsa:    the GSA device
+ * @header: DMA address of the image's authentication header
+ * @body:   physical address of the image body, staged in the TPU carveout
+ *
+ * Return: 0 on success, or a negative errno.
+ */
+int gsa_load_tpu_fw_image(struct device *gsa, dma_addr_t header, phys_addr_t body)
+{
+	struct gsa_dev_state *s = dev_get_drvdata(gsa);
+	u32 args[4] = {
+		lower_32_bits(header), upper_32_bits(header),
+		lower_32_bits(body), upper_32_bits(body),
+	};
+
+	if (!s)
+		return -ENODEV;
+
+	return gsa_send_mbox_cmd(s, GSA_MB_CMD_LOAD_TPU_FW_IMG, args,
+				 ARRAY_SIZE(args), NULL, 0);
+}
+EXPORT_SYMBOL_GPL(gsa_load_tpu_fw_image);
 
 static int gsa_dump_open(struct inode *inode, struct file *file)
 {
