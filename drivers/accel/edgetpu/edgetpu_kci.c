@@ -25,9 +25,11 @@
 #define KCI_CMD_OFFSET			0xa0000
 #define KCI_RESP_OFFSET			0xa8000
 #define KCI_INFO_OFFSET			0xac000
+/* A command's data, for those that send it in a buffer */
+#define KCI_DATA_OFFSET			0xb0000
+#define KCI_DATA_SIZE			SZ_4K
 
 #define KCI_QUEUE_SIZE			1023
-#define KCI_WRAP			BIT(10)
 #define KCI_TIMEOUT			msecs_to_jiffies(2000)
 #define KCI_RKCI			BIT_ULL(63)
 #define RKCI_PM_QOS_BTS_REQUEST		3
@@ -65,12 +67,40 @@ struct kci_log_entry {
 	u16 crc16;
 } __packed;
 
-static u32 kci_inc(u32 index)
+/* The queue index after @index, in a queue of @size elements */
+u32 edgetpu_mbox_inc(u32 index, u32 size)
 {
-	u32 next = (index & (KCI_WRAP - 1)) + 1;
+	u32 next = (index & (MBOX_WRAP - 1)) + 1;
 
-	return next >= KCI_QUEUE_SIZE ? (index & KCI_WRAP) ^ KCI_WRAP :
-					(index & KCI_WRAP) | next;
+	return next >= size ? (index & MBOX_WRAP) ^ MBOX_WRAP :
+			      (index & MBOX_WRAP) | next;
+}
+
+/**
+ * edgetpu_mbox_setup() - point a mailbox at empty queues and enable it
+ * @mbox: the mailbox
+ * @cmd: TPU address of its command queue
+ * @resp: TPU address of its response queue
+ * @size: elements in each
+ */
+void edgetpu_mbox_setup(void __iomem *mbox, u32 cmd, u32 resp, u32 size)
+{
+	writel(0, mbox + MBOX_CONTEXT_ENABLE);
+	writel(cmd, mbox + MBOX_CMD_ADDR_LO);
+	writel(0, mbox + MBOX_CMD_ADDR_HI);
+	writel(size, mbox + MBOX_CMD_SIZE);
+	writel(resp, mbox + MBOX_RESP_ADDR_LO);
+	writel(0, mbox + MBOX_RESP_ADDR_HI);
+	writel(size, mbox + MBOX_RESP_SIZE);
+	writel(0, mbox + MBOX_CMD_HEAD);
+	writel(0, mbox + MBOX_CMD_TAIL);
+	writel(0, mbox + MBOX_RESP_HEAD);
+	writel(0, mbox + MBOX_RESP_TAIL);
+	writel(1, mbox + MBOX_RESP_DOORBELL_CLEAR);
+	writel(1, mbox + MBOX_CMD_DOORBELL_CLEAR);
+	writel(1, mbox + MBOX_CMD_DOORBELL_ENABLE);
+	writel(1, mbox + MBOX_RESP_DOORBELL_ENABLE);
+	writel(1, mbox + MBOX_CONTEXT_ENABLE);
 }
 
 static struct kci_cmd *kci_cmds(struct edgetpu_dev *etdev)
@@ -95,26 +125,11 @@ void edgetpu_kci_setup(struct edgetpu_dev *etdev)
 	memset(etdev->shared, 0, KCI_INFO_OFFSET + sizeof(etdev->fw_info));
 	log->size = KCI_LOG_SIZE;
 
-	writel(0, kci + KCI_CONTEXT_ENABLE);
-	writel(cmd, kci + KCI_CMD_ADDR_LO);
-	writel(0, kci + KCI_CMD_ADDR_HI);
-	writel(KCI_QUEUE_SIZE, kci + KCI_CMD_SIZE);
-	writel(resp, kci + KCI_RESP_ADDR_LO);
-	writel(0, kci + KCI_RESP_ADDR_HI);
-	writel(KCI_QUEUE_SIZE, kci + KCI_RESP_SIZE);
-	writel(0, kci + KCI_CMD_HEAD);
-	writel(0, kci + KCI_CMD_TAIL);
-	writel(0, kci + KCI_RESP_HEAD);
-	writel(0, kci + KCI_RESP_TAIL);
 	for (i = 0; i < 4; i++)
-		writel(0, kci + KCI_SPARE(i));
-	writel(1, kci + KCI_RESP_DOORBELL_CLEAR);
-	writel(1, kci + KCI_CMD_DOORBELL_CLEAR);
-	writel(1, kci + KCI_CMD_DOORBELL_ENABLE);
-	writel(1, kci + KCI_RESP_DOORBELL_ENABLE);
-	writel(1, kci + KCI_CONTEXT_ENABLE);
+		writel(0, kci + MBOX_SPARE(i));
+	edgetpu_mbox_setup(kci, cmd, resp, KCI_QUEUE_SIZE);
 	/* The version of this interface the driver speaks */
-	writel(1, kci + KCI_SPARE(0));
+	writel(1, kci + MBOX_SPARE(0));
 
 	etdev->cmd_tail = 0;
 	etdev->resp_head = 0;
@@ -128,7 +143,7 @@ static u64 kci_push(struct edgetpu_dev *etdev, u64 seq, u16 code, u64 addr, u32 
 	spin_lock_irqsave(&etdev->cmd_lock, flags);
 	if (!seq)
 		seq = ++etdev->seq;
-	cmd = &kci_cmds(etdev)[etdev->cmd_tail & (KCI_WRAP - 1)];
+	cmd = &kci_cmds(etdev)[etdev->cmd_tail & (MBOX_WRAP - 1)];
 	cmd->seq = seq;
 	cmd->code = code;
 	cmd->addr = addr;
@@ -136,12 +151,32 @@ static u64 kci_push(struct edgetpu_dev *etdev, u64 seq, u16 code, u64 addr, u32 
 	cmd->flags = 0;
 	/* The command before the index that hands it over */
 	wmb();
-	etdev->cmd_tail = kci_inc(etdev->cmd_tail);
-	writel(etdev->cmd_tail, etdev->kci + KCI_CMD_TAIL);
-	writel(1, etdev->kci + KCI_CMD_DOORBELL_SET);
+	etdev->cmd_tail = edgetpu_mbox_inc(etdev->cmd_tail, KCI_QUEUE_SIZE);
+	writel(etdev->cmd_tail, etdev->kci + MBOX_CMD_TAIL);
+	writel(1, etdev->kci + MBOX_CMD_DOORBELL_SET);
 	spin_unlock_irqrestore(&etdev->cmd_lock, flags);
 
 	return seq;
+}
+
+static int kci_send_locked(struct edgetpu_dev *etdev, u16 code, u64 addr, u32 size)
+{
+	int ret;
+
+	lockdep_assert_held(&etdev->wait_lock);
+	reinit_completion(&etdev->resp_done);
+	WRITE_ONCE(etdev->wait_seq, etdev->seq + 1);
+	kci_push(etdev, 0, code, addr, size);
+	if (!wait_for_completion_timeout(&etdev->resp_done, KCI_TIMEOUT))
+		ret = -ETIMEDOUT;
+	else
+		ret = etdev->resp_code ? -EIO : 0;
+	WRITE_ONCE(etdev->wait_seq, 0);
+
+	if (ret)
+		dev_err(etdev->dev, "KCI command %u failed: %d (code %u, stage %#x)\n",
+			code, ret, etdev->resp_code, readl(etdev->kci + MBOX_SPARE(1)));
+	return ret;
 }
 
 /**
@@ -159,21 +194,37 @@ int edgetpu_kci_send(struct edgetpu_dev *etdev, u16 code, u64 addr, u32 size)
 	int ret;
 
 	mutex_lock(&etdev->wait_lock);
-	reinit_completion(&etdev->resp_done);
-	WRITE_ONCE(etdev->wait_seq, etdev->seq + 1);
-	kci_push(etdev, 0, code, addr, size);
-	if (!wait_for_completion_timeout(&etdev->resp_done, KCI_TIMEOUT))
-		ret = -ETIMEDOUT;
-	else
-		ret = etdev->resp_code ? -EIO : 0;
-	WRITE_ONCE(etdev->wait_seq, 0);
+	ret = kci_send_locked(etdev, code, addr, size);
 	mutex_unlock(&etdev->wait_lock);
 
-	if (ret)
-		dev_err(etdev->dev, "KCI command %u failed: %d (code %u, stage %#x)\n",
-			code, ret, etdev->resp_code, readl(etdev->kci + KCI_SPARE(1)));
 	return ret;
 }
+
+/**
+ * edgetpu_kci_send_data() - send a command with data and wait for its response
+ * @etdev: the TPU
+ * @code: command code
+ * @data: the command's data, copied to where the firmware can read it
+ * @size: its size
+ *
+ * Return: as edgetpu_kci_send().
+ */
+int edgetpu_kci_send_data(struct edgetpu_dev *etdev, u16 code, const void *data,
+			  u32 size)
+{
+	int ret;
+
+	if (WARN_ON(size > KCI_DATA_SIZE))
+		return -EINVAL;
+
+	mutex_lock(&etdev->wait_lock);
+	memcpy(etdev->shared + KCI_DATA_OFFSET, data, size);
+	ret = kci_send_locked(etdev, code, etdev->shared_tpu + KCI_DATA_OFFSET, size);
+	mutex_unlock(&etdev->wait_lock);
+
+	return ret;
+}
+
 
 /* A request from the firmware; acknowledge the ones that want it */
 static void kci_handle_rkci(struct edgetpu_dev *etdev, const struct kci_resp *resp)
@@ -184,8 +235,9 @@ static void kci_handle_rkci(struct edgetpu_dev *etdev, const struct kci_resp *re
 		kci_push(etdev, resp->seq, KCI_CODE_RKCI_ACK, 0, 0);
 		break;
 	default:
-		dev_warn(etdev->dev, "firmware request %u (%u, %u)\n", resp->code,
-			 resp->value, resp->retval);
+		if (!edgetpu_vii_rkci(etdev, resp->code, resp->retval))
+			dev_warn(etdev->dev, "firmware request %u (%u, %u)\n", resp->code,
+				 resp->value, resp->retval);
 		break;
 	}
 }
@@ -196,15 +248,15 @@ irqreturn_t edgetpu_kci_irq(int irq, void *data)
 	void __iomem *kci = etdev->kci;
 	u32 tail;
 
-	if (!READ_ONCE(etdev->powered) || !readl(kci + KCI_RESP_DOORBELL_STATUS))
+	if (!READ_ONCE(etdev->powered) || !readl(kci + MBOX_RESP_DOORBELL_STATUS))
 		return IRQ_NONE;
-	writel(1, kci + KCI_RESP_DOORBELL_CLEAR);
+	writel(1, kci + MBOX_RESP_DOORBELL_CLEAR);
 
-	tail = readl(kci + KCI_RESP_TAIL);
+	tail = readl(kci + MBOX_RESP_TAIL);
 	/* The responses after the index that hands them over */
 	rmb();
 	while (etdev->resp_head != tail) {
-		struct kci_resp resp = kci_resps(etdev)[etdev->resp_head & (KCI_WRAP - 1)];
+		struct kci_resp resp = kci_resps(etdev)[etdev->resp_head & (MBOX_WRAP - 1)];
 
 		if (resp.seq & KCI_RKCI) {
 			kci_handle_rkci(etdev, &resp);
@@ -212,9 +264,9 @@ irqreturn_t edgetpu_kci_irq(int irq, void *data)
 			etdev->resp_code = resp.code;
 			complete(&etdev->resp_done);
 		}
-		etdev->resp_head = kci_inc(etdev->resp_head);
+		etdev->resp_head = edgetpu_mbox_inc(etdev->resp_head, KCI_QUEUE_SIZE);
 	}
-	writel(etdev->resp_head, kci + KCI_RESP_HEAD);
+	writel(etdev->resp_head, kci + MBOX_RESP_HEAD);
 
 	return IRQ_HANDLED;
 }
