@@ -22,6 +22,7 @@
 
 struct gsa_hwmgr;
 struct iommu_domain;
+struct sg_table;
 struct regmap;
 
 /* TPU registers, from the start of the TPU block */
@@ -128,11 +129,13 @@ struct edgetpu_fw_info {
 /* gcipdump channels, as Google's driver numbers them */
 #define EDGETPU_DUMP_CH_KCI			0
 #define EDGETPU_DUMP_CH_VII			1
+#define EDGETPU_DUMP_CH_PAYLOAD			0x80
 #define EDGETPU_DUMP_CH_MAP			0xff
 
 /**
  * struct edgetpu_dump - a capture of mailbox traffic, see edgetpu_dump.c
  * @buf: the records
+ * @size: room for them
  * @used: bytes of them
  * @dropped: records that did not fit
  * @on: capturing
@@ -140,6 +143,7 @@ struct edgetpu_fw_info {
  */
 struct edgetpu_dump {
 	u8 *buf;
+	size_t size;
 	size_t used;
 	u64 dropped;
 	bool on;
@@ -206,6 +210,10 @@ struct edgetpu_ns_region {
  * @vii_seq: last command sequence number, across clients so that a late
  *	     response cannot match a later client's command
  * @dump: capture of mailbox traffic
+ * @kci_dump_seq: the KCI command whose data is captured again with its
+ *		  response
+ * @kci_dump_addr: where that data is
+ * @kci_dump_size: its size
  */
 struct edgetpu_dev {
 	struct drm_device drm;
@@ -248,6 +256,9 @@ struct edgetpu_dev {
 	u32 vii_head;
 	u64 vii_seq;
 	struct edgetpu_dump dump;
+	u64 kci_dump_seq;
+	u64 kci_dump_addr;
+	u32 kci_dump_size;
 
 	spinlock_t cmd_lock;		/* the command queue and @seq */
 	struct mutex wait_lock;		/* one waiting command at a time */
@@ -356,6 +367,11 @@ void edgetpu_dump_record(struct edgetpu_dev *etdev, u8 channel, bool rx,
 			 const void *data, size_t len);
 void edgetpu_dump_mapping(struct edgetpu_dev *etdev, u32 pasid, u64 device_address,
 			  u64 size, bool imported, bool unmap);
+void edgetpu_dump_payload(struct edgetpu_dev *etdev, u8 channel, bool rx, u64 seq,
+			  u32 client, u64 addr, u32 size, const void *vaddr,
+			  struct sg_table *sgt, size_t skip);
+struct drm_gem_object *edgetpu_vm_find_bo(struct edgetpu_vm *vm, u64 addr, u32 size,
+					  u64 *offset);
 
 /* Firmware */
 int edgetpu_fw_load(struct edgetpu_dev *etdev);
