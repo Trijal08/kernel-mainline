@@ -2171,6 +2171,9 @@
 			interrupts = <GIC_SPI 711 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 712 IRQ_TYPE_LEVEL_HIGH 0>;
 			interrupt-names = "kci", "vii";
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+			clock-names = "int";
+			devfreq = <&bus_mif>;
 			iommus = <&sysmmu_tpu>;
 			pasid-num-bits = <3>;
 			power-domains = <&pd_tpu>;
