@@ -12,6 +12,7 @@
  * Copyright 2026 Trijal Saha <trijalsaha2012@gmail.com>
  */
 
+#include <linux/bitfield.h>
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -33,6 +34,9 @@
 #define KCI_TIMEOUT			msecs_to_jiffies(2000)
 #define KCI_RKCI			BIT_ULL(63)
 #define RKCI_PM_QOS_BTS_REQUEST		3
+/* Its value: minimum INT and MIF rates in MHz, or all ones for no change */
+#define RKCI_PM_QOS_INT			GENMASK(31, 16)
+#define RKCI_PM_QOS_MIF			GENMASK(15, 0)
 
 struct kci_cmd {
 	u64 seq;
@@ -251,7 +255,15 @@ static void kci_handle_rkci(struct edgetpu_dev *etdev, const struct kci_resp *re
 {
 	switch (resp->code) {
 	case RKCI_PM_QOS_BTS_REQUEST:
-		/* Memory bandwidth is not voted for; the firmware still wants an answer */
+		/*
+		 * The firmware asks for the memory rate the work it is about
+		 * to run needs; without it, inference runs at a fraction of
+		 * its speed.
+		 */
+		if (resp->retval != U32_MAX)
+			edgetpu_set_bus(etdev,
+					FIELD_GET(RKCI_PM_QOS_INT, resp->retval) * 1000,
+					FIELD_GET(RKCI_PM_QOS_MIF, resp->retval) * 1000);
 		kci_push(etdev, resp->seq, KCI_CODE_RKCI_ACK, 0, 0);
 		break;
 	default:
