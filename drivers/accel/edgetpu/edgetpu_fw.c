@@ -11,6 +11,7 @@
  * Copyright 2026 Trijal Saha <trijalsaha2012@gmail.com>
  */
 
+#include <linux/bitfield.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/dma-mapping.h>
@@ -38,12 +39,18 @@
 #define CFG_SHARED_DATA_IOVA		0xc4
 #define CFG_SHARED_DATA_START		0xe0
 #define CFG_SHARED_DATA_SIZE		0xe4
+#define CFG_NUM_NS_MAPPINGS		0xe8
+#define CFG_NS_MAPPINGS			0xec
+#define   CFG_NS_ADDR			GENMASK(31, 12)
+/* Set, the size counts pages; clear, MiB */
+#define   CFG_NS_SIZE_PAGES		BIT(11)
+#define   CFG_NS_SIZE			GENMASK(10, 0)
 #define CFG_SIZE			0x100
 
 /* The TPU runs the image from this address */
 #define FW_TPU_BASE			0x10000000
-/* The end of what the KCI keeps in the shared region */
-#define FW_SHARED_MIN			0xb0000
+/* The end of what the KCI and the VII keep in the shared region */
+#define FW_SHARED_MIN			0xc2000
 
 #define LPM_TIMEOUT_US			30000
 #define LPM_DOWN_TRIES			20
@@ -58,7 +65,7 @@ static bool fw_in_carveout(struct edgetpu_dev *etdev, phys_addr_t start, size_t 
 static int fw_parse(struct edgetpu_dev *etdev, const struct firmware *fw)
 {
 	const u8 *cfg;
-	u32 fw_size, iova;
+	u32 fw_size, iova, num_ns;
 	int i;
 
 	if (fw->size <= FW_HEADER_SIZE ||
@@ -91,6 +98,24 @@ static int fw_parse(struct edgetpu_dev *etdev, const struct firmware *fw)
 	}
 	etdev->shared_tpu = iova ?: FW_TPU_BASE + (etdev->shared_phys - etdev->fw_base);
 	etdev->shared = etdev->carveout + (etdev->shared_phys - etdev->carveout_phys);
+
+	/* Memory the firmware wants of the host, in its own context */
+	if (etdev->num_ns)
+		return 0;
+	num_ns = get_unaligned_le32(cfg + CFG_NUM_NS_MAPPINGS);
+	if (num_ns > EDGETPU_MAX_NS_REGIONS)
+		return -EINVAL;
+	for (i = 0; i < num_ns; i++) {
+		u32 map = get_unaligned_le32(cfg + CFG_NS_MAPPINGS + 4 * i);
+		u32 size = FIELD_GET(CFG_NS_SIZE, map);
+
+		etdev->ns[i].tpu_addr = map & CFG_NS_ADDR;
+		etdev->ns[i].size = map & CFG_NS_SIZE_PAGES ? size * SZ_4K : size * SZ_1M;
+		if (!etdev->ns[i].tpu_addr || !etdev->ns[i].size ||
+		    etdev->ns[i].tpu_addr + etdev->ns[i].size > EDGETPU_VA_START)
+			return -EINVAL;
+	}
+	etdev->num_ns = num_ns;
 
 	return 0;
 }
@@ -144,6 +169,7 @@ int edgetpu_fw_load(struct edgetpu_dev *etdev)
 	}
 
 	etdev->fw_loaded = true;
+	etdev->fw_warm = false;
 	dev_info(etdev->dev, "firmware %u.%u (interfaces %u and %u) loaded\n",
 		 etdev->fw_version[0], etdev->fw_version[1], etdev->fw_version[2],
 		 etdev->fw_version[3]);
@@ -248,7 +274,7 @@ static void fw_setup_streams(struct edgetpu_dev *etdev)
  */
 int edgetpu_fw_start(struct edgetpu_dev *etdev)
 {
-	int ret, state;
+	int i, ret, state;
 
 	WRITE_ONCE(etdev->powered, true);
 	fw_setup_streams(etdev);
@@ -261,8 +287,12 @@ int edgetpu_fw_start(struct edgetpu_dev *etdev)
 		if (ret)
 			goto err;
 	}
+	ret = edgetpu_mmu_map_ns(etdev);
+	if (ret)
+		goto err;
 
 	edgetpu_kci_setup(etdev);
+	edgetpu_vii_setup(etdev);
 	state = gsa_hwmgr_state(etdev->hwmgr, GSA_TPU_START);
 	if (state != GSA_TPU_STATE_RUNNING) {
 		dev_err(etdev->dev, "GSA did not start the TPU: %d\n", state);
@@ -278,6 +308,24 @@ int edgetpu_fw_start(struct edgetpu_dev *etdev)
 	}
 	etdev->fw_running = true;
 	edgetpu_kci_print_log(etdev);
+
+	/*
+	 * Clients' commands go unanswered on the firmware's first run after
+	 * it is loaded, until it has been restarted once; Google's driver
+	 * restarts it on first use for the same reason.
+	 */
+	if (!etdev->fw_warm) {
+		etdev->fw_warm = true;
+		edgetpu_fw_stop(etdev);
+		return edgetpu_fw_start(etdev);
+	}
+
+	/* Clients that were open when the TPU went down, across system sleep */
+	scoped_guard(mutex, &etdev->clients_lock) {
+		for (i = 1; i <= EDGETPU_MAX_CLIENTS; i++)
+			if (etdev->clients[i] && edgetpu_client_activate(etdev->clients[i], false))
+				dev_warn(etdev->dev, "client %d not restored\n", i);
+	}
 
 	return 0;
 err:
