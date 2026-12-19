@@ -13,6 +13,7 @@
 
 #include <linux/dma-mapping.h>
 #include <linux/iommu.h>
+#include <linux/property.h>
 #include <drm/drm_file.h>
 #include <drm/drm_gem.h>
 #include <drm/drm_print.h>
@@ -56,6 +57,7 @@ static int edgetpu_gem_open(struct drm_gem_object *obj, struct drm_file *file)
 	struct edgetpu_bo_mapping *map;
 	struct sg_table *sgt;
 	ssize_t mapped;
+	u64 align;
 	int ret;
 
 	guard(mutex)(&bo->lock);
@@ -76,8 +78,16 @@ static int edgetpu_gem_open(struct drm_gem_object *obj, struct drm_file *file)
 	map->obj = obj;
 	map->refs = 1;
 
+	/*
+	 * From the top, as Google's runtime places its buffers: the firmware
+	 * reads command buffers itself, and does not reach the bottom of the
+	 * window.
+	 */
+	/* Aligned for the IOMMU's large entries, which huge pages can fill */
+	align = obj->size >= SZ_1M ? SZ_1M : obj->size >= SZ_64K ? SZ_64K : PAGE_SIZE;
 	scoped_guard(mutex, &vm->lock)
-		ret = drm_mm_insert_node(&vm->mm, &map->mm, obj->size);
+		ret = drm_mm_insert_node_generic(&vm->mm, &map->mm, obj->size, align, 0,
+						 DRM_MM_INSERT_HIGH);
 	if (ret)
 		goto err_free;
 
@@ -162,8 +172,8 @@ struct drm_gem_object *edgetpu_gem_create_object(struct drm_device *drm, size_t 
 
 	mutex_init(&bo->lock);
 	INIT_LIST_HEAD(&bo->mappings);
-	/* The TPU does not snoop the CPU's caches */
-	bo->base.map_wc = true;
+	/* A TPU that snoops the CPU's caches must not see a stale line */
+	bo->base.map_wc = device_get_dma_attr(drm->dev) != DEV_DMA_COHERENT;
 	bo->base.base.funcs = &edgetpu_gem_funcs;
 
 	return &bo->base.base;
@@ -293,6 +303,16 @@ static void edgetpu_mmu_fini(void *data)
 int edgetpu_mmu_init(struct edgetpu_dev *etdev)
 {
 	int ret;
+
+	/*
+	 * Huge pages let the IOMMU map buffers with large entries, which the
+	 * TPU's TLB needs to stream weights at speed.
+	 */
+	if (IS_ENABLED(CONFIG_TRANSPARENT_HUGEPAGE)) {
+		ret = drm_gem_huge_mnt_create(&etdev->drm, "within_size");
+		if (ret)
+			drm_warn(&etdev->drm, "no transparent huge pages: %d\n", ret);
+	}
 
 	etdev->fw_domain = iommu_paging_domain_alloc(etdev->dev);
 	if (IS_ERR(etdev->fw_domain))

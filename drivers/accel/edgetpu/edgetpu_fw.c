@@ -351,6 +351,7 @@ void edgetpu_fw_stop(struct edgetpu_dev *etdev)
 	if (edgetpu_kci_send(etdev, KCI_CODE_SHUTDOWN, 0, 0))
 		dev_warn(etdev->dev, "firmware did not shut down\n");
 	fw_lpm_down(etdev);
+	edgetpu_set_bus(etdev, 0, 0);
 	state = gsa_hwmgr_state(etdev->hwmgr, GSA_TPU_SHUTDOWN);
 	if (state < 0)
 		dev_warn(etdev->dev, "GSA did not reset the TPU: %d\n", state);

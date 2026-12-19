@@ -14,16 +14,27 @@ extern "C" {
 #define DRM_EDGETPU_CREATE_BO			0x00
 #define DRM_EDGETPU_BO_INFO			0x01
 #define DRM_EDGETPU_SUBMIT			0x02
+#define DRM_EDGETPU_WAIT			0x03
 
 #define DRM_IOCTL_EDGETPU_CREATE_BO		DRM_IOWR(DRM_COMMAND_BASE + DRM_EDGETPU_CREATE_BO, struct drm_edgetpu_create_bo)
 #define DRM_IOCTL_EDGETPU_BO_INFO		DRM_IOWR(DRM_COMMAND_BASE + DRM_EDGETPU_BO_INFO, struct drm_edgetpu_bo_info)
-#define DRM_IOCTL_EDGETPU_SUBMIT		DRM_IOW(DRM_COMMAND_BASE + DRM_EDGETPU_SUBMIT, struct drm_edgetpu_submit)
+#define DRM_IOCTL_EDGETPU_SUBMIT		DRM_IOWR(DRM_COMMAND_BASE + DRM_EDGETPU_SUBMIT, struct drm_edgetpu_submit)
+#define DRM_IOCTL_EDGETPU_WAIT			DRM_IOWR(DRM_COMMAND_BASE + DRM_EDGETPU_WAIT, struct drm_edgetpu_wait)
+
+/* Size of a command for the TPU's firmware */
+#define DRM_EDGETPU_COMMAND_SIZE		48
+
+/* Response codes the kernel gives a command the firmware did not answer */
+#define DRM_EDGETPU_CODE_TIMEOUT		0x8000
+#define DRM_EDGETPU_CODE_CANCELED		0x8004
+#define DRM_EDGETPU_CODE_FAULT			0x8005
 
 /**
  * struct drm_edgetpu_create_bo - ioctl argument for creating a buffer
  *
- * The buffer is mapped write-combined when userspace maps it, so the CPU and
- * the TPU see the same contents without cache maintenance.
+ * The CPU and the TPU see the same contents without cache maintenance: the
+ * buffer is mapped cached when the TPU snoops the CPU's caches, and
+ * write-combined when it does not.
  */
 struct drm_edgetpu_create_bo {
 	/** @size: Input: size of the buffer, in bytes. */
@@ -69,11 +80,16 @@ struct drm_edgetpu_bo_info {
 /**
  * struct drm_edgetpu_submit - ioctl argument for sending the TPU a command
  *
- * The command goes to the TPU's firmware, which interprets it; most point
- * at a buffer of further commands. It runs once the buffers it uses are
- * idle and the syncobjs it waits on have signalled, and signals
- * @out_syncobj when the firmware answers, with an error if the firmware
- * failed it.
+ * The command goes to the TPU's firmware, which interprets it: a 48-byte
+ * record whose layout is the firmware's, most of which points at a buffer
+ * of further commands. The kernel sets its sequence number (bytes 0-7) and
+ * client ID (bytes 40-43) and passes the rest through. The firmware runs a
+ * file's commands in the order they are submitted.
+ *
+ * The command runs once the buffers it uses are idle and the syncobjs it
+ * waits on have signalled, and signals @out_syncobj when the firmware
+ * answers, with an error if it failed the command. The answer itself is
+ * read with &DRM_IOCTL_EDGETPU_WAIT.
  */
 struct drm_edgetpu_submit {
 	/** @in_bo_handles: Input: pointer to a u32 array of the buffers it reads. */
@@ -97,32 +113,44 @@ struct drm_edgetpu_submit {
 	/** @out_syncobj: Input: syncobj to signal on completion, or zero. */
 	__u32 out_syncobj;
 
-	/** @dma_address: Input: TPU address of the command's buffer, if any. */
-	__u64 dma_address;
+	/** @command: Input: the command, as the firmware reads it. */
+	__u8 command[DRM_EDGETPU_COMMAND_SIZE];
 
-	/** @dma_size: Input: size of that buffer. */
-	__u32 dma_size;
+	/**
+	 * @job_id: Output: the command's ID in this file, for
+	 * &DRM_IOCTL_EDGETPU_WAIT. IDs count up from 1.
+	 */
+	__u64 job_id;
+};
 
-	/** @dma_flags: Input: flags for that buffer, for the firmware. */
-	__u32 dma_flags;
+/**
+ * struct drm_edgetpu_wait - ioctl argument for a command's answer
+ *
+ * Waits until the firmware has answered the command, or the kernel has
+ * given up on it, and returns the answer. The answers of the last 256
+ * commands a file submitted are kept.
+ */
+struct drm_edgetpu_wait {
+	/** @job_id: Input: as &drm_edgetpu_submit returned it. */
+	__u64 job_id;
 
-	/** @code: Input: the command. */
+	/** @timeout_ns: Input: absolute CLOCK_MONOTONIC time to wait until. */
+	__s64 timeout_ns;
+
+	/** @retval: Output: the value the firmware answered with. */
+	__u64 retval;
+
+	/**
+	 * @code: Output: 0 for success, the firmware's error code, or one of
+	 * the DRM_EDGETPU_CODE_* the kernel gives a command it gave up on.
+	 */
 	__u16 code;
 
-	/** @priority: Input: 0 is the highest, up to 11. */
-	__u8 priority;
-
-	/** @qos_class: Input: for the firmware. */
-	__u8 qos_class;
-
-	/** @cluster_mask: Input: TPU clusters to run on, or zero for any. */
-	__u8 cluster_mask;
-
-	/** @atomic: Input: for the firmware. */
-	__u8 atomic;
+	/** @cluster: Output: the TPU cluster that ran the command, or -1. */
+	__s8 cluster;
 
 	/** @pad: Must be zero. */
-	__u16 pad;
+	__u8 pad[5];
 };
 
 #if defined(__cplusplus)
