@@ -258,6 +258,9 @@ static int edgetpu_probe(struct platform_device *pdev)
 	if (IS_ERR(etdev->hwmgr))
 		return PTR_ERR(etdev->hwmgr);
 
+	ret = edgetpu_dump_init(etdev);
+	if (ret)
+		return ret;
 	ret = edgetpu_mmu_init(etdev);
 	if (ret)
 		return dev_err_probe(dev, ret, "no IOMMU context\n");

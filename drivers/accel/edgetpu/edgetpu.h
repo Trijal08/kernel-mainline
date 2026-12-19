@@ -125,6 +125,27 @@ struct edgetpu_fw_info {
 	u32 spare[10];
 } __packed;
 
+/* gcipdump channels, as Google's driver numbers them */
+#define EDGETPU_DUMP_CH_KCI			0
+#define EDGETPU_DUMP_CH_VII			1
+#define EDGETPU_DUMP_CH_MAP			0xff
+
+/**
+ * struct edgetpu_dump - a capture of mailbox traffic, see edgetpu_dump.c
+ * @buf: the records
+ * @used: bytes of them
+ * @dropped: records that did not fit
+ * @on: capturing
+ * @lock: protects the rest
+ */
+struct edgetpu_dump {
+	u8 *buf;
+	size_t used;
+	u64 dropped;
+	bool on;
+	spinlock_t lock;
+};
+
 /**
  * struct edgetpu_ns_region - memory the firmware wants mapped for it
  * @tpu_addr: where the firmware expects it
@@ -184,6 +205,7 @@ struct edgetpu_ns_region {
  * @vii_head: its response queue head
  * @vii_seq: last command sequence number, across clients so that a late
  *	     response cannot match a later client's command
+ * @dump: capture of mailbox traffic
  */
 struct edgetpu_dev {
 	struct drm_device drm;
@@ -225,6 +247,7 @@ struct edgetpu_dev {
 	u32 vii_tail;
 	u32 vii_head;
 	u64 vii_seq;
+	struct edgetpu_dump dump;
 
 	spinlock_t cmd_lock;		/* the command queue and @seq */
 	struct mutex wait_lock;		/* one waiting command at a time */
@@ -326,6 +349,13 @@ int edgetpu_mmu_map_ns(struct edgetpu_dev *etdev);
 struct drm_gem_object *edgetpu_gem_create_object(struct drm_device *drm, size_t size);
 int edgetpu_ioctl_create_bo(struct drm_device *drm, void *data, struct drm_file *file);
 int edgetpu_ioctl_bo_info(struct drm_device *drm, void *data, struct drm_file *file);
+
+/* Capture */
+int edgetpu_dump_init(struct edgetpu_dev *etdev);
+void edgetpu_dump_record(struct edgetpu_dev *etdev, u8 channel, bool rx,
+			 const void *data, size_t len);
+void edgetpu_dump_mapping(struct edgetpu_dev *etdev, u64 device_address, u64 size,
+			  bool imported, bool unmap);
 
 /* Firmware */
 int edgetpu_fw_load(struct edgetpu_dev *etdev);
