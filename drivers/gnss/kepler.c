@@ -114,6 +114,7 @@ struct kepler_gnss {
 	struct completion	ready;
 	atomic_t		wait_ready;	/* a write is waiting for the ready edge */
 	atomic_t		tx_pending;	/* writers wanting or holding the bus */
+	atomic_t		rx_handover;	/* RX gave the bus up mid-burst */
 	atomic_t		rx_active;
 
 	/* One owner of the SPI link at a time, RX burst or write. */
@@ -338,6 +339,12 @@ static irqreturn_t kepler_irq_thread(int irq, void *data)
 		 * deliver would starve every write.
 		 */
 		if (atomic_read(&kp->tx_pending)) {
+			/*
+			 * Mid-burst the receiver is already in a transfer and
+			 * takes the write full duplex; it raises no new ready
+			 * edge for it, so tell the writer not to wait for one.
+			 */
+			atomic_set(&kp->rx_handover, 1);
 			atomic_set(&kp->rx_active, 0);
 			mutex_unlock(&kp->bus_lock);
 			/*
@@ -416,12 +423,16 @@ static int kepler_write_raw(struct gnss_device *gdev,
 
 	mutex_lock(&kp->bus_lock);
 
-	reinit_completion(&kp->ready);
-	atomic_set(&kp->wait_ready, 1);
-	kepler_irq_enable(kp);
+	if (atomic_xchg(&kp->rx_handover, 0)) {
+		ret = 0;
+	} else {
+		reinit_completion(&kp->ready);
+		atomic_set(&kp->wait_ready, 1);
+		kepler_irq_enable(kp);
 
-	ret = kepler_wait_ready(kp);
-	atomic_set(&kp->wait_ready, 0);
+		ret = kepler_wait_ready(kp);
+		atomic_set(&kp->wait_ready, 0);
+	}
 	if (ret) {
 		dev_err_ratelimited(&kp->spi->dev,
 				    "timed out waiting for GNSS ready\n");
