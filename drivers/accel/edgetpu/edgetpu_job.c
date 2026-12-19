@@ -24,6 +24,7 @@
 #include <drm/drm_gem.h>
 #include <drm/drm_print.h>
 #include <drm/drm_syncobj.h>
+#include <drm/drm_timeout.h>
 #include <drm/edgetpu_accel.h>
 
 #include "edgetpu.h"
@@ -34,7 +35,6 @@
 /* Room for every client's credits, so the queue cannot fill */
 #define VII_QUEUE_SIZE			64
 
-#define VII_MAX_PRIORITY		11
 /* The firmware's own limit; an inference can take this long */
 #define VII_TIMEOUT			msecs_to_jiffies(120000)
 
@@ -96,6 +96,7 @@ static_assert(VII_QUEUE_SIZE * sizeof(struct vii_cmd) <= VII_RESP_OFFSET - VII_C
  * @node: in &edgetpu_file.in_flight while the firmware has it
  * @desc_bo: the buffer the command points at, for the capture, or NULL
  * @desc_offset: where in it
+ * @id: its ID in its client
  */
 struct edgetpu_job {
 	struct drm_sched_job base;
@@ -109,6 +110,7 @@ struct edgetpu_job {
 	struct list_head node;
 	struct drm_gem_object *desc_bo;
 	u64 desc_offset;
+	u64 id;
 };
 
 #define to_edgetpu_job(job)	container_of(job, struct edgetpu_job, base)
@@ -154,7 +156,8 @@ static int vii_push(struct edgetpu_dev *etdev, struct edgetpu_job *job)
 	if (readl(vii + MBOX_CMD_HEAD) == (etdev->vii_tail ^ MBOX_WRAP))
 		return -EBUSY;
 
-	cmd->seq = ++etdev->vii_seq;
+	/* The firmware counts each client's commands from 0 */
+	cmd->seq = job->ef->vii_seq++;
 	vii_cmds(etdev)[etdev->vii_tail & (MBOX_WRAP - 1)] = *cmd;
 	edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_VII, false, cmd, sizeof(*cmd));
 	job_dump_payload(job, false);
@@ -168,23 +171,45 @@ static int vii_push(struct edgetpu_dev *etdev, struct edgetpu_job *job)
 }
 
 /* Complete a job the firmware has, or had */
-static void job_complete(struct edgetpu_job *job, int error)
+/* Complete a job the firmware has, or had, with its answer */
+static void job_complete(struct edgetpu_job *job, u16 code, s8 cluster, u64 retval)
 {
-	lockdep_assert_held(&job->ef->fence_lock);
+	struct edgetpu_file *ef = job->ef;
+	struct edgetpu_result *res = &ef->results[job->id % EDGETPU_RESULTS];
+
+	lockdep_assert_held(&ef->fence_lock);
 
 	list_del_init(&job->node);
-	if (error)
-		dma_fence_set_error(job->done_fence, error);
+	if (res->job_id == job->id) {
+		res->code = code;
+		res->cluster = cluster;
+		res->retval = retval;
+		res->done = true;
+	}
+	switch (code) {
+	case 0:
+		break;
+	case DRM_EDGETPU_CODE_TIMEOUT:
+		dma_fence_set_error(job->done_fence, -ETIMEDOUT);
+		break;
+	case DRM_EDGETPU_CODE_CANCELED:
+		dma_fence_set_error(job->done_fence, -ECANCELED);
+		break;
+	default:
+		dma_fence_set_error(job->done_fence, -EIO);
+		break;
+	}
 	dma_fence_signal_locked(job->done_fence);
+	wake_up_all(&ef->result_wq);
 }
 
-static void client_fail_all(struct edgetpu_file *ef, int error)
+static void client_fail_all(struct edgetpu_file *ef, u16 code)
 {
 	struct edgetpu_job *job, *next;
 
 	guard(spinlock_irqsave)(&ef->fence_lock);
 	list_for_each_entry_safe(job, next, &ef->in_flight, node)
-		job_complete(job, error);
+		job_complete(job, code, -1, 0);
 }
 
 static void vii_handle_resp(struct edgetpu_dev *etdev, const struct vii_resp *resp)
@@ -206,7 +231,7 @@ static void vii_handle_resp(struct edgetpu_dev *etdev, const struct vii_resp *re
 				drm_dbg(&etdev->drm, "command %u failed: %u (%llu)\n",
 					job->cmd.code, resp->code, resp->retval);
 			job_dump_payload(job, true);
-			job_complete(job, resp->code ? -EIO : 0);
+			job_complete(job, resp->code, resp->cluster, resp->retval);
 			return;
 		}
 	}
@@ -261,13 +286,13 @@ bool edgetpu_vii_rkci(struct edgetpu_dev *etdev, u16 code, u32 client_id)
 	case RKCI_CLIENT_FATAL_ERROR:
 		dev_err(etdev->dev, "client %u faulted\n", pasid);
 		if (pasid <= EDGETPU_MAX_CLIENTS && etdev->clients[pasid])
-			client_fail_all(etdev->clients[pasid], -EIO);
+			client_fail_all(etdev->clients[pasid], DRM_EDGETPU_CODE_FAULT);
 		return true;
 	case RKCI_FIRMWARE_CRASH:
 		dev_err(etdev->dev, "firmware crashed\n");
 		for (i = 0; i <= EDGETPU_MAX_CLIENTS; i++)
 			if (etdev->clients[i])
-				client_fail_all(etdev->clients[i], -EIO);
+				client_fail_all(etdev->clients[i], DRM_EDGETPU_CODE_FAULT);
 		return true;
 	}
 	return false;
@@ -339,7 +364,7 @@ static enum drm_gpu_sched_stat edgetpu_job_timedout(struct drm_sched_job *bad)
 		job->cmd.code, ef->vm.pasid);
 
 	drm_sched_stop(&ef->sched, bad);
-	client_fail_all(ef, -ETIMEDOUT);
+	client_fail_all(ef, DRM_EDGETPU_CODE_TIMEOUT);
 	drm_sched_start(&ef->sched, 0);
 
 	return DRM_GPU_SCHED_STAT_RESET;
@@ -351,7 +376,7 @@ static void edgetpu_job_cancel(struct drm_sched_job *sched_job)
 
 	guard(spinlock_irqsave)(&job->ef->fence_lock);
 	if (!list_empty(&job->node))
-		job_complete(job, -ECANCELED);
+		job_complete(job, DRM_EDGETPU_CODE_CANCELED, -1, 0);
 }
 
 static void edgetpu_job_put_bos(struct drm_gem_object **bos, u32 count)
@@ -412,12 +437,30 @@ int edgetpu_client_activate(struct edgetpu_file *ef, bool first)
 		.client_id = ef->vm.pasid,
 		.vcid = ef->vcid,
 		.first_open = first,
+		/* As Google's runtime registers its clients */
+		.first_party = 1,
 	};
 
-	client_set_vid(etdev, ef->vm.pasid, ef->vm.pasid);
+	struct edgetpu_vm *vm = &ef->vm;
+	int ret;
 
-	return edgetpu_kci_send_data(etdev, KCI_CODE_ALLOCATE_VMBOX, &vmbox,
-				     sizeof(vmbox));
+	client_set_vid(etdev, vm->pasid, vm->pasid);
+
+	ret = edgetpu_kci_send_data(etdev, KCI_CODE_ALLOCATE_VMBOX, &vmbox,
+				    sizeof(vmbox));
+	if (ret)
+		return ret;
+
+	/*
+	 * Giving the firmware a client resets the client's IOMMU context, so
+	 * the client's page table goes in afterwards, every time.
+	 */
+	if (vm->attached)
+		iommu_detach_device_pasid(vm->domain, etdev->dev, vm->pasid);
+	ret = iommu_attach_device_pasid(vm->domain, etdev->dev, vm->pasid, NULL);
+	vm->attached = !ret;
+
+	return ret;
 }
 
 static void client_deactivate(struct edgetpu_file *ef)
@@ -448,10 +491,6 @@ static int client_vm_init(struct edgetpu_file *ef)
 		goto err_free;
 	vm->pasid = ret;
 
-	ret = iommu_attach_device_pasid(domain, etdev->dev, vm->pasid, NULL);
-	if (ret)
-		goto err_pasid;
-
 	start = max(domain->geometry.aperture_start, EDGETPU_VA_START);
 	end = min(domain->geometry.aperture_end + 1, EDGETPU_VA_END);
 	drm_mm_init(&vm->mm, start, end - start);
@@ -460,8 +499,6 @@ static int client_vm_init(struct edgetpu_file *ef)
 
 	return 0;
 
-err_pasid:
-	ida_free(&etdev->pasids, vm->pasid);
 err_free:
 	iommu_domain_free(domain);
 	/* Out of PASIDs is out of clients */
@@ -473,7 +510,9 @@ static void client_vm_fini(struct edgetpu_file *ef)
 	struct edgetpu_dev *etdev = ef->etdev;
 	struct edgetpu_vm *vm = &ef->vm;
 
-	iommu_detach_device_pasid(vm->domain, etdev->dev, vm->pasid);
+	if (vm->attached)
+		iommu_detach_device_pasid(vm->domain, etdev->dev, vm->pasid);
+	vm->attached = false;
 	ida_free(&etdev->pasids, vm->pasid);
 	drm_mm_takedown(&vm->mm);
 	mutex_destroy(&vm->lock);
@@ -502,6 +541,7 @@ int edgetpu_client_open(struct edgetpu_file *ef)
 
 	spin_lock_init(&ef->fence_lock);
 	INIT_LIST_HEAD(&ef->in_flight);
+	init_waitqueue_head(&ef->result_wq);
 	ef->fence_context = dma_fence_context_alloc(1);
 
 	guard(mutex)(&etdev->clients_lock);
@@ -638,9 +678,6 @@ int edgetpu_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *fi
 	u32 i, handle;
 	int ret;
 
-	if (args->pad || args->priority > VII_MAX_PRIORITY)
-		return -EINVAL;
-
 	if (args->out_syncobj) {
 		out_sync = drm_syncobj_find(file, args->out_syncobj);
 		if (!out_sync)
@@ -654,25 +691,17 @@ int edgetpu_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *fi
 	}
 	job->ef = ef;
 	INIT_LIST_HEAD(&job->node);
-	job->cmd = (struct vii_cmd) {
-		.code = args->code,
-		.priority = args->priority,
-		.dma_address = args->dma_address,
-		.dma_size = args->dma_size,
-		.dma_flags = args->dma_flags,
-		.qos_class = args->qos_class,
-		.cluster_mask = args->cluster_mask,
-		.atomic = args->atomic,
-	};
+	static_assert(sizeof(job->cmd) == sizeof(args->command));
+	memcpy(&job->cmd, args->command, sizeof(job->cmd));
 
 	ret = drm_sched_job_init(&job->base, &ef->entity, 1, NULL, file->client_id);
 	if (ret) {
 		kfree(job);
 		goto out_sync;
 	}
-	if (args->dma_address && args->dma_size)
-		job->desc_bo = edgetpu_vm_find_bo(&ef->vm, args->dma_address, args->dma_size,
-						  &job->desc_offset);
+	if (job->cmd.dma_address && job->cmd.dma_size)
+		job->desc_bo = edgetpu_vm_find_bo(&ef->vm, job->cmd.dma_address,
+						  job->cmd.dma_size, &job->desc_offset);
 
 	ret = drm_gem_objects_lookup(file, u64_to_user_ptr(args->in_bo_handles),
 				     args->in_bo_handle_count, &job->in_bos);
@@ -695,6 +724,13 @@ int edgetpu_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *fi
 			goto err_job;
 	}
 
+	job->id = atomic64_inc_return(&ef->next_job_id);
+	scoped_guard(spinlock_irqsave, &ef->fence_lock)
+		ef->results[job->id % EDGETPU_RESULTS] = (struct edgetpu_result) {
+			.job_id = job->id,
+		};
+	args->job_id = job->id;
+
 	ret = job_push(job, &done);
 	if (ret)
 		goto err_job;
@@ -715,4 +751,48 @@ out_sync:
 	if (out_sync)
 		drm_syncobj_put(out_sync);
 	return ret;
+}
+
+/* The answer to job @id: 1 if it is in, 0 if not yet, -ENOENT if it is gone */
+static int job_result(struct edgetpu_file *ef, u64 id, struct edgetpu_result *out)
+{
+	struct edgetpu_result *res = &ef->results[id % EDGETPU_RESULTS];
+
+	guard(spinlock_irqsave)(&ef->fence_lock);
+	if (res->job_id != id)
+		return -ENOENT;
+	if (!res->done)
+		return 0;
+	*out = *res;
+	return 1;
+}
+
+int edgetpu_ioctl_wait(struct drm_device *drm, void *data, struct drm_file *file)
+{
+	struct edgetpu_file *ef = file->driver_priv;
+	struct drm_edgetpu_wait *args = data;
+	unsigned long timeout = drm_timeout_abs_to_jiffies(args->timeout_ns);
+	struct edgetpu_result res;
+	long ret;
+	int state;
+
+	if (memchr_inv(args->pad, 0, sizeof(args->pad)))
+		return -EINVAL;
+	if (!args->job_id || args->job_id > atomic64_read(&ef->next_job_id))
+		return -EINVAL;
+
+	ret = wait_event_interruptible_timeout(ef->result_wq,
+					       (state = job_result(ef, args->job_id, &res)),
+					       timeout);
+	if (ret < 0)
+		return ret;
+	if (!state)
+		return timeout ? -ETIMEDOUT : -EBUSY;
+	if (state < 0)
+		return state;
+
+	args->code = res.code;
+	args->cluster = res.cluster;
+	args->retval = res.retval;
+	return 0;
 }
