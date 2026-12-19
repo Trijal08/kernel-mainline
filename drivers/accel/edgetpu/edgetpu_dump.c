@@ -13,7 +13,9 @@
  * @ts is CLOCK_BOOTTIME and @tag is (channel << 8) | direction. Channel 0 is
  * the KCI and 1 the VII; direction 0 is host to firmware, 1 firmware to host,
  * and the payload is the queue element as queued. Channel 0xff is mappings,
- * direction 0 map and 1 unmap, with a struct edgetpu_dump_map payload.
+ * direction 0 map and 1 unmap, with a struct edgetpu_dump_map payload whose
+ * PASID is the client the mapping belongs to, the client ID its commands
+ * carry; 0 is the firmware's own context.
  *
  * The capture starts at probe and stops when full rather than wrapping, so
  * a session is kept from its start. gcipdump_ctl reads "on used size
@@ -45,6 +47,8 @@ struct edgetpu_dump_map {
 	__le64 host_address;	/* not known here; always 0 */
 	__le32 type;
 	__le32 dir;		/* enum dma_data_direction */
+	__le32 pasid;
+	__le32 reserved;
 } __packed;
 
 void edgetpu_dump_record(struct edgetpu_dev *etdev, u8 channel, bool rx,
@@ -73,14 +77,15 @@ void edgetpu_dump_record(struct edgetpu_dev *etdev, u8 channel, bool rx,
 	spin_unlock_irqrestore(&d->lock, flags);
 }
 
-void edgetpu_dump_mapping(struct edgetpu_dev *etdev, u64 device_address, u64 size,
-			  bool imported, bool unmap)
+void edgetpu_dump_mapping(struct edgetpu_dev *etdev, u32 pasid, u64 device_address,
+			  u64 size, bool imported, bool unmap)
 {
 	struct edgetpu_dump_map rec = {
 		.device_address = cpu_to_le64(device_address),
 		.size = cpu_to_le64(size),
 		.type = cpu_to_le32(imported ? DUMP_TYPE_DMABUF : DUMP_TYPE_BUFFER),
 		.dir = cpu_to_le32(DMA_BIDIRECTIONAL),
+		.pasid = cpu_to_le32(pasid),
 	};
 
 	edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_MAP, unmap, &rec, sizeof(rec));
