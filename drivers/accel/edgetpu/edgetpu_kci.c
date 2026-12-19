@@ -135,6 +135,19 @@ void edgetpu_kci_setup(struct edgetpu_dev *etdev)
 	etdev->resp_head = 0;
 }
 
+/* Capture the data a command points at, which is in the shared region */
+static void kci_dump_payload(struct edgetpu_dev *etdev, bool rx, u64 seq, u64 addr, u32 size)
+{
+	u64 off = addr - etdev->shared_tpu;
+	const void *vaddr = NULL;
+
+	if (addr >= etdev->shared_tpu && off <= etdev->shared_size &&
+	    size <= etdev->shared_size - off)
+		vaddr = etdev->shared + off;
+	edgetpu_dump_payload(etdev, EDGETPU_DUMP_CH_KCI, rx, seq, 0, addr, size, vaddr,
+			     NULL, 0);
+}
+
 static u64 kci_push(struct edgetpu_dev *etdev, u64 seq, u16 code, u64 addr, u32 size)
 {
 	struct kci_cmd *cmd;
@@ -150,6 +163,13 @@ static u64 kci_push(struct edgetpu_dev *etdev, u64 seq, u16 code, u64 addr, u32 
 	cmd->size = size;
 	cmd->flags = 0;
 	edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_KCI, false, cmd, sizeof(*cmd));
+	if (addr && size) {
+		kci_dump_payload(etdev, false, seq, addr, size);
+		/* The firmware answers in it too */
+		etdev->kci_dump_seq = seq;
+		etdev->kci_dump_addr = addr;
+		etdev->kci_dump_size = size;
+	}
 	/* The command before the index that hands it over */
 	wmb();
 	etdev->cmd_tail = edgetpu_mbox_inc(etdev->cmd_tail, KCI_QUEUE_SIZE);
@@ -226,7 +246,6 @@ int edgetpu_kci_send_data(struct edgetpu_dev *etdev, u16 code, const void *data,
 	return ret;
 }
 
-
 /* A request from the firmware; acknowledge the ones that want it */
 static void kci_handle_rkci(struct edgetpu_dev *etdev, const struct kci_resp *resp)
 {
@@ -260,6 +279,11 @@ irqreturn_t edgetpu_kci_irq(int irq, void *data)
 		struct kci_resp resp = kci_resps(etdev)[etdev->resp_head & (MBOX_WRAP - 1)];
 
 		edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_KCI, true, &resp, sizeof(resp));
+		if (etdev->kci_dump_size && resp.seq == etdev->kci_dump_seq) {
+			kci_dump_payload(etdev, true, resp.seq, etdev->kci_dump_addr,
+					 etdev->kci_dump_size);
+			etdev->kci_dump_size = 0;
+		}
 
 		if (resp.seq & KCI_RKCI) {
 			kci_handle_rkci(etdev, &resp);

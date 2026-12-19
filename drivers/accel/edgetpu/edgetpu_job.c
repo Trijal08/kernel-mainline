@@ -94,6 +94,8 @@ static_assert(VII_QUEUE_SIZE * sizeof(struct vii_cmd) <= VII_RESP_OFFSET - VII_C
  * @out_bo_count: entries in @out_bos
  * @done_fence: signalled when the firmware answers
  * @node: in &edgetpu_file.in_flight while the firmware has it
+ * @desc_bo: the buffer the command points at, for the capture, or NULL
+ * @desc_offset: where in it
  */
 struct edgetpu_job {
 	struct drm_sched_job base;
@@ -105,6 +107,8 @@ struct edgetpu_job {
 	u32 out_bo_count;
 	struct dma_fence *done_fence;
 	struct list_head node;
+	struct drm_gem_object *desc_bo;
+	u64 desc_offset;
 };
 
 #define to_edgetpu_job(job)	container_of(job, struct edgetpu_job, base)
@@ -128,9 +132,23 @@ void edgetpu_vii_setup(struct edgetpu_dev *etdev)
 	etdev->vii_head = 0;
 }
 
-static int vii_push(struct edgetpu_dev *etdev, struct vii_cmd *cmd)
+/* Capture the buffer a command points at */
+static void job_dump_payload(struct edgetpu_job *job, bool rx)
+{
+	struct vii_cmd *cmd = &job->cmd;
+
+	if (!cmd->dma_address || !cmd->dma_size)
+		return;
+	edgetpu_dump_payload(job->ef->etdev, EDGETPU_DUMP_CH_VII, rx, cmd->seq,
+			     cmd->client_id, cmd->dma_address, cmd->dma_size, NULL,
+			     job->desc_bo ? to_edgetpu_bo(job->desc_bo)->base.sgt : NULL,
+			     job->desc_offset);
+}
+
+static int vii_push(struct edgetpu_dev *etdev, struct edgetpu_job *job)
 {
 	void __iomem *vii = etdev->vii;
+	struct vii_cmd *cmd = &job->cmd;
 
 	guard(spinlock_irqsave)(&etdev->vii_lock);
 	if (readl(vii + MBOX_CMD_HEAD) == (etdev->vii_tail ^ MBOX_WRAP))
@@ -139,6 +157,7 @@ static int vii_push(struct edgetpu_dev *etdev, struct vii_cmd *cmd)
 	cmd->seq = ++etdev->vii_seq;
 	vii_cmds(etdev)[etdev->vii_tail & (MBOX_WRAP - 1)] = *cmd;
 	edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_VII, false, cmd, sizeof(*cmd));
+	job_dump_payload(job, false);
 	/* The command before the index that hands it over */
 	wmb();
 	etdev->vii_tail = edgetpu_mbox_inc(etdev->vii_tail, VII_QUEUE_SIZE);
@@ -186,6 +205,7 @@ static void vii_handle_resp(struct edgetpu_dev *etdev, const struct vii_resp *re
 			if (resp->code)
 				drm_dbg(&etdev->drm, "command %u failed: %u (%llu)\n",
 					job->cmd.code, resp->code, resp->retval);
+			job_dump_payload(job, true);
 			job_complete(job, resp->code ? -EIO : 0);
 			return;
 		}
@@ -292,7 +312,7 @@ static struct dma_fence *edgetpu_job_run(struct drm_sched_job *sched_job)
 
 	scoped_guard(spinlock_irqsave, &ef->fence_lock)
 		list_add_tail(&job->node, &ef->in_flight);
-	ret = vii_push(etdev, &job->cmd);
+	ret = vii_push(etdev, job);
 	if (ret) {
 		scoped_guard(spinlock_irqsave, &ef->fence_lock)
 			list_del_init(&job->node);
@@ -351,6 +371,8 @@ static void edgetpu_job_free(struct drm_sched_job *sched_job)
 
 	drm_sched_job_cleanup(sched_job);
 	dma_fence_put(job->done_fence);
+	if (job->desc_bo)
+		drm_gem_object_put(job->desc_bo);
 	edgetpu_job_put_bos(job->in_bos, job->in_bo_count);
 	edgetpu_job_put_bos(job->out_bos, job->out_bo_count);
 	kfree(job);
@@ -648,6 +670,9 @@ int edgetpu_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *fi
 		kfree(job);
 		goto out_sync;
 	}
+	if (args->dma_address && args->dma_size)
+		job->desc_bo = edgetpu_vm_find_bo(&ef->vm, args->dma_address, args->dma_size,
+						  &job->desc_offset);
 
 	ret = drm_gem_objects_lookup(file, u64_to_user_ptr(args->in_bo_handles),
 				     args->in_bo_handle_count, &job->in_bos);
@@ -681,6 +706,8 @@ int edgetpu_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *fi
 
 err_job:
 	drm_sched_job_cleanup(&job->base);
+	if (job->desc_bo)
+		drm_gem_object_put(job->desc_bo);
 	edgetpu_job_put_bos(job->in_bos, job->in_bo_count);
 	edgetpu_job_put_bos(job->out_bos, job->out_bo_count);
 	kfree(job);

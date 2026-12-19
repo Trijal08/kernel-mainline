@@ -24,12 +24,14 @@
  * struct edgetpu_bo_mapping - a buffer in one client's address space
  * @node: in &edgetpu_bo.mappings
  * @vm: the client's address space
+ * @obj: the buffer
  * @mm: where in it
  * @refs: handles the client has to the buffer
  */
 struct edgetpu_bo_mapping {
 	struct list_head node;
 	struct edgetpu_vm *vm;
+	struct drm_gem_object *obj;
 	struct drm_mm_node mm;
 	unsigned int refs;
 };
@@ -71,6 +73,7 @@ static int edgetpu_gem_open(struct drm_gem_object *obj, struct drm_file *file)
 	if (!map)
 		return -ENOMEM;
 	map->vm = vm;
+	map->obj = obj;
 	map->refs = 1;
 
 	scoped_guard(mutex, &vm->lock)
@@ -180,6 +183,35 @@ static int bo_dma_address(struct drm_gem_object *obj, struct drm_file *file,
 	*dma_address = map->mm.start;
 
 	return 0;
+}
+
+/**
+ * edgetpu_vm_find_bo() - the buffer a client has at an address
+ * @vm: the client's address space
+ * @addr: the address
+ * @size: bytes from there that must be in the buffer
+ * @offset: set to @addr's offset into the buffer
+ *
+ * Return: the buffer, with a reference, or NULL.
+ */
+struct drm_gem_object *edgetpu_vm_find_bo(struct edgetpu_vm *vm, u64 addr, u32 size,
+					  u64 *offset)
+{
+	struct drm_mm_node *node;
+
+	guard(mutex)(&vm->lock);
+	drm_mm_for_each_node(node, &vm->mm) {
+		if (addr >= node->start && addr - node->start <= node->size &&
+		    size <= node->size - (addr - node->start)) {
+			struct edgetpu_bo_mapping *map =
+				container_of(node, struct edgetpu_bo_mapping, mm);
+
+			*offset = addr - node->start;
+			drm_gem_object_get(map->obj);
+			return map->obj;
+		}
+	}
+	return NULL;
 }
 
 int edgetpu_ioctl_create_bo(struct drm_device *drm, void *data, struct drm_file *file)
