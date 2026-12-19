@@ -34,11 +34,23 @@ properties:
       - const: ssmt1
 
   interrupts:
-    description: Doorbell of the kernel control mailbox
-    maxItems: 1
+    items:
+      - description: Doorbell of the kernel control mailbox
+      - description: Doorbell of the mailbox carrying clients' commands
+
+  interrupt-names:
+    items:
+      - const: kci
+      - const: vii
 
   iommus:
     maxItems: 1
+
+  pasid-num-bits:
+    description:
+      Width of the client IDs the TPU tags transactions with; each client
+      translates through an IOMMU context of its own.
+    maximum: 3
 
   power-domains:
     maxItems: 1
@@ -65,6 +77,7 @@ required:
   - reg
   - reg-names
   - interrupts
+  - interrupt-names
   - power-domains
   - memory-region
   - samsung,sysreg
@@ -82,8 +95,11 @@ examples:
               <0x1a3e0000 0x10000>,
               <0x1a3f0000 0x10000>;
         reg-names = "tpu", "ssmt0", "ssmt1";
-        interrupts = <GIC_SPI 711 IRQ_TYPE_LEVEL_HIGH>;
+        interrupts = <GIC_SPI 711 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 712 IRQ_TYPE_LEVEL_HIGH>;
+        interrupt-names = "kci", "vii";
         iommus = <&sysmmu_tpu>;
+        pasid-num-bits = <3>;
         power-domains = <&pd_tpu>;
         memory-region = <&tpu_fw_reserved>;
         samsung,sysreg = <&sysreg_tpu 0x700>;
