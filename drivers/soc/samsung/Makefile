@@ -14,6 +14,7 @@ obj-$(CONFIG_EXYNOS_S2MPU)	+= exynos-s2mpu.o
 obj-$(CONFIG_EXYNOS_ACPM_HW_PRESSURE)	+= exynos-acpm-hw-pressure.o
 obj-$(CONFIG_S2MPG1415_METER)	+= s2mpg1415-meter.o
 obj-$(CONFIG_EXYNOS_GSA)	+= exynos-gsa.o
+obj-$(CONFIG_EXYNOS_GSA_HWMGR)	+= exynos-gsa-hwmgr.o
 
 obj-$(CONFIG_EXYNOS_PMU_ARM_DRIVERS)	+= exynos3250-pmu.o exynos4-pmu.o \
 					exynos5250-pmu.o exynos5420-pmu.o
