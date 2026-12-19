@@ -354,8 +354,8 @@ int edgetpu_ioctl_bo_info(struct drm_device *drm, void *data, struct drm_file *f
 int edgetpu_dump_init(struct edgetpu_dev *etdev);
 void edgetpu_dump_record(struct edgetpu_dev *etdev, u8 channel, bool rx,
 			 const void *data, size_t len);
-void edgetpu_dump_mapping(struct edgetpu_dev *etdev, u64 device_address, u64 size,
-			  bool imported, bool unmap);
+void edgetpu_dump_mapping(struct edgetpu_dev *etdev, u32 pasid, u64 device_address,
+			  u64 size, bool imported, bool unmap);
 
 /* Firmware */
 int edgetpu_fw_load(struct edgetpu_dev *etdev);
