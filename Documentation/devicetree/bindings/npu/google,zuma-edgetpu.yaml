@@ -46,6 +46,23 @@ properties:
   iommus:
     maxItems: 1
 
+  clocks:
+    items:
+      - description: The interconnect the TPU's traffic runs on. The firmware
+          asks for the rate the work it runs needs.
+
+  clock-names:
+    items:
+      - const: int
+
+  devfreq:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      The memory bus. The firmware asks for the memory rate the work it runs
+      needs, which the driver votes for on this bus.
+
+  dma-coherent: true
+
   pasid-num-bits:
     description:
       Width of the client IDs the TPU tags transactions with; each client
