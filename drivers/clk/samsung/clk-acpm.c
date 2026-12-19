@@ -12,6 +12,7 @@
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/firmware/samsung/exynos-acpm-protocol.h>
+#include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/types.h>
@@ -25,7 +26,13 @@ struct acpm_clk {
 	const struct acpm_clk_driver_data *drv_data;
 	unsigned long rate;
 	bool cacheable;
+	unsigned long req;
+	unsigned long req_time;
+	bool pending;
 };
+
+/* How long a domain the firmware also moves may take to apply a request */
+#define ACPM_CLK_APPLY_MS	20
 
 struct acpm_clk_variant {
 	const char *name;
@@ -152,6 +159,20 @@ static unsigned long acpm_clk_recalc_rate(struct clk_hw *hw,
 						    clk->mbox_chan_id,
 						    clk->id);
 
+	/*
+	 * Until the firmware has applied the last request it still reports
+	 * the rate before it.  Taking that for the current rate would make
+	 * the clock framework skip a request back to it, say an "up" right
+	 * after a "down": the firmware then applies the "down" and stays
+	 * there.
+	 */
+	if (clk->pending) {
+		if (clk->rate != clk->req &&
+		    time_before(jiffies, clk->req_time + msecs_to_jiffies(ACPM_CLK_APPLY_MS)))
+			return clk->req;
+		clk->pending = false;
+	}
+
 	return clk->rate;
 }
 
@@ -171,8 +192,13 @@ static int acpm_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 	 * firmware reports back, so cache what it will have applied rather
 	 * than what was asked for.
 	 */
-	if (clk->cacheable)
-		clk->rate = rate - (rate % HZ_PER_KHZ);
+	clk->req = rate - (rate % HZ_PER_KHZ);
+	if (clk->cacheable) {
+		clk->rate = clk->req;
+	} else {
+		clk->req_time = jiffies;
+		clk->pending = true;
+	}
 
 	return 0;
 }
