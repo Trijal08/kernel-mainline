@@ -25,7 +25,7 @@ struct device;
  * @attach:	acquire what the backend needs and return its private data, or
  *		an ERR_PTR. Called once from probe. A backend whose transport
  *		may not be up yet should connect lazily instead of here.
- * @detach:	release what @attach acquired.
+ * @detach:	release what @attach acquired, if it is not device-managed.
  * @get_state:	the core's state as the secure side reports it, or a negative
  *		errno.
  * @start:	set the core up and release it from reset. Returns the state
