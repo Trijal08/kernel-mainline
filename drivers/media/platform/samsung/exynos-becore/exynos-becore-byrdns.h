@@ -75,7 +75,7 @@ struct becore_byr_dns_reg {
  * type that brought alignment with it, stops compiling here.
  */
 static_assert(sizeof(struct exynos_becore_params_byr_dns) ==
-	      sizeof(struct v4l2_isp_params_block_header) +
+	      sizeof(struct v4l2_isp_block_header) +
 	      BECORE_BYR_DNS_VALUES * sizeof(__s32));
 
 #define BECORE_BYR_DNS_AT(member)	\

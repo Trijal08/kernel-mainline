@@ -443,7 +443,7 @@ struct becore_params_buffer {
 	 * A kernel copy taken at buf_prepare: validation is worthless against
 	 * memory userspace can still write to after it has been checked.
 	 */
-	struct v4l2_isp_params_buffer *config;
+	struct v4l2_isp_buffer *config;
 };
 
 static inline struct becore_params_buffer *

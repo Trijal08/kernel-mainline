@@ -276,6 +276,15 @@ static int becore_sd_get_fmt(struct v4l2_subdev *sd,
 	return 0;
 }
 
+/* The format is fixed: setting it reports it */
+static int becore_sd_set_fmt(struct v4l2_subdev *sd,
+			     const struct v4l2_subdev_client_info *ci,
+			     struct v4l2_subdev_state *state,
+			     struct v4l2_subdev_format *format)
+{
+	return becore_sd_get_fmt(sd, state, format);
+}
+
 /*
  * Take the producer's format rather than compare against it.
  *
@@ -306,7 +315,7 @@ static int becore_sd_link_validate(struct v4l2_subdev *sd,
 static const struct v4l2_subdev_pad_ops becore_subdev_pad_ops = {
 	.enum_mbus_code = becore_sd_enum_mbus_code,
 	.get_fmt = becore_sd_get_fmt,
-	.set_fmt = becore_sd_get_fmt,
+	.set_fmt = becore_sd_set_fmt,
 	.link_validate = becore_sd_link_validate,
 };
 

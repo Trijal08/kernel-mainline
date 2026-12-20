@@ -61,7 +61,7 @@ struct becore_sharpen_reg {
  * brought alignment with it, stops compiling here rather than in a picture.
  */
 static_assert(sizeof(struct exynos_becore_params_sharpen) ==
-	      sizeof(struct v4l2_isp_params_block_header) +
+	      sizeof(struct v4l2_isp_block_header) +
 	      BECORE_SHARPEN_VALUES * sizeof(__s32));
 
 #define BECORE_SHARPEN_AT(member)	\
