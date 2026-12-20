@@ -36,8 +36,13 @@
 #define IMX858_PIXEL_RATE	(IMX858_LLP * IMX858_FLL * 15ULL)
 
 /* Vendor power-up order; delays after each rail. */
-static const char *const imx858_supplies[] = { "pp3200_bb", "pp1350", "vdig", "vddio", "af" };
-static const unsigned int imx858_supply_delay_us[] = { 0, 0, 0, 1000, 0 };
+/*
+ * "vana" is the analog rail of modules that have one of their own (the rear
+ * ultrawide; the front's comes with vdig). The actuator's needs 8 ms before
+ * I2C is stable.
+ */
+static const char *const imx858_supplies[] = { "pp3200_bb", "pp1350", "vdig", "vana", "vddio", "af" };
+static const unsigned int imx858_supply_delay_us[] = { 0, 0, 0, 0, 1000, 8000 };
 
 static const struct cci_reg_sequence imx858_mode_3840x2736[] = {
 	{ CCI_REG8(0x0136), 0x18 }, { CCI_REG8(0x0137), 0x93 }, { CCI_REG8(0x3304), 0x00 }, { CCI_REG8(0x33f0), 0x04 },
