@@ -25,17 +25,9 @@
 
 #include "edgetpu.h"
 
-#define FW_HEADER_SIZE			SZ_4K
-#define FW_MAGIC_OFFSET			0x400
 #define FW_MAGIC			0x46555054	/* "TPUF" */
-#define FW_GENERATION_OFFSET		0x404
-#define FW_CONFIG_GEN1			0x560
-#define FW_CONFIG_GEN2			0x580
 
-/* Image config fields, from its start */
-#define CFG_FIRMWARE_BASE		0x04
-#define CFG_FIRMWARE_SIZE		0x08
-#define CFG_FIRMWARE_VERSIONS		0x0c
+/* Image config fields of the TPU's own, from its start */
 #define CFG_SHARED_DATA_IOVA		0xc4
 #define CFG_SHARED_DATA_START		0xe0
 #define CFG_SHARED_DATA_SIZE		0xe4
@@ -64,30 +56,25 @@ static bool fw_in_carveout(struct edgetpu_dev *etdev, phys_addr_t start, size_t 
 /* Where the image runs and what it shares, from the config in its header */
 static int fw_parse(struct edgetpu_dev *etdev, const struct firmware *fw)
 {
+	struct gcip_image img;
 	const u8 *cfg;
-	u32 fw_size, iova, num_ns;
+	u32 iova, num_ns;
 	int i;
 
-	if (fw->size <= FW_HEADER_SIZE ||
-	    get_unaligned_le32(fw->data + FW_MAGIC_OFFSET) != FW_MAGIC) {
+	if (gcip_image_parse(fw, FW_MAGIC, &img)) {
 		dev_err(etdev->dev, "firmware has no image header\n");
 		return -EINVAL;
 	}
-	cfg = fw->data + (get_unaligned_le32(fw->data + FW_GENERATION_OFFSET) ?
-			  FW_CONFIG_GEN2 : FW_CONFIG_GEN1);
-
-	etdev->fw_base = get_unaligned_le32(cfg + CFG_FIRMWARE_BASE);
-	fw_size = get_unaligned_le32(cfg + CFG_FIRMWARE_SIZE);
-	for (i = 0; i < ARRAY_SIZE(etdev->fw_version); i++)
-		etdev->fw_version[i] = get_unaligned_le32(cfg + CFG_FIRMWARE_VERSIONS + 4 * i);
+	cfg = img.config;
+	etdev->fw_base = img.base;
+	memcpy(etdev->fw_version, img.versions, sizeof(etdev->fw_version));
 	etdev->shared_phys = get_unaligned_le32(cfg + CFG_SHARED_DATA_START);
 	etdev->shared_size = get_unaligned_le32(cfg + CFG_SHARED_DATA_SIZE);
 	iova = get_unaligned_le32(cfg + CFG_SHARED_DATA_IOVA);
 
-	if (!fw_in_carveout(etdev, etdev->fw_base, fw_size) ||
-	    fw->size - FW_HEADER_SIZE > fw_size) {
+	if (!fw_in_carveout(etdev, etdev->fw_base, img.max_size)) {
 		dev_err(etdev->dev, "image at %pa+%#x is not in the carveout\n",
-			&etdev->fw_base, fw_size);
+			&etdev->fw_base, img.max_size);
 		return -EINVAL;
 	}
 	if (!fw_in_carveout(etdev, etdev->shared_phys, etdev->shared_size) ||
@@ -151,18 +138,18 @@ int edgetpu_fw_load(struct edgetpu_dev *etdev)
 	}
 
 	memcpy(etdev->carveout + (etdev->fw_base - etdev->carveout_phys),
-	       fw->data + FW_HEADER_SIZE, fw->size - FW_HEADER_SIZE);
+	       fw->data + GCIP_IMAGE_HEADER_SIZE, fw->size - GCIP_IMAGE_HEADER_SIZE);
 	/* The GSA reads the body from memory */
 	wmb();
 
-	header = dma_alloc_coherent(etdev->gsa, FW_HEADER_SIZE, &header_dma, GFP_KERNEL);
+	header = dma_alloc_coherent(etdev->gsa, GCIP_IMAGE_HEADER_SIZE, &header_dma, GFP_KERNEL);
 	if (!header) {
 		ret = -ENOMEM;
 		goto out;
 	}
-	memcpy(header, fw->data, FW_HEADER_SIZE);
+	memcpy(header, fw->data, GCIP_IMAGE_HEADER_SIZE);
 	ret = gsa_load_tpu_fw_image(etdev->gsa, header_dma, etdev->fw_base);
-	dma_free_coherent(etdev->gsa, FW_HEADER_SIZE, header, header_dma);
+	dma_free_coherent(etdev->gsa, GCIP_IMAGE_HEADER_SIZE, header, header_dma);
 	if (ret) {
 		dev_err(etdev->dev, "GSA did not authenticate the firmware: %d\n", ret);
 		goto out;
@@ -348,7 +335,7 @@ void edgetpu_fw_stop(struct edgetpu_dev *etdev)
 		return;
 	}
 	edgetpu_kci_print_log(etdev);
-	if (edgetpu_kci_send(etdev, KCI_CODE_SHUTDOWN, 0, 0))
+	if (edgetpu_kci_send(etdev, GCIP_KCI_SHUTDOWN, 0, 0))
 		dev_warn(etdev->dev, "firmware did not shut down\n");
 	fw_lpm_down(etdev);
 	edgetpu_set_bus(etdev, 0, 0);

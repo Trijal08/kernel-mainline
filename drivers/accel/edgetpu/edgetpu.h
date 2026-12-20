@@ -21,6 +21,8 @@
 #include <drm/drm_mm.h>
 #include <drm/gpu_scheduler.h>
 
+#include "../gcip/gcip.h"
+
 struct clk;
 struct devfreq;
 struct gsa_hwmgr;
@@ -120,14 +122,6 @@ struct edgetpu_variant {
 	const struct edgetpu_lpm_patch *lpm_patch;
 	unsigned int num_lpm_patch;
 };
-
-/* The firmware's description of itself, filled in by EXCHANGE_INFO */
-struct edgetpu_fw_info {
-	u64 build_time;
-	u32 flavor;
-	u32 changelist;
-	u32 spare[10];
-} __packed;
 
 /* gcipdump channels, as Google's driver numbers them */
 #define EDGETPU_DUMP_CH_KCI			0
@@ -245,7 +239,7 @@ struct edgetpu_dev {
 	bool fw_warm;
 	bool powered;
 	bool fw_running;
-	struct edgetpu_fw_info fw_info;
+	struct gcip_fw_info fw_info;
 	struct edgetpu_ns_region ns[EDGETPU_MAX_NS_REGIONS];
 	unsigned int num_ns;
 	struct iommu_domain *fw_domain;
@@ -363,17 +357,9 @@ struct edgetpu_bo {
 	container_of(to_drm_gem_shmem_obj(obj), struct edgetpu_bo, base)
 
 /* Mailboxes */
-u32 edgetpu_mbox_inc(u32 index, u32 size);
 void edgetpu_mbox_setup(void __iomem *mbox, u32 cmd, u32 resp, u32 size);
 
 /* KCI */
-#define KCI_CODE_SHUTDOWN			7
-#define KCI_CODE_EXCHANGE_INFO			11
-#define KCI_CODE_MAP_LOG_BUFFER			2
-#define KCI_CODE_ALLOCATE_VMBOX			15
-#define KCI_CODE_RELEASE_VMBOX			16
-#define KCI_CODE_RKCI_ACK			256
-
 void edgetpu_kci_setup(struct edgetpu_dev *etdev);
 int edgetpu_kci_send(struct edgetpu_dev *etdev, u16 code, u64 addr, u32 size);
 int edgetpu_kci_send_data(struct edgetpu_dev *etdev, u16 code, const void *data,
