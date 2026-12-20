@@ -146,6 +146,8 @@
 		compatible = "sony,imx858";
 		orientation = <1>;
 		rotation = <270>;
+		/* folded: the prism flips the image along the sensor's columns */
+		sony,optics-vflip;
 		reg = <0x33>;
 		reset-gpios = <&gpp2 2 GPIO_ACTIVE_HIGH>;
 		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK2>;
