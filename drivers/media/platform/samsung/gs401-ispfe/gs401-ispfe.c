@@ -9,6 +9,7 @@
  * read off the stock device while each camera streamed.
  */
 #include <linux/clk.h>
+#include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -30,6 +31,7 @@
 /* CSIS link, one per 0x10000 */
 #define LINK(n)			((n) * 0x10000)
 #define LINK_CMN_CTRL		0x04
+#define LINK_CMN_CTRL_CSI_EN	BIT(0)
 #define LINK_CMN_CTRL_SW_RESET	BIT(1)
 #define LINK_UPD_SDW		0x0c
 #define LINK_INT0_MSK		0x10
@@ -189,6 +191,8 @@ struct ispfe_ch {
 	struct list_head queued;
 	struct ispfe_buf *active;
 	bool live;		/* qlock: the WDMA may be armed */
+	bool draining;		/* qlock: stop at the end of the frame in flight */
+	struct completion drained;
 	unsigned int sequence;
 };
 
@@ -434,7 +438,15 @@ static irqreturn_t ispfe_ch_irq(struct ispfe_ch *ch)
 		vb2_set_plane_payload(&buf->vb.vb2_buf, 0, ch->pix.sizeimage);
 		vb2_buffer_done(&buf->vb.vb2_buf, VB2_BUF_STATE_DONE);
 	}
-	ispfe_arm_next(ch);
+	if (ch->draining) {
+		/* between frames: the WDMA is idle, keep it that way */
+		loch_wr(ch, LOCH_WDMA_EN, 0);
+		loch_wr(ch, LOCH_WDMA_CFG_EN, 0);
+		ch->live = false;
+		complete(&ch->drained);
+	} else {
+		ispfe_arm_next(ch);
+	}
 	spin_unlock(&ch->qlock);
 	return IRQ_HANDLED;
 }
@@ -568,6 +580,7 @@ static void ispfe_ch_down(struct ispfe_ch *ch)
 	ch->live = false;
 	spin_unlock_irqrestore(&ch->qlock, flags);
 	ispfe_loch_down(ch);
+	link_wr(ch, LINK_CMN_CTRL, ch->cfg->cmn_ctrl & ~LINK_CMN_CTRL_CSI_EN);
 	ispfe_phy_down(ch);
 }
 
@@ -596,6 +609,7 @@ static int ispfe_start_streaming(struct vb2_queue *vq, unsigned int count)
 	ch->sequence = 0;
 	ispfe_loch_up(ch);
 	spin_lock_irqsave(&ch->qlock, flags);
+	ch->draining = false;
 	ch->live = true;
 	ispfe_arm_next(ch);
 	spin_unlock_irqrestore(&ch->qlock, flags);
@@ -615,10 +629,34 @@ err_buffers:
 	return ret;
 }
 
+/*
+ * Let the frame being written finish before anything stops: powering the
+ * domain down under a WDMA transfer hangs its power-off handshake, and the
+ * power-management core's watchdog then resets the SoC.
+ */
+static void ispfe_drain(struct ispfe_ch *ch)
+{
+	unsigned long flags;
+	bool wait;
+
+	spin_lock_irqsave(&ch->qlock, flags);
+	wait = ch->live && ch->active;
+	if (wait) {
+		reinit_completion(&ch->drained);
+		ch->draining = true;
+	}
+	spin_unlock_irqrestore(&ch->qlock, flags);
+
+	/* the longest frame the sensors can be set to is well under a second */
+	if (wait && !wait_for_completion_timeout(&ch->drained, msecs_to_jiffies(1000)))
+		dev_warn(ch->fe->dev, "link %u: the last frame did not finish\n", ch->cfg->link);
+}
+
 static void ispfe_stop_streaming(struct vb2_queue *vq)
 {
 	struct ispfe_ch *ch = vb2_get_drv_priv(vq);
 
+	ispfe_drain(ch);
 	v4l2_subdev_call(ch->sensor, video, s_stream, 0);
 	ispfe_ch_down(ch);
 	ispfe_hw_put(ch->fe);
@@ -819,6 +857,7 @@ static int ispfe_ch_register(struct ispfe_ch *ch)
 
 	mutex_init(&ch->lock);
 	spin_lock_init(&ch->qlock);
+	init_completion(&ch->drained);
 	INIT_LIST_HEAD(&ch->queued);
 	ch->pad.flags = MEDIA_PAD_FL_SINK;
 	ret = media_entity_pads_init(&ch->vdev.entity, 1, &ch->pad);
