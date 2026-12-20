@@ -117,6 +117,7 @@ struct gxp_variant {
  * @sysreg: its system registers
  * @shareability: offset of the shareability registers in @sysreg
  * @clk: its ACPM rate
+ * @bus: the bus rates the MCU asked for
  * @gsa: the GSA security core
  * @hwmgr: the GSA's hardware manager, which starts and stops the DSP
  * @mcu: the MCU's carveout: its image, then memory it shares with the host
@@ -139,6 +140,8 @@ struct gxp_variant {
  * @resp_code: the code it was answered with
  * @resp_done: completed when it is
  * @pasids: the clients' PASIDs
+ * @clients_lock: protects @clients
+ * @clients: the open clients, by PASID
  * @slices: the clients' slices of the memory the MCU shares with the cores
  * @ns: the memory regions the cores' firmware asks of each client
  * @num_ns: how many
@@ -160,6 +163,7 @@ struct gxp_dev {
 	struct regmap *sysreg;
 	u32 shareability;
 	struct clk *clk;
+	struct gcip_bus bus;
 
 	struct device *gsa;
 	struct gsa_hwmgr *hwmgr;
@@ -187,6 +191,8 @@ struct gxp_dev {
 	struct completion resp_done;
 
 	struct ida pasids;
+	struct mutex clients_lock;
+	struct gxp_file *clients[GXP_MAX_CLIENTS + 1];
 	struct ida slices;
 	struct gxp_ns_region ns[GXP_MAX_NS_REGIONS];
 	unsigned int num_ns;
@@ -224,6 +230,7 @@ int gxp_ioctl_create_bo(struct drm_device *drm, void *data, struct drm_file *fil
 int gxp_ioctl_bo_info(struct drm_device *drm, void *data, struct drm_file *file);
 
 int gxp_client_open(struct gxp_file *gf);
+void gxp_clients_restore(struct gxp_dev *gxp);
 void gxp_client_close(struct gxp_file *gf);
 int gxp_ioctl_set_properties(struct drm_device *drm, void *data, struct drm_file *file);
 int gxp_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *file);

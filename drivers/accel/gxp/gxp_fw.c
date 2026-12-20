@@ -329,6 +329,7 @@ int gxp_fw_start(struct gxp_dev *gxp)
 	gxp->fw_running = true;
 	dev_info(gxp->dev, "MCU running (changelist %u, boot stage %#x)\n",
 		 gxp->fw_info.changelist, readl(gxp->aur + GXP_MCU_BOOT_STAGE));
+	gxp_clients_restore(gxp);
 
 	return 0;
 err:
@@ -362,6 +363,8 @@ void gxp_fw_stop(struct gxp_dev *gxp)
 			dev_warn(gxp->dev, "GSA did not reset the MCU: %d\n", state);
 		gxp->fw_running = false;
 	}
+
+	gcip_bus_set(&gxp->bus, 0, 0);
 
 	/* The block's PSM out of clock gating, so the block can go down */
 	writel(0, gxp->aur + GXP_PSM_ENABLE_STATE(GXP_PSM_TOP, 1));

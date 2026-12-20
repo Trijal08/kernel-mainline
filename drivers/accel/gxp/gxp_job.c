@@ -270,13 +270,40 @@ int gxp_client_open(struct gxp_file *gf)
 	gf->first_open = true;
 
 	ret = client_map_dsp(gf);
-	if (!ret)
+	if (!ret) {
+		guard(mutex)(&gxp->clients_lock);
 		ret = client_activate(gf);
+		if (!ret)
+			gxp->clients[gf->vm.pasid] = gf;
+	}
 	if (ret) {
 		client_unmap_dsp(gf);
 		ida_free(&gxp->slices, gf->slice);
 	}
 	return ret;
+}
+
+/**
+ * gxp_clients_restore() - tell a restarted MCU of the clients open across its stop
+ * @gxp: the DSP, its MCU just started
+ *
+ * Across system sleep the block goes down with clients open; the MCU starts
+ * again knowing none of them.
+ */
+void gxp_clients_restore(struct gxp_dev *gxp)
+{
+	int i;
+
+	guard(mutex)(&gxp->clients_lock);
+	for (i = 1; i <= GXP_MAX_CLIENTS; i++) {
+		struct gxp_file *gf = gxp->clients[i];
+
+		if (!gf)
+			continue;
+		gf->active = false;
+		if (client_activate(gf))
+			dev_warn(gxp->dev, "client %d not restored\n", i);
+	}
 }
 
 /**
@@ -288,7 +315,10 @@ void gxp_client_close(struct gxp_file *gf)
 	struct gxp_dev *gxp = gf->gxp;
 	int i;
 
-	client_deactivate(gf);
+	scoped_guard(mutex, &gxp->clients_lock) {
+		client_deactivate(gf);
+		gxp->clients[gf->vm.pasid] = NULL;
+	}
 
 	/* Answers still to come are dropped as they arrive */
 	scoped_guard(spinlock_irqsave, &gxp->job_lock) {
