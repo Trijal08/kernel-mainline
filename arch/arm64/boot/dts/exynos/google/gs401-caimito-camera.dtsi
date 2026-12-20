@@ -136,8 +136,8 @@
 };
 
 /*
- * Rear folded tele ("taotie-tele", a Sony IMX part at 0x33); its CSIS link is
- * still to be found. Its AF/OIS controller has a reset of its own (gpp24 2).
+ * Rear folded tele ("taotie-tele", Sony IMX858 at 0x33), on CSIS link 2 with
+ * two trios. Its AF/OIS controller has a reset of its own (gpp24 2).
  */
 &hsi2c_1 {
 	status = "okay";
@@ -160,10 +160,18 @@
 		vana-supply = <&slg51002_ldo3>;
 		vddio-supply = <&s_ldo12_reg>;
 		af-supply = <&slg51002_gpio3>;
+
+		port {
+			rear_tele_camera_out: endpoint {
+				remote-endpoint = <&camera_fe_in2>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2>;
+			};
+		};
 	};
 };
 
-/* Rear ultrawide ("taotie-uw", Sony IMX858); its CSIS link is still to be found */
+/* Rear ultrawide ("taotie-uw", Sony IMX858), on CSIS link 1 */
 &hsi2c_2 {
 	status = "okay";
 
@@ -185,6 +193,14 @@
 		vana-supply = <&slg51002_ldo2>;
 		vddio-supply = <&s_ldo12_reg>;
 		af-supply = <&slg51002_ldo4>;
+
+		port {
+			rear_uw_camera_out: endpoint {
+				remote-endpoint = <&camera_fe_in1>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+			};
+		};
 	};
 };
 
@@ -224,7 +240,7 @@
 	};
 };
 
-/* Rear main: CSIS link 1 on PHY slice 1; front: link 6 on slice 5 (both 3-trio C-PHY). */
+/* CSIS links as the stock device uses them: rear main 0, ultrawide 1, tele 2 (2-trio), front 6 */
 &camera_fe {
 	status = "okay";
 
@@ -232,12 +248,30 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		port@1 {
-			reg = <1>;
-			camera_fe_in1: endpoint {
+		port@0 {
+			reg = <0>;
+			camera_fe_in0: endpoint {
 				remote-endpoint = <&rear_camera_out>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
 				data-lanes = <1 2 3>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+			camera_fe_in1: endpoint {
+				remote-endpoint = <&rear_uw_camera_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+			};
+		};
+
+		port@2 {
+			reg = <2>;
+			camera_fe_in2: endpoint {
+				remote-endpoint = <&rear_tele_camera_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2>;
 			};
 		};
 
@@ -276,7 +310,7 @@
 
 		port {
 			rear_camera_out: endpoint {
-				remote-endpoint = <&camera_fe_in1>;
+				remote-endpoint = <&camera_fe_in0>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
 				data-lanes = <1 2 3>;
 			};
