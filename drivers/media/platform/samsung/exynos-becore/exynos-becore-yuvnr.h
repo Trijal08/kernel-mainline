@@ -62,7 +62,7 @@ struct becore_yuvnr_reg {
  * type that brought alignment with it, stops compiling here.
  */
 static_assert(sizeof(struct exynos_becore_params_yuvnr) ==
-	      sizeof(struct v4l2_isp_params_block_header) +
+	      sizeof(struct v4l2_isp_block_header) +
 	      BECORE_YUVNR_VALUES * sizeof(__s32));
 
 /*
