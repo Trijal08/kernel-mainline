@@ -167,7 +167,7 @@
 
 		port {
 			rear_tele_camera_out: endpoint {
-				remote-endpoint = <&camera_fe_in2>;
+				remote-endpoint = <&ispfe_in2>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
 				data-lanes = <1 2>;
 			};
@@ -203,7 +203,7 @@
 
 		port {
 			rear_uw_camera_out: endpoint {
-				remote-endpoint = <&camera_fe_in1>;
+				remote-endpoint = <&ispfe_in1>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
 				data-lanes = <1 2 3>;
 			};
@@ -250,7 +250,7 @@
 
 		port {
 			front_camera_out: endpoint {
-				remote-endpoint = <&camera_fe_in6>;
+				remote-endpoint = <&ispfe_in6>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
 				data-lanes = <1 2 3>;
 			};
@@ -267,7 +267,16 @@
 };
 
 /* CSIS links as the stock device uses them: rear main 0, ultrawide 1, tele 2 (2-trio), front 6 */
-&camera_fe {
+/*
+ * The camera receive complex and the back end behind it: frames go from the
+ * front end into the back end's hardware ISP rather than to memory as raw
+ * Bayer.  Ports are CSIS link banks.
+ */
+&becore {
+	status = "okay";
+};
+
+&ispfe {
 	status = "okay";
 
 	ports {
@@ -276,7 +285,7 @@
 
 		port@0 {
 			reg = <0>;
-			camera_fe_in0: endpoint {
+			ispfe_in0: endpoint {
 				remote-endpoint = <&rear_camera_out>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
 				data-lanes = <1 2 3>;
@@ -285,7 +294,7 @@
 
 		port@1 {
 			reg = <1>;
-			camera_fe_in1: endpoint {
+			ispfe_in1: endpoint {
 				remote-endpoint = <&rear_uw_camera_out>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
 				data-lanes = <1 2 3>;
@@ -294,7 +303,7 @@
 
 		port@2 {
 			reg = <2>;
-			camera_fe_in2: endpoint {
+			ispfe_in2: endpoint {
 				remote-endpoint = <&rear_tele_camera_out>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
 				data-lanes = <1 2>;
@@ -303,7 +312,7 @@
 
 		port@6 {
 			reg = <6>;
-			camera_fe_in6: endpoint {
+			ispfe_in6: endpoint {
 				remote-endpoint = <&front_camera_out>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
 				data-lanes = <1 2 3>;
@@ -339,7 +348,7 @@
 
 		port {
 			rear_camera_out: endpoint {
-				remote-endpoint = <&camera_fe_in0>;
+				remote-endpoint = <&ispfe_in0>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
 				data-lanes = <1 2 3>;
 			};
