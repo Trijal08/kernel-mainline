@@ -1129,13 +1129,13 @@
 	status = "okay";
 
 	/*
-	 * Bus on gpp4-0/1/2 with native chip-select on gpp4-3 (spi2_cs_func,
-	 * FUNC_3). No cs-gpios: TouchComm needs the native manual chip-select
-	 * held across the header -> continuation reads, and s3c64xx only takes
-	 * that path when the CS is not a GPIO descriptor.
+	 * HSI0 USI2's own pins, GPB10[4..7] (CLK, MOSI, MISO, native CS), as
+	 * the bootloader leaves them; Google's tree names no pinctrl here
+	 * either. gpp4-0/1 are the rear ultrawide camera's I2C (USI2 of PERIC0).
+	 * No cs-gpios: TouchComm needs the native manual chip-select held
+	 * across the header -> continuation reads, and s3c64xx only takes that
+	 * path when the CS is not a GPIO descriptor.
 	 */
-	pinctrl-names = "default";
-	pinctrl-0 = <&spi2_bus &spi2_cs_func>;
 	num-cs = <1>;
 
 	spitouch: touchscreen@0 {
