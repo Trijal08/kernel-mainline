@@ -32,9 +32,6 @@
 
 #define KCI_QUEUE_SIZE			1023
 #define KCI_TIMEOUT			msecs_to_jiffies(2000)
-/* Its value: minimum INT and MIF rates in MHz, or all ones for no change */
-#define RKCI_PM_QOS_INT			GENMASK(31, 16)
-#define RKCI_PM_QOS_MIF			GENMASK(15, 0)
 
 /**
  * edgetpu_mbox_setup() - point a mailbox at empty queues and enable it
@@ -215,10 +212,7 @@ static void kci_handle_rkci(struct edgetpu_dev *etdev, const struct gcip_kci_res
 		 * to run needs; without it, inference runs at a fraction of
 		 * its speed.
 		 */
-		if (resp->retval != U32_MAX)
-			edgetpu_set_bus(etdev,
-					FIELD_GET(RKCI_PM_QOS_INT, resp->retval) * 1000,
-					FIELD_GET(RKCI_PM_QOS_MIF, resp->retval) * 1000);
+		gcip_bus_rkci(&etdev->bus, resp->retval);
 		kci_push(etdev, resp->seq, GCIP_KCI_RKCI_ACK, 0, 0);
 		break;
 	default:
