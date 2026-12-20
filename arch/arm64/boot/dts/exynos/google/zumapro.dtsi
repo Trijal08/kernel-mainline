@@ -2179,7 +2179,10 @@
 			interrupts = <GIC_SPI 84 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 85 IRQ_TYPE_LEVEL_HIGH 0>;
 			interrupt-names = "kci", "uci";
-			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_AUR>;
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_AUR>,
+				 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+			clock-names = "aur", "int";
+			devfreq = <&bus_mif>;
 			iommus = <&sysmmu_aur>;
 			pasid-num-bits = <3>;
 			power-domains = <&pd_aur>;
