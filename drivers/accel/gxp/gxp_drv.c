@@ -25,7 +25,9 @@
 #include <drm/drm_drv.h>
 #include <drm/drm_file.h>
 #include <drm/drm_gem.h>
+#include <drm/drm_gem_shmem_helper.h>
 #include <drm/drm_ioctl.h>
+#include <drm/gxp_accel.h>
 
 #include "gxp.h"
 #include "gxp_regs.h"
@@ -34,21 +36,81 @@
 
 static int gxp_open(struct drm_device *drm, struct drm_file *file)
 {
+	struct gxp_dev *gxp = to_gxp_dev(drm);
+	struct gxp_file *gf;
+	int ret;
+
+	gf = kzalloc_obj(*gf);
+	if (!gf)
+		return -ENOMEM;
+	gf->gxp = gxp;
+
+	ret = ida_alloc_range(&gxp->pasids, 1, GXP_MAX_CLIENTS, GFP_KERNEL);
+	if (ret < 0) {
+		/* Out of PASIDs is out of clients */
+		ret = ret == -ENOSPC ? -EBUSY : ret;
+		goto err_free;
+	}
+	gf->vm.pasid = ret;
+	ret = gcip_vm_init(&gf->vm, gxp->dev, GXP_VA_START, GXP_VA_END);
+	if (ret)
+		goto err_pasid;
+
 	/* The MCU runs while it has clients */
-	return pm_runtime_resume_and_get(drm->dev);
+	ret = pm_runtime_resume_and_get(drm->dev);
+	if (ret)
+		goto err_vm;
+	ret = gxp_client_open(gf);
+	if (ret)
+		goto err_put;
+	file->driver_priv = gf;
+
+	return 0;
+
+err_put:
+	pm_runtime_put_autosuspend(drm->dev);
+err_vm:
+	gcip_vm_fini(&gf->vm, gxp->dev);
+err_pasid:
+	ida_free(&gxp->pasids, gf->vm.pasid);
+err_free:
+	kfree(gf);
+	return ret;
 }
 
 static void gxp_postclose(struct drm_device *drm, struct drm_file *file)
 {
+	struct gxp_file *gf = file->driver_priv;
+	struct gxp_dev *gxp = gf->gxp;
+
+	gxp_client_close(gf);
+	gcip_vm_fini(&gf->vm, gxp->dev);
+	ida_free(&gxp->pasids, gf->vm.pasid);
+	kfree(gf);
 	pm_runtime_put_autosuspend(drm->dev);
 }
+
+static const struct drm_ioctl_desc gxp_ioctls[] = {
+#define GXP_IOCTL(n, func) \
+	DRM_IOCTL_DEF_DRV(GXP_##n, gxp_ioctl_##func, 0)
+	GXP_IOCTL(CREATE_BO, create_bo),
+	GXP_IOCTL(BO_INFO, bo_info),
+	GXP_IOCTL(SET_PROPERTIES, set_properties),
+	GXP_IOCTL(SUBMIT, submit),
+	GXP_IOCTL(WAIT, wait),
+#undef GXP_IOCTL
+};
 
 DEFINE_DRM_ACCEL_FOPS(gxp_fops);
 
 static const struct drm_driver gxp_drm_driver = {
-	.driver_features = DRIVER_COMPUTE_ACCEL,
+	.driver_features = DRIVER_COMPUTE_ACCEL | DRIVER_GEM,
 	.open = gxp_open,
 	.postclose = gxp_postclose,
+	.gem_create_object = gxp_gem_create_object,
+	.gem_prime_import_sg_table = drm_gem_shmem_prime_import_sg_table,
+	.ioctls = gxp_ioctls,
+	.num_ioctls = ARRAY_SIZE(gxp_ioctls),
 	.fops = &gxp_fops,
 	.name = "gxp",
 	.desc = "Google GXP DSP",
@@ -166,11 +228,16 @@ static void __iomem *gxp_ioremap(struct platform_device *pdev, const char *name)
 	return devm_ioremap(&pdev->dev, res->start, resource_size(res));
 }
 
+static void gxp_ida_destroy(void *data)
+{
+	ida_destroy(data);
+}
+
 static int gxp_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct gxp_dev *gxp;
-	int irq, ret;
+	int i, irq, ret;
 
 	gxp = devm_drm_dev_alloc(dev, &gxp_drm_driver, struct gxp_dev, drm);
 	if (IS_ERR(gxp))
@@ -181,6 +248,16 @@ static int gxp_probe(struct platform_device *pdev)
 	spin_lock_init(&gxp->cmd_lock);
 	init_completion(&gxp->resp_done);
 	ret = devm_mutex_init(dev, &gxp->wait_lock);
+	if (ret)
+		return ret;
+	spin_lock_init(&gxp->job_lock);
+	init_waitqueue_head(&gxp->job_wq);
+	ida_init(&gxp->pasids);
+	ret = devm_add_action_or_reset(dev, gxp_ida_destroy, &gxp->pasids);
+	if (ret)
+		return ret;
+	ida_init(&gxp->slices);
+	ret = devm_add_action_or_reset(dev, gxp_ida_destroy, &gxp->slices);
 	if (ret)
 		return ret;
 
@@ -196,6 +273,14 @@ static int gxp_probe(struct platform_device *pdev)
 	gxp->cmu = gxp_ioremap(pdev, "cmu");
 	if (IS_ERR(gxp->cmu))
 		return PTR_ERR(gxp->cmu);
+	for (i = 0; i < ARRAY_SIZE(gxp->ssmt); i++) {
+		char name[8];
+
+		snprintf(name, sizeof(name), "ssmt%d", i);
+		gxp->ssmt[i] = devm_platform_ioremap_resource_byname(pdev, name);
+		if (IS_ERR(gxp->ssmt[i]))
+			return PTR_ERR(gxp->ssmt[i]);
+	}
 	gxp->sysreg = syscon_regmap_lookup_by_phandle_args(dev->of_node, "samsung,sysreg",
 							   1, &gxp->shareability);
 	if (IS_ERR(gxp->sysreg))
@@ -236,6 +321,12 @@ static int gxp_probe(struct platform_device *pdev)
 		return irq;
 	ret = devm_request_threaded_irq(dev, irq, NULL, gxp_kci_irq, IRQF_ONESHOT,
 					dev_name(dev), gxp);
+	if (ret)
+		return ret;
+	irq = platform_get_irq_byname(pdev, "uci");
+	if (irq < 0)
+		return irq;
+	ret = devm_request_irq(dev, irq, gxp_uci_irq, 0, dev_name(dev), gxp);
 	if (ret)
 		return ret;
 

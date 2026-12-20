@@ -29,11 +29,20 @@
 #include <linux/sizes.h>
 #include <linux/soc/samsung/exynos-gsa.h>
 #include <linux/units.h>
+#include <linux/unaligned.h>
 
 #include "gxp.h"
 #include "gxp_regs.h"
 
 #define FW_MAGIC			0x46505344	/* "DSPF" */
+
+/* Image config fields of the cores' images: memory they want of each client */
+#define CFG_NUM_NS_MAPPINGS		0xe8
+#define CFG_NS_MAPPINGS			0xec
+#define   CFG_NS_ADDR			GENMASK(31, 12)
+/* Set, the size counts pages; clear, MiB */
+#define   CFG_NS_SIZE_PAGES		BIT(11)
+#define   CFG_NS_SIZE			GENMASK(10, 0)
 
 /* Each core's image has a MiB of the cores' carveout */
 #define CORE_FW_SIZE			SZ_1M
@@ -78,6 +87,28 @@ static int fw_stage(struct gxp_dev *gxp, const char *name, struct fw_slot *slot,
 	return 0;
 }
 
+/* The memory the cores' firmware wants in each client's space, from core 0's image */
+static int fw_parse_ns(struct gxp_dev *gxp, const struct gcip_image *img)
+{
+	u32 num = get_unaligned_le32(img->config + CFG_NUM_NS_MAPPINGS);
+	int i;
+
+	if (num > GXP_MAX_NS_REGIONS)
+		return -EINVAL;
+	for (i = 0; i < num; i++) {
+		u32 map = get_unaligned_le32(img->config + CFG_NS_MAPPINGS + 4 * i);
+		u32 size = FIELD_GET(CFG_NS_SIZE, map);
+
+		gxp->ns[i].iova = map & CFG_NS_ADDR;
+		gxp->ns[i].size = map & CFG_NS_SIZE_PAGES ? size * SZ_4K : size * SZ_1M;
+		if (gxp->ns[i].iova < GXP_VA_END || !gxp->ns[i].size)
+			return -EINVAL;
+	}
+	gxp->num_ns = num;
+
+	return 0;
+}
+
 /*
  * Have the GSA authenticate the MCU's image, then each core's. All are staged
  * first: the MCU's image protects the memory the cores' are in.
@@ -107,6 +138,8 @@ static int fw_load(struct gxp_dev *gxp)
 		ret = fw_stage(gxp, name, &slots[1 + i], gxp->cores, gxp->cores_phys,
 			       gxp->cores_size);
 	}
+	if (!ret)
+		ret = fw_parse_ns(gxp, &slots[1].img);
 	if (ret)
 		goto out;
 	/* The GSA reads the bodies from memory */

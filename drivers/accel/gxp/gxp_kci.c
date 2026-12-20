@@ -132,11 +132,11 @@ static u64 kci_push(struct gxp_dev *gxp, u64 seq, u16 code, u64 addr, u32 size, 
  * Return: 0 when the MCU answers with success, -ETIMEDOUT when it does not
  * answer, -EIO when it answers with an error.
  */
-int gxp_kci_send(struct gxp_dev *gxp, u16 code, u64 addr, u32 size, u32 flags)
+static int kci_send_locked(struct gxp_dev *gxp, u16 code, u64 addr, u32 size, u32 flags)
 {
 	int ret;
 
-	mutex_lock(&gxp->wait_lock);
+	lockdep_assert_held(&gxp->wait_lock);
 	reinit_completion(&gxp->resp_done);
 	WRITE_ONCE(gxp->wait_seq, gxp->seq + 1);
 	kci_push(gxp, 0, code, addr, size, flags);
@@ -145,12 +145,36 @@ int gxp_kci_send(struct gxp_dev *gxp, u16 code, u64 addr, u32 size, u32 flags)
 	else
 		ret = gxp->resp_code ? -EIO : 0;
 	WRITE_ONCE(gxp->wait_seq, 0);
-	mutex_unlock(&gxp->wait_lock);
 
 	if (ret)
 		dev_err(gxp->dev, "KCI command %u failed: %d (code %u, boot stage %#x)\n",
 			code, ret, gxp->resp_code, readl(gxp->aur + GXP_MCU_BOOT_STAGE));
 	return ret;
+}
+
+int gxp_kci_send(struct gxp_dev *gxp, u16 code, u64 addr, u32 size, u32 flags)
+{
+	guard(mutex)(&gxp->wait_lock);
+	return kci_send_locked(gxp, code, addr, size, flags);
+}
+
+/**
+ * gxp_kci_send_data() - send a command with data and wait for its response
+ * @gxp: the DSP
+ * @code: command code
+ * @data: the command's data, copied to where the MCU reads it
+ * @size: its size, at most a page
+ *
+ * Return: as gxp_kci_send().
+ */
+int gxp_kci_send_data(struct gxp_dev *gxp, u16 code, const void *data, u32 size)
+{
+	if (WARN_ON(size > GXP_MCU_KCI_DATA_SIZE))
+		return -EINVAL;
+
+	guard(mutex)(&gxp->wait_lock);
+	memcpy(gxp->mcu + GXP_MCU_KCI_DATA, data, size);
+	return kci_send_locked(gxp, code, mcu_addr(GXP_MCU_KCI_DATA), size, 0);
 }
 
 /* A request from the MCU; acknowledge the ones that want it */
@@ -246,6 +270,14 @@ int gxp_kci_handshake(struct gxp_dev *gxp)
 	if (gxp_kci_send(gxp, GCIP_KCI_MAP_TRACE_BUFFER, mcu_addr(GXP_MCU_TRACE),
 			 GXP_MCU_TRACE_SIZE, 0))
 		dev_warn(gxp->dev, "MCU trace not mapped\n");
+
+	/* What the runtime said of the device, which the MCU forgets as it stops */
+	if (gxp->props_set) {
+		ret = gxp_kci_send_data(gxp, GCIP_KCI_SET_DEVICE_PROPERTIES, gxp->props,
+					sizeof(gxp->props));
+		if (ret)
+			return ret;
+	}
 
 	return 0;
 }

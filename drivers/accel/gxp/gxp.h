@@ -8,13 +8,16 @@
 #define __GXP_H__
 
 #include <linux/completion.h>
+#include <linux/idr.h>
 #include <linux/irqreturn.h>
 #include <linux/mutex.h>
 #include <linux/spinlock.h>
+#include <linux/wait.h>
 #include <linux/types.h>
 #include <drm/drm_device.h>
 
 #include "../gcip/gcip.h"
+#include "../gcip/gcip_gem.h"
 
 struct clk;
 struct gsa_hwmgr;
@@ -22,6 +25,22 @@ struct regmap;
 
 /* The DSP cores, whose images the MCU boots */
 #define GXP_NUM_CORES			3
+
+/* Clients the DSP takes at once: the PASIDs past the MCU's own */
+#define GXP_MAX_CLIENTS			7
+
+/* The memory regions the cores' firmware asks of each client, at most */
+#define GXP_MAX_NS_REGIONS		4
+/* Jobs in flight on the DSP at once, all clients together */
+#define GXP_MAX_JOBS			128
+/* The opaque blobs the runtime gives the firmware */
+#define GXP_PROPERTIES_SIZE		256
+#define GXP_COMMAND_SIZE		48
+#define GXP_RESULT_SIZE			16
+
+/* Where clients' buffers go in their address spaces */
+#define GXP_VA_START			0x30000000ull
+#define GXP_VA_END			0xf0000000ull
 
 /* Where the MCU sees the start of its carveout */
 #define GXP_MCU_BASE			0x10000000
@@ -42,6 +61,32 @@ struct gxp_mbox {
 	u32 resp;
 	u32 cmd_tail;
 	u32 resp_head;
+};
+
+/**
+ * struct gxp_ns_region - memory the cores' firmware wants in each client's space
+ * @iova: where
+ * @size: how much
+ */
+struct gxp_ns_region {
+	u32 iova;
+	u32 size;
+};
+
+/**
+ * struct gxp_job - a client's command on the DSP, until the client collects its answer
+ * @file: the client, or NULL once it is gone
+ * @seq: the command's sequence number on the clients' mailbox, which is also its ID
+ * @done: the MCU answered
+ * @code: the MCU's response code
+ * @result: what it answered beside the code
+ */
+struct gxp_job {
+	struct gxp_file *file;
+	u32 seq;
+	bool done;
+	u16 code;
+	u8 result[GXP_RESULT_SIZE];
 };
 
 /**
@@ -68,6 +113,7 @@ struct gxp_variant {
  * @variant: what this SoC's DSP needs
  * @aur: the block's registers, LPM and timers included
  * @cmu: its clock controller, for the bus muxes
+ * @ssmt: the two stream mappers, which tag the DSP's memory traffic with a client's PASID
  * @sysreg: its system registers
  * @shareability: offset of the shareability registers in @sysreg
  * @clk: its ACPM rate
@@ -92,6 +138,16 @@ struct gxp_variant {
  * @wait_seq: the one being waited for
  * @resp_code: the code it was answered with
  * @resp_done: completed when it is
+ * @pasids: the clients' PASIDs
+ * @slices: the clients' slices of the memory the MCU shares with the cores
+ * @ns: the memory regions the cores' firmware asks of each client
+ * @num_ns: how many
+ * @props: the device properties the runtime gave, sent at each MCU start
+ * @props_set: it gave them
+ * @job_lock: protects @jobs and @uci_seq, and the clients' mailbox
+ * @jobs: the commands in flight, by the slot of their additional info
+ * @uci_seq: the last sequence number on the clients' mailbox
+ * @job_wq: woken as commands are answered
  */
 struct gxp_dev {
 	struct drm_device drm;
@@ -100,6 +156,7 @@ struct gxp_dev {
 
 	void __iomem *aur;
 	void __iomem *cmu;
+	void __iomem *ssmt[2];
 	struct regmap *sysreg;
 	u32 shareability;
 	struct clk *clk;
@@ -128,9 +185,50 @@ struct gxp_dev {
 	u64 wait_seq;
 	u16 resp_code;
 	struct completion resp_done;
+
+	struct ida pasids;
+	struct ida slices;
+	struct gxp_ns_region ns[GXP_MAX_NS_REGIONS];
+	unsigned int num_ns;
+	u8 props[GXP_PROPERTIES_SIZE];
+	bool props_set;
+
+	spinlock_t job_lock;
+	struct gxp_job jobs[GXP_MAX_JOBS];
+	u32 uci_seq;
+	wait_queue_head_t job_wq;
+};
+
+/**
+ * struct gxp_file - a client of the DSP
+ * @gxp: the DSP
+ * @vm: its view of memory
+ * @slice: its slice of the memory the MCU shares with the cores
+ * @ns: the memory backing the regions the cores' firmware asks of it
+ * @first_open: the MCU has not seen it yet
+ * @active: the MCU has it, and the DSP reaches its memory
+ */
+struct gxp_file {
+	struct gxp_dev *gxp;
+	struct gcip_vm vm;
+	int slice;
+	struct drm_gem_shmem_object *ns[GXP_MAX_NS_REGIONS];
+	bool first_open;
+	bool active;
 };
 
 #define to_gxp_dev(d) container_of_const(d, struct gxp_dev, drm)
+
+struct drm_gem_object *gxp_gem_create_object(struct drm_device *drm, size_t size);
+int gxp_ioctl_create_bo(struct drm_device *drm, void *data, struct drm_file *file);
+int gxp_ioctl_bo_info(struct drm_device *drm, void *data, struct drm_file *file);
+
+int gxp_client_open(struct gxp_file *gf);
+void gxp_client_close(struct gxp_file *gf);
+int gxp_ioctl_set_properties(struct drm_device *drm, void *data, struct drm_file *file);
+int gxp_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *file);
+int gxp_ioctl_wait(struct drm_device *drm, void *data, struct drm_file *file);
+irqreturn_t gxp_uci_irq(int irq, void *data);
 
 int gxp_fw_start(struct gxp_dev *gxp);
 void gxp_fw_stop(struct gxp_dev *gxp);
@@ -138,6 +236,7 @@ void gxp_fw_unload(struct gxp_dev *gxp);
 
 void gxp_mbox_setup(struct gxp_dev *gxp, struct gxp_mbox *mbox);
 int gxp_kci_send(struct gxp_dev *gxp, u16 code, u64 addr, u32 size, u32 flags);
+int gxp_kci_send_data(struct gxp_dev *gxp, u16 code, const void *data, u32 size);
 int gxp_kci_handshake(struct gxp_dev *gxp);
 void gxp_kci_print_log(struct gxp_dev *gxp);
 irqreturn_t gxp_kci_irq(int irq, void *data);
