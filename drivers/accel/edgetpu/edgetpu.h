@@ -22,6 +22,7 @@
 #include <drm/gpu_scheduler.h>
 
 #include "../gcip/gcip.h"
+#include "../gcip/gcip_gem.h"
 
 struct clk;
 struct devfreq;
@@ -274,21 +275,6 @@ struct edgetpu_dev {
 
 #define to_edgetpu_dev(drm)	container_of(drm, struct edgetpu_dev, drm)
 
-/**
- * struct edgetpu_vm - a client's view of memory
- * @domain: its page table, which the TPU reaches through @pasid
- * @mm: allocator for addresses in it
- * @lock: protects @mm
- * @pasid: the IOMMU VM, which is also the firmware's ID of the client
- * @attached: @domain is attached at @pasid
- */
-struct edgetpu_vm {
-	struct iommu_domain *domain;
-	struct drm_mm mm;
-	struct mutex lock;
-	u32 pasid;
-	bool attached;
-};
 
 /* Answers a client keeps, of its most recent commands */
 #define EDGETPU_RESULTS				256
@@ -327,7 +313,7 @@ struct edgetpu_result {
  */
 struct edgetpu_file {
 	struct edgetpu_dev *etdev;
-	struct edgetpu_vm vm;
+	struct gcip_vm vm;
 	u32 vcid;
 	struct drm_gpu_scheduler sched;
 	struct drm_sched_entity entity;
@@ -341,20 +327,6 @@ struct edgetpu_file {
 	wait_queue_head_t result_wq;
 };
 
-/**
- * struct edgetpu_bo - a buffer the TPU can reach
- * @base: shmem object
- * @lock: protects @mappings
- * @mappings: where it is mapped, one per client that has a handle to it
- */
-struct edgetpu_bo {
-	struct drm_gem_shmem_object base;
-	struct mutex lock;
-	struct list_head mappings;
-};
-
-#define to_edgetpu_bo(obj) \
-	container_of(to_drm_gem_shmem_obj(obj), struct edgetpu_bo, base)
 
 /* Mailboxes */
 void edgetpu_mbox_setup(void __iomem *mbox, u32 cmd, u32 resp, u32 size);
@@ -394,8 +366,6 @@ void edgetpu_dump_mapping(struct edgetpu_dev *etdev, u32 pasid, u64 device_addre
 void edgetpu_dump_payload(struct edgetpu_dev *etdev, u8 channel, bool rx, u64 seq,
 			  u32 client, u64 addr, u32 size, const void *vaddr,
 			  struct sg_table *sgt, size_t skip);
-struct drm_gem_object *edgetpu_vm_find_bo(struct edgetpu_vm *vm, u64 addr, u32 size,
-					  u64 *offset);
 
 /* Power */
 int edgetpu_pm_init(struct edgetpu_dev *etdev);

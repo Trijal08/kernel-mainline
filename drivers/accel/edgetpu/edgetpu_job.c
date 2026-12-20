@@ -143,7 +143,7 @@ static void job_dump_payload(struct edgetpu_job *job, bool rx)
 		return;
 	edgetpu_dump_payload(job->ef->etdev, EDGETPU_DUMP_CH_VII, rx, cmd->seq,
 			     cmd->client_id, cmd->dma_address, cmd->dma_size, NULL,
-			     job->desc_bo ? to_edgetpu_bo(job->desc_bo)->base.sgt : NULL,
+			     job->desc_bo ? to_drm_gem_shmem_obj(job->desc_bo)->sgt : NULL,
 			     job->desc_offset);
 }
 
@@ -441,7 +441,7 @@ int edgetpu_client_activate(struct edgetpu_file *ef, bool first)
 		.first_party = 1,
 	};
 
-	struct edgetpu_vm *vm = &ef->vm;
+	struct gcip_vm *vm = &ef->vm;
 	int ret;
 
 	client_set_vid(etdev, vm->pasid, vm->pasid);
@@ -455,12 +455,7 @@ int edgetpu_client_activate(struct edgetpu_file *ef, bool first)
 	 * Giving the firmware a client resets the client's IOMMU context, so
 	 * the client's page table goes in afterwards, every time.
 	 */
-	if (vm->attached)
-		iommu_detach_device_pasid(vm->domain, etdev->dev, vm->pasid);
-	ret = iommu_attach_device_pasid(vm->domain, etdev->dev, vm->pasid, NULL);
-	vm->attached = !ret;
-
-	return ret;
+	return gcip_vm_attach(vm, etdev->dev);
 }
 
 static void client_deactivate(struct edgetpu_file *ef)
@@ -477,46 +472,24 @@ static void client_deactivate(struct edgetpu_file *ef)
 static int client_vm_init(struct edgetpu_file *ef)
 {
 	struct edgetpu_dev *etdev = ef->etdev;
-	struct edgetpu_vm *vm = &ef->vm;
-	struct iommu_domain *domain;
-	u64 start, end;
 	int ret;
-
-	domain = iommu_paging_domain_alloc(etdev->dev);
-	if (IS_ERR(domain))
-		return PTR_ERR(domain);
 
 	ret = ida_alloc_range(&etdev->pasids, 1, EDGETPU_MAX_CLIENTS, GFP_KERNEL);
 	if (ret < 0)
-		goto err_free;
-	vm->pasid = ret;
+		/* Out of PASIDs is out of clients */
+		return ret == -ENOSPC ? -EBUSY : ret;
+	ef->vm.pasid = ret;
 
-	start = max(domain->geometry.aperture_start, EDGETPU_VA_START);
-	end = min(domain->geometry.aperture_end + 1, EDGETPU_VA_END);
-	drm_mm_init(&vm->mm, start, end - start);
-	mutex_init(&vm->lock);
-	vm->domain = domain;
-
-	return 0;
-
-err_free:
-	iommu_domain_free(domain);
-	/* Out of PASIDs is out of clients */
-	return ret == -ENOSPC ? -EBUSY : ret;
+	ret = gcip_vm_init(&ef->vm, etdev->dev, EDGETPU_VA_START, EDGETPU_VA_END);
+	if (ret)
+		ida_free(&etdev->pasids, ef->vm.pasid);
+	return ret;
 }
 
 static void client_vm_fini(struct edgetpu_file *ef)
 {
-	struct edgetpu_dev *etdev = ef->etdev;
-	struct edgetpu_vm *vm = &ef->vm;
-
-	if (vm->attached)
-		iommu_detach_device_pasid(vm->domain, etdev->dev, vm->pasid);
-	vm->attached = false;
-	ida_free(&etdev->pasids, vm->pasid);
-	drm_mm_takedown(&vm->mm);
-	mutex_destroy(&vm->lock);
-	iommu_domain_free(vm->domain);
+	gcip_vm_fini(&ef->vm, ef->etdev->dev);
+	ida_free(&ef->etdev->pasids, ef->vm.pasid);
 }
 
 /**
@@ -700,7 +673,7 @@ int edgetpu_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *fi
 		goto out_sync;
 	}
 	if (job->cmd.dma_address && job->cmd.dma_size)
-		job->desc_bo = edgetpu_vm_find_bo(&ef->vm, job->cmd.dma_address,
+		job->desc_bo = gcip_vm_find_bo(&ef->vm, job->cmd.dma_address,
 						  job->cmd.dma_size, &job->desc_offset);
 
 	ret = drm_gem_objects_lookup(file, u64_to_user_ptr(args->in_bo_handles),
