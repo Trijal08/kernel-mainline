@@ -59,6 +59,7 @@
 #include "exynos-ispfe-pdma-program-main-backend.h"
 #include "exynos-ispfe-pdma-program-main-raw.h"
 #include "exynos-ispfe-pdma-program-caimito-front.h"
+#include "exynos-ispfe-pdma-program-caimito-rear.h"
 
 /*
  * CSIS is licensed Samsung IP that mainline already drives as
@@ -682,7 +683,8 @@ struct ispfe_pdma_desc {
 		MAX(ISPFE_PDMA_BACKEND_RECIPE_BYTES,			\
 		    ISPFE_PDMA_MAINBE_RECIPE_BYTES)),			\
 	    MAX(ISPFE_PDMA_MAINRAW_RECIPE_BYTES,			\
-		ISPFE_PDMA_CAIMITO_FRONT_RECIPE_BYTES))
+		MAX(ISPFE_PDMA_CAIMITO_FRONT_RECIPE_BYTES,		\
+		    ISPFE_PDMA_CAIMITO_REAR_RECIPE_BYTES)))
 #define PDMA_SLOT_STRIDE		ALIGN(ISPFE_PDMA_MAX_RECIPE_BYTES,\
 					      PAGE_SIZE)
 #define PDMA_PROGRAMS_SIZE		(PDMA_SLOTS * PDMA_SLOT_STRIDE)
@@ -1727,6 +1729,24 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.required_fcctx = 3,
 		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_IMX712,
 	},
+	{	/* Pixel 9 Pro rear main S5KGNK, re-based onto its own capture */
+		.cmds = ispfe_pdma_caimito_rear_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_caimito_rear_recipe),
+		.relocs = ispfe_pdma_caimito_rear_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_caimito_rear_relocs),
+		.inputs = ispfe_pdma_caimito_rear_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_caimito_rear_inputs),
+		.width = 4080, .height = 3072, .stride = 8160,
+		.recipe_bytes = ISPFE_PDMA_CAIMITO_REAR_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_CAIMITO_REAR_BLOCKS_BYTES,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_backend,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_IMX712,
+	},
 	{
 		.cmds = ispfe_pdma_mainbe_recipe,
 		.num_cmds = ARRAY_SIZE(ispfe_pdma_mainbe_recipe),
@@ -1763,6 +1783,7 @@ static_assert(ISPFE_PDMA_BACKEND_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_MAINBE_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_MAINRAW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_FRONT_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+static_assert(ISPFE_PDMA_CAIMITO_REAR_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 
 /* The recipe for a geometry, or NULL if none was captured for it. */
 static const struct ispfe_pdma_program *ispfe_program_for(u32 width, u32 height,
