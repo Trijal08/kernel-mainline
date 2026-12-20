@@ -9,6 +9,7 @@ config DRM_ACCEL_EDGETPU
 	depends on OF_RESERVED_MEM
 	depends on MMU
 	select DRM_GEM_SHMEM_HELPER
+	select DRM_ACCEL_GCIP
 	select DRM_SCHED
 	select MFD_SYSCON
 	help
