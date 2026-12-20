@@ -4284,7 +4284,12 @@ static int s5kgnk_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_sta
 	struct s5kgnk *gnk = to_s5kgnk(sd);
 
 	cci_write(gnk->regmap, S5KGNK_REG_MODE_SELECT, 0, NULL);
-	pm_runtime_put_autosuspend(sd->dev);
+	/*
+	 * Power down now rather than after the autosuspend delay: a sensor
+	 * still powered from its last stream does not stream again (its reset
+	 * sequence boots the sensor's firmware, which wants a cold sensor).
+	 */
+	pm_runtime_put_sync_suspend(sd->dev);
 	return 0;
 }
 
