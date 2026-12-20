@@ -144,6 +144,8 @@
 
 	rear_tele_camera: camera@33 {
 		compatible = "sony,imx858";
+		orientation = <1>;
+		rotation = <270>;
 		reg = <0x33>;
 		reset-gpios = <&gpp2 2 GPIO_ACTIVE_HIGH>;
 		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK2>;
@@ -177,6 +179,8 @@
 
 	rear_uw_camera: camera@1a {
 		compatible = "sony,imx858";
+		orientation = <1>;
+		rotation = <270>;
 		reg = <0x1a>;
 		reset-gpios = <&gpp4 2 GPIO_ACTIVE_HIGH>;
 		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
@@ -214,6 +218,8 @@
 
 	front_camera: camera@1a {
 		compatible = "sony,imx858";
+		orientation = <0>;
+		rotation = <90>;
 		reg = <0x1a>;
 		reset-gpios = <&gpp6 2 GPIO_ACTIVE_HIGH>;
 		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
@@ -290,6 +296,8 @@
 &hsi2c_5 {
 	rear_camera: camera@3d {
 		compatible = "samsung,s5kgnk";
+		orientation = <1>;
+		rotation = <270>;
 		reg = <0x3d>;
 		reset-gpios = <&gpp10 2 GPIO_ACTIVE_HIGH>;
 		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK3>;
