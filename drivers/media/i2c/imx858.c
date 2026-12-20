@@ -202,10 +202,16 @@ static const struct v4l2_ctrl_ops imx858_ctrl_ops = { .s_ctrl = imx858_set_ctrl 
 static int imx858_init_controls(struct imx858 *imx)
 {
 	struct v4l2_ctrl_handler *h = &imx->ctrls;
+	struct v4l2_fwnode_device_properties props;
 	struct v4l2_ctrl *c;
 	int ret;
 
-	v4l2_ctrl_handler_init(h, 5);
+	/* How the module is mounted, for userspace to turn the image upright */
+	ret = v4l2_fwnode_device_parse(imx->sd.dev, &props);
+	if (ret)
+		return ret;
+
+	v4l2_ctrl_handler_init(h, 7);
 	c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_PIXEL_RATE, IMX858_PIXEL_RATE,
 			      IMX858_PIXEL_RATE, 1, IMX858_PIXEL_RATE);
 	if (c)
@@ -221,6 +227,7 @@ static int imx858_init_controls(struct imx858 *imx)
 					  IMX858_FLL - IMX858_EXPOSURE_MARGIN, 1, 0x1e78);
 	v4l2_ctrl_new_std(h, &imx858_ctrl_ops, V4L2_CID_ANALOGUE_GAIN, 0,
 			  IMX858_AGAIN_MAX, 1, 0x2b7);
+	v4l2_ctrl_new_fwnode_properties(h, &imx858_ctrl_ops, &props);
 	if (h->error) {
 		ret = h->error;
 		v4l2_ctrl_handler_free(h);
