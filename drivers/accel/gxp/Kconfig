@@ -5,6 +5,7 @@ config DRM_ACCEL_GXP
 	depends on DRM_ACCEL
 	depends on ARCH_EXYNOS || COMPILE_TEST
 	depends on EXYNOS_GSA_HWMGR
+	depends on IOMMU_SUPPORT
 	depends on OF_RESERVED_MEM
 	depends on MMU
 	select DRM_ACCEL_GCIP

@@ -23,6 +23,7 @@ struct firmware;
 #define GCIP_KCI_EXCHANGE_INFO		11
 #define GCIP_KCI_ALLOCATE_VMBOX		15
 #define GCIP_KCI_RELEASE_VMBOX		16
+#define GCIP_KCI_SET_DEVICE_PROPERTIES	22
 #define GCIP_KCI_RKCI_ACK		256
 
 /* A response with this bit in its sequence number is a request from the firmware */
