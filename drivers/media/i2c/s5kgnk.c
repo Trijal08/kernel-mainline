@@ -28,8 +28,9 @@
 #define S5KGNK_REG_AGAIN	CCI_REG16(0x0204)
 #define S5KGNK_REG_FLL		CCI_REG16(0x0340)
 
-#define S5KGNK_WIDTH		4032
-#define S5KGNK_HEIGHT		3024
+/* the full 8160x6144 array, binned 2x2: what the mode sends */
+#define S5KGNK_WIDTH		4080
+#define S5KGNK_HEIGHT		3072
 #define S5KGNK_LLP		0x18b0
 #define S5KGNK_FLL		0x2958
 #define S5KGNK_FLL_MAX		0xffff
@@ -4193,14 +4194,14 @@ static int s5kgnk_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 {
 	if (code->index)
 		return -EINVAL;
-	code->code = MEDIA_BUS_FMT_SRGGB10_1X10;
+	code->code = MEDIA_BUS_FMT_SGRBG10_1X10;
 	return 0;
 }
 
 static int s5kgnk_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				  struct v4l2_subdev_frame_size_enum *fse)
 {
-	if (fse->index || fse->code != MEDIA_BUS_FMT_SRGGB10_1X10)
+	if (fse->index || fse->code != MEDIA_BUS_FMT_SGRBG10_1X10)
 		return -EINVAL;
 	fse->min_width = fse->max_width = S5KGNK_WIDTH;
 	fse->min_height = fse->max_height = S5KGNK_HEIGHT;
@@ -4214,7 +4215,7 @@ static int s5kgnk_set_pad_format(struct v4l2_subdev *sd,
 {
 	struct v4l2_mbus_framefmt *f = v4l2_subdev_state_get_format(state, 0);
 
-	f->code = MEDIA_BUS_FMT_SRGGB10_1X10;
+	f->code = MEDIA_BUS_FMT_SGRBG10_1X10;
 	f->width = S5KGNK_WIDTH;
 	f->height = S5KGNK_HEIGHT;
 	f->field = V4L2_FIELD_NONE;
@@ -4236,7 +4237,7 @@ static int s5kgnk_get_selection(struct v4l2_subdev *sd,
 	case V4L2_SEL_TGT_CROP_BOUNDS:
 	case V4L2_SEL_TGT_CROP_DEFAULT:
 	case V4L2_SEL_TGT_CROP:
-		/* one binned mode; the full array is 8160x6144 */
+		/* one mode, the whole array binned 2x2 */
 		sel->r.left = 0;
 		sel->r.top = 0;
 		sel->r.width = S5KGNK_WIDTH;
