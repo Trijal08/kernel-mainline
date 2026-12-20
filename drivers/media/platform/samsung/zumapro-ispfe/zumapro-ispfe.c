@@ -434,6 +434,17 @@ static irqreturn_t ispfe_ch_irq(struct ispfe_ch *ch)
 		return IRQ_HANDLED;
 	}
 	buf = ch->active;
+	if (buf && !ch->draining && list_empty(&ch->queued)) {
+		/*
+		 * Nothing queued to take the next frame: write it over this one
+		 * again rather than leave the WDMA unprogrammed, which stops the
+		 * channel for good.  The frame is dropped.
+		 */
+		ch->sequence++;
+		ispfe_arm(ch, buf);
+		spin_unlock(&ch->qlock);
+		return IRQ_HANDLED;
+	}
 	ch->active = NULL;
 	if (buf) {
 		buf->vb.vb2_buf.timestamp = ktime_get_ns();
