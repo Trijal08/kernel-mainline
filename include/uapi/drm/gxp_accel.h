@@ -30,11 +30,14 @@ extern "C" {
  * buffer is mapped cached when the DSP snoops the CPU's caches, and
  * write-combined when it does not.
  */
+/* Place the buffer at &drm_gxp_create_bo.dma_address, for code and data built for it */
+#define DRM_GXP_BO_FIXED			(1 << 0)
+
 struct drm_gxp_create_bo {
 	/** @size: Input: size of the buffer, in bytes. */
 	__u64 size;
 
-	/** @flags: Input: must be zero. */
+	/** @flags: Input: DRM_GXP_BO_*. */
 	__u32 flags;
 
 	/** @handle: Output: GEM handle of the buffer. */
@@ -43,7 +46,8 @@ struct drm_gxp_create_bo {
 	/**
 	 * @dma_address: Output: the address of the buffer in the DSP's
 	 * address space. It is private to this file and valid while the
-	 * handle is.
+	 * handle is. Input, page aligned, with DRM_GXP_BO_FIXED: where it
+	 * must go; the ioctl fails with -ENOSPC if that is taken.
 	 */
 	__u64 dma_address;
 
