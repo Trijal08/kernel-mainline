@@ -2172,8 +2172,10 @@
 			reg = <0x20c00000 0x1400000>,
 			      <0x15280000 0x1000>,
 			      <0x152a0000 0x1000>,
-			      <0x20a00000 0x1000>;
-			reg-names = "aur", "kci", "uci", "cmu";
+			      <0x20a00000 0x1000>,
+			      <0x20ad0000 0x10000>,
+			      <0x20ae0000 0x10000>;
+			reg-names = "aur", "kci", "uci", "cmu", "ssmt0", "ssmt1";
 			interrupts = <GIC_SPI 84 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 85 IRQ_TYPE_LEVEL_HIGH 0>;
 			interrupt-names = "kci", "uci";
