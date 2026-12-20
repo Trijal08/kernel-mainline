@@ -4,10 +4,9 @@
  * and the ISPFE "logical channel" Bayer WDMA, exposed as raw V4L2 capture
  * nodes fed straight from the sensors.
  *
- * One sensor per port.  The front camera's link is captured through its own
- * logical channel; the rear main arrives via the csis0/1 combo macro and is
- * captured from CSIS link 0 (see ispfe_combo_up).  The register-level bring-up
- * is the vendor HAL's, read off the stock device (see the Pixel 9 Pro notes).
+ * One sensor per port: port N is CSIS link N, on a DC-PHY of its own, captured
+ * through logical channel N.  The register-level bring-up is the vendor HAL's,
+ * read off the stock device while each camera streamed.
  */
 #include <linux/clk.h>
 #include <linux/delay.h>
@@ -44,14 +43,6 @@
 #define LINK_START		0x500
 #define LINK_LRTE_CONFIG	0x600
 #define LINK_DBG_OPTION_SUITE	0x690
-
-/*
- * The rear main sensor's 3-trio C-PHY is received by the csis0/csis1 combo
- * macro and delivered on CSIS link 0, regardless of the link the port binds
- * to.  SYSREG bit 0 releases that macro; the loch captures from link 0.
- */
-#define ISPFE_COMBO_LINK	0
-#define ISPFE_COMBO_SYSREG_BIT	0
 
 /* DC-PHY, inside the CSIS block */
 #define PHY_BASE		0xc0000
@@ -113,36 +104,48 @@
 #define ISPFE_RATE_STREAMING	711000000
 #define ISPFE_RATE_IDLE		111000000
 
-#define ISPFE_MAX_CH		2
+#define ISPFE_MAX_CH		4	/* the links in ispfe_links */
 
 /*
- * Which PHY slice a link's lanes sit on, the lane analog words that differ
- * per slice, and the link control word.  The rear main is a combo: its pair
- * slice is brought up alongside the primary and the image arrives on link 0
- * (combo != 0), at the combo geometry (sensor active area plus margin).
+ * Which PHY slice a link's lanes sit on, how many C-PHY trios it takes, the
+ * lane analog words that differ per slice, and the link control word, as the
+ * stock device programs them.  A sensor that sends its active area plus a
+ * margin and embedded data (combo != 0) gets the fuller link setup of
+ * ispfe_combo_up, at that geometry.
  */
 struct ispfe_link_cfg {
 	u8 link;
-	u16 slice, pair;	/* offsets in the PHY block, >> 8 */
+	u16 slice;		/* offset in the PHY block, >> 8; lane n at slice + 1 + n */
+	u8 lanes;		/* C-PHY trios, 3 if 0 */
 	u8 phy_reset;		/* bit in SYSREG_ISPFE 0x500 */
 	u32 cmn_ctrl;
 	u16 ana_con0, ana_con1;
-	u16 pair_ana_con0, pair_ana_con1;
 	u16 pd_lines;		/* VC1 PDAF lines the sensor sends per frame */
 	u16 w, h;		/* until the sensor is bound */
-	u8 combo;		/* rear: receive via the csis0/1 combo on link 0 */
-	u16 combo_w, combo_h;	/* combo stream geometry (link 0 + loch resol) */
+	u8 combo;		/* active area plus margin, and embedded data */
+	u16 combo_w, combo_h;	/* that stream's geometry (link + loch resol) */
 };
 
 static const struct ispfe_link_cfg ispfe_links[] = {
-	{ .link = 1, .slice = 0x17, .pair = 0x12, .phy_reset = 1, .cmn_ctrl = 0x205e01,
-	  .ana_con0 = 0x3, .ana_con1 = 0xf4a9, .pair_ana_con0 = 0x11, .pair_ana_con1 = 0xf239,
-	  .pd_lines = 756, .w = 4032, .h = 3024,
+	{ .link = 0, .slice = 0x12, .phy_reset = 0, .cmn_ctrl = 0x205e01,
+	  .ana_con0 = 0x11, .ana_con1 = 0xf239,
+	  .pd_lines = 768, .w = 4032, .h = 3024,
 	  .combo = 1, .combo_w = 4080, .combo_h = 3072 },	/* rear main S5KGNK, 3-trio C-PHY */
+	{ .link = 1, .slice = 0x17, .phy_reset = 1, .cmn_ctrl = 0x205e01,
+	  .ana_con0 = 0x3, .ana_con1 = 0xf4a9,
+	  .pd_lines = 756, .w = 4032, .h = 3024 },	/* rear ultrawide IMX858, 3-trio C-PHY */
+	{ .link = 2, .slice = 0x22, .lanes = 2, .phy_reset = 2, .cmn_ctrl = 0x205d01,
+	  .ana_con0 = 0x11, .ana_con1 = 0xf239,
+	  .pd_lines = 756, .w = 4032, .h = 3024 },	/* rear tele IMX858, 2-trio C-PHY */
 	{ .link = 6, .slice = 0x31, .phy_reset = 5, .cmn_ctrl = 0x205e01,
 	  .ana_con0 = 0x1, .ana_con1 = 0xf23b,
 	  .pd_lines = 684, .w = 3840, .h = 2736 },	/* front IMX858, 3-trio C-PHY */
 };
+
+static unsigned int ispfe_lanes(const struct ispfe_link_cfg *cfg)
+{
+	return cfg->lanes ?: 3;
+}
 
 static const struct ispfe_fmt {
 	u32 fourcc;
@@ -252,7 +255,7 @@ static void ispfe_slice_cfg(struct ispfe_ch *ch, u16 slice, u16 ana_con0, u16 an
 {
 	int lane;
 
-	for (lane = 0; lane < 3; lane++) {
+	for (lane = 0; lane < ispfe_lanes(ch->cfg); lane++) {
 		lane_wr(ch, slice, lane, PHY_LANE_GNR_CON0, 0);
 		lane_wr(ch, slice, lane, PHY_LANE_GNR_CON1, 0x1334);
 		lane_wr(ch, slice, lane, PHY_LANE_ANA_CON(0), ana_con0);
@@ -283,8 +286,6 @@ static void ispfe_phy_up(struct ispfe_ch *ch)
 	/* the slice's clock-lane slot, left as the probe sequence had it */
 	writel(0xe08, fe->csis + PHY_SLICE(cfg->slice) + PHY_LANE_GNR_CON0);
 	ispfe_slice_cfg(ch, cfg->slice, cfg->ana_con0, cfg->ana_con1);
-	if (cfg->pair)
-		ispfe_slice_cfg(ch, cfg->pair, cfg->pair_ana_con0, cfg->pair_ana_con1);
 }
 
 static void ispfe_phy_down(struct ispfe_ch *ch)
@@ -292,15 +293,10 @@ static void ispfe_phy_down(struct ispfe_ch *ch)
 	struct ispfe *fe = ch->fe;
 	int lane;
 
-	for (lane = 0; lane < 3; lane++)
+	for (lane = 0; lane < ispfe_lanes(ch->cfg); lane++)
 		lane_wr(ch, ch->cfg->slice, lane, PHY_LANE_GNR_CON0, 0);
 	writel(0, fe->csis + PHY_SLICE(ch->cfg->slice) + PHY_LANE_GNR_CON0);
 	writel(readl(fe->sysreg) & ~BIT(ch->cfg->phy_reset), fe->sysreg);
-	if (ch->cfg->combo) {
-		for (lane = 0; lane < 3; lane++)
-			lane_wr(ch, ch->cfg->pair, lane, PHY_LANE_GNR_CON0, 0);
-		writel(readl(fe->sysreg) & ~BIT(ISPFE_COMBO_SYSREG_BIT), fe->sysreg);
-	}
 }
 
 static void ispfe_link_up(struct ispfe_ch *ch, u32 width, u32 height)
@@ -321,27 +317,21 @@ static void ispfe_link_up(struct ispfe_ch *ch, u32 width, u32 height)
 	link_wr(ch, LINK_FS_INT_MSK, 0);
 	link_wr(ch, LINK_FE_INT_MSK, 0);
 	link_wr(ch, LINK_CMN_CTRL, ch->cfg->cmn_ctrl);
-	for (lane = 0; lane < 3; lane++)
+	for (lane = 0; lane < ispfe_lanes(ch->cfg); lane++)
 		lane_wr(ch, ch->cfg->slice, lane, PHY_LANE_GNR_CON0, 3);
 }
 
 /*
- * Rear main combo: the sensor streams through the csis0/1 combo macro, which
- * delivers the image on CSIS link 0.  Release the combo macro (SYSREG bit 0),
- * enable the pair slice's lanes, and configure link 0 at the combo geometry.
- * The pair slice's analog is already set in ispfe_phy_up.  The primary slice
- * and its link stay up too (the combo shares their analog), but carry nothing.
+ * A sensor that sends its active area plus a margin and embedded data (the
+ * rear main): the link at that geometry, with the embedded-data channel and
+ * the line timing the stock device gives it, then its lanes.
  */
 static void ispfe_combo_up(struct ispfe_ch *ch)
 {
-	struct ispfe *fe = ch->fe;
-	void __iomem *l0 = fe->csis + LINK(ISPFE_COMBO_LINK);
+	void __iomem *l0 = ch->fe->csis + LINK(ch->cfg->link);
 	u32 w = ch->cfg->combo_w, h = ch->cfg->combo_h;
 	int lane;
 
-	writel(readl(fe->sysreg) | BIT(ISPFE_COMBO_SYSREG_BIT), fe->sysreg);
-	for (lane = 0; lane < 3; lane++)
-		lane_wr(ch, ch->cfg->pair, lane, PHY_LANE_GNR_CON0, 1);
 	writel(0, l0 + LINK_DBG_OPTION_SUITE);
 	writel(0x30ac, l0 + LINK_ISP_CONFIG_CH(0));
 	writel(h << 16 | w, l0 + LINK_ISP_RESOL_CH(0));
@@ -355,7 +345,9 @@ static void ispfe_combo_up(struct ispfe_ch *ch)
 	writel(0, l0 + LINK_FS_INT_MSK);
 	writel(0, l0 + LINK_FE_INT_MSK);
 	writel(0x1, l0 + LINK_START);
-	msleep(50);	/* combo C-PHY lock settle */
+	for (lane = 0; lane < ispfe_lanes(ch->cfg); lane++)
+		lane_wr(ch, ch->cfg->slice, lane, PHY_LANE_GNR_CON0, 3);
+	msleep(50);	/* C-PHY lock settle */
 }
 
 static void ispfe_arm(struct ispfe_ch *ch, struct ispfe_buf *buf)
@@ -385,7 +377,7 @@ static void ispfe_loch_up(struct ispfe_ch *ch)
 {
 	struct ispfe *fe = ch->fe;
 	u32 bit = BIT(ch->cfg->link);
-	u32 src = ch->cfg->combo ? ISPFE_COMBO_LINK : ch->cfg->link;
+	u32 src = ch->cfg->link;
 	u32 resol = ch->cfg->combo ? (ch->cfg->combo_h << 16 | ch->cfg->combo_w)
 				   : (ch->sensor_h << 16 | ch->sensor_w);
 
@@ -599,7 +591,8 @@ static int ispfe_start_streaming(struct vb2_queue *vq, unsigned int count)
 	usleep_range(1000, 2000);
 	if (ch->cfg->combo)
 		ispfe_combo_up(ch);
-	ispfe_link_up(ch, ch->sensor_w, ch->sensor_h);
+	else
+		ispfe_link_up(ch, ch->sensor_w, ch->sensor_h);
 	ch->sequence = 0;
 	ispfe_loch_up(ch);
 	spin_lock_irqsave(&ch->qlock, flags);
