@@ -214,7 +214,27 @@ static const struct ispfe_link_channel ispfe_channels_s5kgn8[] = {
 	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), ISPFE_PD_HEIGHT },
 	{ CSIS_ISPCFG_EMBEDDED, 4 },
 };
+/*
+ * The Pixel 9 Pro's sensors, as the stock device programs their links: the
+ * IMX858s send their phase-detect rows on VC1 (684 of them in the one mode
+ * the driver has), and the S5KGNK sends 768 there and four rows of embedded
+ * data on VC0.  Neither phase-detect height is ISPFE_PD_HEIGHT, so neither
+ * gets a phase-detect channel; the slots are configured so the link accepts
+ * what arrives.
+ */
+static const struct ispfe_link_channel ispfe_channels_imx858[] = {
+	{ CSIS_ISPCFG_IMAGE, ISPFE_CHANNEL_STREAM_HEIGHT },
+	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), 684 },
+};
+
+static const struct ispfe_link_channel ispfe_channels_s5kgnk[] = {
+	{ CSIS_ISPCFG_IMAGE, ISPFE_CHANNEL_STREAM_HEIGHT },
+	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), 768 },
+	{ CSIS_ISPCFG_EMBEDDED, 4 },
+};
 static_assert(ARRAY_SIZE(ispfe_channels_imx712) <= CSIS_NUM_CHANNELS);
+static_assert(ARRAY_SIZE(ispfe_channels_imx858) <= CSIS_NUM_CHANNELS);
+static_assert(ARRAY_SIZE(ispfe_channels_s5kgnk) <= CSIS_NUM_CHANNELS);
 static_assert(ARRAY_SIZE(ispfe_channels_s5kgn8) <= CSIS_NUM_CHANNELS);
 
 /*
@@ -1920,6 +1940,13 @@ static const char * const ispfe_window_names[ISPFE_NUM_WINDOWS] = {
  */
 #define ISPFE_CAM_RATE_IMX712		111000000UL
 #define ISPFE_CAM_RATE_S5KGN8		310000000UL
+/*
+ * The same arithmetic for the Pixel 9 Pro's sensors: an IMX858 sends 3840
+ * pixels per 7500-pixel line at 882.9 Mpixel/s, 113.0 MHz, so the 233 MHz
+ * rung; the S5KGNK 4080 per 6320 at 1960 Mpixel/s, 316.3 MHz, so 465 MHz.
+ */
+#define ISPFE_CAM_RATE_IMX858		233000000UL
+#define ISPFE_CAM_RATE_S5KGNK		465000000UL
 
 struct ispfe_link_cfg {
 	bool known;
@@ -1929,12 +1956,18 @@ struct ispfe_link_cfg {
 	u32 mode_word1;
 	const struct ispfe_link_channel *channels;
 	unsigned int num_channels;
+	/*
+	 * A C-PHY lane block's two analog words, ispfe_phy_lane_cphy's +0x08 and
+	 * +0x0c, where this link's differ from the ones recorded there.  They
+	 * follow the lane rate and the board; zero keeps the recorded value.
+	 */
+	u16 cphy_ana0, cphy_ana1;
 };
 
 #define ISPFE_CHANNELS(set)	.channels = (set), \
 				.num_channels = ARRAY_SIZE(set)
 
-static const struct ispfe_link_cfg ispfe_link_cfg[CSIS_NUM_LINKS] = {
+static const struct ispfe_link_cfg ispfe_link_cfg_tegu[CSIS_NUM_LINKS] = {
 	[0] = {	/* barghest, main */
 		.known = true, .phy = 0, .cam_rate = ISPFE_CAM_RATE_S5KGN8,
 		.mode_word0 = 0x013bd6d0, .mode_word1 = 0x00000180,
@@ -1947,6 +1980,32 @@ static const struct ispfe_link_cfg ispfe_link_cfg[CSIS_NUM_LINKS] = {
 		.known = true, .phy = 5, .cam_rate = ISPFE_CAM_RATE_IMX712,
 		.mode_word0 = 0x0007ca00, .mode_word1 = 0x000015f0,
 		ISPFE_CHANNELS(ispfe_channels_imx712) },
+};
+
+/*
+ * The Pixel 9 Pro and 9 Pro XL: rear main S5KGNK on link 0, ultrawide and
+ * tele IMX858s on links 1 and 2, front IMX858 on link 6, all C-PHY.  The PHYs
+ * and the analog words are what the stock device programs with each camera
+ * streaming.  The mode words are not known for these modes; their registers
+ * are left as reset, which is how frames have been received from all four.
+ */
+static const struct ispfe_link_cfg ispfe_link_cfg_caimito[CSIS_NUM_LINKS] = {
+	[0] = {	/* rear main */
+		.known = true, .phy = 0, .cam_rate = ISPFE_CAM_RATE_S5KGNK,
+		.cphy_ana0 = 0x11, .cphy_ana1 = 0xf239,
+		ISPFE_CHANNELS(ispfe_channels_s5kgnk) },
+	[1] = {	/* rear ultrawide */
+		.known = true, .phy = 1, .cam_rate = ISPFE_CAM_RATE_IMX858,
+		.cphy_ana0 = 0x3, .cphy_ana1 = 0xf4a9,
+		ISPFE_CHANNELS(ispfe_channels_imx858) },
+	[2] = {	/* rear tele */
+		.known = true, .phy = 2, .cam_rate = ISPFE_CAM_RATE_IMX858,
+		.cphy_ana0 = 0x11, .cphy_ana1 = 0xf239,
+		ISPFE_CHANNELS(ispfe_channels_imx858) },
+	[6] = {	/* front */
+		.known = true, .phy = 5, .cam_rate = ISPFE_CAM_RATE_IMX858,
+		.cphy_ana0 = 0x1, .cphy_ana1 = 0xf23b,
+		ISPFE_CHANNELS(ispfe_channels_imx858) },
 };
 
 /*
@@ -1975,6 +2034,7 @@ struct ispfe_link {
 	u32 mode_word1;
 	const struct ispfe_link_channel *channels;
 	unsigned int num_channels;
+	u16 cphy_ana0, cphy_ana1;
 
 	/*
 	 * The sensor on this link, and which of its pads the link comes from.
@@ -2018,9 +2078,10 @@ struct ispfe_source {
 	u32 mode_word0;
 	u32 mode_word1;
 
-	/* The camera's own demultiplexer slots, from ispfe_link_cfg[]. */
+	/* The camera's own demultiplexer slots, from the link table. */
 	const struct ispfe_link_channel *channels;
 	unsigned int num_channels;
+	u16 cphy_ana0, cphy_ana1;
 };
 
 /*
@@ -2076,6 +2137,7 @@ static const struct ispfe_format ispfe_formats[] = {
 #define ISPFE_CAM_SETUP_RATE		711000000UL
 
 struct ispfe_device {
+	const struct ispfe_link_cfg *link_cfg;
 	struct device *dev;
 	struct clk *cam_clk;
 	struct icc_path *memory_path;
@@ -2500,6 +2562,8 @@ static void ispfe_link_to_src(struct ispfe_device *ispfe,
 	ispfe->src.mode_word1 = link->mode_word1;
 	ispfe->src.channels = link->channels;
 	ispfe->src.num_channels = link->num_channels;
+	ispfe->src.cphy_ana0 = link->cphy_ana0;
+	ispfe->src.cphy_ana1 = link->cphy_ana1;
 }
 
 /* The camera on a given sink pad, or NULL if that is not a sink pad of ours. */
@@ -3051,6 +3115,28 @@ static void ispfe_phy_write_master(void __iomem *base, bool cphy)
  * this driver's write set is diffed against the vendor's register for
  * register, and every write the vendor does not make is noise in that diff.
  */
+/*
+ * A C-PHY lane block, in the recorded order, with this link's analog words
+ * where it has its own: substituted as they go out rather than written over
+ * afterwards, because the block's first word has already opened it.
+ */
+static void ispfe_phy_write_lane_cphy(struct ispfe_device *ispfe,
+				      void __iomem *lane)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(ispfe_phy_lane_cphy); i++) {
+		u32 off = ispfe_phy_lane_cphy[i].off;
+		u32 val = ispfe_phy_lane_cphy[i].val;
+
+		if (off == 0x08 && ispfe->active.cphy_ana0)
+			val = ispfe->active.cphy_ana0;
+		else if (off == 0x0c && ispfe->active.cphy_ana1)
+			val = ispfe->active.cphy_ana1;
+		writel_relaxed(val, lane + off);
+	}
+}
+
 static void ispfe_phy_start(struct ispfe_device *ispfe)
 {
 	void __iomem *csis = ispfe->base[ISPFE_WIN_CSIS];
@@ -3067,9 +3153,7 @@ static void ispfe_phy_start(struct ispfe_device *ispfe)
 
 	if (ispfe->active.cphy) {
 		for (lane = 0; lane < ispfe->active.lanes; lane++)
-			ispfe_write_seq(phy + PHY_LANE(lane),
-					ispfe_phy_lane_cphy,
-					ARRAY_SIZE(ispfe_phy_lane_cphy));
+			ispfe_phy_write_lane_cphy(ispfe, phy + PHY_LANE(lane));
 		return;
 	}
 
@@ -12218,7 +12302,7 @@ static int ispfe_parse_endpoint(struct ispfe_device *ispfe,
 		return dev_err_probe(ispfe->dev, ret,
 				     "cannot read the endpoint's port\n");
 
-	if (fwep.port >= CSIS_NUM_LINKS || !ispfe_link_cfg[fwep.port].known)
+	if (fwep.port >= CSIS_NUM_LINKS || !ispfe->link_cfg[fwep.port].known)
 		return dev_err_probe(ispfe->dev, -EINVAL,
 				     "no PHY is known for CSIS link %u\n",
 				     fwep.port);
@@ -12247,7 +12331,7 @@ static int ispfe_parse_endpoint(struct ispfe_device *ispfe,
 				     vep.bus_type);
 	}
 
-	cfg = &ispfe_link_cfg[fwep.port];
+	cfg = &ispfe->link_cfg[fwep.port];
 	link->bank = fwep.port;
 	link->phy = cfg->phy;
 	link->cam_rate = cfg->cam_rate;
@@ -12256,6 +12340,8 @@ static int ispfe_parse_endpoint(struct ispfe_device *ispfe,
 	link->mode_word1 = cfg->mode_word1;
 	link->channels = cfg->channels;
 	link->num_channels = cfg->num_channels;
+	link->cphy_ana0 = cfg->cphy_ana0;
+	link->cphy_ana1 = cfg->cphy_ana1;
 
 	/*
 	 * A rate of zero is the bug this table exists to prevent, and it is
@@ -12690,6 +12776,10 @@ static int ispfe_probe(struct platform_device *pdev)
 	}
 
 	ispfe->dev = dev;
+	/* Which cameras sit on which links is the board's */
+	ispfe->link_cfg = of_machine_is_compatible("google,komodo") ||
+			  of_machine_is_compatible("google,caiman") ?
+			  ispfe_link_cfg_caimito : ispfe_link_cfg_tegu;
 	ispfe->cam_clk = devm_clk_get(dev, "cam");
 	if (IS_ERR(ispfe->cam_clk))
 		return dev_err_probe(dev, PTR_ERR(ispfe->cam_clk),
