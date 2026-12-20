@@ -26,6 +26,7 @@ properties:
               - google,gs301-misc-sysreg
               - google,gs301-peric0-sysreg
               - google,gs301-peric1-sysreg
+              - google,gs401-aur-sysreg
               - google,gs401-hsi0-sysreg
               - google,gs401-hsi2-sysreg
               - google,gs401-peric0-sysreg
