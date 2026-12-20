@@ -64,7 +64,7 @@ struct becore_dmsc_reg {
  * type that brought alignment with it, stops compiling here.
  */
 static_assert(sizeof(struct exynos_becore_params_dmsc) ==
-	      sizeof(struct v4l2_isp_params_block_header) +
+	      sizeof(struct v4l2_isp_block_header) +
 	      BECORE_DMSC_VALUES * sizeof(__s32));
 
 #define BECORE_DMSC_AT(member)	\
