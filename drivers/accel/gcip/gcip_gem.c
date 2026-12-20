@@ -145,13 +145,22 @@ static int gcip_gem_open(struct drm_gem_object *obj, struct drm_file *file)
 	map->refs = 1;
 
 	/*
-	 * From the top, as Google's runtimes place their buffers, aligned for
-	 * the IOMMU's large entries, which huge pages can fill.
+	 * Where its creator asked, or from the top, as Google's runtimes place
+	 * their buffers, aligned for the IOMMU's large entries, which huge
+	 * pages can fill.
 	 */
 	align = obj->size >= SZ_1M ? SZ_1M : obj->size >= SZ_64K ? SZ_64K : PAGE_SIZE;
-	scoped_guard(mutex, &vm->lock)
-		ret = drm_mm_insert_node_generic(&vm->mm, &map->mm, obj->size, align, 0,
-						 DRM_MM_INSERT_HIGH);
+	scoped_guard(mutex, &vm->lock) {
+		if (bo->fixed)
+			ret = drm_mm_insert_node_in_range(&vm->mm, &map->mm, obj->size, 0, 0,
+							  bo->fixed, bo->fixed + obj->size,
+							  DRM_MM_INSERT_LOW);
+		else
+			ret = drm_mm_insert_node_generic(&vm->mm, &map->mm, obj->size, align, 0,
+							 DRM_MM_INSERT_HIGH);
+	}
+	/* Only its creator's mapping goes there */
+	bo->fixed = 0;
 	if (ret)
 		goto err_free;
 
@@ -274,21 +283,27 @@ static int bo_dma_address(struct drm_gem_object *obj, struct drm_file *file, u64
  * gcip_gem_create() - a new buffer, with a handle and the device's address of it
  * @file: the client
  * @size: its size
+ * @fixed: where in the client's address space it must go, page aligned, or 0
+ *	   for anywhere; for code and data built for fixed addresses
  * @handle: set to the client's handle
  * @dma_address: set to where the client's commands reach it
  * @offset: set to its mmap() offset
  *
  * Return: 0 on success, or a negative errno.
  */
-int gcip_gem_create(struct drm_file *file, size_t size, u32 *handle, u64 *dma_address,
-		    u64 *offset)
+int gcip_gem_create(struct drm_file *file, size_t size, u64 fixed, u32 *handle,
+		    u64 *dma_address, u64 *offset)
 {
 	struct drm_gem_shmem_object *shmem;
 	int ret;
 
+	if (!PAGE_ALIGNED(fixed))
+		return -EINVAL;
 	shmem = drm_gem_shmem_create(file->minor->dev, size);
 	if (IS_ERR(shmem))
 		return PTR_ERR(shmem);
+	if (shmem->base.funcs->open == gcip_gem_open)
+		to_gcip_bo(&shmem->base)->fixed = fixed;
 
 	/* Mapping it for the device happens as the handle opens it */
 	ret = drm_gem_handle_create(file, &shmem->base, handle);
