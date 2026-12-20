@@ -10,10 +10,13 @@
 #define __GCIP_H__
 
 #include <linux/bits.h>
+#include <linux/pm_qos.h>
 #include <linux/sizes.h>
 #include <linux/types.h>
 
+struct clk;
 struct device;
+struct devfreq;
 struct firmware;
 
 /* KCI commands */
@@ -93,6 +96,24 @@ struct gcip_image {
 };
 
 int gcip_image_parse(const struct firmware *fw, u32 magic, struct gcip_image *img);
+
+/**
+ * struct gcip_bus - the bus rates a coprocessor's firmware asks for
+ * @mif: the memory bus, if the device votes on it
+ * @mif_req: that vote
+ * @int_clk: the interconnect clock its traffic runs on, if it can vote
+ * @int_idle: that clock's rate when the firmware asks for nothing
+ */
+struct gcip_bus {
+	struct devfreq *mif;
+	struct dev_pm_qos_request mif_req;
+	struct clk *int_clk;
+	unsigned long int_idle;
+};
+
+int gcip_bus_init(struct device *dev, struct gcip_bus *bus);
+void gcip_bus_set(struct gcip_bus *bus, s32 int_khz, s32 mif_khz);
+void gcip_bus_rkci(struct gcip_bus *bus, u32 value);
 
 void gcip_log_init(void *log, size_t size);
 void gcip_log_print(struct device *dev, void *log, size_t size, const char *who);
