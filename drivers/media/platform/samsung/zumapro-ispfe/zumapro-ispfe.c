@@ -111,9 +111,8 @@
 /*
  * Which PHY slice a link's lanes sit on, how many C-PHY trios it takes, the
  * lane analog words that differ per slice, and the link control word, as the
- * stock device programs them.  A sensor that sends its active area plus a
- * margin and embedded data (combo != 0) gets the fuller link setup of
- * ispfe_combo_up, at that geometry.
+ * stock device programs them.  A sensor that sends embedded data as well
+ * (combo != 0) gets the fuller link setup of ispfe_combo_up.
  */
 struct ispfe_link_cfg {
 	u8 link;
@@ -124,15 +123,13 @@ struct ispfe_link_cfg {
 	u16 ana_con0, ana_con1;
 	u16 pd_lines;		/* VC1 PDAF lines the sensor sends per frame */
 	u16 w, h;		/* until the sensor is bound */
-	u8 combo;		/* active area plus margin, and embedded data */
-	u16 combo_w, combo_h;	/* that stream's geometry (link + loch resol) */
+	u8 combo;		/* embedded data on a channel of its own */
 };
 
 static const struct ispfe_link_cfg ispfe_links[] = {
 	{ .link = 0, .slice = 0x12, .phy_reset = 0, .cmn_ctrl = 0x205e01,
 	  .ana_con0 = 0x11, .ana_con1 = 0xf239,
-	  .pd_lines = 768, .w = 4032, .h = 3024,
-	  .combo = 1, .combo_w = 4080, .combo_h = 3072 },	/* rear main S5KGNK, 3-trio C-PHY */
+	  .pd_lines = 768, .w = 4080, .h = 3072, .combo = 1 },	/* rear main S5KGNK, 3-trio C-PHY */
 	{ .link = 1, .slice = 0x17, .phy_reset = 1, .cmn_ctrl = 0x205e01,
 	  .ana_con0 = 0x3, .ana_con1 = 0xf4a9,
 	  .pd_lines = 756, .w = 4032, .h = 3024 },	/* rear ultrawide IMX858, 3-trio C-PHY */
@@ -242,6 +239,20 @@ static inline u32 loch_rd(struct ispfe_ch *ch, u32 off)
 	return readl(ch->fe->core + LOCH(ch->cfg->link) + off);
 }
 
+/* The sensor's media bus code; RGGB until a sensor is bound */
+static u32 ispfe_sensor_code(struct ispfe_ch *ch)
+{
+	struct v4l2_subdev_state *state;
+	u32 code;
+
+	if (!ch->sensor)
+		return MEDIA_BUS_FMT_SRGGB10_1X10;
+	state = v4l2_subdev_lock_and_get_active_state(ch->sensor);
+	code = v4l2_subdev_state_get_format(state, 0)->code;
+	v4l2_subdev_unlock_state(state);
+	return code;
+}
+
 static const struct ispfe_fmt *ispfe_find_fmt(u32 fourcc)
 {
 	int i;
@@ -333,7 +344,7 @@ static void ispfe_link_up(struct ispfe_ch *ch, u32 width, u32 height)
 static void ispfe_combo_up(struct ispfe_ch *ch)
 {
 	void __iomem *l0 = ch->fe->csis + LINK(ch->cfg->link);
-	u32 w = ch->cfg->combo_w, h = ch->cfg->combo_h;
+	u32 w = ch->sensor_w, h = ch->sensor_h;
 	int lane;
 
 	/* start from a reset link, as ispfe_link_up does: the last stop left it mid-frame */
@@ -344,9 +355,9 @@ static void ispfe_combo_up(struct ispfe_ch *ch)
 	writel(0x30ac, l0 + LINK_ISP_CONFIG_CH(0));
 	writel(h << 16 | w, l0 + LINK_ISP_RESOL_CH(0));
 	writel(0x130ac, l0 + LINK_ISP_CONFIG_CH(1));
-	writel(0x3000ff0, l0 + LINK_ISP_RESOL_CH(1));
+	writel(ch->cfg->pd_lines << 16 | w, l0 + LINK_ISP_RESOL_CH(1));
 	writel(0xb048, l0 + LINK_ISP_CONFIG_CH(2));
-	writel(0x40ff0, l0 + LINK_ISP_RESOL_CH(2));
+	writel(4 << 16 | w, l0 + LINK_ISP_RESOL_CH(2));	/* 4 lines of embedded data */
 	writel(0x80020002, l0 + LINK_LRTE_CONFIG);
 	writel(0xf, l0 + LINK_UPD_SDW);		/* latch the shadow bank */
 	writel(ch->cfg->cmn_ctrl, l0 + LINK_CMN_CTRL);
@@ -386,8 +397,7 @@ static void ispfe_loch_up(struct ispfe_ch *ch)
 	struct ispfe *fe = ch->fe;
 	u32 bit = BIT(ch->cfg->link);
 	u32 src = ch->cfg->link;
-	u32 resol = ch->cfg->combo ? (ch->cfg->combo_h << 16 | ch->cfg->combo_w)
-				   : (ch->sensor_h << 16 | ch->sensor_w);
+	u32 resol = ch->sensor_h << 16 | ch->sensor_w;
 
 	writel(bit, fe->core + CORE_FRAME_ID_CLR);
 	loch_wr(ch, LOCH_ISP_RESOL, resol);
@@ -706,14 +716,23 @@ static int ispfe_querycap(struct file *file, void *fh, struct v4l2_capability *c
 	return 0;
 }
 
+/* Only what the sensor sends: the node captures its sensor's Bayer order */
 static int ispfe_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc *f)
 {
-	if (f->index >= ARRAY_SIZE(ispfe_fmts))
+	u32 code = ispfe_sensor_code(video_drvdata(file));
+	unsigned int i, n = 0;
+
+	if (f->mbus_code && f->mbus_code != code)
 		return -EINVAL;
-	if (f->mbus_code && f->mbus_code != ispfe_fmts[f->index].code)
-		return -EINVAL;
-	f->pixelformat = ispfe_fmts[f->index].fourcc;
-	return 0;
+	for (i = 0; i < ARRAY_SIZE(ispfe_fmts); i++) {
+		if (ispfe_fmts[i].code != code)
+			continue;
+		if (n++ == f->index) {
+			f->pixelformat = ispfe_fmts[i].fourcc;
+			return 0;
+		}
+	}
+	return -EINVAL;
 }
 
 static int ispfe_g_fmt(struct file *file, void *fh, struct v4l2_format *f)
@@ -726,7 +745,17 @@ static int ispfe_g_fmt(struct file *file, void *fh, struct v4l2_format *f)
 
 static const struct ispfe_fmt *ispfe_fill_pix(struct ispfe_ch *ch, struct v4l2_pix_format *pix)
 {
-	const struct ispfe_fmt *fmt = ispfe_find_fmt(pix->pixelformat) ?: &ispfe_fmts[0];
+	const struct ispfe_fmt *fmt = ispfe_find_fmt(pix->pixelformat);
+	u32 code = ispfe_sensor_code(ch);
+	unsigned int i;
+
+	/* the sensor's Bayer order, packed unless asked otherwise */
+	if (!fmt || fmt->code != code)
+		for (i = 0, fmt = NULL; i < ARRAY_SIZE(ispfe_fmts) && !fmt; i++)
+			if (ispfe_fmts[i].code == code)
+				fmt = &ispfe_fmts[i];
+	if (!fmt)
+		fmt = &ispfe_fmts[0];
 
 	/* the sensor's mode is the only size there is */
 	if (ch->sensor) {
