@@ -1196,36 +1196,37 @@
 		// 	reg = <0x0 0x905ff000 0x1000>;
 		// 	no-map;
 		// };
-  //
-		// gxp_scratchpad_reserved: gxp_scratchpad@91300000 {
-		// 	reg = <0x0 0x91300000 0x00060000>;
-		// 	no-map;
-		// };
-  //
-		// iif_wait_table_reserved: iif_wait_table@91360000 {
-		// 	reg = <0x0 0x91360000 0x0020000>;
-		// 	no-map;
-		// };
-  //
-		// iif_signal_table_reserved: iif_signal_table@91380000 {
-		// 	reg = <0x0 0x91380000 0x0020000>;
-		// 	no-map;
-		// };
-  //
-		// gxp_secure_data_reserved: gxp_secure_data@91400000 {
-		// 	reg = <0x0 0x91400000 0x00900000>;
-		// 	no-map;
-		// };
-  //
-		// gxp_fw_reserved: gxp_fw@91d00000 {
-		// 	reg = <0x0 0x91d00000 0x00300000>;
-		// 	no-map;
-		// };
-  //
-		// gxp_mcu_fw_reserved: gxp_mcu_fw@92000000 {
-		// 	reg = <0x0 0x92000000 0x00400000>;
-		// 	no-map;
-		// };
+
+		/* The GXP DSP's: secure data, its cores' images, its MCU's carveout */
+		gxp_scratchpad_reserved: gxp_scratchpad@91300000 {
+			reg = <0x0 0x91300000 0x00060000>;
+			no-map;
+		};
+
+		iif_wait_table_reserved: iif_wait_table@91360000 {
+			reg = <0x0 0x91360000 0x0020000>;
+			no-map;
+		};
+
+		iif_signal_table_reserved: iif_signal_table@91380000 {
+			reg = <0x0 0x91380000 0x0020000>;
+			no-map;
+		};
+
+		gxp_secure_data_reserved: gxp_secure_data@91400000 {
+			reg = <0x0 0x91400000 0x00900000>;
+			no-map;
+		};
+
+		gxp_fw_reserved: gxp_fw@91d00000 {
+			reg = <0x0 0x91d00000 0x00300000>;
+			no-map;
+		};
+
+		gxp_mcu_fw_reserved: gxp_mcu_fw@92000000 {
+			reg = <0x0 0x92000000 0x00400000>;
+			no-map;
+		};
 
 		tpu_fw_reserved_zumapro: tpu_fw@92e00000 {
 			reg = <0x0 0x92e00000 0x01200000>;
@@ -2159,6 +2160,31 @@
 			<17 STR_CFG(STR_SPTLB(0x00, 0x00), S2_EN, BL1, PREF_ASC, STLB_PREF, PTLB_PREF) DIR_RW STR_ID(0x3F) STR_MASK(0x3C)>;
 			sysmmu,async-fault;
 			sysmmu,hide-page-fault;
+		};
+
+		sysreg_aur: syscon@20a40000 {
+			compatible = "google,zumapro-aur-sysreg", "syscon";
+			reg = <0x20a40000 0x1000>;
+		};
+
+		gxp: dsp@20c00000 {
+			compatible = "google,zuma-gxp";
+			reg = <0x20c00000 0x1400000>,
+			      <0x15280000 0x1000>,
+			      <0x152a0000 0x1000>,
+			      <0x20a00000 0x1000>;
+			reg-names = "aur", "kci", "uci", "cmu";
+			interrupts = <GIC_SPI 84 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 85 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupt-names = "kci", "uci";
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_AUR>;
+			iommus = <&sysmmu_aur>;
+			pasid-num-bits = <3>;
+			power-domains = <&pd_aur>;
+			memory-region = <&gxp_mcu_fw_reserved>, <&gxp_fw_reserved>;
+			memory-region-names = "mcu", "cores";
+			samsung,sysreg = <&sysreg_aur 0x700>;
+			google,gsa = <&gsa>;
 		};
 
 		sysreg_tpu: syscon@1a320000 {
