@@ -13,9 +13,6 @@
  * Copyright 2026 Trijal Saha <trijalsaha2012@gmail.com>
  */
 
-#include <linux/clk.h>
-#include <linux/devfreq.h>
-#include <linux/units.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/mfd/syscon.h>
@@ -165,62 +162,6 @@ static int edgetpu_runtime_suspend(struct device *dev)
 	return 0;
 }
 
-static void edgetpu_pm_fini(void *data)
-{
-	struct edgetpu_dev *etdev = data;
-
-	dev_pm_qos_remove_request(&etdev->mif_req);
-}
-
-/**
- * edgetpu_pm_init() - find the memory bus the firmware votes for, if any
- * @etdev: the TPU
- *
- * Return: 0 on success, or a negative errno.
- */
-int edgetpu_pm_init(struct edgetpu_dev *etdev)
-{
-	struct devfreq *mif;
-	int ret;
-
-	etdev->int_clk = devm_clk_get_optional_enabled(etdev->dev, "int");
-	if (IS_ERR(etdev->int_clk))
-		return PTR_ERR(etdev->int_clk);
-	etdev->int_idle = clk_get_rate(etdev->int_clk);
-
-	mif = devfreq_get_devfreq_by_phandle(etdev->dev, "devfreq", 0);
-	if (IS_ERR(mif))
-		return PTR_ERR(mif) == -EPROBE_DEFER ? -EPROBE_DEFER : 0;
-
-	ret = dev_pm_qos_add_request(mif->dev.parent, &etdev->mif_req,
-				     DEV_PM_QOS_MIN_FREQUENCY,
-				     PM_QOS_MIN_FREQUENCY_DEFAULT_VALUE);
-	if (ret < 0)
-		return ret;
-	etdev->mif = mif;
-
-	return devm_add_action_or_reset(etdev->dev, edgetpu_pm_fini, etdev);
-}
-
-/**
- * edgetpu_set_bus() - vote for the bus rates the firmware asked for
- * @etdev: the TPU
- * @int_khz: minimum interconnect rate, or 0 for none
- * @mif_khz: minimum memory rate, or 0 for none
- */
-void edgetpu_set_bus(struct edgetpu_dev *etdev, s32 int_khz, s32 mif_khz)
-{
-	if (etdev->int_clk) {
-		clk_set_min_rate(etdev->int_clk, (unsigned long)int_khz * HZ_PER_KHZ);
-		/* A lower minimum does not lower the rate by itself */
-		if (!int_khz)
-			clk_set_rate(etdev->int_clk, etdev->int_idle);
-	}
-	if (etdev->mif)
-		dev_pm_qos_update_request(&etdev->mif_req,
-					  mif_khz ?: PM_QOS_MIN_FREQUENCY_DEFAULT_VALUE);
-}
-
 static int edgetpu_get_gsa(struct edgetpu_dev *etdev)
 {
 	struct device_node *np;
@@ -321,7 +262,7 @@ static int edgetpu_probe(struct platform_device *pdev)
 	ret = edgetpu_dump_init(etdev);
 	if (ret)
 		return ret;
-	ret = edgetpu_pm_init(etdev);
+	ret = gcip_bus_init(dev, &etdev->bus);
 	if (ret)
 		return dev_err_probe(dev, ret, "no memory bus\n");
 	ret = edgetpu_mmu_init(etdev);
