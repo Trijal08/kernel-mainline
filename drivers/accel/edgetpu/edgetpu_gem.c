@@ -48,7 +48,7 @@ int edgetpu_ioctl_create_bo(struct drm_device *drm, void *data, struct drm_file 
 
 	if (args->flags || !args->size)
 		return -EINVAL;
-	return gcip_gem_create(file, args->size, &args->handle, &args->dma_address,
+	return gcip_gem_create(file, args->size, 0, &args->handle, &args->dma_address,
 			       &args->offset);
 }
 
