@@ -206,10 +206,7 @@ struct edgetpu_ns_region {
  * @vii_tail: its command queue tail
  * @vii_head: its response queue head
  * @dump: capture of mailbox traffic
- * @mif: the memory bus, if the TPU can vote for its rate
- * @mif_req: that vote
- * @int_clk: the interconnect clock the TPU's traffic runs on, if it can vote
- * @int_idle: its rate when the TPU asks for nothing
+ * @bus: the bus rates the firmware asked for
  * @kci_dump_seq: the KCI command whose data is captured again with its
  *		  response
  * @kci_dump_addr: where that data is
@@ -255,10 +252,7 @@ struct edgetpu_dev {
 	u32 vii_tail;
 	u32 vii_head;
 	struct edgetpu_dump dump;
-	struct devfreq *mif;
-	struct dev_pm_qos_request mif_req;
-	struct clk *int_clk;
-	unsigned long int_idle;
+	struct gcip_bus bus;
 	u64 kci_dump_seq;
 	u64 kci_dump_addr;
 	u32 kci_dump_size;
@@ -368,8 +362,6 @@ void edgetpu_dump_payload(struct edgetpu_dev *etdev, u8 channel, bool rx, u64 se
 			  struct sg_table *sgt, size_t skip);
 
 /* Power */
-int edgetpu_pm_init(struct edgetpu_dev *etdev);
-void edgetpu_set_bus(struct edgetpu_dev *etdev, s32 int_khz, s32 mif_khz);
 
 /* Firmware */
 int edgetpu_fw_load(struct edgetpu_dev *etdev);
