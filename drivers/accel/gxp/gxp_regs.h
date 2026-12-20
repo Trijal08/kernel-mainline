@@ -70,10 +70,36 @@
 #define GXP_MCU_KCI_RESP		0x2f1000
 #define GXP_MCU_KCI_DESC		0x2f5000
 #define GXP_MCU_KCI_DATA		0x2f6000
+#define GXP_MCU_KCI_DATA_SIZE		0x1000
 /* Where the MCU writes its state when it crashes */
 #define GXP_MCU_DUMP			0x300000
 #define GXP_MCU_DUMP_SIZE		0x20000
-#define GXP_MCU_DATA_END		0x320000
+/* The additional info of clients' commands, a slot each */
+#define GXP_MCU_UCI_INFO		0x320000
+#define GXP_MCU_UCI_INFO_SLOT		0x100
+#define GXP_MCU_DATA_END		0x328000
+
+/*
+ * The memory the MCU shares with the cores is cut in slices, one per client;
+ * the end of it describes the system to the cores.
+ */
+#define GXP_SHARED_SLICE_SIZE		0x8000
+#define GXP_SHARED_SLICES		15
+#define GXP_SHARED_SYS_CFG		(GXP_MCU_SHARED + GXP_MCU_SHARED_SIZE - 0x2000)
+
+/* Where clients' address spaces have what the cores' firmware needs */
+#define GXP_IOVA_CORE_FW		0xfa000000
+#define GXP_IOVA_CORE_CFG		0xfac10000
+#define GXP_IOVA_CORE_CFG_SIZE		0x6000
+#define GXP_IOVA_VD_CFG			0xfac18000
+#define GXP_IOVA_SYS_CFG		0xfac20000
+
+/* SSMTs */
+#define SSMT_CFG			0x4
+#define   SSMT_CFG_CLIENT		1
+#define SSMT_READ_VID(sid)		(0x1000 + 4 * (sid))
+#define SSMT_WRITE_VID(sid)		(0x1200 + 4 * (sid))
+#define   SSMT_VID_BYPASS		BIT(31)
 #define GXP_MCU_BOOT_MODE		0x3ff000
 #define   GXP_MCU_BOOT_NORMAL		0
 #define GXP_MCU_DUMP_CONFIG		0x3ff004
