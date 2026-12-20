@@ -197,6 +197,7 @@
 		vana-supply = <&slg51002_ldo2>;
 		vddio-supply = <&s_ldo12_reg>;
 		af-supply = <&slg51002_ldo4>;
+		lens-focus = <&rear_uw_lens>;
 
 		port {
 			rear_uw_camera_out: endpoint {
@@ -205,6 +206,14 @@
 				data-lanes = <1 2 3>;
 			};
 		};
+	};
+
+	/* Its focus actuator */
+	rear_uw_lens: lens@f {
+		compatible = "asahi-kasei,ak7375";
+		reg = <0x0f>;
+		vdd-supply = <&slg51002_ldo4>;
+		vio-supply = <&s_ldo12_reg>;
 	};
 };
 
@@ -235,6 +244,7 @@
 		vdig-supply = <&slg51002_gpio1>;
 		vddio-supply = <&s_ldo12_reg>;
 		af-supply = <&slg51002_gpio2>;
+		lens-focus = <&front_lens>;
 
 		port {
 			front_camera_out: endpoint {
@@ -243,6 +253,14 @@
 				data-lanes = <1 2 3>;
 			};
 		};
+	};
+
+	/* Its focus actuator: on the motor rail and the module's VDIG/VDDA switch */
+	front_lens: lens@c {
+		compatible = "asahi-kasei,ak7375";
+		reg = <0x0c>;
+		vdd-supply = <&slg51002_gpio2>;
+		vio-supply = <&slg51002_gpio1>;
 	};
 };
 
@@ -297,7 +315,7 @@
 	rear_camera: camera@3d {
 		compatible = "samsung,s5kgnk";
 		orientation = <1>;
-		rotation = <270>;
+		rotation = <90>;
 		reg = <0x3d>;
 		reset-gpios = <&gpp10 2 GPIO_ACTIVE_HIGH>;
 		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK3>;
@@ -315,6 +333,7 @@
 		vddio-supply = <&s_ldo12_reg>;
 		ldo5-supply = <&slg51002_ldo5>;
 		ldo4-supply = <&slg51002_ldo4>;
+		lens-focus = <&rear_lens>;
 
 		port {
 			rear_camera_out: endpoint {
@@ -323,5 +342,13 @@
 				data-lanes = <1 2 3>;
 			};
 		};
+	};
+
+	/* Its focus actuator */
+	rear_lens: lens@c {
+		compatible = "asahi-kasei,ak7375";
+		reg = <0x0c>;
+		vdd-supply = <&slg51002_ldo4>;
+		vio-supply = <&s_ldo12_reg>;
 	};
 };
