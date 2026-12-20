@@ -250,6 +250,9 @@ static int gxp_probe(struct platform_device *pdev)
 	ret = devm_mutex_init(dev, &gxp->wait_lock);
 	if (ret)
 		return ret;
+	ret = devm_mutex_init(dev, &gxp->clients_lock);
+	if (ret)
+		return ret;
 	spin_lock_init(&gxp->job_lock);
 	init_waitqueue_head(&gxp->job_wq);
 	ida_init(&gxp->pasids);
@@ -285,9 +288,12 @@ static int gxp_probe(struct platform_device *pdev)
 							   1, &gxp->shareability);
 	if (IS_ERR(gxp->sysreg))
 		return dev_err_probe(dev, PTR_ERR(gxp->sysreg), "no SYSREG\n");
-	gxp->clk = devm_clk_get_enabled(dev, NULL);
+	gxp->clk = devm_clk_get_enabled(dev, "aur");
 	if (IS_ERR(gxp->clk))
 		return dev_err_probe(dev, PTR_ERR(gxp->clk), "no clock\n");
+	ret = gcip_bus_init(dev, &gxp->bus);
+	if (ret)
+		return dev_err_probe(dev, ret, "no bus to vote on\n");
 
 	gxp->mcu = gxp_map_region(gxp, "mcu", &gxp->mcu_phys, &gxp->mcu_size);
 	if (IS_ERR(gxp->mcu))
