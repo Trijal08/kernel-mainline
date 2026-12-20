@@ -50,6 +50,19 @@ properties:
   clocks:
     items:
       - description: The DSP's clock, set through the power management firmware
+      - description: The interconnect the DSP's traffic runs on. The MCU asks
+          for the rate the work it runs needs.
+
+  clock-names:
+    items:
+      - const: aur
+      - const: int
+
+  devfreq:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      The memory bus. The MCU asks for the memory rate the work it runs needs,
+      which the driver votes for on this bus.
 
   iommus:
     maxItems: 1
@@ -93,6 +106,7 @@ required:
   - interrupts
   - interrupt-names
   - clocks
+  - clock-names
   - power-domains
   - memory-region
   - memory-region-names
@@ -117,7 +131,9 @@ examples:
         interrupts = <GIC_SPI 84 IRQ_TYPE_LEVEL_HIGH>,
                      <GIC_SPI 85 IRQ_TYPE_LEVEL_HIGH>;
         interrupt-names = "kci", "uci";
-        clocks = <&acpm_ipc 19>;
+        clocks = <&acpm_ipc 19>, <&acpm_ipc 1>;
+        clock-names = "aur", "int";
+        devfreq = <&bus_mif>;
         iommus = <&sysmmu_aur>;
         pasid-num-bits = <3>;
         power-domains = <&pd_aur>;
