@@ -19,6 +19,8 @@
 #include <media/v4l2-subdev.h>
 
 #define IMX858_REG_ID		CCI_REG16(0x0016)
+/* C-PHY trios (or D-PHY lanes) in use, minus one */
+#define IMX858_REG_CSI_LANE_MODE	CCI_REG8(0x0114)
 #define IMX858_ID		0x0858
 #define IMX858_REG_MODE_SELECT	CCI_REG8(0x0100)
 #define IMX858_REG_EXPOSURE	CCI_REG16(0x0202)
@@ -158,6 +160,7 @@ struct imx858 {
 	struct clk *mclk;
 	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_ctrl *exposure, *vblank;
+	unsigned int lanes;
 };
 
 static inline struct imx858 *to_imx858(struct v4l2_subdev *sd)
@@ -303,6 +306,9 @@ static int imx858_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 		return ret;
 	ret = cci_multi_reg_write(imx->regmap, imx858_mode_3840x2736,
 				  ARRAY_SIZE(imx858_mode_3840x2736), NULL);
+	/* The mode is for three trios; a module wired with fewer says so */
+	if (!ret)
+		ret = cci_write(imx->regmap, IMX858_REG_CSI_LANE_MODE, imx->lanes - 1, NULL);
 	if (!ret)
 		ret = __v4l2_ctrl_handler_setup(&imx->ctrls);
 	if (!ret)
@@ -381,6 +387,28 @@ static int imx858_power_off(struct device *dev)
 	return 0;
 }
 
+/* How many trios the module is wired with, from its endpoint; three without one */
+static int imx858_parse_lanes(struct device *dev, unsigned int *lanes)
+{
+	struct v4l2_fwnode_endpoint ep = { .bus_type = V4L2_MBUS_UNKNOWN };
+	struct fwnode_handle *fwnode;
+	int ret;
+
+	*lanes = 3;
+	fwnode = fwnode_graph_get_next_endpoint(dev_fwnode(dev), NULL);
+	if (!fwnode)
+		return 0;
+	ret = v4l2_fwnode_endpoint_parse(fwnode, &ep);
+	fwnode_handle_put(fwnode);
+	if (ret)
+		return dev_err_probe(dev, ret, "endpoint\n");
+	if (ep.bus_type == V4L2_MBUS_CSI2_CPHY || ep.bus_type == V4L2_MBUS_CSI2_DPHY)
+		*lanes = ep.bus.mipi_csi2.num_data_lanes;
+	if (*lanes < 1 || *lanes > 3)
+		return dev_err_probe(dev, -EINVAL, "%u lanes\n", *lanes);
+	return 0;
+}
+
 static int imx858_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -406,6 +434,9 @@ static int imx858_probe(struct i2c_client *client)
 	imx->mclk = devm_clk_get(dev, "mclk");
 	if (IS_ERR(imx->mclk))
 		return dev_err_probe(dev, PTR_ERR(imx->mclk), "mclk\n");
+	ret = imx858_parse_lanes(dev, &imx->lanes);
+	if (ret)
+		return ret;
 
 	ret = imx858_power_on(dev);
 	if (ret)
