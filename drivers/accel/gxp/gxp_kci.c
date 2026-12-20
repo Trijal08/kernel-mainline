@@ -182,6 +182,8 @@ static void kci_handle_rkci(struct gxp_dev *gxp, const struct gcip_kci_resp *res
 {
 	switch (resp->code) {
 	case GCIP_RKCI_PM_QOS_BTS:
+		gcip_bus_rkci(&gxp->bus, resp->retval);
+		fallthrough;
 	case RKCI_TELEMETRY:
 	case RKCI_CLIENT_FATAL_ERROR:
 	case RKCI_COHERENT_FABRIC_QOS:
