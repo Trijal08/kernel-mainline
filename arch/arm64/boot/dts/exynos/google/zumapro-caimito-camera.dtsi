@@ -57,10 +57,16 @@
 			};
 			slg51002_ldo2: ldo2 {
 				regulator-name = "cam_ldo2";
+				/* rear ultrawide analog */
+				regulator-min-microvolt = <2850000>;
+				regulator-max-microvolt = <2850000>;
 				vin1_2-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_ldo3: ldo3 {
 				regulator-name = "cam_ldo3";
+				/* rear tele analog */
+				regulator-min-microvolt = <2850000>;
+				regulator-max-microvolt = <2850000>;
 				vin3-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_ldo4: ldo4 {
@@ -77,10 +83,16 @@
 			};
 			slg51002_ldo6: ldo6 {
 				regulator-name = "cam_ldo6";
+				/* rear ultrawide core */
+				regulator-min-microvolt = <1150000>;
+				regulator-max-microvolt = <1150000>;
 				vin6-supply = <&cam_pp1350>;
 			};
 			slg51002_ldo7: ldo7 {
 				regulator-name = "cam_ldo7";
+				/* rear tele core */
+				regulator-min-microvolt = <1150000>;
+				regulator-max-microvolt = <1150000>;
 				vin7-supply = <&cam_pp1350>;
 			};
 			slg51002_ldo8: ldo8 {
@@ -123,12 +135,57 @@
 	status = "okay";
 };
 
+/*
+ * Rear folded tele ("taotie-tele", a Sony IMX part at 0x33); its CSIS link is
+ * still to be found. Its AF/OIS controller has a reset of its own (gpp24 2).
+ */
 &hsi2c_1 {
 	status = "okay";
+
+	rear_tele_camera: camera@33 {
+		compatible = "sony,imx858";
+		reg = <0x33>;
+		reset-gpios = <&gpp2 2 GPIO_ACTIVE_HIGH>;
+		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK2>;
+		clock-names = "mclk";
+		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK2>;
+		assigned-clock-rates = <24000000>;
+		pinctrl-0 = <&sensor_mclk3_fn>;
+		pinctrl-1 = <&sensor_mclk3_out>;
+		pinctrl-names = "default", "sleep";
+		/* power-up order from the vendor lwis sequence */
+		pp3200_bb-supply = <&cam_pp3200_bb>;
+		pp1350-supply = <&cam_pp1350>;
+		vdig-supply = <&slg51002_ldo7>;
+		vana-supply = <&slg51002_ldo3>;
+		vddio-supply = <&s_ldo12_reg>;
+		af-supply = <&slg51002_gpio3>;
+	};
 };
 
+/* Rear ultrawide ("taotie-uw", Sony IMX858); its CSIS link is still to be found */
 &hsi2c_2 {
 	status = "okay";
+
+	rear_uw_camera: camera@1a {
+		compatible = "sony,imx858";
+		reg = <0x1a>;
+		reset-gpios = <&gpp4 2 GPIO_ACTIVE_HIGH>;
+		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
+		clock-names = "mclk";
+		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
+		assigned-clock-rates = <24000000>;
+		pinctrl-0 = <&sensor_mclk1_fn>;
+		pinctrl-1 = <&sensor_mclk1_out>;
+		pinctrl-names = "default", "sleep";
+		/* power-up order from the vendor lwis sequence */
+		pp3200_bb-supply = <&cam_pp3200_bb>;
+		pp1350-supply = <&cam_pp1350>;
+		vdig-supply = <&slg51002_ldo6>;
+		vana-supply = <&slg51002_ldo2>;
+		vddio-supply = <&s_ldo12_reg>;
+		af-supply = <&slg51002_ldo4>;
+	};
 };
 
 &hsi2c_5 {
