@@ -32,53 +32,9 @@
 
 #define KCI_QUEUE_SIZE			1023
 #define KCI_TIMEOUT			msecs_to_jiffies(2000)
-#define KCI_RKCI			BIT_ULL(63)
-#define RKCI_PM_QOS_BTS_REQUEST		3
 /* Its value: minimum INT and MIF rates in MHz, or all ones for no change */
 #define RKCI_PM_QOS_INT			GENMASK(31, 16)
 #define RKCI_PM_QOS_MIF			GENMASK(15, 0)
-
-struct kci_cmd {
-	u64 seq;
-	u16 code;
-	u16 reserved[3];
-	u64 addr;
-	u32 size;
-	u32 flags;
-} __packed;
-
-struct kci_resp {
-	u64 seq;
-	u16 code;
-	u16 value;
-	u32 retval;
-} __packed;
-
-/* The ring the firmware writes its log to, after a 128-byte header */
-struct kci_log_header {
-	u32 head;
-	u32 size;
-	u32 reserved0[14];
-	u32 tail;
-	u32 dropped;
-	u32 reserved1[14];
-} __packed;
-
-struct kci_log_entry {
-	s16 code;
-	u16 length;
-	u64 timestamp;
-	u16 crc16;
-} __packed;
-
-/* The queue index after @index, in a queue of @size elements */
-u32 edgetpu_mbox_inc(u32 index, u32 size)
-{
-	u32 next = (index & (MBOX_WRAP - 1)) + 1;
-
-	return next >= size ? (index & MBOX_WRAP) ^ MBOX_WRAP :
-			      (index & MBOX_WRAP) | next;
-}
 
 /**
  * edgetpu_mbox_setup() - point a mailbox at empty queues and enable it
@@ -107,12 +63,12 @@ void edgetpu_mbox_setup(void __iomem *mbox, u32 cmd, u32 resp, u32 size)
 	writel(1, mbox + MBOX_CONTEXT_ENABLE);
 }
 
-static struct kci_cmd *kci_cmds(struct edgetpu_dev *etdev)
+static struct gcip_kci_cmd *kci_cmds(struct edgetpu_dev *etdev)
 {
 	return etdev->shared + KCI_CMD_OFFSET;
 }
 
-static struct kci_resp *kci_resps(struct edgetpu_dev *etdev)
+static struct gcip_kci_resp *kci_resps(struct edgetpu_dev *etdev)
 {
 	return etdev->shared + KCI_RESP_OFFSET;
 }
@@ -121,13 +77,12 @@ static struct kci_resp *kci_resps(struct edgetpu_dev *etdev)
 void edgetpu_kci_setup(struct edgetpu_dev *etdev)
 {
 	void __iomem *kci = etdev->kci;
-	struct kci_log_header *log = etdev->shared + KCI_LOG_OFFSET;
 	u32 cmd = etdev->shared_tpu + KCI_CMD_OFFSET;
 	u32 resp = etdev->shared_tpu + KCI_RESP_OFFSET;
 	int i;
 
 	memset(etdev->shared, 0, KCI_INFO_OFFSET + sizeof(etdev->fw_info));
-	log->size = KCI_LOG_SIZE;
+	gcip_log_init(etdev->shared + KCI_LOG_OFFSET, KCI_LOG_SIZE);
 
 	for (i = 0; i < 4; i++)
 		writel(0, kci + MBOX_SPARE(i));
@@ -154,7 +109,7 @@ static void kci_dump_payload(struct edgetpu_dev *etdev, bool rx, u64 seq, u64 ad
 
 static u64 kci_push(struct edgetpu_dev *etdev, u64 seq, u16 code, u64 addr, u32 size)
 {
-	struct kci_cmd *cmd;
+	struct gcip_kci_cmd *cmd;
 	unsigned long flags;
 
 	spin_lock_irqsave(&etdev->cmd_lock, flags);
@@ -176,7 +131,7 @@ static u64 kci_push(struct edgetpu_dev *etdev, u64 seq, u16 code, u64 addr, u32 
 	}
 	/* The command before the index that hands it over */
 	wmb();
-	etdev->cmd_tail = edgetpu_mbox_inc(etdev->cmd_tail, KCI_QUEUE_SIZE);
+	etdev->cmd_tail = gcip_queue_inc(etdev->cmd_tail, KCI_QUEUE_SIZE, MBOX_WRAP);
 	writel(etdev->cmd_tail, etdev->kci + MBOX_CMD_TAIL);
 	writel(1, etdev->kci + MBOX_CMD_DOORBELL_SET);
 	spin_unlock_irqrestore(&etdev->cmd_lock, flags);
@@ -251,10 +206,10 @@ int edgetpu_kci_send_data(struct edgetpu_dev *etdev, u16 code, const void *data,
 }
 
 /* A request from the firmware; acknowledge the ones that want it */
-static void kci_handle_rkci(struct edgetpu_dev *etdev, const struct kci_resp *resp)
+static void kci_handle_rkci(struct edgetpu_dev *etdev, const struct gcip_kci_resp *resp)
 {
 	switch (resp->code) {
-	case RKCI_PM_QOS_BTS_REQUEST:
+	case GCIP_RKCI_PM_QOS_BTS:
 		/*
 		 * The firmware asks for the memory rate the work it is about
 		 * to run needs; without it, inference runs at a fraction of
@@ -264,7 +219,7 @@ static void kci_handle_rkci(struct edgetpu_dev *etdev, const struct kci_resp *re
 			edgetpu_set_bus(etdev,
 					FIELD_GET(RKCI_PM_QOS_INT, resp->retval) * 1000,
 					FIELD_GET(RKCI_PM_QOS_MIF, resp->retval) * 1000);
-		kci_push(etdev, resp->seq, KCI_CODE_RKCI_ACK, 0, 0);
+		kci_push(etdev, resp->seq, GCIP_KCI_RKCI_ACK, 0, 0);
 		break;
 	default:
 		if (!edgetpu_vii_rkci(etdev, resp->code, resp->retval))
@@ -288,7 +243,7 @@ irqreturn_t edgetpu_kci_irq(int irq, void *data)
 	/* The responses after the index that hands them over */
 	rmb();
 	while (etdev->resp_head != tail) {
-		struct kci_resp resp = kci_resps(etdev)[etdev->resp_head & (MBOX_WRAP - 1)];
+		struct gcip_kci_resp resp = kci_resps(etdev)[etdev->resp_head & (MBOX_WRAP - 1)];
 
 		edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_KCI, true, &resp, sizeof(resp));
 		if (etdev->kci_dump_size && resp.seq == etdev->kci_dump_seq) {
@@ -297,74 +252,44 @@ irqreturn_t edgetpu_kci_irq(int irq, void *data)
 			etdev->kci_dump_size = 0;
 		}
 
-		if (resp.seq & KCI_RKCI) {
+		if (resp.seq & GCIP_KCI_RKCI) {
 			kci_handle_rkci(etdev, &resp);
 		} else if (resp.seq == READ_ONCE(etdev->wait_seq)) {
 			etdev->resp_code = resp.code;
 			complete(&etdev->resp_done);
 		}
-		etdev->resp_head = edgetpu_mbox_inc(etdev->resp_head, KCI_QUEUE_SIZE);
+		etdev->resp_head = gcip_queue_inc(etdev->resp_head, KCI_QUEUE_SIZE, MBOX_WRAP);
 	}
 	writel(etdev->resp_head, kci + MBOX_RESP_HEAD);
 
 	return IRQ_HANDLED;
 }
 
-/* Copy @len bytes out of the log ring from its head, wrapping */
-static void kci_log_copy(struct kci_log_header *log, void *dst, u32 len)
-{
-	u8 *ring = (u8 *)(log + 1);
-	u32 size = log->size - sizeof(*log);
-	u32 first = min(len, size - log->head);
-
-	memcpy(dst, ring + log->head, first);
-	memcpy(dst + first, ring, len - first);
-	log->head = (log->head + len) % size;
-}
-
 /* Print what the firmware has logged since last time */
 void edgetpu_kci_print_log(struct edgetpu_dev *etdev)
 {
-	struct kci_log_header *log = etdev->shared + KCI_LOG_OFFSET;
-	u32 size = KCI_LOG_SIZE - sizeof(*log);
-	struct kci_log_entry entry;
-	char text[256];
-
-	while (log->head != log->tail && log->head < size && log->tail < size) {
-		kci_log_copy(log, &entry, sizeof(entry));
-		if (!entry.length || entry.length > size - sizeof(entry)) {
-			log->head = log->tail;
-			break;
-		}
-		if (entry.length >= sizeof(text)) {
-			log->head = (log->head + entry.length) % size;
-			continue;
-		}
-		kci_log_copy(log, text, entry.length);
-		text[entry.length] = '\0';
-		dev_info(etdev->dev, "firmware: %s", strim(text));
-	}
+	gcip_log_print(etdev->dev, etdev->shared + KCI_LOG_OFFSET, KCI_LOG_SIZE, "firmware");
 }
 
 /* The first exchange after the firmware starts, which proves it runs */
 int edgetpu_kci_handshake(struct edgetpu_dev *etdev)
 {
-	struct edgetpu_fw_info *info = etdev->shared + KCI_INFO_OFFSET;
+	struct gcip_fw_info *info = etdev->shared + KCI_INFO_OFFSET;
 	int ret;
 
-	ret = edgetpu_kci_send(etdev, KCI_CODE_EXCHANGE_INFO,
+	ret = edgetpu_kci_send(etdev, GCIP_KCI_EXCHANGE_INFO,
 			       etdev->shared_tpu + KCI_INFO_OFFSET, sizeof(*info));
 	if (ret)
 		return ret;
 	etdev->fw_info = *info;
 	/* Builds of the production, test and bootloader kinds */
-	if (!etdev->fw_info.flavor || etdev->fw_info.flavor > 4) {
+	if (!etdev->fw_info.flavor || etdev->fw_info.flavor > GCIP_FW_FLAVOR_MAX) {
 		dev_err(etdev->dev, "firmware of unknown flavor %u\n", etdev->fw_info.flavor);
 		return -EIO;
 	}
 
 	/* Its log; the firmware runs without one */
-	if (edgetpu_kci_send(etdev, KCI_CODE_MAP_LOG_BUFFER,
+	if (edgetpu_kci_send(etdev, GCIP_KCI_MAP_LOG_BUFFER,
 			     etdev->shared_tpu + KCI_LOG_OFFSET, KCI_LOG_SIZE))
 		dev_warn(etdev->dev, "firmware log not mapped\n");
 

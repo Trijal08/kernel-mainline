@@ -163,7 +163,7 @@ static int vii_push(struct edgetpu_dev *etdev, struct edgetpu_job *job)
 	job_dump_payload(job, false);
 	/* The command before the index that hands it over */
 	wmb();
-	etdev->vii_tail = edgetpu_mbox_inc(etdev->vii_tail, VII_QUEUE_SIZE);
+	etdev->vii_tail = gcip_queue_inc(etdev->vii_tail, VII_QUEUE_SIZE, MBOX_WRAP);
 	writel(etdev->vii_tail, vii + MBOX_CMD_TAIL);
 	writel(1, vii + MBOX_CMD_DOORBELL_SET);
 
@@ -257,7 +257,7 @@ irqreturn_t edgetpu_vii_irq(int irq, void *data)
 
 		edgetpu_dump_record(etdev, EDGETPU_DUMP_CH_VII, true, &resp, sizeof(resp));
 		vii_handle_resp(etdev, &resp);
-		etdev->vii_head = edgetpu_mbox_inc(etdev->vii_head, VII_QUEUE_SIZE);
+		etdev->vii_head = gcip_queue_inc(etdev->vii_head, VII_QUEUE_SIZE, MBOX_WRAP);
 		count++;
 	}
 	writel(etdev->vii_head, vii + MBOX_RESP_HEAD);
@@ -446,7 +446,7 @@ int edgetpu_client_activate(struct edgetpu_file *ef, bool first)
 
 	client_set_vid(etdev, vm->pasid, vm->pasid);
 
-	ret = edgetpu_kci_send_data(etdev, KCI_CODE_ALLOCATE_VMBOX, &vmbox,
+	ret = edgetpu_kci_send_data(etdev, GCIP_KCI_ALLOCATE_VMBOX, &vmbox,
 				    sizeof(vmbox));
 	if (ret)
 		return ret;
@@ -469,7 +469,7 @@ static void client_deactivate(struct edgetpu_file *ef)
 	struct kci_vmbox vmbox = { .client_id = ef->vm.pasid };
 
 	if (READ_ONCE(etdev->fw_running) &&
-	    edgetpu_kci_send_data(etdev, KCI_CODE_RELEASE_VMBOX, &vmbox, sizeof(vmbox)))
+	    edgetpu_kci_send_data(etdev, GCIP_KCI_RELEASE_VMBOX, &vmbox, sizeof(vmbox)))
 		drm_warn(&etdev->drm, "firmware kept client %u\n", ef->vm.pasid);
 	client_set_vid(etdev, ef->vm.pasid, 0);
 }
