@@ -336,6 +336,10 @@ static void ispfe_combo_up(struct ispfe_ch *ch)
 	u32 w = ch->cfg->combo_w, h = ch->cfg->combo_h;
 	int lane;
 
+	/* start from a reset link, as ispfe_link_up does: the last stop left it mid-frame */
+	writel(readl(l0 + LINK_CMN_CTRL) | LINK_CMN_CTRL_SW_RESET, l0 + LINK_CMN_CTRL);
+	writel(0xffffffff, l0 + LINK_INT0_MSK);
+	writel(0xffffffff, l0 + LINK_INT1_MSK);
 	writel(0, l0 + LINK_DBG_OPTION_SUITE);
 	writel(0x30ac, l0 + LINK_ISP_CONFIG_CH(0));
 	writel(h << 16 | w, l0 + LINK_ISP_RESOL_CH(0));
