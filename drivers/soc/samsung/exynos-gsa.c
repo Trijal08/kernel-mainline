@@ -76,6 +76,7 @@ enum gsa_mbox_cmd {
 	GSA_MB_CMD_AOC_CMD		= 91,
 	GSA_MB_CMD_UNLOAD_AOC_FW_IMG	= 92,
 	GSA_MB_CMD_SJTAG_GET_CHIP_ID	= 101,
+	GSA_MB_CMD_LOAD_DSP_FW_IMG	= 240,
 };
 
 /* Arguments to GSA_MB_CMD_AOC_CMD. */
@@ -585,15 +586,8 @@ int gsa_aoc_get_state(struct device *gsa)
 }
 EXPORT_SYMBOL_GPL(gsa_aoc_get_state);
 
-/**
- * gsa_load_tpu_fw_image() - have the GSA authenticate and load a TPU image
- * @gsa:    the GSA device
- * @header: DMA address of the image's authentication header
- * @body:   physical address of the image body, staged in the TPU carveout
- *
- * Return: 0 on success, or a negative errno.
- */
-int gsa_load_tpu_fw_image(struct device *gsa, dma_addr_t header, phys_addr_t body)
+static int gsa_load_fw_image(struct device *gsa, u32 cmd, dma_addr_t header,
+			     phys_addr_t body)
 {
 	struct gsa_dev_state *s = dev_get_drvdata(gsa);
 	u32 args[4] = {
@@ -604,10 +598,39 @@ int gsa_load_tpu_fw_image(struct device *gsa, dma_addr_t header, phys_addr_t bod
 	if (!s)
 		return -ENODEV;
 
-	return gsa_send_mbox_cmd(s, GSA_MB_CMD_LOAD_TPU_FW_IMG, args,
-				 ARRAY_SIZE(args), NULL, 0);
+	return gsa_send_mbox_cmd(s, cmd, args, ARRAY_SIZE(args), NULL, 0);
+}
+
+/**
+ * gsa_load_tpu_fw_image() - have the GSA authenticate and load a TPU image
+ * @gsa:    the GSA device
+ * @header: DMA address of the image's authentication header
+ * @body:   physical address of the image body, staged in the TPU carveout
+ *
+ * Return: 0 on success, or a negative errno.
+ */
+int gsa_load_tpu_fw_image(struct device *gsa, dma_addr_t header, phys_addr_t body)
+{
+	return gsa_load_fw_image(gsa, GSA_MB_CMD_LOAD_TPU_FW_IMG, header, body);
 }
 EXPORT_SYMBOL_GPL(gsa_load_tpu_fw_image);
+
+/**
+ * gsa_load_dsp_fw_image() - have the GSA authenticate and load a DSP image
+ * @gsa:    the GSA device
+ * @header: DMA address of the image's authentication header
+ * @body:   physical address of the image body, staged in its carveout
+ *
+ * The DSP's MCU and each of its cores have an image of their own; start the
+ * DSP with the hardware manager once all are loaded.
+ *
+ * Return: 0 on success, or a negative errno.
+ */
+int gsa_load_dsp_fw_image(struct device *gsa, dma_addr_t header, phys_addr_t body)
+{
+	return gsa_load_fw_image(gsa, GSA_MB_CMD_LOAD_DSP_FW_IMG, header, body);
+}
+EXPORT_SYMBOL_GPL(gsa_load_dsp_fw_image);
 
 static int gsa_dump_open(struct inode *inode, struct file *file)
 {
