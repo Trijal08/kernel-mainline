@@ -98,12 +98,6 @@ properties:
       - const: lmp-bayer
       - const: lmp-pdaf
       - const: pdma
-  samsung,iommu-group:
-    $ref: /schemas/types.yaml#/definitions/phandle
-    description:
-      The shared IOMMU group object. Required by the System MMU v9 driver,
-      which cannot attach a device whose group it did not create.
-
   samsung,pmu-syscon:
     $ref: /schemas/types.yaml#/definitions/phandle-array
     items:
@@ -164,7 +158,6 @@ required:
   - interconnects
   - interconnect-names
   - iommus
-  - samsung,iommu-group
   - samsung,pmu-syscon
   - google,backend
   - ports
@@ -222,7 +215,6 @@ examples:
                           "csis8", "csis9", "csis10", "csis11",
                           "csis-core", "fc", "lmp-bayer",
                           "lmp-pdaf", "pdma";
-        samsung,iommu-group = <&iommu_group_isp>;
         samsung,pmu-syscon = <&pmu_system_controller 0x3ebc>;
 
         ports {
