@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config DRM_ACCEL_GCIP
+	tristate
+	help
+	  What the firmware of Google's coprocessors has in common, for their
+	  drivers.
