@@ -112,6 +112,40 @@ enum gsa_tpu_cmd {
  */
 int gsa_load_tpu_fw_image(struct device *gsa, dma_addr_t header, phys_addr_t body);
 
+/**
+ * enum gsa_dsp_state - DSP state as the GSA reports it
+ * @GSA_DSP_STATE_INACTIVE: no image loaded, DSP in reset
+ * @GSA_DSP_STATE_LOADING: images being loaded
+ * @GSA_DSP_STATE_LOADED: images loaded, DSP in reset
+ * @GSA_DSP_STATE_RUNNING: DSP running
+ * @GSA_DSP_STATE_SUSPENDED: DSP suspended
+ */
+enum gsa_dsp_state {
+	GSA_DSP_STATE_INACTIVE = 0,
+	GSA_DSP_STATE_LOADING,
+	GSA_DSP_STATE_LOADED,
+	GSA_DSP_STATE_RUNNING,
+	GSA_DSP_STATE_SUSPENDED,
+};
+
+/**
+ * enum gsa_dsp_cmd - DSP management commands
+ * @GSA_DSP_GET_STATE: report the state
+ * @GSA_DSP_START: take the DSP out of reset to run the loaded images
+ * @GSA_DSP_SUSPEND: suspend the DSP
+ * @GSA_DSP_RESUME: resume a suspended DSP
+ * @GSA_DSP_SHUTDOWN: put the DSP back in reset
+ */
+enum gsa_dsp_cmd {
+	GSA_DSP_GET_STATE = 0,
+	GSA_DSP_START,
+	GSA_DSP_SUSPEND,
+	GSA_DSP_RESUME,
+	GSA_DSP_SHUTDOWN,
+};
+
+int gsa_load_dsp_fw_image(struct device *gsa, dma_addr_t header, phys_addr_t body);
+
 /*
  * The GSA hardware manager, a Trusty application, starts and stops the
  * coprocessors whose images the GSA loaded, and unloads the images.
