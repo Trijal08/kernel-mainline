@@ -507,10 +507,17 @@ static void ispfe_hw_put(struct ispfe *fe)
 		WRITE_ONCE(fe->powered, false);
 		synchronize_irq(fe->irq);
 		regmap_update_bits(fe->pmu, PMU_MIPI_PHY_CON, BIT(0), 0);
+		clk_bulk_disable_unprepare(fe->nclks, fe->clks);
+		/*
+		 * The domain goes down before the rates do.  A rate is a request
+		 * the power-management firmware applies later, and it powers the
+		 * domain down through a bus handshake that the domain's clock
+		 * changing under it never completes: its watchdog then resets
+		 * the SoC.
+		 */
+		pm_runtime_put_sync(fe->dev);
 		for (i = 0; i < fe->nclks; i++)
 			clk_set_rate(fe->clks[i].clk, ISPFE_RATE_IDLE);
-		clk_bulk_disable_unprepare(fe->nclks, fe->clks);
-		pm_runtime_put(fe->dev);
 	}
 	mutex_unlock(&fe->hw_lock);
 }
