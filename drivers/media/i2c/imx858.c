@@ -23,6 +23,7 @@
 #define IMX858_REG_CSI_LANE_MODE	CCI_REG8(0x0114)
 #define IMX858_ID		0x0858
 #define IMX858_REG_MODE_SELECT	CCI_REG8(0x0100)
+#define IMX858_REG_ORIENTATION	CCI_REG8(0x0101)	/* bit 0: h mirror, bit 1: v flip */
 #define IMX858_REG_EXPOSURE	CCI_REG16(0x0202)
 #define IMX858_REG_AGAIN	CCI_REG16(0x0204)
 #define IMX858_REG_FLL		CCI_REG16(0x0340)
@@ -160,8 +161,22 @@ struct imx858 {
 	struct clk *mclk;
 	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_ctrl *exposure, *vblank;
+	struct v4l2_ctrl *hflip, *vflip;
+	bool mirrored;		/* the module's optics flip the image top to bottom (a folded tele) */
 	unsigned int lanes;
 };
+
+/* Readout order by flip: index = vflip << 1 | hflip, as the array is read */
+static const u32 imx858_codes[] = {
+	MEDIA_BUS_FMT_SRGGB10_1X10, MEDIA_BUS_FMT_SGRBG10_1X10,
+	MEDIA_BUS_FMT_SGBRG10_1X10, MEDIA_BUS_FMT_SBGGR10_1X10,
+};
+
+/* What the array is read with: the flips asked for, and the module's mirror undone */
+static unsigned int imx858_orientation(struct imx858 *imx)
+{
+	return imx->hflip->val | (imx->vflip->val ^ imx->mirrored) << 1;
+}
 
 static inline struct imx858 *to_imx858(struct v4l2_subdev *sd)
 {
@@ -174,6 +189,12 @@ static int imx858_set_ctrl(struct v4l2_ctrl *ctrl)
 	struct device *dev = imx->sd.dev;
 	int ret = 0;
 
+	if (ctrl->id == V4L2_CID_HFLIP || ctrl->id == V4L2_CID_VFLIP) {
+		struct v4l2_subdev_state *state = v4l2_subdev_get_locked_active_state(&imx->sd);
+
+		v4l2_subdev_state_get_format(state, 0)->code =
+			imx858_codes[imx858_orientation(imx)];
+	}
 	if (ctrl->id == V4L2_CID_VBLANK)
 		__v4l2_ctrl_modify_range(imx->exposure, 4,
 					 IMX858_HEIGHT + ctrl->val - IMX858_EXPOSURE_MARGIN,
@@ -183,6 +204,10 @@ static int imx858_set_ctrl(struct v4l2_ctrl *ctrl)
 		return 0;
 
 	switch (ctrl->id) {
+	case V4L2_CID_HFLIP:
+	case V4L2_CID_VFLIP:
+		cci_write(imx->regmap, IMX858_REG_ORIENTATION, imx858_orientation(imx), &ret);
+		break;
 	case V4L2_CID_EXPOSURE:
 		cci_write(imx->regmap, IMX858_REG_EXPOSURE, ctrl->val, &ret);
 		break;
@@ -211,7 +236,7 @@ static int imx858_init_controls(struct imx858 *imx)
 	if (ret)
 		return ret;
 
-	v4l2_ctrl_handler_init(h, 7);
+	v4l2_ctrl_handler_init(h, 9);
 	c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_PIXEL_RATE, IMX858_PIXEL_RATE,
 			      IMX858_PIXEL_RATE, 1, IMX858_PIXEL_RATE);
 	if (c)
@@ -227,6 +252,12 @@ static int imx858_init_controls(struct imx858 *imx)
 					  IMX858_FLL - IMX858_EXPOSURE_MARGIN, 1, 0x1e78);
 	v4l2_ctrl_new_std(h, &imx858_ctrl_ops, V4L2_CID_ANALOGUE_GAIN, 0,
 			  IMX858_AGAIN_MAX, 1, 0x2b7);
+	imx->hflip = v4l2_ctrl_new_std(h, &imx858_ctrl_ops, V4L2_CID_HFLIP, 0, 1, 1, 0);
+	imx->vflip = v4l2_ctrl_new_std(h, &imx858_ctrl_ops, V4L2_CID_VFLIP, 0, 1, 1, 0);
+	if (imx->hflip)
+		imx->hflip->flags |= V4L2_CTRL_FLAG_MODIFY_LAYOUT;
+	if (imx->vflip)
+		imx->vflip->flags |= V4L2_CTRL_FLAG_MODIFY_LAYOUT;
 	v4l2_ctrl_new_fwnode_properties(h, &imx858_ctrl_ops, &props);
 	if (h->error) {
 		ret = h->error;
@@ -242,14 +273,14 @@ static int imx858_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 {
 	if (code->index)
 		return -EINVAL;
-	code->code = MEDIA_BUS_FMT_SRGGB10_1X10;
+	code->code = imx858_codes[imx858_orientation(to_imx858(sd))];
 	return 0;
 }
 
 static int imx858_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				  struct v4l2_subdev_frame_size_enum *fse)
 {
-	if (fse->index || fse->code != MEDIA_BUS_FMT_SRGGB10_1X10)
+	if (fse->index || fse->code != imx858_codes[imx858_orientation(to_imx858(sd))])
 		return -EINVAL;
 	fse->min_width = fse->max_width = IMX858_WIDTH;
 	fse->min_height = fse->max_height = IMX858_HEIGHT;
@@ -263,7 +294,7 @@ static int imx858_set_pad_format(struct v4l2_subdev *sd,
 {
 	struct v4l2_mbus_framefmt *f = v4l2_subdev_state_get_format(state, 0);
 
-	f->code = MEDIA_BUS_FMT_SRGGB10_1X10;
+	f->code = imx858_codes[imx858_orientation(to_imx858(sd))];
 	f->width = IMX858_WIDTH;
 	f->height = IMX858_HEIGHT;
 	f->field = V4L2_FIELD_NONE;
@@ -320,9 +351,14 @@ static int imx858_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 		ret = __v4l2_ctrl_handler_setup(&imx->ctrls);
 	if (!ret)
 		ret = cci_write(imx->regmap, IMX858_REG_MODE_SELECT, 1, NULL);
-	if (ret)
+	if (ret) {
 		pm_runtime_put_autosuspend(sd->dev);
-	return ret;
+		return ret;
+	}
+	/* the flips change the Bayer order */
+	__v4l2_ctrl_grab(imx->hflip, true);
+	__v4l2_ctrl_grab(imx->vflip, true);
+	return 0;
 }
 
 static int imx858_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
@@ -331,6 +367,8 @@ static int imx858_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_sta
 	struct imx858 *imx = to_imx858(sd);
 
 	cci_write(imx->regmap, IMX858_REG_MODE_SELECT, 0, NULL);
+	__v4l2_ctrl_grab(imx->hflip, false);
+	__v4l2_ctrl_grab(imx->vflip, false);
 	pm_runtime_put_autosuspend(sd->dev);
 	return 0;
 }
@@ -457,6 +495,7 @@ static int imx858_probe(struct i2c_client *client)
 		return ret;
 	}
 
+	imx->mirrored = device_property_read_bool(dev, "sony,optics-vflip");
 	ret = imx858_init_controls(imx);
 	if (ret)
 		goto err_power;
@@ -467,6 +506,8 @@ static int imx858_probe(struct i2c_client *client)
 	ret = media_entity_pads_init(&imx->sd.entity, 1, &imx->pad);
 	if (ret)
 		goto err_ctrls;
+	/* the flip controls update the active format under the control lock */
+	imx->sd.state_lock = imx->ctrls.lock;
 	ret = v4l2_subdev_init_finalize(&imx->sd);
 	if (ret)
 		goto err_entity;
