@@ -1374,7 +1374,7 @@ static_assert(ARRAY_SIZE(becore_params_block_info) ==
 	      EXYNOS_BECORE_PARAM_BLOCK_SENTINEL);
 
 #define BECORE_PARAMS_BUFFER_SIZE \
-	v4l2_isp_params_buffer_size(EXYNOS_BECORE_PARAMS_MAX_SIZE)
+	v4l2_isp_buffer_size(EXYNOS_BECORE_PARAMS_MAX_SIZE)
 
 /*
  * Each row of the matrix has to sum to unity, which is what makes it preserve
@@ -1643,13 +1643,13 @@ becore_params_check_yuvnr(struct device *dev,
  * validates and then programs something else.
  */
 static int becore_params_walk(struct becore_device *becore,
-			      const struct v4l2_isp_params_buffer *config,
+			      const struct v4l2_isp_buffer *config,
 			      bool apply)
 {
 	size_t offset = 0;
 
 	while (offset < config->data_size) {
-		const struct v4l2_isp_params_block_header *header =
+		const struct v4l2_isp_block_header *header =
 			(const void *)(config->data + offset);
 		bool disable = header->flags & V4L2_ISP_PARAMS_FL_BLOCK_DISABLE;
 		int ret;
@@ -2031,7 +2031,7 @@ static int becore_params_buf_prepare(struct vb2_buffer *vb)
 	struct becore_device *becore = vb2_get_drv_priv(vb->vb2_queue);
 	struct becore_params_buffer *buf =
 		to_becore_params_buffer(to_vb2_v4l2_buffer(vb));
-	const struct v4l2_isp_params_buffer *user = vb2_plane_vaddr(vb, 0);
+	const struct v4l2_isp_buffer *user = vb2_plane_vaddr(vb, 0);
 	int ret;
 
 	ret = v4l2_isp_params_validate_buffer_size(becore->dev, vb,
@@ -2269,7 +2269,7 @@ int becore_params_init(struct becore_device *becore)
 	 */
 	for (type = 0; type < ARRAY_SIZE(becore_params_block_info); type++) {
 		if (becore_params_block_info[type].size <
-		    sizeof(struct v4l2_isp_params_block_header))
+		    sizeof(struct v4l2_isp_block_header))
 			return dev_err_probe(becore->dev, -EINVAL,
 					     "params block type %zu has no size\n",
 					     type);
