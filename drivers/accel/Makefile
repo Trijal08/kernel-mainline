@@ -3,6 +3,7 @@
 obj-$(CONFIG_DRM_ACCEL_AMDXDNA)		+= amdxdna/
 obj-$(CONFIG_DRM_ACCEL_EDGETPU)		+= edgetpu/
 obj-$(CONFIG_DRM_ACCEL_GCIP)		+= gcip/
+obj-$(CONFIG_DRM_ACCEL_GXP)		+= gxp/
 obj-$(CONFIG_DRM_ACCEL_ARM_ETHOSU)	+= ethosu/
 obj-$(CONFIG_DRM_ACCEL_HABANALABS)	+= habanalabs/
 obj-$(CONFIG_DRM_ACCEL_IVPU)		+= ivpu/
