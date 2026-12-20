@@ -10949,7 +10949,7 @@ struct ispfe_params_buffer {
 	 * stand still, which is an unkillable loop inside QBUF holding the
 	 * queue's own lock.  Validate the copy, walk the copy.
 	 */
-	struct v4l2_isp_params_buffer *config;
+	struct v4l2_isp_buffer *config;
 	/* What the walk resolved, which is what an encode will program. */
 	struct ispfe_lmp_wbg_profile wbg;
 	struct ispfe_lmp_metering_profile metering;
@@ -10999,7 +10999,7 @@ static_assert(ARRAY_SIZE(ispfe_params_block_info) ==
 	      EXYNOS_ISPFE_PARAM_BLOCK_SENTINEL);
 
 #define ISPFE_PARAMS_BUFFER_SIZE \
-	v4l2_isp_params_buffer_size(EXYNOS_ISPFE_PARAMS_MAX_SIZE)
+	v4l2_isp_buffer_size(EXYNOS_ISPFE_PARAMS_MAX_SIZE)
 
 /*
  * A gain of zero is a channel switched off rather than balanced, and the upper
@@ -11140,14 +11140,14 @@ ispfe_params_check_rgb_scaler(struct device *dev,
 }
 
 static int ispfe_params_walk(struct ispfe_device *ispfe,
-			     const struct v4l2_isp_params_buffer *config,
+			     const struct v4l2_isp_buffer *config,
 			     struct ispfe_params_buffer *buf)
 {
 	size_t offset = 0;
 
 	while (offset < config->data_size) {
-		const struct v4l2_isp_params_block_header *header =
-			(const struct v4l2_isp_params_block_header *)
+		const struct v4l2_isp_block_header *header =
+			(const struct v4l2_isp_block_header *)
 			(config->data + offset);
 
 		switch (header->type) {
@@ -11449,7 +11449,7 @@ static int ispfe_params_buf_prepare(struct vb2_buffer *vb)
 	struct ispfe_device *ispfe = vb2_get_drv_priv(vb->vb2_queue);
 	struct ispfe_params_buffer *buf =
 		to_ispfe_params_buffer(to_vb2_v4l2_buffer(vb));
-	const struct v4l2_isp_params_buffer *config = buf->config;
+	const struct v4l2_isp_buffer *config = buf->config;
 	int ret;
 
 	ret = v4l2_isp_params_validate_buffer_size(ispfe->dev, vb,
@@ -11792,6 +11792,7 @@ static int ispfe_sd_enum_frame_size(struct v4l2_subdev *sd,
  * So a format is only ever set on the sink, and the source follows it.
  */
 static int ispfe_sd_set_fmt(struct v4l2_subdev *sd,
+			    const struct v4l2_subdev_client_info *ci,
 			    struct v4l2_subdev_state *state,
 			    struct v4l2_subdev_format *format)
 {
