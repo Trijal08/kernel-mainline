@@ -1182,6 +1182,29 @@
 		#size-cells = <1>;
 		ranges;
 
+		/*
+		 * A camera block hands a frame to the next over the VOTF fabric,
+		 * and signals it by writing into the consumer's own C2SERV window,
+		 * at an address the hardware forms from the consumer's IP ID: the
+		 * top three pages of the window, which hold the packet inbox at
+		 * +0xffe0 and the wrapper at +0xd304.  That write is ordinary DMA
+		 * out of the producer, so the pages have to be mapped one-to-one in
+		 * the camera back end's IOMMU domain.  Both ends of its YUVP-MCSC
+		 * link are listed, because the fabric signals in both directions.
+		 * iommu-addresses takes the cells of the back end's bus.
+		 */
+		votf_yuvp_c2serv: votf@1c86d000 {
+			reg = <0x0 0x1c86d000 0x3000>;
+			iommu-addresses = <&becore 0x1c86d000 0x3000>;
+			no-map;
+		};
+
+		votf_mcsc_c2serv: votf@1d05d000 {
+			reg = <0x0 0x1d05d000 0x3000>;
+			iommu-addresses = <&becore 0x1d05d000 0x3000>;
+			no-map;
+		};
+
 		// ect_binary: ect_binary {
 		// 	compatible = "exynos,ect_rmem";
 		// 	reg = <0x0 0x90000000 0x00060000>;
@@ -2021,6 +2044,119 @@
 			power-domains = <&pd_ispfe>;
 			samsung,pmu-syscon = <&pmu_system_controller>;
 			memory-region = <&camera_cma>;
+			status = "disabled";
+		};
+
+		becore: camera@1c440000 {
+			compatible = "google,zumapro-becore";
+			reg = <0x1c440000 0x10000>,
+			      <0x1c470000 0x10000>,
+			      <0x1c840000 0x10000>,
+			      <0x1c5d4000 0xe00>,
+			      <0x1c914000 0xe00>,
+			      <0x1c420404 0x4>,
+			      <0x1c604000 0xe00>,
+			      <0x1c614000 0xe00>,
+			      <0x1c624000 0xe00>,
+			      <0x1c634000 0xe00>,
+			      <0x1c644000 0xe00>,
+			      <0x1d040000 0x10000>,
+			      <0x1d104000 0xe00>,
+			      <0x1d114000 0xe00>,
+			      <0x1d124000 0xe00>,
+			      <0x1d134000 0xe00>,
+			      <0x1d144000 0xe00>,
+			      <0x1d154000 0xe00>,
+			      <0x1d164000 0xe00>,
+			      <0x1d020400 0x4>,
+			      <0x1c460000 0x10000>,
+			      <0x1c860000 0x10000>,
+			      <0x1d050000 0x10000>;
+			reg-names = "rgbp", "mcfp", "yuvp", "ssmt-rgbp",
+				    "ssmt-yuvp", "sysreg-rgbp", "ssmt-mcfp0",
+				    "ssmt-mcfp1", "ssmt-mcfp2", "ssmt-mcfp3",
+				    "ssmt-mcfp4", "mcsc", "ssmt-mcsc0",
+				    "ssmt-mcsc1", "ssmt-mcsc2", "ssmt-mcsc3",
+				    "ssmt-mcsc4", "ssmt-mcsc5", "ssmt-mcsc6",
+				    "sysreg-mcsc", "rgbp-c2serv", "yuvp-c2serv",
+				    "mcsc-c2serv";
+			interrupts = <GIC_SPI 673 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 674 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 663 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 664 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 744 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 745 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 502 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 503 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupt-names = "rgbp-int0", "rgbp-int1",
+					  "mcfp-int0", "mcfp-int1",
+					  "yuvp-int0", "yuvp-int1",
+					  "mcsc-int0", "mcsc-int1";
+			power-domains = <&pd_yuvp>, <&pd_rgbp>, <&pd_gdc>,
+					<&pd_mcsc>;
+			power-domain-names = "yuvp", "rgbp", "gdc", "mcsc";
+			/*
+			 * All four RGBP/MCFP/YUVP/GDC clocks the vendor's
+			 * lwis_be_core names, and MCSC's, are clock-family 1
+			 * -- INTCAM.  Nothing here models CMU_RGBP/YUVP/MCSC,
+			 * so the blocks keep the bootloader's mux and divider
+			 * settings and this is the one knob that moves them.
+			 */
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_INTCAM>;
+			clock-names = "intcam";
+			iommus = <&sysmmu_yuvp>, <&sysmmu_rgbp_s0>,
+				 <&sysmmu_rgbp_s1>, <&sysmmu_gdc>, <&sysmmu_mcsc>;
+			/* the VOTF windows it signals through, mapped one-to-one */
+			memory-region = <&votf_yuvp_c2serv>, <&votf_mcsc_c2serv>;
+			status = "disabled";
+		};
+
+		ispfe: camera@1c300000 {
+			compatible = "google,zumapro-ispfe";
+			reg = <0x1c300000 0x100000>,
+			      <0x1c040000 0xd0000>,
+			      <0x1c020000 0x10000>,
+			      <0x1c390000 0x5000>,
+			      <0x1c395000 0x1000>,
+			      <0x1c000000 0x8000>,
+			      <0x1c140000 0x10000>,
+			      <0x1c180000 0x10000>,
+			      <0x1c1c0000 0x10000>;
+			reg-names = "isp-fe", "csis-link-phy", "isp-fe-sysreg",
+				    "pdma", "pdma-wrap", "cmu",
+				    "s2mpu0", "s2mpu1", "s2mpu2";
+			interrupts = <GIC_SPI 467 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 468 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 469 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 470 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 471 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 472 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 473 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 474 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 475 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 476 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 477 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 478 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 479 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 480 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 481 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 482 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 483 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupt-names = "csis0", "csis1", "csis2", "csis3",
+					  "csis4", "csis5", "csis6", "csis7",
+					  "csis8", "csis9", "csis10", "csis11",
+					  "csis-core", "fc", "lmp-bayer",
+					  "lmp-pdaf", "pdma";
+			power-domains = <&pd_ispfe>;
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>;
+			clock-names = "cam";
+			interconnects = <&bts ZUMAPRO_BTS_MASTER_ISPFE>,
+					<&bts ZUMAPRO_BTS_SLAVE_MIF>;
+			interconnect-names = "memory";
+			google,backend = <&becore>;
+			iommus = <&sysmmu_ispfe_s0>, <&sysmmu_ispfe_s1>,
+				 <&sysmmu_ispfe_s2>;
+			samsung,pmu-syscon = <&pmu_system_controller 0x3ebc>;
 			status = "disabled";
 		};
 
@@ -5700,8 +5836,13 @@
 		bts: interconnect@26c48380 {
 			compatible = "google,zumapro-bts";
 			reg = <0x26c48380 0x80>, <0x26c48400 0x80>,
-			      <0x26c48000 0x80>, <0x26c48080 0x80>;
-			reg-names = "mfc0", "mfc1", "dpu0", "dpu1";
+			      <0x26c48000 0x80>, <0x26c48080 0x80>,
+			      <0x26c48180 0x80>, <0x26c48200 0x80>,
+			      <0x26c48280 0x80>, <0x26c48300 0x80>,
+			      <0x27048200 0x80>, <0x27048280 0x80>,
+			      <0x27048300 0x80>;
+			reg-names = "mfc0", "mfc1", "dpu0", "dpu1", "ispfe0",
+				    "ispfe1", "ispfe2", "ispfe3", "g2d0", "g2d1", "g2d2";
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_MIF>,
 				 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
 			clock-names = "mif", "int";
