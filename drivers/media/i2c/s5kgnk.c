@@ -4153,10 +4153,16 @@ static const struct v4l2_ctrl_ops s5kgnk_ctrl_ops = { .s_ctrl = s5kgnk_set_ctrl 
 static int s5kgnk_init_controls(struct s5kgnk *gnk)
 {
 	struct v4l2_ctrl_handler *h = &gnk->ctrls;
+	struct v4l2_fwnode_device_properties props;
 	struct v4l2_ctrl *c;
 	int ret;
 
-	v4l2_ctrl_handler_init(h, 5);
+	/* How the module is mounted, for userspace to turn the image upright */
+	ret = v4l2_fwnode_device_parse(gnk->sd.dev, &props);
+	if (ret)
+		return ret;
+
+	v4l2_ctrl_handler_init(h, 7);
 	c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_PIXEL_RATE, S5KGNK_PIXEL_RATE,
 			      S5KGNK_PIXEL_RATE, 1, S5KGNK_PIXEL_RATE);
 	if (c)
@@ -4172,6 +4178,7 @@ static int s5kgnk_init_controls(struct s5kgnk *gnk)
 					  S5KGNK_FLL - S5KGNK_EXPOSURE_MARGIN, 1, 2000);
 	v4l2_ctrl_new_std(h, &s5kgnk_ctrl_ops, V4L2_CID_ANALOGUE_GAIN, S5KGNK_AGAIN_MIN,
 			  S5KGNK_AGAIN_MAX, 1, 0x40);
+	v4l2_ctrl_new_fwnode_properties(h, &s5kgnk_ctrl_ops, &props);
 	if (h->error) {
 		ret = h->error;
 		v4l2_ctrl_handler_free(h);
