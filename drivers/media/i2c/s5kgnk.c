@@ -11,6 +11,7 @@
 #include <linux/i2c.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
+#include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <media/v4l2-cci.h>
 #include <media/v4l2-ctrls.h>
@@ -22,6 +23,9 @@
 #define S5KGNK_REG_PAGE		CCI_REG16(0xfcfc)
 #define S5KGNK_PAGE_CTRL	0x4000
 #define S5KGNK_REG_ID		CCI_REG16(0x0000)
+/* Data port of the indirect window: each write advances its address */
+#define S5KGNK_REG_DATA		CCI_REG16(0x6f12)
+#define S5KGNK_BURST_MAX	64
 #define S5KGNK_ID		0x08ef
 #define S5KGNK_REG_MODE_SELECT	CCI_REG16(0x0100)
 #define S5KGNK_REG_EXPOSURE	CCI_REG16(0x0202)
@@ -4254,6 +4258,56 @@ static int s5kgnk_init_state(struct v4l2_subdev *sd, struct v4l2_subdev_state *s
 	return s5kgnk_set_pad_format(sd, NULL, state, &fmt);
 }
 
+/*
+ * Whether a write can join a burst ending in @prev: data-port writes all go to
+ * the port, which advances on its own; other 16-bit registers auto-increment.
+ */
+static bool s5kgnk_burst_next(const struct cci_reg_sequence *prev,
+			      const struct cci_reg_sequence *next)
+{
+	if (prev->reg == S5KGNK_REG_DATA)
+		return next->reg == S5KGNK_REG_DATA;
+
+	return next->reg != S5KGNK_REG_DATA &&
+	       CCI_REG_WIDTH_BYTES(next->reg) == 2 &&
+	       CCI_REG_ADDR(next->reg) == CCI_REG_ADDR(prev->reg) + 2;
+}
+
+/*
+ * Write a register sequence, sending runs of writes as one burst each: a
+ * transfer per register takes most of a second for the mode tables.
+ */
+static int s5kgnk_write_regs(struct s5kgnk *gnk, const struct cci_reg_sequence *regs,
+			     unsigned int num_regs)
+{
+	__be16 burst[S5KGNK_BURST_MAX];
+	unsigned int i = 0, n;
+	int ret;
+
+	while (i < num_regs) {
+		if (CCI_REG_WIDTH_BYTES(regs[i].reg) != 2) {
+			ret = cci_write(gnk->regmap, regs[i].reg, regs[i].val, NULL);
+			if (ret)
+				return ret;
+			i++;
+			continue;
+		}
+
+		burst[0] = cpu_to_be16(regs[i].val);
+		for (n = 1; n < S5KGNK_BURST_MAX && i + n < num_regs &&
+			    s5kgnk_burst_next(&regs[i + n - 1], &regs[i + n]); n++)
+			burst[n] = cpu_to_be16(regs[i + n].val);
+
+		ret = regmap_bulk_write(gnk->regmap, CCI_REG_ADDR(regs[i].reg), burst,
+					n * sizeof(*burst));
+		if (ret)
+			return ret;
+		i += n;
+	}
+
+	return 0;
+}
+
 static int s5kgnk_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				 u32 pad, u64 streams_mask)
 {
@@ -4266,10 +4320,10 @@ static int s5kgnk_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 	ret = cci_multi_reg_write(gnk->regmap, s5kgnk_reset, ARRAY_SIZE(s5kgnk_reset), NULL);
 	fsleep(10000);
 	if (!ret)
-		ret = cci_multi_reg_write(gnk->regmap, s5kgnk_init, ARRAY_SIZE(s5kgnk_init), NULL);
+		ret = s5kgnk_write_regs(gnk, s5kgnk_init, ARRAY_SIZE(s5kgnk_init));
 	if (!ret)
-		ret = cci_multi_reg_write(gnk->regmap, s5kgnk_mode_4032x3024,
-					  ARRAY_SIZE(s5kgnk_mode_4032x3024), NULL);
+		ret = s5kgnk_write_regs(gnk, s5kgnk_mode_4032x3024,
+					ARRAY_SIZE(s5kgnk_mode_4032x3024));
 	if (!ret)
 		ret = __v4l2_ctrl_handler_setup(&gnk->ctrls);
 	if (!ret)
