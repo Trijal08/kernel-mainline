@@ -4120,6 +4120,7 @@ struct s5kgnk {
 	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_ctrl *exposure, *vblank;
 	struct v4l2_ctrl *hflip, *vflip;
+	bool initialised;	/* reset and loaded since it was powered up */
 };
 
 /* Readout order by flip: index = vflip << 1 | hflip, as the array is read */
@@ -4346,13 +4347,23 @@ static int s5kgnk_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 	ret = pm_runtime_resume_and_get(sd->dev);
 	if (ret < 0)
 		return ret;
-	ret = cci_multi_reg_write(gnk->regmap, s5kgnk_reset, ARRAY_SIZE(s5kgnk_reset), NULL);
-	fsleep(10000);
-	if (!ret)
-		ret = s5kgnk_write_regs(gnk, s5kgnk_init, ARRAY_SIZE(s5kgnk_init));
-	if (!ret)
-		ret = s5kgnk_write_regs(gnk, s5kgnk_mode_4032x3024,
-					ARRAY_SIZE(s5kgnk_mode_4032x3024));
+
+	/*
+	 * The reset sequence boots the sensor's firmware, which wants a cold
+	 * sensor: once loaded, it keeps its tables through a stop, and a
+	 * stream that follows within the autosuspend delay only starts it.
+	 */
+	if (!gnk->initialised) {
+		ret = cci_multi_reg_write(gnk->regmap, s5kgnk_reset,
+					  ARRAY_SIZE(s5kgnk_reset), NULL);
+		fsleep(10000);
+		if (!ret)
+			ret = s5kgnk_write_regs(gnk, s5kgnk_init, ARRAY_SIZE(s5kgnk_init));
+		if (!ret)
+			ret = s5kgnk_write_regs(gnk, s5kgnk_mode_4032x3024,
+						ARRAY_SIZE(s5kgnk_mode_4032x3024));
+		gnk->initialised = !ret;
+	}
 	if (!ret)
 		ret = __v4l2_ctrl_handler_setup(&gnk->ctrls);
 	if (!ret)
@@ -4369,12 +4380,7 @@ static int s5kgnk_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_sta
 	struct s5kgnk *gnk = to_s5kgnk(sd);
 
 	cci_write(gnk->regmap, S5KGNK_REG_MODE_SELECT, s5kgnk_orientation(gnk), NULL);
-	/*
-	 * Power down now rather than after the autosuspend delay: a sensor
-	 * still powered from its last stream does not stream again (its reset
-	 * sequence boots the sensor's firmware, which wants a cold sensor).
-	 */
-	pm_runtime_put_sync_suspend(sd->dev);
+	pm_runtime_put_autosuspend(sd->dev);
 	return 0;
 }
 
@@ -4431,6 +4437,7 @@ static int s5kgnk_power_off(struct device *dev)
 	struct s5kgnk *gnk = to_s5kgnk(dev_get_drvdata(dev));
 	int i;
 
+	gnk->initialised = false;
 	clk_disable_unprepare(gnk->mclk);
 	gpiod_set_value_cansleep(gnk->reset, 0);
 	for (i = ARRAY_SIZE(s5kgnk_supplies); i-- > 0;)
