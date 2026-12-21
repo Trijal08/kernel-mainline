@@ -2135,18 +2135,9 @@ static int ssd130x_init_modeset(struct ssd130x_device *ssd130x)
 		return ret;
 	}
 
-	mode->type = DRM_MODE_TYPE_DRIVER;
-	mode->clock = 1;
-	mode->hdisplay = ssd130x->width;
-	mode->htotal = ssd130x->width;
-	mode->hsync_start = ssd130x->width;
-	mode->hsync_end = ssd130x->width;
-	mode->vdisplay = ssd130x->height;
-	mode->vtotal = ssd130x->height;
-	mode->vsync_start = ssd130x->height;
-	mode->vsync_end = ssd130x->height;
-	mode->width_mm = 27;
-	mode->height_mm = 27;
+	ssd130x->mode = (struct drm_display_mode) {
+		DRM_SIMPLE_MODE(ssd130x->width, ssd130x->height, 27, 27),
+	};
 
 	max_width = max_t(unsigned long, mode->hdisplay, DRM_SHADOW_PLANE_MAX_WIDTH);
 	max_height = max_t(unsigned long, mode->vdisplay, DRM_SHADOW_PLANE_MAX_HEIGHT);
