@@ -671,6 +671,9 @@ struct s5p_mfc_codec_ops {
  * @enc_eos_pending:	encoder drain is waiting for a terminal capture buffer
  * @enc_seq_complete:	a LAST_FRAME ended the encoder's sequence; the next
  *			frame needs a new header first
+ * @enc_ts_delta:	rate control by timestamp: the time a frame takes at the
+ *			configured rate, in its units; 0 when not used
+ * @enc_last_ts:	timestamp of the last frame encoded in that mode
  * @draining:		a STOP was issued and its terminal buffer is not out yet
  * @luma_dpb_size:	dpb buffer size for luma
  * @chroma_dpb_size:	dpb buffer size for chroma
@@ -779,6 +782,8 @@ struct s5p_mfc_ctx {
 	struct s5p_mfc_enc_params enc_params;
 	bool enc_eos_pending;
 	bool enc_seq_complete;
+	u32 enc_ts_delta;
+	u64 enc_last_ts;
 	bool draining;
 
 	size_t enc_dst_buf_size;
