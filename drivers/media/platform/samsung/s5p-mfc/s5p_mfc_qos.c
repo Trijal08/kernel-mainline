@@ -73,15 +73,12 @@ const struct s5p_mfc_qos_data s5p_mfc_qos_zumapro = {
 	.uhd60_rate = 664000000,
 };
 
-static u32 s5p_mfc_qos_fps(struct s5p_mfc_ctx *ctx)
+/* Frame rate from the cadence of the queued source timestamps, or 0 if unknown */
+static u32 s5p_mfc_qos_cadence(struct s5p_mfc_ctx *ctx)
 {
 	struct s5p_mfc_qos *qos = &ctx->qos;
 	u64 interval = U64_MAX, seconds;
 	unsigned int i, j;
-
-	if (ctx->type == MFCINST_ENCODER)
-		return clamp_t(u64, DIV_ROUND_UP_ULL(ctx->enc_params.rc_framerate_num,
-				max(ctx->enc_params.rc_framerate_denom, 1U)), 1, 480);
 
 	/* Nearest distinct presentation timestamps also handle reordered input. */
 	for (i = 0; i < qos->count; i++) {
@@ -96,13 +93,12 @@ static u32 s5p_mfc_qos_fps(struct s5p_mfc_ctx *ctx)
 	/*
 	 * Some clients use tracking IDs instead of PTS: microseconds apart, or
 	 * frame numbers in whole seconds. Treat intervals beyond 480 fps and
-	 * whole seconds as unknown, as with absent timestamps, and decode those
-	 * as fast as downstream does, which assumes 240 fps until it knows.
+	 * whole seconds as unknown, as with absent timestamps.
 	 */
 	seconds = interval;
 	if (interval == U64_MAX || interval < 2000000 ||
 	    !do_div(seconds, NSEC_PER_SEC))
-		return 240;
+		return 0;
 	/* Downstream's cadence buckets tolerate timestamp quantisation/jitter. */
 	if (interval > 40000000)
 		return 24;
@@ -117,6 +113,25 @@ static u32 s5p_mfc_qos_fps(struct s5p_mfc_ctx *ctx)
 	if (interval > 3125000)
 		return 240;
 	return 480;
+}
+
+static u32 s5p_mfc_qos_fps(struct s5p_mfc_ctx *ctx)
+{
+	u32 cadence = s5p_mfc_qos_cadence(ctx);
+
+	/*
+	 * An encoder runs at least at its configured rate, and as downstream
+	 * does, at the rate its source frames come in when that is faster:
+	 * clients often leave the configured rate at its default.
+	 */
+	if (ctx->type == MFCINST_ENCODER)
+		return max(cadence, (u32)clamp_t(u64,
+				DIV_ROUND_UP_ULL(ctx->enc_params.rc_framerate_num,
+						 max(ctx->enc_params.rc_framerate_denom, 1U)),
+				1, 480));
+
+	/* A decoder without a known cadence decodes as fast as downstream does. */
+	return cadence ?: 240;
 }
 
 static bool s5p_mfc_qos_high_perf(struct s5p_mfc_ctx *ctx)
@@ -397,8 +412,7 @@ int s5p_mfc_qos_queue(struct vb2_buffer *vb)
 
 	if (!ctx->dev->pm.rate_clock)
 		return 0;
-	if (V4L2_TYPE_IS_OUTPUT(vb->type) && ctx->type == MFCINST_DECODER &&
-	    vb2_get_plane_payload(vb, 0)) {
+	if (V4L2_TYPE_IS_OUTPUT(vb->type) && vb2_get_plane_payload(vb, 0)) {
 		qos->timestamps[qos->next] = vb->timestamp;
 		qos->bytes[qos->next] = vb2_get_plane_payload(vb, 0);
 		qos->next = (qos->next + 1) % S5P_MFC_QOS_SAMPLES;
