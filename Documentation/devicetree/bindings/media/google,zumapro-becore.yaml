@@ -115,14 +115,20 @@ properties:
       - const: mcsc
 
   clocks:
-    maxItems: 1
-    description:
-      INTCAM ACPM DVFS domain.  RGBP, MCFP, YUVP, GDC and MCSC all belong to
-      it, so one request covers the whole back end.
+    minItems: 1
+    items:
+      - description:
+          INTCAM ACPM DVFS domain.  RGBP, MCFP, YUVP, GDC and MCSC all belong
+          to it, so one request covers them.
+      - description:
+          TNR ACPM DVFS domain, which the temporal noise reducer's merge and
+          align blocks run in.
 
   clock-names:
+    minItems: 1
     items:
       - const: intcam
+      - const: tnr
 
   iommus:
     items:
@@ -158,7 +164,7 @@ additionalProperties: false
 
 examples:
   - |
-    #include <dt-bindings/clock/google,zumapro-acpm.h>
+    #include <dt-bindings/clock/google,zuma-acpm.h>
     #include <dt-bindings/interrupt-controller/arm-gic.h>
 
     camera@1c440000 {
@@ -207,8 +213,9 @@ examples:
                           "mcsc-int0", "mcsc-int1";
         power-domains = <&pd_yuvp>, <&pd_rgbp>, <&pd_gdc>, <&pd_mcsc>;
         power-domain-names = "yuvp", "rgbp", "gdc", "mcsc";
-        clocks = <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_INTCAM>;
-        clock-names = "intcam";
+        clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_INTCAM>,
+                 <&acpm_ipc GS101_CLK_ACPM_DVFS_TNR>;
+        clock-names = "intcam", "tnr";
         iommus = <&sysmmu_yuvp>, <&sysmmu_rgbp_s0>, <&sysmmu_rgbp_s1>,
                  <&sysmmu_gdc>, <&sysmmu_mcsc>;
         memory-region = <&votf_yuvp_c2serv>, <&votf_mcsc_c2serv>;

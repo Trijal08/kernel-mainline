@@ -196,6 +196,21 @@ static_assert(BECORE_YUVP_CLUT_HEADER < BECORE_YUVP_HEADER_COUNT);
 #define BECORE_INTCAM_ACTIVE_RATE	233000000UL
 
 /*
+ * TNR -- GTNR merge and align -- likewise: the vendor holds 233 MHz on it
+ * whichever camera runs [HW 2026-12-20], where nothing in mainline had asked
+ * it for anything. A rung of the same ladder.
+ */
+#define BECORE_TNR_ACTIVE_RATE		233000000UL
+
+static const struct {
+	const char *name;
+	unsigned long rate;
+} becore_dvfs_domains[BECORE_NUM_DVFS] = {
+	[BECORE_DVFS_INTCAM] = { "intcam", BECORE_INTCAM_ACTIVE_RATE },
+	[BECORE_DVFS_TNR] = { "tnr", BECORE_TNR_ACTIVE_RATE },
+};
+
+/*
  * The register block and the 96 KiB buffer are two halves of one thing, and
  * nothing else in this driver says so: state it where both are in scope, so a
  * future edit to either has to answer for the other.
@@ -736,22 +751,30 @@ static void becore_disable_linux_irqs(struct becore_device *becore)
  */
 static int becore_qos_disable(struct becore_device *becore)
 {
+	unsigned int i;
 	int ret = 0;
 
-	if (becore->intcam_rate_active) {
-		ret = clk_set_rate(becore->intcam_clk,
-				   becore->saved_intcam_rate);
-		if (ret)
-			return ret;
-		becore->intcam_rate_active = false;
-		becore->saved_intcam_rate = 0;
+	for (i = 0; i < BECORE_NUM_DVFS; i++) {
+		struct becore_dvfs_vote *vote = &becore->dvfs[i];
+		int err;
+
+		if (!vote->raised)
+			continue;
+		err = clk_set_rate(vote->clk, vote->saved_rate);
+		if (err) {
+			ret = ret ?: err;
+			continue;
+		}
+		vote->raised = false;
+		vote->saved_rate = 0;
 	}
 
-	return 0;
+	return ret;
 }
 
 static int becore_qos_enable(struct becore_device *becore)
 {
+	unsigned int i;
 	int cleanup_ret;
 	int ret;
 
@@ -760,25 +783,32 @@ static int becore_qos_enable(struct becore_device *becore)
 	if (ret)
 		return ret;
 
-	becore->saved_intcam_rate = clk_get_rate(becore->intcam_clk);
-	if (!becore->saved_intcam_rate)
-		return -EIO;
+	for (i = 0; i < BECORE_NUM_DVFS; i++) {
+		struct becore_dvfs_vote *vote = &becore->dvfs[i];
 
-	/* A transport error can arrive after firmware accepted the request. */
-	becore->intcam_rate_active = true;
-	ret = clk_set_rate(becore->intcam_clk,
-			   max(becore->saved_intcam_rate,
-			       BECORE_INTCAM_ACTIVE_RATE));
-	if (ret) {
-		cleanup_ret = becore_qos_disable(becore);
-		if (cleanup_ret)
-			dev_err(becore->dev,
-				"cannot restore INTCAM after error: %d\n",
-				cleanup_ret);
-		return ret;
+		if (!vote->clk)
+			continue;
+		vote->saved_rate = clk_get_rate(vote->clk);
+		if (!vote->saved_rate) {
+			ret = -EIO;
+			goto unwind;
+		}
+		/* A transport error can arrive after firmware accepted the request. */
+		vote->raised = true;
+		ret = clk_set_rate(vote->clk, max(vote->saved_rate,
+						  becore_dvfs_domains[i].rate));
+		if (ret)
+			goto unwind;
 	}
 
 	return 0;
+
+unwind:
+	cleanup_ret = becore_qos_disable(becore);
+	if (cleanup_ret)
+		dev_err(becore->dev, "cannot restore DVFS after error: %d\n",
+			cleanup_ret);
+	return ret;
 }
 
 static void becore_qos_restore(struct becore_device *becore)
@@ -786,7 +816,7 @@ static void becore_qos_restore(struct becore_device *becore)
 	int ret = becore_qos_disable(becore);
 
 	if (ret)
-		dev_err(becore->dev, "cannot restore INTCAM: %d\n", ret);
+		dev_err(becore->dev, "cannot restore DVFS: %d\n", ret);
 }
 
 /*
@@ -3334,10 +3364,14 @@ static int becore_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "no 32-bit DMA\n");
 
-	becore->intcam_clk = devm_clk_get(dev, "intcam");
-	if (IS_ERR(becore->intcam_clk))
-		return dev_err_probe(dev, PTR_ERR(becore->intcam_clk),
+	becore->dvfs[BECORE_DVFS_INTCAM].clk = devm_clk_get(dev, "intcam");
+	if (IS_ERR(becore->dvfs[BECORE_DVFS_INTCAM].clk))
+		return dev_err_probe(dev, PTR_ERR(becore->dvfs[BECORE_DVFS_INTCAM].clk),
 				     "cannot get INTCAM clock\n");
+	becore->dvfs[BECORE_DVFS_TNR].clk = devm_clk_get_optional(dev, "tnr");
+	if (IS_ERR(becore->dvfs[BECORE_DVFS_TNR].clk))
+		return dev_err_probe(dev, PTR_ERR(becore->dvfs[BECORE_DVFS_TNR].clk),
+				     "cannot get TNR clock\n");
 
 	ret = becore_map_resources(pdev, becore);
 	if (ret)

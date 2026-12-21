@@ -545,11 +545,22 @@ struct becore_c2serv_link_state {
 	struct becore_c2serv_trs_state trs[BECORE_C2SERV_LINK_PLANES];
 };
 
+/* The DVFS domains the back end raises while it runs */
+enum becore_dvfs {
+	BECORE_DVFS_INTCAM,
+	BECORE_DVFS_TNR,
+	BECORE_NUM_DVFS,
+};
+
+struct becore_dvfs_vote {
+	struct clk *clk;		/* NULL for a domain the board does not give */
+	unsigned long saved_rate;
+	bool raised;
+};
+
 struct becore_device {
 	struct device *dev;
-	struct clk *intcam_clk;
-	unsigned long saved_intcam_rate;
-	bool intcam_rate_active;
+	struct becore_dvfs_vote dvfs[BECORE_NUM_DVFS];
 	struct becore_block blocks[BECORE_NUM_BLOCKS];
 	struct becore_irq irqs[BECORE_NUM_BLOCKS * 2];
 	void __iomem *ssmt[14];
