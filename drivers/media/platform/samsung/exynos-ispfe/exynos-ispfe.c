@@ -60,6 +60,7 @@
 #include "exynos-ispfe-pdma-program-main-raw.h"
 #include "exynos-ispfe-pdma-program-caimito-front.h"
 #include "exynos-ispfe-pdma-program-caimito-rear.h"
+#include "exynos-ispfe-pdma-program-caimito-uw.h"
 
 /*
  * CSIS is licensed Samsung IP that mainline already drives as
@@ -218,14 +219,20 @@ static const struct ispfe_link_channel ispfe_channels_s5kgn8[] = {
 };
 /*
  * The Pixel 9 Pro's sensors, as the stock device programs their links: the
- * IMX858s send their phase-detect rows on VC1 (684 of them in the one mode
- * the driver has), and the S5KGNK sends 768 there and four rows of embedded
+ * IMX858s send their phase-detect rows on VC1 (684 of them in the 3840x2736
+ * mode the front runs in, 756 in the ultrawide and tele's 4032x3024), and the S5KGNK sends 768 there and four rows of embedded
  * data on VC0.  The phase-detect channel is the one on VC1, whatever its
  * height: the line memory is told that height when it is armed.
  */
 static const struct ispfe_link_channel ispfe_channels_imx858[] = {
 	{ CSIS_ISPCFG_IMAGE, ISPFE_CHANNEL_STREAM_HEIGHT },
 	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), 684 },
+};
+
+/* The rear ultrawide and tele, in the 4032x3024 mode the stock stack runs them in */
+static const struct ispfe_link_channel ispfe_channels_imx858_full[] = {
+	{ CSIS_ISPCFG_IMAGE, ISPFE_CHANNEL_STREAM_HEIGHT },
+	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), 756 },
 };
 
 static const struct ispfe_link_channel ispfe_channels_s5kgnk[] = {
@@ -235,6 +242,7 @@ static const struct ispfe_link_channel ispfe_channels_s5kgnk[] = {
 };
 static_assert(ARRAY_SIZE(ispfe_channels_imx712) <= CSIS_NUM_CHANNELS);
 static_assert(ARRAY_SIZE(ispfe_channels_imx858) <= CSIS_NUM_CHANNELS);
+static_assert(ARRAY_SIZE(ispfe_channels_imx858_full) <= CSIS_NUM_CHANNELS);
 static_assert(ARRAY_SIZE(ispfe_channels_s5kgnk) <= CSIS_NUM_CHANNELS);
 static_assert(ARRAY_SIZE(ispfe_channels_s5kgn8) <= CSIS_NUM_CHANNELS);
 
@@ -682,8 +690,9 @@ struct ispfe_pdma_desc {
 		MAX(ISPFE_PDMA_BACKEND_RECIPE_BYTES,			\
 		    ISPFE_PDMA_MAINBE_RECIPE_BYTES)),			\
 	    MAX(ISPFE_PDMA_MAINRAW_RECIPE_BYTES,			\
-		MAX(ISPFE_PDMA_CAIMITO_FRONT_RECIPE_BYTES,		\
-		    ISPFE_PDMA_CAIMITO_REAR_RECIPE_BYTES)))
+		MAX(MAX(ISPFE_PDMA_CAIMITO_FRONT_RECIPE_BYTES,		\
+			ISPFE_PDMA_CAIMITO_REAR_RECIPE_BYTES),		\
+		    ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES)))
 #define PDMA_SLOT_STRIDE		ALIGN(ISPFE_PDMA_MAX_RECIPE_BYTES,\
 					      PAGE_SIZE)
 #define PDMA_PROGRAMS_SIZE		(PDMA_SLOTS * PDMA_SLOT_STRIDE)
@@ -1747,6 +1756,24 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.required_loch = 0,
 		.required_fcctx = 3,
 		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},	{	/* Pixel 9 Pro rear ultrawide and tele IMX858, re-based onto the ultrawide's capture */
+		.cmds = ispfe_pdma_caimito_uw_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_caimito_uw_recipe),
+		.relocs = ispfe_pdma_caimito_uw_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_caimito_uw_relocs),
+		.inputs = ispfe_pdma_caimito_uw_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_caimito_uw_inputs),
+		.width = 4032, .height = 3024, .stride = 8064,
+		.recipe_bytes = ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_CAIMITO_UW_BLOCKS_BYTES,
+		.pd_stats = true,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
 	},
 	{
 		.cmds = ispfe_pdma_mainbe_recipe,
@@ -1785,6 +1812,7 @@ static_assert(ISPFE_PDMA_MAINBE_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_MAINRAW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_FRONT_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_REAR_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+static_assert(ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 
 /* The recipe for a geometry, or NULL if none was captured for it. */
 static const struct ispfe_pdma_program *ispfe_program_for(u32 width, u32 height,
@@ -2040,11 +2068,11 @@ static const struct ispfe_link_cfg ispfe_link_cfg_caimito[CSIS_NUM_LINKS] = {
 	[1] = {	/* rear ultrawide */
 		.known = true, .phy = 1, .cam_rate = ISPFE_CAM_RATE_IMX858,
 		.cphy_ana0 = 0x3, .cphy_ana1 = 0xf4a9,
-		ISPFE_CHANNELS(ispfe_channels_imx858) },
+		ISPFE_CHANNELS(ispfe_channels_imx858_full) },
 	[2] = {	/* rear tele */
 		.known = true, .phy = 2, .cam_rate = ISPFE_CAM_RATE_IMX858,
 		.cphy_ana0 = 0x11, .cphy_ana1 = 0xf239,
-		ISPFE_CHANNELS(ispfe_channels_imx858) },
+		ISPFE_CHANNELS(ispfe_channels_imx858_full) },
 	[6] = {	/* front */
 		.known = true, .phy = 5, .cam_rate = ISPFE_CAM_RATE_IMX858,
 		.cphy_ana0 = 0x1, .cphy_ana1 = 0xf23b,
