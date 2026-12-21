@@ -425,6 +425,7 @@ struct becore_params_state {
 	struct exynos_becore_params_yuvnr yuvnr;
 	struct exynos_becore_params_byr_dns byr_dns;
 	struct exynos_becore_params_dmsc dmsc;
+	struct becore_rect crop;
 	bool ccm_valid;
 	bool ltm_curve_valid;
 	bool ltm_tone_adjust_valid;
@@ -434,6 +435,7 @@ struct becore_params_state {
 	bool yuvnr_valid;
 	bool byr_dns_valid;
 	bool dmsc_valid;
+	bool crop_valid;
 };
 
 struct becore_params_buffer {
@@ -1035,10 +1037,13 @@ int becore_chain_validate(struct device *dev,
 int becore_chain_for_output(const struct becore_raster *scaled,
 			    struct becore_raster *chain);
 int becore_rgbp_crop(const struct becore_raster *array,
+		     const struct becore_rect *window,
 		     const struct becore_raster *chain,
 		     struct becore_rect *crop);
+const struct becore_rect *becore_crop_window(const struct becore_device *becore);
 int becore_rgbp_input_value(const struct becore_rgbp_input_profile *profile,
 			    const struct becore_raster *array,
+			    const struct becore_rect *window,
 			    const struct becore_raster *chain,
 			    u32 index, u32 reg, u32 *value);
 const struct becore_rgbp_input_profile *
@@ -1085,6 +1090,7 @@ int becore_geometry_apply(struct becore_device *becore,
 			  const struct becore_raster *chain,
 			  const struct becore_raster *scaled);
 int becore_yuvnr_geometry_value(const struct becore_raster *array,
+				const struct becore_rect *window,
 				const struct becore_raster *chain,
 				u32 offset, u32 *value);
 int becore_yuvp_gamma_curve_value(const struct becore_params_state *params,

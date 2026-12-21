@@ -1368,6 +1368,9 @@ becore_params_block_info[] = {
 	[EXYNOS_BECORE_PARAM_BLOCK_LTM_GRID] = {
 		.size = sizeof(struct exynos_becore_params_ltm_grid),
 	},
+	[EXYNOS_BECORE_PARAM_BLOCK_CROP] = {
+		.size = sizeof(struct exynos_becore_params_crop),
+	},
 };
 
 static_assert(ARRAY_SIZE(becore_params_block_info) ==
@@ -1905,6 +1908,42 @@ static int becore_params_walk(struct becore_device *becore,
 			memset(&becore->params.yuvnr.header, 0,
 			       sizeof(becore->params.yuvnr.header));
 			becore->params.yuvnr_valid = true;
+			break;
+		}
+		case EXYNOS_BECORE_PARAM_BLOCK_CROP: {
+			const struct exynos_becore_params_crop *crop =
+				(const void *)header;
+
+			if (disable) {
+				if (apply)
+					becore->params.crop_valid = false;
+				break;
+			}
+			/*
+			 * Whether it fits the image is a question for each
+			 * frame, whose sensor mode this buffer does not know;
+			 * what can be checked here is that it is a window at
+			 * all, and on the colour pattern.
+			 */
+			if (!crop->width || !crop->height ||
+			    (crop->left | crop->top | crop->width | crop->height) & 1 ||
+			    crop->width > BECORE_ARRAY_EXTENT_MAX ||
+			    crop->height > BECORE_ARRAY_EXTENT_MAX ||
+			    crop->left > BECORE_ARRAY_EXTENT_MAX - crop->width ||
+			    crop->top > BECORE_ARRAY_EXTENT_MAX - crop->height) {
+				dev_dbg(becore->dev, "crop %ux%u@%u,%u is not a window on the pattern\n",
+					crop->width, crop->height, crop->left, crop->top);
+				return -EINVAL;
+			}
+			if (!apply)
+				break;
+			becore->params.crop = (struct becore_rect) {
+				.x = crop->left,
+				.y = crop->top,
+				.width = crop->width,
+				.height = crop->height,
+			};
+			becore->params.crop_valid = true;
 			break;
 		}
 		default:
