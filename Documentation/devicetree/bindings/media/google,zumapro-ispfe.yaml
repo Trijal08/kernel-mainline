@@ -166,7 +166,7 @@ additionalProperties: false
 
 examples:
   - |
-    #include <dt-bindings/clock/google,zumapro-acpm.h>
+    #include <dt-bindings/clock/google,zuma-acpm.h>
     #include <dt-bindings/interrupt-controller/arm-gic.h>
     #include <dt-bindings/interconnect/google,zumapro.h>
     #include <dt-bindings/media/video-interfaces.h>
@@ -186,7 +186,7 @@ examples:
                     "pdma", "pdma-wrap", "cmu",
                     "s2mpu0", "s2mpu1", "s2mpu2";
         power-domains = <&pd_ispfe>;
-        clocks = <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_CAM>;
+        clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>;
         clock-names = "cam";
         interconnects = <&bts ZUMAPRO_BTS_MASTER_ISPFE>,
                         <&bts ZUMAPRO_BTS_SLAVE_MIF>;
