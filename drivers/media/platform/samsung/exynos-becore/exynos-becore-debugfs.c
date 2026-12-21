@@ -869,9 +869,11 @@ static int becore_status_show(struct seq_file *s, void *unused)
 				   link->trs[i].lines_count,
 				   link->trs[i].busy, link->trs[i].lost_connection);
 	}
-	seq_printf(s, "intcam           %lu Hz (saved %lu, raised %u)\n",
-		   clk_get_rate(becore->intcam_clk),
-		   becore->saved_intcam_rate, becore->intcam_rate_active);
+	for (i = 0; i < BECORE_NUM_DVFS; i++)
+		if (becore->dvfs[i].clk)
+			seq_printf(s, "dvfs[%u]          %lu Hz (saved %lu, raised %u)\n",
+				   i, clk_get_rate(becore->dvfs[i].clk),
+				   becore->dvfs[i].saved_rate, becore->dvfs[i].raised);
 	seq_printf(s, "timing_runs      %u\n", becore->timing_runs);
 	for (i = 0; i < BECORE_TIMING_PHASE_COUNT; i++)
 		seq_printf(s, "timing_%-9s %llu us last, %llu us total\n",
