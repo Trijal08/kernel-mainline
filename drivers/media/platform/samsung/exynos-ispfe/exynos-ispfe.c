@@ -2398,6 +2398,8 @@ struct ispfe_device {
 	void *frame;
 	dma_addr_t frame_dma;
 	size_t frame_size;
+	/* What both frames were allocated at, which a smaller raster reuses */
+	size_t frame_alloc;
 	void *spare_frame;
 	dma_addr_t spare_frame_dma;
 	/* PDMA_SLOTS programs, and the block area every one of them shares. */
@@ -7848,15 +7850,16 @@ static void ispfe_buffers_free(struct ispfe_device *ispfe)
 		ispfe->ring = NULL;
 	}
 	if (ispfe->spare_frame) {
-		dma_free_coherent(ispfe->dev, ispfe->frame_size,
+		dma_free_coherent(ispfe->dev, ispfe->frame_alloc,
 				  ispfe->spare_frame, ispfe->spare_frame_dma);
 		ispfe->spare_frame = NULL;
 	}
 	if (ispfe->frame) {
-		dma_free_coherent(ispfe->dev, ispfe->frame_size, ispfe->frame,
+		dma_free_coherent(ispfe->dev, ispfe->frame_alloc, ispfe->frame,
 				  ispfe->frame_dma);
 		ispfe->frame = NULL;
 		ispfe->frame_size = 0;
+		ispfe->frame_alloc = 0;
 	}
 }
 
@@ -7899,8 +7902,14 @@ static bool ispfe_buffers_ready(struct ispfe_device *ispfe)
 /*
  * The frame buffer outlives the stream: a capture is read out after it has
  * been stopped, so freeing it on stop would throw away the only thing the
- * whole exercise produces.  It is reallocated when the geometry changes and
- * released when the driver goes away.
+ * whole exercise produces.  It is reallocated when a raster outgrows it --
+ * cameras of different sizes taking turns keep the largest -- and released
+ * when the driver goes away.
+ *
+ * Only a fresh allocation is poisoned.  Filling two frames of uncached memory
+ * again costs every stream start some 75 ms -- most of what one camera taking
+ * over from another takes -- for a bring-up check of whether anything was
+ * written at all, which the first stream after boot still gets.
  */
 static int ispfe_buffers_alloc(struct ispfe_device *ispfe)
 {
@@ -7912,9 +7921,8 @@ static int ispfe_buffers_alloc(struct ispfe_device *ispfe)
 	if (size == SIZE_MAX)
 		return -EOVERFLOW;
 
-	if (ispfe_buffers_ready(ispfe) && ispfe->frame_size == size) {
-		memset(ispfe->frame, ISPFE_FRAME_POISON, size);
-		memset(ispfe->spare_frame, ISPFE_FRAME_POISON, size);
+	if (ispfe_buffers_ready(ispfe) && ispfe->frame_alloc >= size) {
+		ispfe->frame_size = size;
 		ispfe_pdma_outputs_reset(ispfe);
 		ret = ispfe_pdma_program_prepare(ispfe);
 		if (ret)
@@ -7930,6 +7938,7 @@ static int ispfe_buffers_alloc(struct ispfe_device *ispfe)
 	if (!ispfe->frame)
 		return -ENOMEM;
 	ispfe->frame_size = size;
+	ispfe->frame_alloc = size;
 	ispfe->spare_frame = dma_alloc_coherent(ispfe->dev, size,
 					       &ispfe->spare_frame_dma,
 					       GFP_KERNEL);
