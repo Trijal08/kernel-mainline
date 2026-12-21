@@ -3201,12 +3201,12 @@ PLL_LOCKTIME_PLL_USB,
 PNAME(mout_pll_usb_p)			= { "oscclk", "fout_usb_pll" };
 PNAME(mout_hsi0_alt_user_p)		= { "oscclk",
 					    "gout_hsi0_clk_hsi0_alt" };
-PNAME(mout_hsi0_bus_user_p)		= { "oscclk", "dout_cmu_hsi0_bus" };
+PNAME(mout_hsi0_bus_user_p)		= { "oscclk", "dout_cmu_hsi0_noc" };
 PNAME(mout_hsi0_dpgtc_user_p)		= { "oscclk", "dout_cmu_hsi0_dpgtc" };
 PNAME(mout_hsi0_tcxo_user_p)		= { "oscclk", "tcxo_hsi1_hsi0" };
 PNAME(mout_hsi0_usb20_user_p)		= { "oscclk", "usb20phy_phy_clock" };
 PNAME(mout_hsi0_usb31drd_user_p)	= { "oscclk",
-					    "dout_cmu_hsi0_usb31drd" };
+					    "dout_cmu_hsi0_usb32drd" };
 PNAME(mout_hsi0_usbdpdbg_user_p)	= { "oscclk",
 					    "dout_cmu_hsi0_usbdpdbg" };
 PNAME(mout_hsi0_dposc_user_p)		= { "oscclk",
@@ -3617,7 +3617,7 @@ static const struct samsung_cmu_info hsi0_cmu_info __initconst = {
 #define QUEUE_CTRL_REG_BLK_HSI2_CMU_HSI2												0x3c00
 
 
-PNAME(mout_hsi2_bus_user_p)	= { "oscclk", "dout_cmu_hsi2_bus" };
+PNAME(mout_hsi2_bus_user_p)	= { "oscclk", "dout_cmu_hsi2_noc" };
 PNAME(mout_hsi2_mmc_card_user_p) = { "oscclk", "dout_cmu_hsi2_mmc_card" };
 PNAME(mout_hsi2_pcie_user_p)	= { "oscclk", "dout_cmu_hsi2_pcie" };
 PNAME(mout_hsi2_ufs_embd_user_p) = { "oscclk", "dout_cmu_hsi2_ufs_embd" };
@@ -4014,7 +4014,7 @@ CLK_CON_DIV_DIV_CLK_HSI1_NOCP,
 	HSI1_CMU_HSI1_CONTROLLER_OPTION,
 };
 
-PNAME(mout_hsi1_noc_user_p)  = { "oscclk", "dout_cmu_hsi1_bus" };
+PNAME(mout_hsi1_noc_user_p)  = { "oscclk", "dout_cmu_hsi1_noc" };
 PNAME(mout_hsi1_pcie_user_p) = { "oscclk", "dout_cmu_hsi1_pcie" };
 
 static const struct samsung_mux_clock hsi1_mux_clks[] __initconst = {
@@ -4211,7 +4211,7 @@ static const struct samsung_cmu_info hsi1_cmu_info __initconst = {
 
 
 /* List of parent clocks for Muxes in CMU_PERIC0 */
-PNAME(mout_peric0_bus_user_p)		= { "oscclk", "dout_cmu_peric0_bus" };
+PNAME(mout_peric0_bus_user_p)		= { "oscclk", "dout_cmu_peric0_noc" };
 PNAME(mout_peric0_i3c_user_p)		= { "oscclk", "dout_cmu_peric0_ip" };
 PNAME(mout_peric0_usi0_uart_user_p)	= { "oscclk", "dout_cmu_peric0_ip" };
 PNAME(mout_peric0_usi_usi_user_p)	= { "oscclk", "dout_cmu_peric0_ip" };
@@ -4573,7 +4573,7 @@ static const struct samsung_cmu_info peric0_cmu_info __initconst = {
 
 
 /* List of parent clocks for Muxes in CMU_PERIC1 */
-PNAME(mout_peric1_bus_user_p)		= { "oscclk", "dout_cmu_peric1_bus" };
+PNAME(mout_peric1_bus_user_p)		= { "oscclk", "dout_cmu_peric1_noc" };
 PNAME(mout_peric1_nonbususer_p)		= { "oscclk", "dout_cmu_peric1_ip" };
 
 static const struct samsung_mux_clock peric1_mux_clks[] __initconst = {
