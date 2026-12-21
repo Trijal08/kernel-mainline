@@ -28,10 +28,8 @@
 #define IMX858_REG_AGAIN	CCI_REG16(0x0204)
 #define IMX858_REG_FLL		CCI_REG16(0x0340)
 
-#define IMX858_WIDTH		3840
-#define IMX858_HEIGHT		2736
 #define IMX858_LLP		7500
-#define IMX858_FLL		7848
+#define IMX858_FLL		7848	/* the 3840x2736 mode's default, 15 fps */
 #define IMX858_FLL_MAX		0xffff
 #define IMX858_EXPOSURE_MARGIN	48
 #define IMX858_AGAIN_MAX	960	/* gain = 1024 / (1024 - code) */
@@ -47,7 +45,7 @@
 static const char *const imx858_supplies[] = { "pp3200_bb", "pp1350", "vdig", "vana", "vddio", "af" };
 static const unsigned int imx858_supply_delay_us[] = { 0, 0, 0, 0, 1000, 8000 };
 
-static const struct cci_reg_sequence imx858_mode_3840x2736[] = {
+static const struct cci_reg_sequence imx858_common_regs[] = {
 	{ CCI_REG8(0x0136), 0x18 }, { CCI_REG8(0x0137), 0x93 }, { CCI_REG8(0x3304), 0x00 }, { CCI_REG8(0x33f0), 0x04 },
 	{ CCI_REG8(0x33f1), 0x05 }, { CCI_REG8(0x0111), 0x03 }, { CCI_REG8(0x1200), 0x02 }, { CCI_REG8(0x1201), 0x02 },
 	{ CCI_REG8(0x130b), 0x00 }, { CCI_REG8(0x1340), 0x00 }, { CCI_REG8(0x3bc0), 0xbf }, { CCI_REG8(0x3bc4), 0xbf },
@@ -152,6 +150,38 @@ static const struct cci_reg_sequence imx858_mode_3840x2736[] = {
 	{ CCI_REG8(0x3b05), 0x20 },
 };
 
+/*
+ * The full 4032x3024 readout the stock camera stack runs the rear ultrawide in,
+ * as it differs from the 3840x2736 one above: the window, output and crop
+ * sizes, and the readout timing that goes with them. Read back from the
+ * ultrawide streaming under the stock stack, against the front in the
+ * 3840x2736 mode, which reads back the table above register for register.
+ */
+static const struct cci_reg_sequence imx858_4032x3024_regs[] = {
+	{ CCI_REG8(0x0346), 0x00 }, { CCI_REG8(0x0347), 0x30 }, { CCI_REG8(0x034a), 0x17 },
+	{ CCI_REG8(0x034b), 0xcf }, { CCI_REG8(0x034c), 0x0f }, { CCI_REG8(0x034d), 0xc0 },
+	{ CCI_REG8(0x034e), 0x0b }, { CCI_REG8(0x034f), 0xd0 }, { CCI_REG8(0x0409), 0x20 },
+	{ CCI_REG8(0x040c), 0x0f }, { CCI_REG8(0x040d), 0xc0 }, { CCI_REG8(0x040e), 0x0b },
+	{ CCI_REG8(0x040f), 0xd0 }, { CCI_REG8(0x33f0), 0x04 }, { CCI_REG8(0x38d0), 0x01 },
+	{ CCI_REG8(0x38d1), 0x5e }, { CCI_REG8(0x38d2), 0x01 }, { CCI_REG8(0x38d3), 0x5e },
+	{ CCI_REG8(0x3b00), 0x07 }, { CCI_REG8(0x3b01), 0x12 }, { CCI_REG8(0x3b04), 0x07 },
+	{ CCI_REG8(0x3b05), 0x12 },
+};
+
+struct imx858_mode {
+	unsigned int width, height;
+	unsigned int fll;	/* default frame length, in lines */
+	const struct cci_reg_sequence *regs;	/* on top of imx858_common_regs */
+	unsigned int num_regs;
+};
+
+/* Largest first: the full readout is the default */
+static const struct imx858_mode imx858_modes[] = {
+	{ .width = 4032, .height = 3024, .fll = 4965,
+	  .regs = imx858_4032x3024_regs, .num_regs = ARRAY_SIZE(imx858_4032x3024_regs) },
+	{ .width = 3840, .height = 2736, .fll = IMX858_FLL },
+};
+
 struct imx858 {
 	struct v4l2_subdev sd;
 	struct media_pad pad;
@@ -160,7 +190,7 @@ struct imx858 {
 	struct gpio_desc *reset;
 	struct clk *mclk;
 	struct v4l2_ctrl_handler ctrls;
-	struct v4l2_ctrl *exposure, *vblank;
+	struct v4l2_ctrl *exposure, *vblank, *hblank;
 	struct v4l2_ctrl *hflip, *vflip;
 	bool mirrored;		/* the module's optics flip the image top to bottom (a folded tele) */
 	unsigned int lanes;
@@ -183,21 +213,26 @@ static inline struct imx858 *to_imx858(struct v4l2_subdev *sd)
 	return container_of(sd, struct imx858, sd);
 }
 
+static const struct imx858_mode *imx858_mode(const struct v4l2_mbus_framefmt *f)
+{
+	return v4l2_find_nearest_size(imx858_modes, ARRAY_SIZE(imx858_modes),
+				      width, height, f->width, f->height);
+}
+
 static int imx858_set_ctrl(struct v4l2_ctrl *ctrl)
 {
 	struct imx858 *imx = container_of(ctrl->handler, struct imx858, ctrls);
 	struct device *dev = imx->sd.dev;
 	int ret = 0;
 
-	if (ctrl->id == V4L2_CID_HFLIP || ctrl->id == V4L2_CID_VFLIP) {
-		struct v4l2_subdev_state *state = v4l2_subdev_get_locked_active_state(&imx->sd);
+	struct v4l2_subdev_state *state = v4l2_subdev_get_locked_active_state(&imx->sd);
+	struct v4l2_mbus_framefmt *fmt = v4l2_subdev_state_get_format(state, 0);
 
-		v4l2_subdev_state_get_format(state, 0)->code =
-			imx858_codes[imx858_orientation(imx)];
-	}
+	if (ctrl->id == V4L2_CID_HFLIP || ctrl->id == V4L2_CID_VFLIP)
+		fmt->code = imx858_codes[imx858_orientation(imx)];
 	if (ctrl->id == V4L2_CID_VBLANK)
 		__v4l2_ctrl_modify_range(imx->exposure, 4,
-					 IMX858_HEIGHT + ctrl->val - IMX858_EXPOSURE_MARGIN,
+					 fmt->height + ctrl->val - IMX858_EXPOSURE_MARGIN,
 					 1, imx->exposure->val);
 
 	if (!pm_runtime_get_if_in_use(dev))
@@ -215,7 +250,7 @@ static int imx858_set_ctrl(struct v4l2_ctrl *ctrl)
 		cci_write(imx->regmap, IMX858_REG_AGAIN, ctrl->val, &ret);
 		break;
 	case V4L2_CID_VBLANK:
-		cci_write(imx->regmap, IMX858_REG_FLL, IMX858_HEIGHT + ctrl->val, &ret);
+		cci_write(imx->regmap, IMX858_REG_FLL, fmt->height + ctrl->val, &ret);
 		break;
 	}
 	pm_runtime_put_autosuspend(dev);
@@ -226,6 +261,7 @@ static const struct v4l2_ctrl_ops imx858_ctrl_ops = { .s_ctrl = imx858_set_ctrl 
 
 static int imx858_init_controls(struct imx858 *imx)
 {
+	const struct imx858_mode *mode = &imx858_modes[0];
 	struct v4l2_ctrl_handler *h = &imx->ctrls;
 	struct v4l2_fwnode_device_properties props;
 	struct v4l2_ctrl *c;
@@ -241,15 +277,17 @@ static int imx858_init_controls(struct imx858 *imx)
 			      IMX858_PIXEL_RATE, 1, IMX858_PIXEL_RATE);
 	if (c)
 		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
-	c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_HBLANK, IMX858_LLP - IMX858_WIDTH,
-			      IMX858_LLP - IMX858_WIDTH, 1, IMX858_LLP - IMX858_WIDTH);
-	if (c)
-		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+	/* The ranges are the default mode's; a format change moves them */
+	imx->hblank = v4l2_ctrl_new_std(h, NULL, V4L2_CID_HBLANK, IMX858_LLP - mode->width,
+					IMX858_LLP - mode->width, 1, IMX858_LLP - mode->width);
+	if (imx->hblank)
+		imx->hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
 	imx->vblank = v4l2_ctrl_new_std(h, &imx858_ctrl_ops, V4L2_CID_VBLANK,
-					IMX858_FLL - IMX858_HEIGHT, IMX858_FLL_MAX - IMX858_HEIGHT,
-					1, IMX858_FLL - IMX858_HEIGHT);
+					mode->fll - mode->height, IMX858_FLL_MAX - mode->height,
+					1, mode->fll - mode->height);
 	imx->exposure = v4l2_ctrl_new_std(h, &imx858_ctrl_ops, V4L2_CID_EXPOSURE, 4,
-					  IMX858_FLL - IMX858_EXPOSURE_MARGIN, 1, 0x1e78);
+					  mode->fll - IMX858_EXPOSURE_MARGIN, 1,
+					  mode->fll - IMX858_EXPOSURE_MARGIN);
 	v4l2_ctrl_new_std(h, &imx858_ctrl_ops, V4L2_CID_ANALOGUE_GAIN, 0,
 			  IMX858_AGAIN_MAX, 1, 0x2b7);
 	imx->hflip = v4l2_ctrl_new_std(h, &imx858_ctrl_ops, V4L2_CID_HFLIP, 0, 1, 1, 0);
@@ -280,10 +318,11 @@ static int imx858_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 static int imx858_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				  struct v4l2_subdev_frame_size_enum *fse)
 {
-	if (fse->index || fse->code != imx858_codes[imx858_orientation(to_imx858(sd))])
+	if (fse->index >= ARRAY_SIZE(imx858_modes) ||
+	    fse->code != imx858_codes[imx858_orientation(to_imx858(sd))])
 		return -EINVAL;
-	fse->min_width = fse->max_width = IMX858_WIDTH;
-	fse->min_height = fse->max_height = IMX858_HEIGHT;
+	fse->min_width = fse->max_width = imx858_modes[fse->index].width;
+	fse->min_height = fse->max_height = imx858_modes[fse->index].height;
 	return 0;
 }
 
@@ -292,11 +331,27 @@ static int imx858_set_pad_format(struct v4l2_subdev *sd,
 				 struct v4l2_subdev_state *state,
 				 struct v4l2_subdev_format *fmt)
 {
+	struct imx858 *imx = to_imx858(sd);
 	struct v4l2_mbus_framefmt *f = v4l2_subdev_state_get_format(state, 0);
+	const struct imx858_mode *mode = imx858_mode(&fmt->format);
 
-	f->code = imx858_codes[imx858_orientation(to_imx858(sd))];
-	f->width = IMX858_WIDTH;
-	f->height = IMX858_HEIGHT;
+	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE && imx->sd.ctrl_handler) {
+		int ret;
+
+		ret = __v4l2_ctrl_modify_range(imx->hblank, IMX858_LLP - mode->width,
+					       IMX858_LLP - mode->width, 1,
+					       IMX858_LLP - mode->width);
+		if (!ret)
+			ret = __v4l2_ctrl_modify_range(imx->vblank, mode->fll - mode->height,
+						       IMX858_FLL_MAX - mode->height, 1,
+						       mode->fll - mode->height);
+		if (ret)
+			return ret;
+	}
+
+	f->code = imx858_codes[imx858_orientation(imx)];
+	f->width = mode->width;
+	f->height = mode->height;
 	f->field = V4L2_FIELD_NONE;
 	f->colorspace = V4L2_COLORSPACE_RAW;
 	f->ycbcr_enc = V4L2_YCBCR_ENC_601;
@@ -316,19 +371,26 @@ static int imx858_get_selection(struct v4l2_subdev *sd,
 	case V4L2_SEL_TGT_CROP_BOUNDS:
 	case V4L2_SEL_TGT_CROP_DEFAULT:
 	case V4L2_SEL_TGT_CROP:
-		/* one binned mode; the full array is 2x in each direction */
+	{
+		/* binned modes; the full array is 2x in each direction */
+		const struct v4l2_mbus_framefmt *f = v4l2_subdev_state_get_format(state, 0);
+
 		sel->r.left = 0;
 		sel->r.top = 0;
-		sel->r.width = IMX858_WIDTH;
-		sel->r.height = IMX858_HEIGHT;
+		sel->r.width = sel->target == V4L2_SEL_TGT_CROP ? f->width : imx858_modes[0].width;
+		sel->r.height = sel->target == V4L2_SEL_TGT_CROP ? f->height : imx858_modes[0].height;
 		return 0;
+	}
 	}
 	return -EINVAL;
 }
 
 static int imx858_init_state(struct v4l2_subdev *sd, struct v4l2_subdev_state *state)
 {
-	struct v4l2_subdev_format fmt = { .which = V4L2_SUBDEV_FORMAT_TRY };
+	struct v4l2_subdev_format fmt = {
+		.which = V4L2_SUBDEV_FORMAT_TRY,
+		.format = { .width = imx858_modes[0].width, .height = imx858_modes[0].height },
+	};
 
 	return imx858_set_pad_format(sd, NULL, state, &fmt);
 }
@@ -336,14 +398,17 @@ static int imx858_init_state(struct v4l2_subdev *sd, struct v4l2_subdev_state *s
 static int imx858_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				 u32 pad, u64 streams_mask)
 {
+	const struct imx858_mode *mode = imx858_mode(v4l2_subdev_state_get_format(state, 0));
 	struct imx858 *imx = to_imx858(sd);
 	int ret;
 
 	ret = pm_runtime_resume_and_get(sd->dev);
 	if (ret < 0)
 		return ret;
-	ret = cci_multi_reg_write(imx->regmap, imx858_mode_3840x2736,
-				  ARRAY_SIZE(imx858_mode_3840x2736), NULL);
+	ret = cci_multi_reg_write(imx->regmap, imx858_common_regs,
+				  ARRAY_SIZE(imx858_common_regs), NULL);
+	if (!ret && mode->num_regs)
+		ret = cci_multi_reg_write(imx->regmap, mode->regs, mode->num_regs, NULL);
 	/* The mode is for three trios; a module wired with fewer says so */
 	if (!ret)
 		ret = cci_write(imx->regmap, IMX858_REG_CSI_LANE_MODE, imx->lanes - 1, NULL);
