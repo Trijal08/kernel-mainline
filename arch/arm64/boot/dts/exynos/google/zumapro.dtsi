@@ -2102,8 +2102,9 @@
 			 * so the blocks keep the bootloader's mux and divider
 			 * settings and this is the one knob that moves them.
 			 */
-			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_INTCAM>;
-			clock-names = "intcam";
+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_INTCAM>,
+				 <&acpm_ipc GS101_CLK_ACPM_DVFS_TNR>;
+			clock-names = "intcam", "tnr";
 			iommus = <&sysmmu_yuvp>, <&sysmmu_rgbp_s0>,
 				 <&sysmmu_rgbp_s1>, <&sysmmu_gdc>, <&sysmmu_mcsc>;
 			/* the VOTF windows it signals through, mapped one-to-one */
