@@ -2044,11 +2044,13 @@ static const char * const ispfe_window_names[ISPFE_NUM_WINDOWS] = {
 #define ISPFE_CAM_RATE_IMX712		111000000UL
 #define ISPFE_CAM_RATE_S5KGN8		310000000UL
 /*
- * The same arithmetic for the Pixel 9 Pro's sensors: an IMX858 sends 3840
- * pixels per 7500-pixel line at 882.9 Mpixel/s, 113.0 MHz, so the 233 MHz
- * rung; the S5KGNK 4080 per 6320 at 1960 Mpixel/s, 316.3 MHz, so 465 MHz.
+ * The same arithmetic for the Pixel 9 Pro's sensors: an IMX858 sends up to
+ * 4032 pixels per 7500-pixel line at 882.9 Mpixel/s, 118.7 MHz, which the 233
+ * MHz rung would carry -- but the vendor holds 310 MHz for every IMX858
+ * camera [HW 2026-12-20], and so does this; the S5KGNK 4080 per 6320 at 1960
+ * Mpixel/s, 316.3 MHz, so 465 MHz, which is the vendor's too.
  */
-#define ISPFE_CAM_RATE_IMX858		233000000UL
+#define ISPFE_CAM_RATE_IMX858		310000000UL
 #define ISPFE_CAM_RATE_S5KGNK		465000000UL
 
 struct ispfe_link_cfg {
