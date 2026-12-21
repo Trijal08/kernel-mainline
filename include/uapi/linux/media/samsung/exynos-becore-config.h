@@ -34,6 +34,8 @@
  *	adjustment curve, :c:type:`exynos_becore_params_ltm_tone_adjust`
  * @EXYNOS_BECORE_PARAM_BLOCK_LTM_GRID: The local tone mapper's bilateral grid,
  *	:c:type:`exynos_becore_params_ltm_grid`
+ * @EXYNOS_BECORE_PARAM_BLOCK_CROP: The window of the sensor's image the
+ *	output is taken from, :c:type:`exynos_becore_params_crop`
  * @EXYNOS_BECORE_PARAM_BLOCK_SENTINEL: Not a block type; the number of them
  *
  * None of these is anything the kernel could know: the matrix is white
@@ -57,8 +59,36 @@ enum exynos_becore_params_block_type {
 	EXYNOS_BECORE_PARAM_BLOCK_DMSC,
 	EXYNOS_BECORE_PARAM_BLOCK_LTM_TONE_ADJUST,
 	EXYNOS_BECORE_PARAM_BLOCK_LTM_GRID,
+	EXYNOS_BECORE_PARAM_BLOCK_CROP,
 	EXYNOS_BECORE_PARAM_BLOCK_SENTINEL,
 };
+
+/**
+ * struct exynos_becore_params_crop - Window the output is taken from
+ *
+ * @header: The block header; the disable flag returns to the whole image
+ * @left: Left edge in the image the sensor sends, in pixels
+ * @top: Top edge in the image the sensor sends, in pixels
+ * @width: Width in pixels
+ * @height: Height in pixels
+ *
+ * Digital zoom, and panning a zoomed view. Without the block the output is
+ * taken from the whole of the image the sensor sends. The output keeps its
+ * shape: it is taken from the largest centred window of that shape inside this
+ * one, and scaled to the output size, up or down.
+ *
+ * All four values are even, so that the window starts on the sensor's colour
+ * pattern rather than inside it. A window that does not lie inside the image
+ * the sensor sends when a frame is processed is not used for that frame, which
+ * is then taken from the whole image.
+ */
+struct exynos_becore_params_crop {
+	struct v4l2_isp_params_block_header header;
+	__u32 left;
+	__u32 top;
+	__u32 width;
+	__u32 height;
+} __attribute__((aligned(8)));
 
 #define EXYNOS_BECORE_CCM_COEFFICIENTS		9
 #define EXYNOS_BECORE_CCM_OFFSETS		3
@@ -1478,6 +1508,7 @@ struct exynos_becore_params_dmsc {
 	 sizeof(struct exynos_becore_params_byr_dns) + \
 	 sizeof(struct exynos_becore_params_dmsc) + \
 	 sizeof(struct exynos_becore_params_ltm_tone_adjust) + \
-	 sizeof(struct exynos_becore_params_ltm_grid))
+	 sizeof(struct exynos_becore_params_ltm_grid) + \
+	 sizeof(struct exynos_becore_params_crop))
 
 #endif /* __UAPI_EXYNOS_BECORE_CONFIG_H */

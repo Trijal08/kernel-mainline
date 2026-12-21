@@ -197,7 +197,7 @@ static int becore_latch_input_format(struct becore_device *becore)
 			becore->inputs[0].buffer.size);
 		return -ENOSPC;
 	}
-	ret = becore_rgbp_crop(&array, &becore->chain, &crop);
+	ret = becore_rgbp_crop(&array, NULL, &becore->chain, &crop);
 	if (ret) {
 		dev_err(becore->dev,
 			"no crop of %ux%u reaches the %ux%u chain\n",
@@ -1146,7 +1146,8 @@ static int becore_g_selection(struct file *file, void *priv,
 		 * becore_rgbp_crop() returns, because %ERANGE is a set-side
 		 * answer about @flags.
 		 */
-		if (becore_rgbp_crop(&becore->array, &becore->chain, &crop)) {
+		if (becore_rgbp_crop(&becore->array, becore_crop_window(becore),
+				     &becore->chain, &crop)) {
 			ret = -EINVAL;
 			break;
 		}

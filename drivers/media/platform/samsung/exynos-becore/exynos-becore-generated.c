@@ -2460,6 +2460,7 @@ static u32 becore_yuvnr_radius_bucket(u32 width, u32 height)
  */
 static int
 becore_sharpen_geometry_value(const struct becore_raster *array,
+			      const struct becore_rect *window,
 			      const struct becore_raster *chain,
 			      u32 reg, u32 *value)
 {
@@ -2468,7 +2469,7 @@ becore_sharpen_geometry_value(const struct becore_raster *array,
 	u32 chain_h = chain->height;
 	int ret;
 
-	ret = becore_rgbp_crop(array, chain, &crop);
+	ret = becore_rgbp_crop(array, window, chain, &crop);
 	if (ret)
 		return ret;
 	if (!chain_w || !chain_h)
@@ -2510,6 +2511,7 @@ becore_sharpen_geometry_value(const struct becore_raster *array,
 
 int
 becore_yuvnr_geometry_value(const struct becore_raster *array,
+			    const struct becore_rect *window,
 			    const struct becore_raster *chain,
 			    u32 offset, u32 *value)
 {
@@ -2518,7 +2520,7 @@ becore_yuvnr_geometry_value(const struct becore_raster *array,
 	s32 x;
 	s32 y;
 
-	ret = becore_rgbp_crop(array, chain, &crop);
+	ret = becore_rgbp_crop(array, window, chain, &crop);
 	if (ret)
 		return ret;
 
@@ -2544,8 +2546,13 @@ becore_yuvnr_geometry_value(const struct becore_raster *array,
 			  BECORE_YUVNR_BUCKET_SHIFT);
 		return 0;
 	case BECORE_YUVNR_RADIAL_CENTER:
-		x = -(s32)(crop.width >> 1);
-		y = -(s32)(crop.height >> 1);
+		/*
+		 * The centre of the image, which is where the lens is, from
+		 * the crop's corner: the crop's own centre only while the
+		 * crop is centred, as it is until the view is panned.
+		 */
+		x = -(s32)((array->width >> 1) - crop.x);
+		y = -(s32)((array->height >> 1) - crop.y);
 		*value = (((u32)y & BECORE_YUVNR_CENTRE_MASK) << 16) |
 			 ((u32)x & BECORE_YUVNR_CENTRE_MASK);
 		return 0;
@@ -3365,8 +3372,9 @@ static int becore_sc_ratio(const struct becore_device *becore,
 		index = vertical ? BECORE_RGBP_SC_V_RATIO :
 				   BECORE_RGBP_SC_H_RATIO;
 		return becore_rgbp_input_value(becore_rgbp_input_profile(becore),
-					       &becore->array, &becore->chain,
-					       index,
+					       &becore->array,
+					       becore_crop_window(becore),
+					       &becore->chain, index,
 					       becore_rgbp_input_regs[index],
 					       ratio);
 	}
@@ -3589,7 +3597,8 @@ int becore_generated_value(const struct becore_device *becore,
 				return -EINVAL;
 			break;
 		case BECORE_GEN_NR_GEOMETRY:
-			if (becore_yuvnr_geometry_value(&becore->array, &becore->chain,
+			if (becore_yuvnr_geometry_value(&becore->array,
+						becore_crop_window(becore), &becore->chain,
 							reg - BECORE_YUVP_PHYS_BASE,
 							&result))
 				return -EINVAL;
@@ -3628,7 +3637,8 @@ int becore_generated_value(const struct becore_device *becore,
 			result = 0;
 			break;
 		case BECORE_GEN_SHARPEN_GEOMETRY:
-			if (becore_sharpen_geometry_value(&becore->array, &becore->chain,
+			if (becore_sharpen_geometry_value(&becore->array,
+						becore_crop_window(becore), &becore->chain,
 							  reg, &result))
 				return -EINVAL;
 			break;
