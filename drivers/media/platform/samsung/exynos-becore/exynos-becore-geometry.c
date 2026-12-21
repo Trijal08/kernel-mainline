@@ -610,11 +610,12 @@ int becore_chain_for_output(const struct becore_raster *scaled,
  * reasoning rather than on the arithmetic.
  */
 int becore_rgbp_crop(const struct becore_raster *array,
+		     const struct becore_rect *window,
 		     const struct becore_raster *chain,
 		     struct becore_rect *crop)
 {
-	u32 array_w = array->width;
-	u32 array_h = array->height;
+	u32 array_w = window ? window->width : array->width;
+	u32 array_h = window ? window->height : array->height;
 	u32 out_w = chain->width;
 	u32 out_h = chain->height;
 	u32 width;
@@ -656,8 +657,39 @@ int becore_rgbp_crop(const struct becore_raster *array,
 	crop->y = (array_h - crop->height) / 2;
 	if ((crop->x | crop->y) & 1)
 		return -ERANGE;
+	if (window) {
+		crop->x += window->x;
+		crop->y += window->y;
+	}
 
 	return 0;
+}
+
+/*
+ * The window a frame is taken from, if userspace set one and it lies in the
+ * image the producer sends; a window that does not is left alone rather than
+ * clipped, since a clipped one is not the view that was asked for, and the
+ * frame is taken from the whole image.  The parameters block checked it is on
+ * the colour pattern.
+ */
+const struct becore_rect *becore_crop_window(const struct becore_device *becore)
+{
+	const struct becore_rect *window = &becore->params.crop;
+
+	if (!becore->params.crop_valid)
+		return NULL;
+	if (window->x > becore->array.width ||
+	    window->width > becore->array.width - window->x ||
+	    window->y > becore->array.height ||
+	    window->height > becore->array.height - window->y) {
+		dev_warn_ratelimited(becore->dev,
+				     "crop %ux%u@%u,%u is outside the %ux%u image; using all of it\n",
+				     window->width, window->height, window->x, window->y,
+				     becore->array.width, becore->array.height);
+		return NULL;
+	}
+
+	return window;
 }
 
 /*
@@ -668,6 +700,7 @@ int becore_rgbp_crop(const struct becore_raster *array,
  */
 int becore_rgbp_input_value(const struct becore_rgbp_input_profile *profile,
 			    const struct becore_raster *array,
+			    const struct becore_rect *window,
 			    const struct becore_raster *chain,
 			    u32 index, u32 reg, u32 *value)
 {
@@ -690,7 +723,7 @@ int becore_rgbp_input_value(const struct becore_rgbp_input_profile *profile,
 	case BECORE_RGBP_SC_H_RATIO:
 	case BECORE_RGBP_SC_V_RATIO: {
 		struct becore_rect crop;
-		int ret = becore_rgbp_crop(array, chain, &crop);
+		int ret = becore_rgbp_crop(array, window, chain, &crop);
 
 		if (ret)
 			return ret;
@@ -1276,8 +1309,9 @@ int becore_typed_value(struct becore_device *becore,
 {
 	if (id == BECORE_RGBP)
 		return becore_rgbp_input_value(becore_rgbp_input_profile(becore),
-					       &becore->array, &becore->chain,
-					       index, reg, value);
+					       &becore->array,
+					       becore_crop_window(becore),
+					       &becore->chain, index, reg, value);
 	if (id == BECORE_YUVP)
 		return becore_yuvp_output_value(becore, index, reg, value);
 
@@ -1369,7 +1403,7 @@ int becore_geometry_ratios(struct device *dev,
 	u32 ratio;
 	int ret;
 
-	ret = becore_rgbp_crop(array, chain, &crop);
+	ret = becore_rgbp_crop(array, NULL, chain, &crop);
 	if (ret) {
 		if (dev)
 			dev_err(dev, "no crop of %ux%u reaches a %ux%u chain\n",
@@ -1377,7 +1411,7 @@ int becore_geometry_ratios(struct device *dev,
 				chain->width, chain->height);
 		return ret;
 	}
-	ret = becore_yuvnr_geometry_value(array, chain,
+	ret = becore_yuvnr_geometry_value(array, NULL, chain,
 					  BECORE_YUVNR_BINNING, &ratio);
 	if (ret) {
 		if (dev)
