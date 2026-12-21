@@ -3142,9 +3142,10 @@
 				     "google,gs301-cmu-misc";
 			reg = <0x10010000 0x10000>;
 			#clock-cells = <1>;
-			clocks = <&cmu_top CLK_DOUT_CMU_MISC_BUS>,
-				 <&cmu_top CLK_DOUT_CMU_MISC_SSS>;
-			clock-names = "bus", "sss";
+			clocks = <&cmu_top CLK_DOUT_CMU_MISC_NOC>,
+				 <&cmu_top CLK_DOUT_CMU_MISC_SC>,
+				 <&ext_24_5m>;
+			clock-names = "bus", "sss", "oscclk";
 			samsung,sysreg = <&sysreg_misc>;
 		};
 
@@ -3320,7 +3321,7 @@
 			reg = <0x10800000 0x10000>;
 			#clock-cells = <1>;
 			clocks = <&ext_24_5m>,
-				 <&cmu_top CLK_DOUT_CMU_PERIC0_BUS>,
+				 <&cmu_top CLK_DOUT_CMU_PERIC0_NOC>,
 				 <&cmu_top CLK_DOUT_CMU_PERIC0_IP>;
 			clock-names = "oscclk", "bus", "ip";
 			samsung,sysreg = <&sysreg_peric0>;
@@ -3908,7 +3909,7 @@
 			reg = <0x10c00000 0x10000>;
 			#clock-cells = <1>;
 			clocks = <&ext_24_5m>,
-				 <&cmu_top CLK_DOUT_CMU_PERIC1_BUS>,
+				 <&cmu_top CLK_DOUT_CMU_PERIC1_NOC>,
 				 <&cmu_top CLK_DOUT_CMU_PERIC1_IP>;
 			clock-names = "oscclk", "bus", "ip";
 			samsung,sysreg = <&sysreg_peric1>;
@@ -4345,9 +4346,9 @@
 			#clock-cells = <1>;
 
 			clocks = <&ext_24_5m>,
-				 <&cmu_top CLK_DOUT_CMU_HSI0_BUS>,
+				 <&cmu_top CLK_DOUT_CMU_HSI0_NOC>,
 				 <&cmu_top CLK_DOUT_CMU_HSI0_DPGTC>,
-				 <&cmu_top CLK_DOUT_CMU_HSI0_USB31DRD>,
+				 <&cmu_top CLK_DOUT_CMU_HSI0_USB32DRD>,
 				 <&cmu_top CLK_DOUT_CMU_HSI0_USBDPDBG>;
 			clock-names = "oscclk", "bus", "dpgtc", "usb31drd",
 				      "usbdpdbg";
@@ -4612,7 +4613,7 @@
 			reg = <0x12000000 0x10000>;
 			#clock-cells = <1>;
 			clocks = <&ext_24_5m>,
-				 <&cmu_top CLK_DOUT_CMU_HSI1_BUS>,
+				 <&cmu_top CLK_DOUT_CMU_HSI1_NOC>,
 				 <&cmu_top CLK_DOUT_CMU_HSI1_PCIE>;
 			clock-names = "oscclk", "bus", "pcie";
 			samsung,sysreg = <&sysreg_hsi1>;
@@ -4767,7 +4768,7 @@
 			reg = <0x13000000 0x10000>;
 			#clock-cells = <1>;
 			clocks = <&ext_24_5m>,
-				 <&cmu_top CLK_DOUT_CMU_HSI2_BUS>,
+				 <&cmu_top CLK_DOUT_CMU_HSI2_NOC>,
 				 <&cmu_top CLK_DOUT_CMU_HSI2_PCIE>,
 				 <&cmu_top CLK_DOUT_CMU_HSI2_UFS_EMBD>,
 				 <&cmu_top CLK_DOUT_CMU_HSI2_MMC_CARD>;
@@ -5348,7 +5349,7 @@
 			#clock-cells = <1>;
 
 			clocks = <&ext_26m>,
-				 <&cmu_top CLK_DOUT_CMU_DPU_BUS>,
+				 <&cmu_top CLK_DOUT_CMU_DPUB_NOC>,
 				 <&cmu_top CLK_DOUT_CMU_SHARED0_DIV4>;
 			clock-names = "oscclk", "bus", "dsim";
 			samsung,sysreg = <&sysreg_dpu>;

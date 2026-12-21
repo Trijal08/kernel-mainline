@@ -5134,7 +5134,7 @@ CLK_CON_DIV_DIV_CLK_HSI1_NOCP,
 	HSI1_CMU_HSI1_CONTROLLER_OPTION,
 };
 
-PNAME(mout_hsi1_noc_user_p)  = { "oscclk", "dout_cmu_hsi1_bus" };
+PNAME(mout_hsi1_noc_user_p)  = { "oscclk", "dout_cmu_hsi1_noc" };
 PNAME(mout_hsi1_pcie_user_p) = { "oscclk", "dout_cmu_hsi1_pcie" };
 
 static const struct samsung_mux_clock hsi1_mux_clks[] __initconst = {
