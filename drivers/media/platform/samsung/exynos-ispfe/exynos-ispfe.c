@@ -220,9 +220,8 @@ static const struct ispfe_link_channel ispfe_channels_s5kgn8[] = {
  * The Pixel 9 Pro's sensors, as the stock device programs their links: the
  * IMX858s send their phase-detect rows on VC1 (684 of them in the one mode
  * the driver has), and the S5KGNK sends 768 there and four rows of embedded
- * data on VC0.  Neither phase-detect height is ISPFE_PD_HEIGHT, so neither
- * gets a phase-detect channel; the slots are configured so the link accepts
- * what arrives.
+ * data on VC0.  The phase-detect channel is the one on VC1, whatever its
+ * height: the line memory is told that height when it is armed.
  */
 static const struct ispfe_link_channel ispfe_channels_imx858[] = {
 	{ CSIS_ISPCFG_IMAGE, ISPFE_CHANNEL_STREAM_HEIGHT },
@@ -1739,13 +1738,14 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.width = 4080, .height = 3072, .stride = 8160,
 		.recipe_bytes = ISPFE_PDMA_CAIMITO_REAR_RECIPE_BYTES,
 		.blocks_bytes = ISPFE_PDMA_CAIMITO_REAR_BLOCKS_BYTES,
+		.pd_stats = true,
 		.backend_output = true,
 		.backend_recipe = true,
-		.lmp_wbg = &ispfe_lmp_wbg_backend,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
 		.fixed_resources = true,
 		.required_loch = 0,
 		.required_fcctx = 3,
-		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_IMX712,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
 	},
 	{
 		.cmds = ispfe_pdma_mainbe_recipe,
@@ -6854,8 +6854,7 @@ static int ispfe_pd_channel(const struct ispfe_source *src)
 
 	for (i = 0; i < src->num_channels; i++)
 		if (src->channels[i].config ==
-		    (CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1)) &&
-		    src->channels[i].height == ISPFE_PD_HEIGHT)
+		    (CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1)))
 			return i;
 
 	return -1;
@@ -6956,7 +6955,8 @@ static void ispfe_pd_start(struct ispfe_device *ispfe)
 		       LOCH_SOURCE_COMMON,
 		       ctx + LOCH_SOURCE);
 	writel_relaxed(0, ctx + LOCH_ZERO);
-	writel_relaxed(CSIS_ISP_RESOL(ispfe->active.width, ISPFE_PD_HEIGHT),
+	writel_relaxed(CSIS_ISP_RESOL(ispfe->active.width,
+				      ispfe->active.channels[ispfe->pd_channel].height),
 		       ctx + LOCH_RESOL);
 	writel_relaxed(LOCH_CFG2_VAL, ctx + LOCH_CFG2);
 }
@@ -8264,6 +8264,15 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	    ispfe_pd_channel(&source) < 0) {
 		dev_err(ispfe->dev,
 			"PDMA recipe expects a phase-detect stream this camera does not send\n");
+		return -EINVAL;
+	}
+	/* The raw phase-detect destination is sized for ISPFE_PD_HEIGHT rows. */
+	if (ispfe->prog->pd_output &&
+	    source.channels[ispfe_pd_channel(&source)].height != ISPFE_PD_HEIGHT) {
+		dev_err(ispfe->dev,
+			"PDMA recipe writes %u phase-detect rows, the camera sends %u\n",
+			ISPFE_PD_HEIGHT,
+			source.channels[ispfe_pd_channel(&source)].height);
 		return -EINVAL;
 	}
 	/*
