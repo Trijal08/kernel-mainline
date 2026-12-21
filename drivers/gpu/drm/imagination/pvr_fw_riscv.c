@@ -4,7 +4,6 @@
 #include "pvr_device.h"
 #include "pvr_fw.h"
 #include "pvr_fw_info.h"
-#include "pvr_fw_mips.h"
 #include "pvr_gem.h"
 #define PVR_FW_RISCV_INTERNAL_H_EXPLICIT_INCLUDE
 #include "pvr_fw_riscv_internal.h"
