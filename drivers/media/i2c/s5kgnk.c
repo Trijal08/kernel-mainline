@@ -27,7 +27,9 @@
 #define S5KGNK_REG_DATA		CCI_REG16(0x6f12)
 #define S5KGNK_BURST_MAX	64
 #define S5KGNK_ID		0x08ef
-#define S5KGNK_REG_MODE_SELECT	CCI_REG16(0x0100)
+#define S5KGNK_REG_MODE_SELECT	CCI_REG16(0x0100)	/* high byte: stream; low: orientation */
+#define S5KGNK_MODE_STREAM	0x0100
+#define S5KGNK_REG_ORIENTATION	CCI_REG8(0x0101)	/* bit 0: h mirror, bit 1: v flip */
 #define S5KGNK_REG_EXPOSURE	CCI_REG16(0x0202)
 #define S5KGNK_REG_AGAIN	CCI_REG16(0x0204)
 #define S5KGNK_REG_FLL		CCI_REG16(0x0340)
@@ -4117,7 +4119,19 @@ struct s5kgnk {
 	struct clk *mclk;
 	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_ctrl *exposure, *vblank;
+	struct v4l2_ctrl *hflip, *vflip;
 };
+
+/* Readout order by flip: index = vflip << 1 | hflip, as the array is read */
+static const u32 s5kgnk_codes[] = {
+	MEDIA_BUS_FMT_SGRBG10_1X10, MEDIA_BUS_FMT_SRGGB10_1X10,
+	MEDIA_BUS_FMT_SBGGR10_1X10, MEDIA_BUS_FMT_SGBRG10_1X10,
+};
+
+static unsigned int s5kgnk_orientation(const struct s5kgnk *gnk)
+{
+	return gnk->hflip->val | gnk->vflip->val << 1;
+}
 
 static inline struct s5kgnk *to_s5kgnk(struct v4l2_subdev *sd)
 {
@@ -4130,6 +4144,11 @@ static int s5kgnk_set_ctrl(struct v4l2_ctrl *ctrl)
 	struct device *dev = gnk->sd.dev;
 	int ret = 0;
 
+	if (ctrl->id == V4L2_CID_HFLIP || ctrl->id == V4L2_CID_VFLIP) {
+		struct v4l2_subdev_state *state = v4l2_subdev_get_locked_active_state(&gnk->sd);
+
+		v4l2_subdev_state_get_format(state, 0)->code = s5kgnk_codes[s5kgnk_orientation(gnk)];
+	}
 	if (ctrl->id == V4L2_CID_VBLANK)
 		__v4l2_ctrl_modify_range(gnk->exposure, 4,
 					 S5KGNK_HEIGHT + ctrl->val - S5KGNK_EXPOSURE_MARGIN,
@@ -4147,6 +4166,10 @@ static int s5kgnk_set_ctrl(struct v4l2_ctrl *ctrl)
 		break;
 	case V4L2_CID_VBLANK:
 		cci_write(gnk->regmap, S5KGNK_REG_FLL, S5KGNK_HEIGHT + ctrl->val, &ret);
+		break;
+	case V4L2_CID_HFLIP:
+	case V4L2_CID_VFLIP:
+		cci_write(gnk->regmap, S5KGNK_REG_ORIENTATION, s5kgnk_orientation(gnk), &ret);
 		break;
 	}
 	pm_runtime_put_autosuspend(dev);
@@ -4167,7 +4190,7 @@ static int s5kgnk_init_controls(struct s5kgnk *gnk)
 	if (ret)
 		return ret;
 
-	v4l2_ctrl_handler_init(h, 7);
+	v4l2_ctrl_handler_init(h, 9);
 	c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_PIXEL_RATE, S5KGNK_PIXEL_RATE,
 			      S5KGNK_PIXEL_RATE, 1, S5KGNK_PIXEL_RATE);
 	if (c)
@@ -4183,6 +4206,12 @@ static int s5kgnk_init_controls(struct s5kgnk *gnk)
 					  S5KGNK_FLL - S5KGNK_EXPOSURE_MARGIN, 1, 2000);
 	v4l2_ctrl_new_std(h, &s5kgnk_ctrl_ops, V4L2_CID_ANALOGUE_GAIN, S5KGNK_AGAIN_MIN,
 			  S5KGNK_AGAIN_MAX, 1, 0x40);
+	gnk->hflip = v4l2_ctrl_new_std(h, &s5kgnk_ctrl_ops, V4L2_CID_HFLIP, 0, 1, 1, 0);
+	gnk->vflip = v4l2_ctrl_new_std(h, &s5kgnk_ctrl_ops, V4L2_CID_VFLIP, 0, 1, 1, 0);
+	if (gnk->hflip)
+		gnk->hflip->flags |= V4L2_CTRL_FLAG_MODIFY_LAYOUT;
+	if (gnk->vflip)
+		gnk->vflip->flags |= V4L2_CTRL_FLAG_MODIFY_LAYOUT;
 	v4l2_ctrl_new_fwnode_properties(h, &s5kgnk_ctrl_ops, &props);
 	if (h->error) {
 		ret = h->error;
@@ -4198,14 +4227,14 @@ static int s5kgnk_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 {
 	if (code->index)
 		return -EINVAL;
-	code->code = MEDIA_BUS_FMT_SGRBG10_1X10;
+	code->code = s5kgnk_codes[s5kgnk_orientation(to_s5kgnk(sd))];
 	return 0;
 }
 
 static int s5kgnk_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				  struct v4l2_subdev_frame_size_enum *fse)
 {
-	if (fse->index || fse->code != MEDIA_BUS_FMT_SGRBG10_1X10)
+	if (fse->index || fse->code != s5kgnk_codes[s5kgnk_orientation(to_s5kgnk(sd))])
 		return -EINVAL;
 	fse->min_width = fse->max_width = S5KGNK_WIDTH;
 	fse->min_height = fse->max_height = S5KGNK_HEIGHT;
@@ -4219,7 +4248,7 @@ static int s5kgnk_set_pad_format(struct v4l2_subdev *sd,
 {
 	struct v4l2_mbus_framefmt *f = v4l2_subdev_state_get_format(state, 0);
 
-	f->code = MEDIA_BUS_FMT_SGRBG10_1X10;
+	f->code = s5kgnk_codes[s5kgnk_orientation(to_s5kgnk(sd))];
 	f->width = S5KGNK_WIDTH;
 	f->height = S5KGNK_HEIGHT;
 	f->field = V4L2_FIELD_NONE;
@@ -4327,7 +4356,8 @@ static int s5kgnk_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 	if (!ret)
 		ret = __v4l2_ctrl_handler_setup(&gnk->ctrls);
 	if (!ret)
-		ret = cci_write(gnk->regmap, S5KGNK_REG_MODE_SELECT, 0x0100, NULL);
+		ret = cci_write(gnk->regmap, S5KGNK_REG_MODE_SELECT,
+				S5KGNK_MODE_STREAM | s5kgnk_orientation(gnk), NULL);
 	if (ret)
 		pm_runtime_put_autosuspend(sd->dev);
 	return ret;
@@ -4338,7 +4368,7 @@ static int s5kgnk_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_sta
 {
 	struct s5kgnk *gnk = to_s5kgnk(sd);
 
-	cci_write(gnk->regmap, S5KGNK_REG_MODE_SELECT, 0, NULL);
+	cci_write(gnk->regmap, S5KGNK_REG_MODE_SELECT, s5kgnk_orientation(gnk), NULL);
 	/*
 	 * Power down now rather than after the autosuspend delay: a sensor
 	 * still powered from its last stream does not stream again (its reset
@@ -4456,6 +4486,8 @@ static int s5kgnk_probe(struct i2c_client *client)
 	ret = media_entity_pads_init(&gnk->sd.entity, 1, &gnk->pad);
 	if (ret)
 		goto err_ctrls;
+	/* the flip controls update the active format under the control lock */
+	gnk->sd.state_lock = gnk->ctrls.lock;
 	ret = v4l2_subdev_init_finalize(&gnk->sd);
 	if (ret)
 		goto err_entity;
