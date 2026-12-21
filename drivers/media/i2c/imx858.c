@@ -199,6 +199,7 @@ struct imx858 {
 	struct v4l2_ctrl *hflip, *vflip;
 	bool mirrored;		/* the module's optics flip the image top to bottom (a folded tele) */
 	unsigned int lanes;
+	const struct imx858_mode *loaded;	/* in the sensor since it was powered up */
 };
 
 /* Readout order by flip: index = vflip << 1 | hflip, as the array is read */
@@ -410,13 +411,23 @@ static int imx858_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 	ret = pm_runtime_resume_and_get(sd->dev);
 	if (ret < 0)
 		return ret;
-	ret = cci_multi_reg_write(imx->regmap, imx858_common_regs,
-				  ARRAY_SIZE(imx858_common_regs), NULL);
-	if (!ret && mode->num_regs)
-		ret = cci_multi_reg_write(imx->regmap, mode->regs, mode->num_regs, NULL);
-	/* The mode is for three trios; a module wired with fewer says so */
-	if (!ret)
-		ret = cci_write(imx->regmap, IMX858_REG_CSI_LANE_MODE, imx->lanes - 1, NULL);
+
+	/* The tables survive a stop; a stream within the autosuspend delay keeps them */
+	if (!imx->loaded)
+		ret = cci_multi_reg_write(imx->regmap, imx858_common_regs,
+					  ARRAY_SIZE(imx858_common_regs), NULL);
+	if (!ret && imx->loaded != mode) {
+		imx->loaded = NULL;
+		if (mode->num_regs)
+			ret = cci_multi_reg_write(imx->regmap, mode->regs,
+						  mode->num_regs, NULL);
+		/* The mode is for three trios; a module wired with fewer says so */
+		if (!ret)
+			ret = cci_write(imx->regmap, IMX858_REG_CSI_LANE_MODE,
+					imx->lanes - 1, NULL);
+		if (!ret)
+			imx->loaded = mode;
+	}
 	if (!ret)
 		ret = __v4l2_ctrl_handler_setup(&imx->ctrls);
 	if (!ret)
@@ -495,6 +506,7 @@ static int imx858_power_off(struct device *dev)
 	struct imx858 *imx = to_imx858(dev_get_drvdata(dev));
 	int i;
 
+	imx->loaded = NULL;
 	clk_disable_unprepare(imx->mclk);
 	gpiod_set_value_cansleep(imx->reset, 0);
 	for (i = ARRAY_SIZE(imx858_supplies); i-- > 0;)
