@@ -29,12 +29,17 @@
 #define IMX858_REG_FLL		CCI_REG16(0x0340)
 
 #define IMX858_LLP		7500
-#define IMX858_FLL		7848	/* the 3840x2736 mode's default, 15 fps */
 #define IMX858_FLL_MAX		0xffff
 #define IMX858_EXPOSURE_MARGIN	48
 #define IMX858_AGAIN_MAX	960	/* gain = 1024 / (1024 - code) */
 /* the vendor mode runs 15 fps: measured 14.9 from the WDMA frame-done IRQ */
-#define IMX858_PIXEL_RATE	(IMX858_LLP * IMX858_FLL * 15ULL)
+/* Measured: 15 fps at 7848 lines of IMX858_LLP */
+#define IMX858_PIXEL_RATE	(IMX858_LLP * 7848 * 15ULL)
+/*
+ * The shortest frame both modes take, 30 fps: the image and the phase-detect
+ * rows it interleaves (3024 + 756, 2736 + 684) fit with room to spare.
+ */
+#define IMX858_FLL_MIN		(IMX858_PIXEL_RATE / (IMX858_LLP * 30))
 
 /* Vendor power-up order; delays after each rail. */
 /*
@@ -170,16 +175,16 @@ static const struct cci_reg_sequence imx858_4032x3024_regs[] = {
 
 struct imx858_mode {
 	unsigned int width, height;
-	unsigned int fll;	/* default frame length, in lines */
+	unsigned int fll;	/* default and shortest frame length, in lines */
 	const struct cci_reg_sequence *regs;	/* on top of imx858_common_regs */
 	unsigned int num_regs;
 };
 
 /* Largest first: the full readout is the default */
 static const struct imx858_mode imx858_modes[] = {
-	{ .width = 4032, .height = 3024, .fll = 4965,
+	{ .width = 4032, .height = 3024, .fll = IMX858_FLL_MIN,
 	  .regs = imx858_4032x3024_regs, .num_regs = ARRAY_SIZE(imx858_4032x3024_regs) },
-	{ .width = 3840, .height = 2736, .fll = IMX858_FLL },
+	{ .width = 3840, .height = 2736, .fll = IMX858_FLL_MIN },
 };
 
 struct imx858 {
