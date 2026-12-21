@@ -32,6 +32,8 @@
 };
 
 &hsi2c_4 {
+	clock-frequency = <390000>;
+
 	cam_pp3200_bb: regulator@77 {
 		compatible = "richtek,rt6160";
 		reg = <0x77>;
@@ -140,6 +142,7 @@
  * two trios. Its AF/OIS controller has a reset of its own (gpp24 2).
  */
 &hsi2c_1 {
+	clock-frequency = <950000>;
 	status = "okay";
 
 	rear_tele_camera: camera@33 {
@@ -177,6 +180,7 @@
 
 /* Rear ultrawide ("taotie-uw", Sony IMX858), on CSIS link 1 */
 &hsi2c_2 {
+	clock-frequency = <950000>;
 	status = "okay";
 
 	rear_uw_camera: camera@1a {
@@ -220,11 +224,13 @@
 };
 
 &hsi2c_5 {
+	clock-frequency = <950000>;
 	status = "okay";
 };
 
 /* Front camera ("taotie", a Sony IMX part; model id still to be read) */
 &hsi2c_3 {
+	clock-frequency = <950000>;
 	status = "okay";
 
 	front_camera: camera@1a {
