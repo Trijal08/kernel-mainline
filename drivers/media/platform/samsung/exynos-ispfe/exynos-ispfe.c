@@ -61,6 +61,7 @@
 #include "exynos-ispfe-pdma-program-caimito-front.h"
 #include "exynos-ispfe-pdma-program-caimito-rear.h"
 #include "exynos-ispfe-pdma-program-caimito-uw.h"
+#include "exynos-ispfe-pdma-program-caimito-tele.h"
 
 /*
  * CSIS is licensed Samsung IP that mainline already drives as
@@ -692,7 +693,8 @@ struct ispfe_pdma_desc {
 	    MAX(ISPFE_PDMA_MAINRAW_RECIPE_BYTES,			\
 		MAX(MAX(ISPFE_PDMA_CAIMITO_FRONT_RECIPE_BYTES,		\
 			ISPFE_PDMA_CAIMITO_REAR_RECIPE_BYTES),		\
-		    ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES)))
+		    MAX(ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES,		\
+			ISPFE_PDMA_CAIMITO_TELE_RECIPE_BYTES))))
 #define PDMA_SLOT_STRIDE		ALIGN(ISPFE_PDMA_MAX_RECIPE_BYTES,\
 					      PAGE_SIZE)
 #define PDMA_PROGRAMS_SIZE		(PDMA_SLOTS * PDMA_SLOT_STRIDE)
@@ -1619,6 +1621,13 @@ struct ispfe_pdma_program {
 	bool backend_output;
 	bool patch_backend_output;
 	bool backend_recipe;
+	/*
+	 * The mosaic it was captured for, or 0 for a program that is the only
+	 * one at its size. A program carries the line memory's idea of the
+	 * mosaic and of where the phase-detect sites are, so two cameras at the
+	 * same size reading out in different orders need one each.
+	 */
+	u32 code;
 	const struct ispfe_lmp_wbg_profile *lmp_wbg;
 	bool fixed_resources;
 	u8 required_loch;
@@ -1756,7 +1765,7 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.required_loch = 0,
 		.required_fcctx = 3,
 		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
-	},	{	/* Pixel 9 Pro rear ultrawide and tele IMX858, re-based onto the ultrawide's capture */
+	},	{	/* Pixel 9 Pro rear ultrawide IMX858, re-based onto its own capture */
 		.cmds = ispfe_pdma_caimito_uw_recipe,
 		.num_cmds = ARRAY_SIZE(ispfe_pdma_caimito_uw_recipe),
 		.relocs = ispfe_pdma_caimito_uw_relocs,
@@ -1769,6 +1778,26 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.pd_stats = true,
 		.backend_output = true,
 		.backend_recipe = true,
+		.code = MEDIA_BUS_FMT_SRGGB10_1X10,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},	{	/* Pixel 9 Pro rear tele IMX858, re-based onto its own capture */
+		.cmds = ispfe_pdma_caimito_tele_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_caimito_tele_recipe),
+		.relocs = ispfe_pdma_caimito_tele_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_caimito_tele_relocs),
+		.inputs = ispfe_pdma_caimito_tele_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_caimito_tele_inputs),
+		.width = 4032, .height = 3024, .stride = 8064,
+		.recipe_bytes = ISPFE_PDMA_CAIMITO_TELE_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_CAIMITO_TELE_BLOCKS_BYTES,
+		.pd_stats = true,
+		.backend_output = true,
+		.backend_recipe = true,
+		.code = MEDIA_BUS_FMT_SGBRG10_1X10,
 		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
 		.fixed_resources = true,
 		.required_loch = 0,
@@ -1813,16 +1842,19 @@ static_assert(ISPFE_PDMA_MAINRAW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_FRONT_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_REAR_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+static_assert(ISPFE_PDMA_CAIMITO_TELE_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 
-/* The recipe for a geometry, or NULL if none was captured for it. */
+/* The recipe for a geometry and mosaic, or NULL if none was captured for it. */
 static const struct ispfe_pdma_program *ispfe_program_for(u32 width, u32 height,
-						  bool backend_recipe)
+						  u32 code, bool backend_recipe)
 {
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(ispfe_pdma_programs); i++)
 		if (ispfe_pdma_programs[i].width == width &&
 		    ispfe_pdma_programs[i].height == height &&
+		    (!ispfe_pdma_programs[i].code ||
+		     ispfe_pdma_programs[i].code == code) &&
 		    ispfe_pdma_programs[i].backend_recipe == backend_recipe)
 			return &ispfe_pdma_programs[i];
 
@@ -8154,6 +8186,7 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	u32 backend_recipe = ispfe->backend_recipe;
 	bool pdma_program_override = ispfe->pdma_program_override;
 	struct ispfe_lmp_wbg_profile lmp_wbg = {};
+	u32 code;
 	int ret;
 
 	/* A new attempt invalidates every result published by an older session. */
@@ -8171,6 +8204,7 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	fmt = v4l2_subdev_state_get_format(state, ispfe->source_pad);
 	source.width = fmt->width;
 	source.height = fmt->height;
+	code = fmt->code;
 	v4l2_subdev_unlock_state(state);
 
 	/*
@@ -8183,7 +8217,7 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 		pdma_program_override = false;
 	}
 
-	ispfe->prog = ispfe_program_for(source.width, source.height,
+	ispfe->prog = ispfe_program_for(source.width, source.height, code,
 					backend_recipe);
 	if (!ispfe->prog) {
 		dev_err(ispfe->dev,
@@ -10072,7 +10106,7 @@ static void ispfe_fill_pix(const struct v4l2_mbus_framefmt *fmt,
 	 * -- 4224 for 2104 pixels, not 4208 -- so reporting width * 2 would
 	 * under-size every buffer by sixteen bytes a line.
 	 */
-	prog = ispfe_program_for(pix->width, pix->height, false);
+	prog = ispfe_program_for(pix->width, pix->height, fmt->code, false);
 	pix->bytesperline = prog ? prog->stride :
 			    pix->width * ISPFE_BYTES_PER_PIXEL;
 	pix->sizeimage = pix->bytesperline * pix->height;
