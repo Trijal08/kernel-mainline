@@ -55,6 +55,7 @@
 		aoc = <&aoc>;
 		shutdown-gpios = <&gpn8 0 GPIO_ACTIVE_HIGH>;	  /* BT_REG_ON */
 		device-wakeup-gpios = <&gpn9 0 GPIO_ACTIVE_HIGH>; /* BT_DEV_WAKE */
+		host-wakeup-gpios = <&gpa5 6 GPIO_ACTIVE_HIGH>;	  /* BT_HOST_WAKE */
 		/* BT_REG_ON goes through a flip-flop clocked by this line. */
 		reg-on-latch-gpios = <&gpp24 3 GPIO_ACTIVE_HIGH>;
 	};
