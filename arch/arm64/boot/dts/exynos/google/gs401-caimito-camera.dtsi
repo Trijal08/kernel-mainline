@@ -20,6 +20,14 @@
 		gpio = <&s2mpg14_gpio 0 GPIO_ACTIVE_HIGH>;
 	};
 
+	/* Rear main OIS actuator rail, switched by S2MPG14 gpio 1 (OIS_VM) */
+	cam_ois_vm_main: regulator-cam-ois-vm-main {
+		compatible = "regulator-fixed";
+		regulator-name = "OIS_VM_RCAM";
+		enable-active-high;
+		gpio = <&s2mpg14_gpio 1 GPIO_ACTIVE_HIGH>;
+	};
+
 	cam_pp1350: regulator-cam-pp1350 {
 		compatible = "regulator-fixed";
 		regulator-name = "PP1350_CAM";
@@ -214,7 +222,7 @@
 	};
 };
 
-/* Rear main camera ("boitata", Samsung S5KGNK). OIS left off. */
+/* Rear main camera ("boitata", Samsung S5KGNK), with its OIS */
 &hsi2c_5 {
 	rear_camera: camera@3d {
 		compatible = "samsung,s5kgnk";
@@ -254,5 +262,14 @@
 		reg = <0x0c>;
 		vdd-supply = <&slg51002_ldo4>;
 		vio-supply = <&s_ldo12_reg>;
+	};
+
+	/* Its stabilisation, which runs whenever the sensor powers the module */
+	rear_ois: ois@24 {
+		compatible = "onnn,lc898130";
+		reg = <0x24>;
+		avdd-supply = <&slg51002_ldo5>;
+		iovdd-supply = <&s_ldo12_reg>;
+		vm-supply = <&cam_ois_vm_main>;
 	};
 };
