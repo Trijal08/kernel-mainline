@@ -217,20 +217,21 @@ static int aw88461_set_volume(struct aw88461 *amp, unsigned int attenuation)
 				  min(attenuation, (unsigned int)AW88461_MUTE_VOL));
 }
 
-static int aw88461_fade(struct aw88461 *amp, int from, int to,
+static int aw88461_fade(struct aw88461 *amp, int start, int target,
 			unsigned int delay_us)
 {
-	int step = from < to ? AW88461_FADE_STEP : -AW88461_FADE_STEP;
+	int increment = start < target ? AW88461_FADE_STEP : -AW88461_FADE_STEP;
 	int ret;
 
-	while (from != to) {
-		ret = aw88461_set_volume(amp, from);
+	while (start != target) {
+		ret = aw88461_set_volume(amp, start);
 		if (ret)
 			return ret;
 		usleep_range(delay_us, delay_us + AW88461_FADE_SLACK_US);
-		from = step > 0 ? min(from + step, to) : max(from + step, to);
+		start = increment > 0 ? min(start + increment, target)
+				      : max(start + increment, target);
 	}
-	return aw88461_set_volume(amp, to);
+	return aw88461_set_volume(amp, target);
 }
 
 static int aw88461_stop(struct aw88461 *amp)
@@ -244,25 +245,29 @@ static int aw88461_stop(struct aw88461 *amp)
 	ret = regmap_update_bits(map, AW88461_SYSCTRL,
 				 AW88461_ULS_HMUTE, AW88461_ULS_HMUTE);
 	if (ret)
-		return aw88461_down(amp, ret);
+		goto down;
 	ret = aw88461_fade(amp, AW88461_MUTE_VOL - amp->volume,
 			   AW88461_MUTE_VOL, AW88461_FADE_OUT_STEP_US);
 	if (ret)
-		return aw88461_down(amp, ret);
+		goto down;
 	ret = regmap_update_bits(map, AW88461_SYSCTRL, AW88461_HMUTE, AW88461_HMUTE);
 	if (ret)
-		return aw88461_down(amp, ret);
+		goto down;
 	usleep_range(AW88461_MUTE_DELAY_US,
 		     AW88461_MUTE_DELAY_US + AW88461_MUTE_DELAY_SLACK_US);
 	ret = regmap_update_bits(map, AW88461_SYSCTRL, AW88461_TXEN, 0);
 	if (ret)
-		return aw88461_down(amp, ret);
+		goto down;
 	usleep_range(AW88461_TXEN_DELAY_US,
 		     AW88461_TXEN_DELAY_US + AW88461_DELAY_SLACK_US);
 	ret = regmap_update_bits(map, AW88461_SYSCTRL,
 				 AW88461_AMPPD | AW88461_PWDN,
 				 AW88461_AMPPD | AW88461_PWDN);
-	return ret ? aw88461_down(amp, ret) : 0;
+	if (ret)
+		goto down;
+	return 0;
+down:
+	return aw88461_down(amp, ret);
 }
 
 static bool aw88461_active(struct aw88461 *amp)
