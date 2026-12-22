@@ -732,7 +732,7 @@ static void becore_buf_queue(struct vb2_buffer *vb)
 	spin_unlock_irq(&becore->queue_lock);
 
 	if (READ_ONCE(becore->video_streaming))
-		schedule_work(&becore->video_work);
+		queue_work(becore->video_wq, &becore->video_work);
 }
 
 static int becore_start_streaming(struct vb2_queue *q, unsigned int count)
@@ -871,7 +871,7 @@ static int becore_start_streaming(struct vb2_queue *q, unsigned int count)
 	 * is protected a step earlier now, by the reservation taken before the
 	 * walk.
 	 */
-	schedule_work(&becore->video_work);
+	queue_work(becore->video_wq, &becore->video_work);
 
 	return 0;
 
