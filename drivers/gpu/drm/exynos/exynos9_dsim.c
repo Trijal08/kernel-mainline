@@ -856,7 +856,14 @@ static int zuma_dsim_host_attach(struct mipi_dsi_host *host,
 		return dev_err_probe(dsim->dev, PTR_ERR(bridge),
 				     "failed to find panel bridge\n");
 	dsim->panel_bridge = bridge;
-	dsim->refresh_bridge = of_drm_find_and_get_bridge(device->dev.of_node);
+
+	/* A panel without a bridge of its own has just that of its drm_panel */
+	bridge = of_drm_find_and_get_bridge(device->dev.of_node);
+	if (bridge && drm_bridge_is_panel(bridge)) {
+		drm_bridge_put(bridge);
+		bridge = NULL;
+	}
+	dsim->refresh_bridge = bridge;
 
 	/* Nothing of the DRM device shows up until there is a panel. */
 	return component_add(dsim->dev, &zuma_dsim_component_ops);
