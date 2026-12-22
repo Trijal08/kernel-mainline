@@ -503,6 +503,7 @@ int edgetpu_client_open(struct edgetpu_file *ef)
 	struct drm_gpu_scheduler *sched = &ef->sched;
 	struct drm_sched_init_args args = {
 		.ops = &edgetpu_sched_ops,
+		.submit_wq = etdev->sched_wq,
 		.num_rqs = DRM_SCHED_PRIORITY_COUNT,
 		.credit_limit = EDGETPU_VII_CREDITS,
 		.timeout = VII_TIMEOUT,

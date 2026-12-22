@@ -25,12 +25,14 @@
 #include <linux/pm_runtime.h>
 #include <linux/property.h>
 #include <linux/soc/samsung/exynos-gsa.h>
+#include <linux/workqueue.h>
 #include <drm/drm_accel.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_file.h>
 #include <drm/drm_gem.h>
 #include <drm/drm_gem_shmem_helper.h>
 #include <drm/drm_ioctl.h>
+#include <drm/drm_managed.h>
 #include <drm/edgetpu_accel.h>
 
 #include "edgetpu.h"
@@ -198,6 +200,11 @@ static void edgetpu_put_gsa(void *data)
 	put_device(etdev->gsa);
 }
 
+static void edgetpu_destroy_wq(struct drm_device *drm, void *wq)
+{
+	destroy_workqueue(wq);
+}
+
 static int edgetpu_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -218,6 +225,17 @@ static int edgetpu_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	ret = devm_mutex_init(dev, &etdev->clients_lock);
+	if (ret)
+		return ret;
+
+	/*
+	 * An inference is many short commands, each waited for, so a command
+	 * goes out from the CPU that submits it rather than from an idle one.
+	 */
+	etdev->sched_wq = alloc_workqueue("edgetpu", WQ_HIGHPRI | WQ_MEM_RECLAIM | WQ_PERCPU, 0);
+	if (!etdev->sched_wq)
+		return -ENOMEM;
+	ret = drmm_add_action_or_reset(&etdev->drm, edgetpu_destroy_wq, etdev->sched_wq);
 	if (ret)
 		return ret;
 
