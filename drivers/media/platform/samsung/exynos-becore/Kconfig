@@ -8,6 +8,8 @@ config VIDEO_EXYNOS_BECORE
 	depends on VIDEO_DEV
 	select MEDIA_CONTROLLER
 	select V4L2_ISP
+	select V4L2_MEM2MEM_DEV
+	select VIDEOBUF2_DMA_CONTIG
 	select VIDEOBUF2_VMALLOC
 	help
 	  Bring-up driver for the RGBP, MCFP and YUVP image processors in
@@ -20,6 +22,9 @@ config VIDEO_EXYNOS_BECORE
 	  YUVP statistics grid, then execute one offline frame into a driver-owned
 	  output allocation; that upload path is a bring-up oracle, not a userspace
 	  camera ABI.
+
+	  It also exposes the back end's GDC, which warps a frame through a grid
+	  of vertex displacements, as a memory-to-memory device.
 
 	  This is built-in because removal cannot be aborted if a processor fails
 	  to reset before its power domains are switched off.
