@@ -1020,6 +1020,18 @@ config VIDEO_DW9807_VCM
 	  capability. This is designed for linear control of
 	  voice coil motors, controlled via I2C serial interface.
 
+config VIDEO_LC898130
+	tristate "LC898130 optical image stabilisation support"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  This is a driver for the onsemi LC898130 optical image
+	  stabilisation controller. It powers the actuator and starts
+	  stabilisation whenever the camera module it serves is powered.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called lc898130.
+
 config VIDEO_SEM1215
 	tristate "SEM1215SA lens focus support"
 	depends on GPIOLIB
