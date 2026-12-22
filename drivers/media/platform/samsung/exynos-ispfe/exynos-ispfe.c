@@ -670,7 +670,7 @@ struct ispfe_pdma_desc {
  */
 #define ISPFE_CREDIT_LATENCY_DEFAULT	1
 
-#define PDMA_BUF_SLOTS			4
+#define PDMA_BUF_SLOTS			9
 /*
  * One more, aimed at a buffer nobody reads.  The receiver runs continuously, so
  * every frame boundary needs a program whether or not userspace has a buffer
@@ -6574,8 +6574,8 @@ static void ispfe_backend_queue_drain(struct ispfe_device *ispfe)
  * say so, and they are not the same argument.
  *
  * The local two are counted: a buffer is not idle for exactly as long as its
- * back-end slot is a producer's, and PDMA_BUF_SLOTS is four against the back
- * end's three input slots (BECORE_INPUT_SLOT_COUNT, its own private constant,
+ * back-end slot is a producer's, and PDMA_BUF_SLOTS is nine against the back
+ * end's eight input slots (BECORE_INPUT_SLOT_COUNT, its own private constant,
  * so nothing here can assert it), leaving one program slot and one buffer
  * always spare.
  *

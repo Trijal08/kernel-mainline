@@ -1903,53 +1903,36 @@ int becore_ltm_grid_write(struct becore_device *becore, const __s32 *slope,
 
 static void becore_free_shared_input(struct becore_device *becore)
 {
-	unsigned int i;
+	struct becore_dma_buffer *pool = &becore->input_pool;
 
-	for (i = 0; i < BECORE_INPUT_SLOT_COUNT; i++) {
-		struct becore_dma_buffer *input = &becore->inputs[i].buffer;
-
-		if (input->cpu)
-			dma_vunmap_noncontiguous(becore->dev, input->cpu);
-		if (input->sgt)
-			dma_free_noncontiguous(becore->dev, input->size,
-					       input->sgt, DMA_BIDIRECTIONAL);
-		input->cpu = NULL;
-		input->sgt = NULL;
-		input->dma = 0;
-		input->size = 0;
-		input->staged_bytes = 0;
-	}
+	if (pool->cpu)
+		dma_vunmap_noncontiguous(becore->dev, pool->cpu);
+	if (pool->sgt)
+		dma_free_noncontiguous(becore->dev, pool->size, pool->sgt,
+				       DMA_BIDIRECTIONAL);
+	memset(pool, 0, sizeof(*pool));
 }
 
 static int becore_alloc_shared_input(struct becore_device *becore)
 {
-	unsigned int i;
-	int ret;
+	struct becore_dma_buffer *pool = &becore->input_pool;
+	int ret = -ENOMEM;
 
-	for (i = 0; i < BECORE_INPUT_SLOT_COUNT; i++) {
-		struct becore_dma_buffer *input = &becore->inputs[i].buffer;
+	becore->input_capacity = becore_input_allocation_size(&becore->array);
+	pool->size = ALIGN(becore->input_capacity, SZ_64K) *
+		     BECORE_INPUT_POOL_FRAMES;
+	pool->sgt = dma_alloc_noncontiguous(becore->dev, pool->size,
+					    DMA_BIDIRECTIONAL, GFP_KERNEL, 0);
+	if (!pool->sgt)
+		goto err_free;
 
-		input->size = becore_input_allocation_size(&becore->array);
-		input->sgt = dma_alloc_noncontiguous(becore->dev, input->size,
-						     DMA_BIDIRECTIONAL,
-						     GFP_KERNEL, 0);
-		if (!input->sgt) {
-			ret = -ENOMEM;
-			goto err_free;
-		}
-
-		input->dma = sg_dma_address(input->sgt->sgl);
-		input->cpu = dma_vmap_noncontiguous(becore->dev, input->size,
-						    input->sgt);
-		if (!input->cpu) {
-			ret = -ENOMEM;
-			goto err_free;
-		}
-		if (upper_32_bits(input->dma) ||
-		    upper_32_bits(input->dma + input->size - 1)) {
-			ret = -ERANGE;
-			goto err_free;
-		}
+	pool->dma = sg_dma_address(pool->sgt->sgl);
+	pool->cpu = dma_vmap_noncontiguous(becore->dev, pool->size, pool->sgt);
+	if (!pool->cpu)
+		goto err_free;
+	if (upper_32_bits(pool->dma) || upper_32_bits(pool->dma + pool->size - 1)) {
+		ret = -ERANGE;
+		goto err_free;
 	}
 
 	return 0;
@@ -1957,7 +1940,39 @@ static int becore_alloc_shared_input(struct becore_device *becore)
 err_free:
 	becore_free_shared_input(becore);
 	return dev_err_probe(becore->dev, ret,
-			     "cannot allocate Bayer input slot %u\n", i);
+			     "cannot allocate the Bayer input pool\n");
+}
+
+/*
+ * Divide the pool into slots for frames of the array in force.  Only between
+ * streams, when no slot is anybody's.
+ */
+void becore_input_split(struct becore_device *becore)
+{
+	struct becore_dma_buffer *pool = &becore->input_pool;
+	size_t size = ALIGN(becore_input_allocation_size(&becore->array), SZ_64K);
+	unsigned int i;
+
+	lockdep_assert_held(&becore->lock);
+
+	if (becore->inputs[0].buffer.size == size)
+		return;
+
+	/* What the debugfs path staged was laid out for the slots there were */
+	if (becore->inputs[0].cpu_dirty) {
+		dma_sync_sgtable_for_device(becore->dev, pool->sgt,
+					    DMA_BIDIRECTIONAL);
+		becore->inputs[0].cpu_dirty = false;
+	}
+
+	becore->input_slots = min_t(size_t, pool->size / size,
+				    BECORE_INPUT_SLOT_COUNT);
+	for (i = 0; i < becore->input_slots; i++)
+		becore->inputs[i].buffer = (struct becore_dma_buffer) {
+			.cpu = pool->cpu + i * size,
+			.dma = pool->dma + i * size,
+			.size = size,
+		};
 }
 
 /*
@@ -2156,6 +2171,8 @@ static int becore_alloc_diagnostic(struct becore_device *becore)
 	ret = becore_alloc_shared_input(becore);
 	if (ret)
 		return ret;
+	scoped_guard(mutex, &becore->lock)
+		becore_input_split(becore);
 	ret = becore_alloc_dma_buffer(becore, &becore->grid,
 				      BECORE_GRID_SIZE, "YUVP grid");
 	if (ret)
@@ -2230,7 +2247,6 @@ exynos_becore_input_map(struct device *backend, struct device *producer,
 {
 	struct becore_device *becore;
 	struct exynos_becore_input *input;
-	unsigned int i;
 	int ret;
 
 	/*
@@ -2243,7 +2259,7 @@ exynos_becore_input_map(struct device *backend, struct device *producer,
 	    !ops->stop_streaming || !ops->reserve || !ops->unreserve)
 		return ERR_PTR(-EINVAL);
 	becore = dev_get_drvdata(backend);
-	if (!becore || !becore->inputs[0].buffer.sgt)
+	if (!becore || !becore->input_pool.sgt)
 		return ERR_PTR(-EPROBE_DEFER);
 
 	input = kzalloc_obj(*input, GFP_KERNEL);
@@ -2256,29 +2272,19 @@ exynos_becore_input_map(struct device *backend, struct device *producer,
 	refcount_set(&input->callback_users, 1);
 	init_waitqueue_head(&input->callback_wait);
 
-	for (i = 0; i < BECORE_INPUT_SLOT_COUNT; i++) {
-		struct becore_dma_buffer *slot = &becore->inputs[i].buffer;
-
-		ret = becore_clone_sgtable(&input->sgts[i], slot->sgt);
-		if (ret)
-			goto err_mappings;
-		ret = dma_map_sgtable(producer, &input->sgts[i],
-				      DMA_FROM_DEVICE, 0);
-		if (ret) {
-			sg_free_table(&input->sgts[i]);
-			goto err_mappings;
-		}
-		input->dmas[i] = sg_dma_address(input->sgts[i].sgl);
-		if (input->sgts[i].nents != 1 ||
-		    sg_dma_len(input->sgts[i].sgl) < slot->size ||
-		    upper_32_bits(input->dmas[i]) ||
-		    upper_32_bits(input->dmas[i] + slot->size - 1)) {
-			ret = -ERANGE;
-			dma_unmap_sgtable(producer, &input->sgts[i],
-					  DMA_FROM_DEVICE, 0);
-			sg_free_table(&input->sgts[i]);
-			goto err_mappings;
-		}
+	ret = becore_clone_sgtable(&input->sgt, becore->input_pool.sgt);
+	if (ret)
+		goto err_input;
+	ret = dma_map_sgtable(producer, &input->sgt, DMA_FROM_DEVICE, 0);
+	if (ret)
+		goto err_table;
+	input->dma = sg_dma_address(input->sgt.sgl);
+	if (input->sgt.nents != 1 ||
+	    sg_dma_len(input->sgt.sgl) < becore->input_pool.size ||
+	    upper_32_bits(input->dma) ||
+	    upper_32_bits(input->dma + becore->input_pool.size - 1)) {
+		ret = -ERANGE;
+		goto err_mapping;
 	}
 	mutex_lock(&becore->lock);
 	/*
@@ -2293,24 +2299,23 @@ exynos_becore_input_map(struct device *backend, struct device *producer,
 	if (!becore->video_ready || becore->reset_failed) {
 		ret = -EIO;
 		mutex_unlock(&becore->lock);
-		goto err_mappings;
+		goto err_mapping;
 	}
 	if (becore->input_producer) {
 		ret = -EBUSY;
 		mutex_unlock(&becore->lock);
-		goto err_mappings;
+		goto err_mapping;
 	}
 	becore->input_producer = input;
 	mutex_unlock(&becore->lock);
 
 	return input;
 
-err_mappings:
-	while (i--) {
-		dma_unmap_sgtable(producer, &input->sgts[i],
-				  DMA_FROM_DEVICE, 0);
-		sg_free_table(&input->sgts[i]);
-	}
+err_mapping:
+	dma_unmap_sgtable(producer, &input->sgt, DMA_FROM_DEVICE, 0);
+err_table:
+	sg_free_table(&input->sgt);
+err_input:
 	put_device(input->producer);
 	kfree(input);
 	return ERR_PTR(ret);
@@ -2450,11 +2455,8 @@ void exynos_becore_input_unmap(struct exynos_becore_input *input)
 	}
 	mutex_unlock(&becore->lock);
 
-	for (i = 0; i < BECORE_INPUT_SLOT_COUNT; i++) {
-		dma_unmap_sgtable(input->producer, &input->sgts[i],
-				  DMA_FROM_DEVICE, 0);
-		sg_free_table(&input->sgts[i]);
-	}
+	dma_unmap_sgtable(input->producer, &input->sgt, DMA_FROM_DEVICE, 0);
+	sg_free_table(&input->sgt);
 	put_device(input->producer);
 	WARN_ON_ONCE(!refcount_dec_and_test(&input->callback_users));
 	kfree(input);
@@ -2463,7 +2465,7 @@ EXPORT_SYMBOL_GPL(exynos_becore_input_unmap);
 
 size_t exynos_becore_input_size(struct exynos_becore_input *input)
 {
-	return input->becore->inputs[0].buffer.size;
+	return input->becore->input_capacity;
 }
 EXPORT_SYMBOL_GPL(exynos_becore_input_size);
 
@@ -2576,6 +2578,13 @@ void exynos_becore_input_unregister_graph(struct exynos_becore_input *input)
 }
 EXPORT_SYMBOL_GPL(exynos_becore_input_unregister_graph);
 
+/* Where the producer writes a slot, in its own address space */
+static dma_addr_t becore_input_dma(const struct exynos_becore_input *input,
+				   unsigned int slot)
+{
+	return input->dma + slot * input->becore->inputs[slot].buffer.size;
+}
+
 static struct becore_input_slot *
 becore_input_ticket(struct exynos_becore_input *input,
 		    const struct exynos_becore_input_buffer *buffer)
@@ -2587,7 +2596,7 @@ becore_input_ticket(struct exynos_becore_input *input,
 	slot = &input->becore->inputs[buffer->slot];
 	if (slot->state != BECORE_INPUT_PRODUCER ||
 	    slot->producer_cookie != buffer->cookie ||
-	    input->dmas[buffer->slot] != buffer->dma ||
+	    becore_input_dma(input, buffer->slot) != buffer->dma ||
 	    slot->buffer.size != buffer->size)
 		return NULL;
 
@@ -2615,7 +2624,7 @@ int exynos_becore_input_producer_acquire(struct exynos_becore_input *input,
 		ret = -EIO;
 		goto unlock;
 	}
-	for (i = 0; i < BECORE_INPUT_SLOT_COUNT; i++)
+	for (i = 0; i < becore->input_slots; i++)
 		if (becore->inputs[i].state == BECORE_INPUT_FREE) {
 			slot = &becore->inputs[i];
 			break;
@@ -2632,7 +2641,7 @@ int exynos_becore_input_producer_acquire(struct exynos_becore_input *input,
 	 * costs 2.3 ms over a 27 MB slot and used to run on every frame.
 	 */
 	if (slot->cpu_dirty) {
-		dma_sync_sgtable_for_device(becore->dev, slot->buffer.sgt,
+		dma_sync_sgtable_for_device(becore->dev, becore->input_pool.sgt,
 					    DMA_BIDIRECTIONAL);
 		slot->cpu_dirty = false;
 	}
@@ -2652,7 +2661,7 @@ int exynos_becore_input_producer_acquire(struct exynos_becore_input *input,
 	slot->producer_cookie = cookie;
 	slot->state = BECORE_INPUT_PRODUCER;
 	*buffer = (struct exynos_becore_input_buffer) {
-		.dma = input->dmas[i],
+		.dma = becore_input_dma(input, i),
 		.size = slot->buffer.size,
 		.cookie = cookie,
 		.slot = i,
@@ -3162,7 +3171,7 @@ int becore_run_frame(struct becore_device *becore, u32 input_profile,
 	 */
 	if (becore->run_input->cpu_dirty) {
 		dma_sync_sgtable_for_device(becore->dev,
-					    becore->run_input->buffer.sgt,
+					    becore->input_pool.sgt,
 					    DMA_TO_DEVICE);
 		becore->run_input->cpu_dirty = false;
 	}
