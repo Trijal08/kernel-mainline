@@ -191,7 +191,12 @@ static void aoc_bt_rx_msg(struct aoc_bt *bt, const u8 *data, u32 len)
 		return;
 	id = get_unaligned_le32(data);
 	if (id < AOC_BT_ID_HCI || id >= AOC_BT_ID_HCI + ARRAY_SIZE(types)) {
-		bt_dev_dbg(bt->hdev, "rx message id %u, %u bytes", id, len);
+		/* Not HCI, so not ours to deliver -- but say so: a message
+		 * dropped here is a packet the host never hears of. */
+		bt->hdev->stat.err_rx++;
+		if (net_ratelimit())
+			bt_dev_info(bt->hdev, "rx message id %u, %u bytes: %*ph",
+				    id, len, min_t(u32, len, 24), data);
 		return;
 	}
 	skb = bt_skb_alloc(len - 4, GFP_KERNEL);
@@ -199,6 +204,7 @@ static void aoc_bt_rx_msg(struct aoc_bt *bt, const u8 *data, u32 len)
 		return;
 	hci_skb_pkt_type(skb) = types[id - AOC_BT_ID_HCI];
 	skb_put_data(skb, data + 4, len - 4);
+	bt->hdev->stat.byte_rx += len - 4;
 	hci_recv_frame(bt->hdev, skb);
 }
 
@@ -386,9 +392,10 @@ static void aoc_bt_rx_frames(struct aoc_bt *bt)
 			   bt->xact_id) {
 			bt->xact_status = bt->rx_buf[AOC_BT_FW_STATUS];
 			complete(&bt->xact_done);
-		} else {
-			bt_dev_info(bt->hdev, "rx message type %u, %u bytes",
-				    type, payload);
+		} else if (net_ratelimit()) {
+			bt_dev_info(bt->hdev, "rx message type %u, %u bytes: %*ph",
+				    type, payload, min_t(u32, payload, 24),
+				    bt->rx_buf + bt->fw_hdr_len);
 		}
 
 		memmove(bt->rx_buf, bt->rx_buf + slot, bt->rx_len - slot);
@@ -515,9 +522,12 @@ static int aoc_bt_send_frame(struct hci_dev *hdev, struct sk_buff *skb)
 
 	ret = aoc_bt_tx(bt, AOC_BT_MSG_DATA, pre, sizeof(pre), skb->data,
 			skb->len);
-	if (ret)
+	if (ret) {
+		hdev->stat.err_tx++;
 		return ret;
+	}
 
+	hdev->stat.byte_tx += skb->len;
 	switch (hci_skb_pkt_type(skb)) {
 	case HCI_COMMAND_PKT:
 		hdev->stat.cmd_tx++;
