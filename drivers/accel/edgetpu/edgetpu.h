@@ -30,6 +30,7 @@ struct gsa_hwmgr;
 struct iommu_domain;
 struct sg_table;
 struct regmap;
+struct workqueue_struct;
 
 /* TPU registers, from the start of the TPU block */
 #define EDGETPU_KCI_MBOX			0x30000
@@ -201,6 +202,7 @@ struct edgetpu_ns_region {
  * @clients: open clients, by PASID
  * @pasids: PASIDs in use
  * @vcids: VCIDs in use
+ * @sched_wq: runs the clients' schedulers
  * @vii: VII mailbox, which carries clients' commands
  * @vii_lock: serialises its queues
  * @vii_tail: its command queue tail
@@ -246,6 +248,7 @@ struct edgetpu_dev {
 	struct edgetpu_file *clients[EDGETPU_MAX_CLIENTS + 1];
 	struct ida pasids;
 	struct ida vcids;
+	struct workqueue_struct *sched_wq;
 
 	void __iomem *vii;
 	spinlock_t vii_lock;
