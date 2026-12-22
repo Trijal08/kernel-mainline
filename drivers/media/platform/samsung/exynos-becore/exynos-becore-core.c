@@ -67,6 +67,7 @@
 #include "exynos-becore-regs.h"
 #include "exynos-becore-common.h"
 #include "exynos-becore-recipe.h"
+#include "exynos-becore-gdc.h"
 #include "exynos-becore-gtnr-recipe.h"
 #include "exynos-becore-mcsc-recipe.h"
 #include "exynos-becore-sharpen.h"
@@ -3414,6 +3415,10 @@ static int becore_probe(struct platform_device *pdev)
 	}
 
 	ret = becore_video_init(becore);
+	if (ret)
+		return ret;
+
+	ret = becore_gdc_init(pdev);
 	if (ret)
 		return ret;
 
