@@ -284,8 +284,8 @@ static int edgetpu_probe(struct platform_device *pdev)
 	irq = platform_get_irq_byname(pdev, "vii");
 	if (irq < 0)
 		return irq;
-	ret = devm_request_threaded_irq(dev, irq, NULL, edgetpu_vii_irq, IRQF_ONESHOT,
-					dev_name(dev), etdev);
+	/* Clients wait for each command in turn, so not from a thread */
+	ret = devm_request_irq(dev, irq, edgetpu_vii_irq, 0, dev_name(dev), etdev);
 	if (ret)
 		return ret;
 
