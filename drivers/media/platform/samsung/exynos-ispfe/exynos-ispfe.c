@@ -60,6 +60,8 @@
 #include "exynos-ispfe-pdma-program-main-raw.h"
 #include "exynos-ispfe-pdma-program-caimito-front.h"
 #include "exynos-ispfe-pdma-program-caimito-rear.h"
+#include "exynos-ispfe-pdma-program-caimito-rear-4k.h"
+#include "exynos-ispfe-pdma-program-caimito-rear-fhd.h"
 #include "exynos-ispfe-pdma-program-caimito-uw.h"
 #include "exynos-ispfe-pdma-program-caimito-tele.h"
 
@@ -183,10 +185,27 @@ static_assert(CSIS_ISPCFG_EMBEDDED == 0x0000b048);
  */
 struct ispfe_link_channel {
 	u32 config;
-	/* Rows, or %ISPFE_CHANNEL_STREAM_HEIGHT for the picture itself. */
+	/*
+	 * Rows, or %ISPFE_CHANNEL_STREAM_HEIGHT for the picture itself, or
+	 * %ISPFE_CHANNEL_QUARTER_HEIGHT for a quarter of it.
+	 */
 	u32 height;
 };
 #define ISPFE_CHANNEL_STREAM_HEIGHT	0
+#define ISPFE_CHANNEL_QUARTER_HEIGHT	U32_MAX
+
+static u32 ispfe_channel_rows(const struct ispfe_link_channel *channel,
+			      u32 stream_height)
+{
+	switch (channel->height) {
+	case ISPFE_CHANNEL_STREAM_HEIGHT:
+		return stream_height;
+	case ISPFE_CHANNEL_QUARTER_HEIGHT:
+		return stream_height / 4;
+	default:
+		return channel->height;
+	}
+}
 
 /* As many slots as any camera here sends on, which bounds the table below. */
 #define CSIS_NUM_CHANNELS		3
@@ -219,31 +238,24 @@ static const struct ispfe_link_channel ispfe_channels_s5kgn8[] = {
 	{ CSIS_ISPCFG_EMBEDDED, 4 },
 };
 /*
- * The Pixel 9 Pro's sensors, as the stock device programs their links: the
- * IMX858s send their phase-detect rows on VC1 (684 of them in the 3840x2736
- * mode the front runs in, 756 in the ultrawide and tele's 4032x3024), and the S5KGNK sends 768 there and four rows of embedded
- * data on VC0.  The phase-detect channel is the one on VC1, whatever its
- * height: the line memory is told that height when it is armed.
+ * The Pixel 9 Pro's sensors, as the stock device programs their links: all of
+ * them send their phase-detect rows on VC1, a quarter as many as the picture
+ * has in every mode seen of either sensor, and the S5KGNK sends four rows of
+ * embedded data on VC0 too.  The phase-detect channel is the one on VC1,
+ * whatever its height: the line memory is told that height when it is armed.
  */
 static const struct ispfe_link_channel ispfe_channels_imx858[] = {
 	{ CSIS_ISPCFG_IMAGE, ISPFE_CHANNEL_STREAM_HEIGHT },
-	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), 684 },
-};
-
-/* The rear ultrawide and tele, in the 4032x3024 mode the stock stack runs them in */
-static const struct ispfe_link_channel ispfe_channels_imx858_full[] = {
-	{ CSIS_ISPCFG_IMAGE, ISPFE_CHANNEL_STREAM_HEIGHT },
-	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), 756 },
+	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), ISPFE_CHANNEL_QUARTER_HEIGHT },
 };
 
 static const struct ispfe_link_channel ispfe_channels_s5kgnk[] = {
 	{ CSIS_ISPCFG_IMAGE, ISPFE_CHANNEL_STREAM_HEIGHT },
-	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), 768 },
+	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), ISPFE_CHANNEL_QUARTER_HEIGHT },
 	{ CSIS_ISPCFG_EMBEDDED, 4 },
 };
 static_assert(ARRAY_SIZE(ispfe_channels_imx712) <= CSIS_NUM_CHANNELS);
 static_assert(ARRAY_SIZE(ispfe_channels_imx858) <= CSIS_NUM_CHANNELS);
-static_assert(ARRAY_SIZE(ispfe_channels_imx858_full) <= CSIS_NUM_CHANNELS);
 static_assert(ARRAY_SIZE(ispfe_channels_s5kgnk) <= CSIS_NUM_CHANNELS);
 static_assert(ARRAY_SIZE(ispfe_channels_s5kgn8) <= CSIS_NUM_CHANNELS);
 
@@ -1765,7 +1777,46 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.required_loch = 0,
 		.required_fcctx = 3,
 		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
-	},	{	/* Pixel 9 Pro rear ultrawide IMX858, re-based onto its own capture */
+	},
+	{	/* Pixel 9 Pro rear main S5KGNK cropped to 16:9, re-based onto its own capture */
+		.cmds = ispfe_pdma_caimito_rear_4k_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_caimito_rear_4k_recipe),
+		.relocs = ispfe_pdma_caimito_rear_4k_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_caimito_rear_4k_relocs),
+		.inputs = ispfe_pdma_caimito_rear_4k_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_caimito_rear_4k_inputs),
+		.width = 4080, .height = 2288, .stride = 8160,
+		.recipe_bytes = ISPFE_PDMA_CAIMITO_REAR_4K_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_CAIMITO_REAR_4K_BLOCKS_BYTES,
+		.pd_stats = true,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},
+	{	/* Pixel 9 Pro rear main S5KGNK binned for speed, re-based onto its own capture */
+		.cmds = ispfe_pdma_caimito_rear_fhd_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_caimito_rear_fhd_recipe),
+		.relocs = ispfe_pdma_caimito_rear_fhd_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_caimito_rear_fhd_relocs),
+		.inputs = ispfe_pdma_caimito_rear_fhd_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_caimito_rear_fhd_inputs),
+		.width = 2016, .height = 1136, .stride = 4032,
+		.recipe_bytes = ISPFE_PDMA_CAIMITO_REAR_FHD_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_CAIMITO_REAR_FHD_BLOCKS_BYTES,
+		.pd_stats = true,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},
+	{	/* Pixel 9 Pro rear ultrawide IMX858, re-based onto its own capture */
 		.cmds = ispfe_pdma_caimito_uw_recipe,
 		.num_cmds = ARRAY_SIZE(ispfe_pdma_caimito_uw_recipe),
 		.relocs = ispfe_pdma_caimito_uw_relocs,
@@ -1841,6 +1892,8 @@ static_assert(ISPFE_PDMA_MAINBE_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_MAINRAW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_FRONT_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_REAR_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+static_assert(ISPFE_PDMA_CAIMITO_REAR_4K_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+static_assert(ISPFE_PDMA_CAIMITO_REAR_FHD_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_TELE_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 
@@ -2102,11 +2155,11 @@ static const struct ispfe_link_cfg ispfe_link_cfg_caimito[CSIS_NUM_LINKS] = {
 	[1] = {	/* rear ultrawide */
 		.known = true, .phy = 1, .cam_rate = ISPFE_CAM_RATE_IMX858,
 		.cphy_ana0 = 0x3, .cphy_ana1 = 0xf4a9,
-		ISPFE_CHANNELS(ispfe_channels_imx858_full) },
+		ISPFE_CHANNELS(ispfe_channels_imx858) },
 	[2] = {	/* rear tele */
 		.known = true, .phy = 2, .cam_rate = ISPFE_CAM_RATE_IMX858,
 		.cphy_ana0 = 0x11, .cphy_ana1 = 0xf239,
-		ISPFE_CHANNELS(ispfe_channels_imx858_full) },
+		ISPFE_CHANNELS(ispfe_channels_imx858) },
 	[6] = {	/* front */
 		.known = true, .phy = 5, .cam_rate = ISPFE_CAM_RATE_IMX858,
 		.cphy_ana0 = 0x1, .cphy_ana1 = 0xf23b,
@@ -3366,7 +3419,7 @@ static void ispfe_link_start(struct ispfe_device *ispfe)
 
 	for (i = 0; i < ispfe->active.num_channels; i++) {
 		const struct ispfe_link_channel *ch = &ispfe->active.channels[i];
-		u32 height = ch->height ? ch->height : ispfe->active.height;
+		u32 height = ispfe_channel_rows(ch, ispfe->active.height);
 
 		writel_relaxed(ch->config, link + CSIS_ISP_CONFIG_CH(i));
 		writel_relaxed(CSIS_ISP_RESOL(ispfe->active.width, height),
@@ -7022,7 +7075,8 @@ static void ispfe_pd_start(struct ispfe_device *ispfe)
 		       ctx + LOCH_SOURCE);
 	writel_relaxed(0, ctx + LOCH_ZERO);
 	writel_relaxed(CSIS_ISP_RESOL(ispfe->active.width,
-				      ispfe->active.channels[ispfe->pd_channel].height),
+				      ispfe_channel_rows(&ispfe->active.channels[ispfe->pd_channel],
+							 ispfe->active.height)),
 		       ctx + LOCH_RESOL);
 	writel_relaxed(LOCH_CFG2_VAL, ctx + LOCH_CFG2);
 }
@@ -8357,11 +8411,13 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	}
 	/* The raw phase-detect destination is sized for ISPFE_PD_HEIGHT rows. */
 	if (ispfe->prog->pd_output &&
-	    source.channels[ispfe_pd_channel(&source)].height != ISPFE_PD_HEIGHT) {
+	    ispfe_channel_rows(&source.channels[ispfe_pd_channel(&source)],
+			       source.height) != ISPFE_PD_HEIGHT) {
 		dev_err(ispfe->dev,
 			"PDMA recipe writes %u phase-detect rows, the camera sends %u\n",
 			ISPFE_PD_HEIGHT,
-			source.channels[ispfe_pd_channel(&source)].height);
+			ispfe_channel_rows(&source.channels[ispfe_pd_channel(&source)],
+					   source.height));
 		return -EINVAL;
 	}
 	/*
