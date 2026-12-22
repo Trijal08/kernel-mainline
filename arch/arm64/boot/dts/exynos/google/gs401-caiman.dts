@@ -12,7 +12,7 @@
 #include "gs401-caimito-cs35l41.dtsi"
 #include "gs401-caimito-cs40l26.dtsi"
 #include "gs401-caimito-thermal.dtsi"
-#include "gs401-caimito-charging.dtsi"
+#include "gs401-caimito-pro-charging.dtsi"
 #include "gs401-caimito-pro-camera.dtsi"
 #include "gs401-qbt-udfps.dtsi"
 
