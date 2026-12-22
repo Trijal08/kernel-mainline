@@ -170,7 +170,6 @@ static int vii_push(struct edgetpu_dev *etdev, struct edgetpu_job *job)
 	return 0;
 }
 
-/* Complete a job the firmware has, or had */
 /* Complete a job the firmware has, or had, with its answer */
 static void job_complete(struct edgetpu_job *job, u16 code, s8 cluster, u64 retval)
 {
@@ -672,7 +671,7 @@ int edgetpu_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *fi
 		kfree(job);
 		goto out_sync;
 	}
-	if (job->cmd.dma_address && job->cmd.dma_size)
+	if (READ_ONCE(ef->etdev->dump.on) && job->cmd.dma_address && job->cmd.dma_size)
 		job->desc_bo = gcip_vm_find_bo(&ef->vm, job->cmd.dma_address,
 						  job->cmd.dma_size, &job->desc_offset);
 
