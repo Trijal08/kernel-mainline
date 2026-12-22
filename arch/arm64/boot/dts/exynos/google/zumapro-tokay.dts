@@ -13,6 +13,7 @@
 #include "zumapro-caimito-cs40l26.dtsi"
 #include "zumapro-caimito-thermal.dtsi"
 #include "zumapro-caimito-charging.dtsi"
+#include "zumapro-caimito-camera.dtsi"
 #include "zumapro-qbt-udfps.dtsi"
 
 / {
@@ -28,6 +29,40 @@
 		device_type = "memory";
 		reg = <0x0a 0x80000000 0x80000000>;
 	};
+
+	/* Rear main sensor analog rail, switched by S2MPG14 gpio 2 */
+	cam_vdda_main: regulator-cam-vdda-main {
+		compatible = "regulator-fixed";
+		regulator-name = "VDDA_RCAM";
+		regulator-enable-ramp-delay = <1000>;
+		enable-active-high;
+		gpio = <&s2mpg14_gpio 2 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/*
+ * The rear main camera's analog rail is a switch of its own here, and the
+ * LDO the Pro boards give it feeds the main's OIS instead.  LDO3 and LDO7
+ * are the front camera's.
+ */
+&rear_camera {
+	ldo1-supply = <&cam_vdda_main>;
+	ldo5-supply = <&slg51002_ldo1>;
+};
+
+&slg51002_ldo1 {
+	regulator-min-microvolt = <2900000>;
+	regulator-max-microvolt = <2900000>;
+};
+
+&slg51002_ldo3 {
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+};
+
+&slg51002_ldo7 {
+	regulator-min-microvolt = <1100000>;
+	regulator-max-microvolt = <1100000>;
 };
 
 /* Board identity the AOC firmware reads at boot. */
