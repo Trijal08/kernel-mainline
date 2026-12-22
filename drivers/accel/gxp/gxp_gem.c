@@ -36,7 +36,7 @@ int gxp_ioctl_create_bo(struct drm_device *drm, void *data, struct drm_file *fil
 	if (args->flags & ~DRM_GXP_BO_FIXED || !args->size)
 		return -EINVAL;
 	return gcip_gem_create(file, args->size,
-			       args->flags & DRM_GXP_BO_FIXED ? args->dma_address : 0,
+			       args->flags & DRM_GXP_BO_FIXED ? args->dma_address : 0, false,
 			       &args->handle, &args->dma_address, &args->offset);
 }
 
