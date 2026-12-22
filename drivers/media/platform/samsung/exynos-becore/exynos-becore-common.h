@@ -604,6 +604,8 @@ struct becore_device {
 	 * nothing lets it yet.
 	 */
 	struct becore_raster scaled;
+	/* The shortest time between two frames, from which the clock follows */
+	struct v4l2_fract frame_interval;
 	struct v4l2_subdev sd;
 	struct media_pad sink_pad;
 	/*
@@ -1153,6 +1155,8 @@ int becore_run_frame(struct becore_device *becore, u32 input_profile,
 		     struct vb2_buffer *capture, bool packed_output,
 		     bool run_mcsc);
 int becore_stream_power_get(struct becore_device *becore);
+int becore_set_frame_interval(struct becore_device *becore,
+			      struct v4l2_fract *interval);
 void becore_stream_power_put(struct becore_device *becore);
 u32 becore_mcsc_votf_enable(const u32 *requested_token);
 
