@@ -341,6 +341,16 @@ static int imx858_set_pad_format(struct v4l2_subdev *sd,
 	struct v4l2_mbus_framefmt *f = v4l2_subdev_state_get_format(state, 0);
 	const struct imx858_mode *mode = imx858_mode(&fmt->format);
 
+	f->code = imx858_codes[imx858_orientation(imx)];
+	f->width = mode->width;
+	f->height = mode->height;
+	f->field = V4L2_FIELD_NONE;
+	f->colorspace = V4L2_COLORSPACE_RAW;
+	f->ycbcr_enc = V4L2_YCBCR_ENC_601;
+	f->quantization = V4L2_QUANTIZATION_FULL_RANGE;
+	f->xfer_func = V4L2_XFER_FUNC_NONE;
+	fmt->format = *f;
+
 	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE && imx->sd.ctrl_handler) {
 		int ret;
 
@@ -351,19 +361,17 @@ static int imx858_set_pad_format(struct v4l2_subdev *sd,
 			ret = __v4l2_ctrl_modify_range(imx->vblank, mode->fll - mode->height,
 						       IMX858_FLL_MAX - mode->height, 1,
 						       mode->fll - mode->height);
+		/* The blanking of the mode before says nothing about this one */
+		if (!ret)
+			ret = __v4l2_ctrl_s_ctrl(imx->vblank, mode->fll - mode->height);
+		if (!ret)
+			ret = __v4l2_ctrl_modify_range(imx->exposure, 4,
+						       mode->fll - IMX858_EXPOSURE_MARGIN, 1,
+						       mode->fll - IMX858_EXPOSURE_MARGIN);
 		if (ret)
 			return ret;
 	}
 
-	f->code = imx858_codes[imx858_orientation(imx)];
-	f->width = mode->width;
-	f->height = mode->height;
-	f->field = V4L2_FIELD_NONE;
-	f->colorspace = V4L2_COLORSPACE_RAW;
-	f->ycbcr_enc = V4L2_YCBCR_ENC_601;
-	f->quantization = V4L2_QUANTIZATION_FULL_RANGE;
-	f->xfer_func = V4L2_XFER_FUNC_NONE;
-	fmt->format = *f;
 	return 0;
 }
 
