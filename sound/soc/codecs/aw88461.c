@@ -78,6 +78,20 @@ static void aw88461_reset(void *data)
 	gpiod_set_value_cansleep(amp->reset, 1);
 }
 
+/*
+ * RSTN is optional: a board may tie it high, in which case there is no line
+ * to pulse.
+ */
+static void aw88461_hw_reset(struct aw88461 *amp)
+{
+	if (!amp->reset)
+		return;
+	gpiod_set_value_cansleep(amp->reset, 1);
+	usleep_range(1000, 1200);
+	gpiod_set_value_cansleep(amp->reset, 0);
+	usleep_range(2000, 2500);
+}
+
 static int aw88461_apply_seq(struct aw88461 *amp)
 {
 	struct regmap *map = amp->aw_dev.regmap;
@@ -147,17 +161,16 @@ static int aw88461_down(struct aw88461 *amp, int error)
 }
 
 /*
- * The fault bits of SYSST are sticky in the chip, so a hardware fault needs a
- * reset; the ACF register sequence and the I2S format computed in hw_params()
- * are replayed afterwards because the reset also drops them.
+ * The fault bits of SYSST are sticky in the chip.  With an RSTN line, pulse
+ * it; without one, replay the profile through its software reset, which is
+ * the only reset path left.  After either reset the ACF register sequence and
+ * the I2S format computed in hw_params() are replayed because the reset
+ * drops them.
  */
 static int aw88461_recover(struct aw88461 *amp, unsigned int status)
 {
 	dev_err(amp->aw_dev.dev, "amplifier fault, status %#x\n", status);
-	aw88461_reset(amp);
-	usleep_range(1000, 1200);
-	gpiod_set_value_cansleep(amp->reset, 0);
-	usleep_range(2000, 2500);
+	aw88461_hw_reset(amp);
 	amp->powered = false;
 	if (aw88461_apply_seq(amp))
 		return -EIO;
@@ -609,15 +622,16 @@ static int aw88461_probe(struct i2c_client *client)
 	amp->aw_dev.regmap = devm_regmap_init_i2c(client, &aw88461_regmap_config);
 	if (IS_ERR(amp->aw_dev.regmap))
 		return PTR_ERR(amp->aw_dev.regmap);
-	amp->reset = devm_gpiod_get(&client->dev, "reset", GPIOD_OUT_HIGH);
+	/* RSTN can be tied high on a board, so the line is optional. */
+	amp->reset = devm_gpiod_get_optional(&client->dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(amp->reset))
 		return dev_err_probe(&client->dev, PTR_ERR(amp->reset), "reset GPIO unavailable\n");
-	ret = devm_add_action_or_reset(&client->dev, aw88461_reset, amp);
-	if (ret)
-		return ret;
-	usleep_range(1000, 1200);
-	gpiod_set_value_cansleep(amp->reset, 0);
-	usleep_range(2000, 2500);
+	if (amp->reset) {
+		ret = devm_add_action_or_reset(&client->dev, aw88461_reset, amp);
+		if (ret)
+			return ret;
+	}
+	aw88461_hw_reset(amp);
 	ret = regmap_read(amp->aw_dev.regmap, AW88461_ID, &id);
 	if (ret)
 		return ret;
@@ -639,7 +653,10 @@ static void aw88461_shutdown(struct i2c_client *client)
 
 	aw88461_cancel_work(amp);
 	guard(mutex)(&amp->lock);
-	aw88461_reset(amp);
+	if (amp->reset)
+		aw88461_reset(amp);
+	else
+		aw88461_stop(amp);
 }
 
 static const struct of_device_id aw88461_of_match[] = {
