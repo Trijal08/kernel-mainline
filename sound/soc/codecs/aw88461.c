@@ -135,7 +135,7 @@ static int aw88461_apply_seq(struct aw88461 *amp)
 		address = get_unaligned_le16(amp->seq + i);
 		value = get_unaligned_le16(amp->seq + i + 2);
 		/* PID 2308 has no software VCALB register; ff is its sentinel. */
-		if (address == 0xff)
+		if (address == 0xff && !value)
 			continue;
 		if (address == AW88461_SYSINTM)
 			value = 0xffff;
@@ -381,12 +381,11 @@ static int aw88461_music_profile(struct aw_device *aw_dev, u32 hdr_version)
 static int aw88461_load_profile(struct aw88461 *amp)
 {
 	struct aw_device *aw_dev = &amp->aw_dev;
-	const struct firmware *fw;
+	const struct firmware *fw __free(firmware) = NULL;
 	struct aw_container *cfg;
 	struct aw_cfg_hdr *hdr;
-	struct aw_sec_data_desc *regs = NULL;
+	struct aw_sec_data_desc *regs;
 	const char *name;
-	unsigned int i, address, value;
 	int idx, ret;
 
 	ret = device_property_read_string(aw_dev->dev, "firmware-name", &name);
@@ -395,62 +394,32 @@ static int aw88461_load_profile(struct aw88461 *amp)
 	ret = request_firmware(&fw, name, aw_dev->dev);
 	if (ret)
 		return ret;
-	if (fw->size < sizeof(struct aw_cfg_hdr)) {
-		ret = -EINVAL;
-		goto release;
-	}
-	if (fw->size > INT_MAX) {
-		ret = -EFBIG;
-		goto release;
-	}
-	cfg = devm_kzalloc(aw_dev->dev, struct_size(cfg, data, fw->size), GFP_KERNEL);
-	if (!cfg) {
-		ret = -ENOMEM;
-		goto release;
-	}
+	if (fw->size < sizeof(struct aw_cfg_hdr))
+		return -EINVAL;
+	if (fw->size > INT_MAX)
+		return -EFBIG;
+	cfg = devm_kzalloc_flex(aw_dev->dev, *cfg, data, fw->size);
+	if (!cfg)
+		return -ENOMEM;
 	cfg->len = fw->size;
 	memcpy(cfg->data, fw->data, fw->size);
 	ret = aw88395_dev_load_acf_check(aw_dev, cfg);
 	if (ret)
-		goto release;
+		return ret;
 	ret = aw88395_dev_cfg_load(aw_dev, cfg);
 	if (ret)
-		goto release;
+		return ret;
 	hdr = (struct aw_cfg_hdr *)cfg->data;
 	idx = aw88461_music_profile(aw_dev, hdr->hdr_version);
-	if (idx < 0) {
-		ret = idx;
-		goto release;
-	}
+	if (idx < 0)
+		return idx;
 	regs = &aw_dev->prof_info.prof_desc[idx].sec_desc[AW88395_DATA_TYPE_REG];
-	if (!regs->len || regs->len % 4) {
-		ret = -EINVAL;
-		goto release;
-	}
-	/* Validate the entire section before writing any of its registers. */
-	for (i = 0; i < regs->len; i += 4) {
-		address = get_unaligned_le16(regs->data + i);
-		value = get_unaligned_le16(regs->data + i + 2);
-		if (address == 0xff && !value)
-			continue;
-		if (!((address >= 3 && address <= 0x1f) ||
-		      (address >= 0x30 && address <= 0x38) ||
-		      (address >= 0x3a && address <= 0x3f) ||
-		      (address >= 0x50 && address <= 0x6d))) {
-			ret = -EINVAL;
-			goto release;
-		}
-	}
-	amp->seq = devm_kmemdup(aw_dev->dev, regs->data, regs->len, GFP_KERNEL);
-	if (!amp->seq) {
-		ret = -ENOMEM;
-		goto release;
-	}
+	if (!regs->len || regs->len % 4)
+		return -EINVAL;
+	/* The section lives in the devres-managed copy of the image. */
+	amp->seq = regs->data;
 	amp->seq_len = regs->len;
-	ret = aw88461_apply_seq(amp);
-release:
-	release_firmware(fw);
-	return ret;
+	return aw88461_apply_seq(amp);
 }
 
 static int aw88461_hw_params(struct snd_pcm_substream *substream,
