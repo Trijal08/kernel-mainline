@@ -34,17 +34,19 @@
 #define S5KGNK_REG_AGAIN	CCI_REG16(0x0204)
 #define S5KGNK_REG_FLL		CCI_REG16(0x0340)
 
-/* the full 8160x6144 array, binned 2x2: what the mode sends */
+/* The array, binned 2x2, which is what a selection is stated in */
 #define S5KGNK_WIDTH		4080
 #define S5KGNK_HEIGHT		3072
 #define S5KGNK_LLP		0x18b0
-#define S5KGNK_FLL		0x2958
+#define S5KGNK_LLP_BINNED	0x1730
 #define S5KGNK_FLL_MAX		0xffff
+#define S5KGNK_DEFAULT_FPS	30
 #define S5KGNK_EXPOSURE_MARGIN	16
+#define S5KGNK_DEFAULT_EXPOSURE	2000
 #define S5KGNK_AGAIN_MIN	0x20	/* gain = code / 32 */
 #define S5KGNK_AGAIN_MAX	0x400
-/* vt PLL: 24 MHz EXTCLK / 3 * 245; the mode's FLL x LLP at it is ~29 fps */
-#define S5KGNK_PIXEL_RATE	1960000000ULL
+/* vt PLL: 24.576 MHz EXTCLK / 3 * 245 */
+#define S5KGNK_PIXEL_RATE	2007040000ULL
 
 /* Vendor power-up order; delays after each rail. */
 static const char *const s5kgnk_supplies[] = { "pp3200_bb", "pp1350", "ldo1", "vdig", "vddio", "ldo5", "ldo4" };
@@ -3517,7 +3519,7 @@ static const struct cci_reg_sequence s5kgnk_init[] = {
 	{ CCI_REG16(0x8d44), 0x0000 },
 };
 
-static const struct cci_reg_sequence s5kgnk_mode_4032x3024[] = {
+static const struct cci_reg_sequence s5kgnk_4080x3072_regs[] = {
 	{ CCI_REG16(0xfcfc), 0x4000 },
 	{ CCI_REG16(0x6000), 0x0005 },
 	{ CCI_REG16(0x6214), 0xffff },
@@ -4110,6 +4112,128 @@ static const struct cci_reg_sequence s5kgnk_mode_4032x3024[] = {
 	{ CCI_REG16(0xfcfc), 0x4000 },
 	{ CCI_REG16(0x6000), 0x0085 },
 };
+
+/*
+ * The modes below are the one above with these registers changed: a crop to
+ * 16:9, and one binned further for speed.  Both are the vendor's.
+ */
+static const struct cci_reg_sequence s5kgnk_4080x2288_regs[] = {
+	{ CCI_REG16(0x6000), 0x0005 },
+	{ S5KGNK_REG_PAGE, 0x2001 },
+	{ CCI_REG16(0x7c30), 0x08f0 },
+	{ CCI_REG16(0x8b1e), 0x0008 },
+	{ S5KGNK_REG_PAGE, 0x4000 },
+	{ CCI_REG16(0x0346), 0x0610 },
+	{ CCI_REG16(0x034a), 0x2a0f },
+	{ CCI_REG16(0x034e), 0x08f0 },
+	{ CCI_REG16(0x0352), 0x0008 },
+	{ CCI_REG16(0x072a), 0x023c },
+	{ CCI_REG16(0x072e), 0x023c },
+	{ CCI_REG16(0x6000), 0x0085 },
+};
+
+static const struct cci_reg_sequence s5kgnk_2016x1136_regs[] = {
+	{ CCI_REG16(0x6000), 0x0005 },
+	{ S5KGNK_REG_PAGE, 0x2000 },
+	{ CCI_REG16(0x4a22), 0x0101 },
+	{ CCI_REG16(0x79c4), 0x0070 },
+	{ CCI_REG16(0x7a54), 0x00c3 },
+	{ CCI_REG16(0x7a6c), 0x0101 },
+	{ CCI_REG16(0x7b74), 0x0070 },
+	{ CCI_REG16(0x9df4), 0x81d3 },
+	{ CCI_REG16(0x9e0c), 0x8219 },
+	{ CCI_REG16(0x9e24), 0x83b9 },
+	{ CCI_REG16(0x9e3c), 0x83ef },
+	{ S5KGNK_REG_PAGE, 0x2001 },
+	{ CCI_REG16(0x1fc8), 0x025e },
+	{ CCI_REG16(0x1fe0), 0x00a9 },
+	{ CCI_REG16(0x202a), 0x012c },
+	{ CCI_REG16(0x7c2e), 0x07e0 },
+	{ CCI_REG16(0x7c30), 0x0470 },
+	{ CCI_REG16(0x84b2), 0x0000 },
+	{ CCI_REG16(0x84c4), 0x0004 },
+	{ CCI_REG16(0x84c6), 0x0004 },
+	{ S5KGNK_REG_PAGE, 0x2002 },
+	{ CCI_REG16(0xdba0), 0x0000 },
+	{ CCI_REG16(0xdbc0), 0x0000 },
+	{ CCI_REG16(0xdbc2), 0x0000 },
+	{ CCI_REG16(0xdbc4), 0x0000 },
+	{ CCI_REG16(0xdbc6), 0x0000 },
+	{ CCI_REG16(0xdbc8), 0x0000 },
+	{ CCI_REG16(0xdbca), 0x0000 },
+	{ CCI_REG16(0xdbcc), 0x0000 },
+	{ CCI_REG16(0xdbce), 0x0000 },
+	{ CCI_REG16(0xdbd0), 0x0000 },
+	{ CCI_REG16(0xdbd2), 0x0000 },
+	{ CCI_REG16(0xdbd4), 0x0000 },
+	{ CCI_REG16(0xdbd6), 0x0000 },
+	{ CCI_REG16(0xdbd8), 0x0000 },
+	{ CCI_REG16(0xdbda), 0x0000 },
+	{ CCI_REG16(0xdbdc), 0x0000 },
+	{ CCI_REG16(0xdbde), 0x0000 },
+	{ CCI_REG16(0xdbe0), 0x0000 },
+	{ CCI_REG16(0xdd38), 0x0000 },
+	{ CCI_REG16(0xdd3a), 0x0000 },
+	{ CCI_REG16(0xf68e), 0x0120 },
+	{ CCI_REG16(0xf690), 0x0120 },
+	{ CCI_REG16(0xf692), 0x0900 },
+	{ CCI_REG16(0xf694), 0x0900 },
+	{ CCI_REG16(0xf696), 0x0008 },
+	{ CCI_REG16(0xf698), 0x0000 },
+	{ CCI_REG16(0xf6a4), 0x0002 },
+	{ S5KGNK_REG_PAGE, 0x4000 },
+	{ CCI_REG16(0x0310), 0x00a6 },
+	{ CCI_REG16(0x0342), 0x1730 },
+	{ CCI_REG16(0x0344), 0x0070 },
+	{ CCI_REG16(0x0346), 0x0650 },
+	{ CCI_REG16(0x0348), 0x3f6f },
+	{ CCI_REG16(0x034a), 0x29cf },
+	{ CCI_REG16(0x034c), 0x07e0 },
+	{ CCI_REG16(0x034e), 0x0470 },
+	{ CCI_REG16(0x0380), 0x0008 },
+	{ CCI_REG16(0x0382), 0x0008 },
+	{ CCI_REG16(0x0384), 0x0008 },
+	{ CCI_REG16(0x0386), 0x0008 },
+	{ CCI_REG16(0x0728), 0x03f0 },
+	{ CCI_REG16(0x072a), 0x011c },
+	{ CCI_REG16(0x072c), 0x00fc },
+	{ CCI_REG16(0x072e), 0x011c },
+	{ CCI_REG16(0x0900), 0x3388 },
+	{ CCI_REG16(0x6000), 0x0085 },
+};
+
+struct s5kgnk_mode {
+	unsigned int width, height;
+	unsigned int llp;
+	unsigned int fll_min;
+	struct v4l2_rect crop;	/* in the binned array */
+	const struct cci_reg_sequence *regs;	/* on top of s5kgnk_4080x3072 */
+	unsigned int num_regs;
+};
+
+static const struct s5kgnk_mode s5kgnk_modes[] = {
+	{
+		.width = 4080, .height = 3072, .llp = S5KGNK_LLP,
+		/* 82 fps */
+		.fll_min = 3860,
+		.crop = { 0, 0, 4080, 3072 },
+	}, {
+		.width = 4080, .height = 2288, .llp = S5KGNK_LLP,
+		/* 120 fps, which the phase-detect rows still fit in */
+		.fll_min = 2646,
+		.crop = { 0, 392, 4080, 2288 },
+		.regs = s5kgnk_4080x2288_regs,
+		.num_regs = ARRAY_SIZE(s5kgnk_4080x2288_regs),
+	}, {
+		.width = 2016, .height = 1136, .llp = S5KGNK_LLP_BINNED,
+		/* 238 fps, the vendor's 240 */
+		.fll_min = 1420,
+		.crop = { 24, 400, 4032, 2272 },
+		.regs = s5kgnk_2016x1136_regs,
+		.num_regs = ARRAY_SIZE(s5kgnk_2016x1136_regs),
+	},
+};
+
 struct s5kgnk {
 	struct v4l2_subdev sd;
 	struct media_pad pad;
@@ -4118,9 +4242,10 @@ struct s5kgnk {
 	struct gpio_desc *reset;
 	struct clk *mclk;
 	struct v4l2_ctrl_handler ctrls;
-	struct v4l2_ctrl *exposure, *vblank;
+	struct v4l2_ctrl *exposure, *vblank, *hblank;
 	struct v4l2_ctrl *hflip, *vflip;
-	bool initialised;	/* reset and loaded since it was powered up */
+	const struct s5kgnk_mode *mode;		/* the active format's */
+	const struct s5kgnk_mode *loaded;	/* the sensor's, since it was powered up */
 };
 
 /* Readout order by flip: index = vflip << 1 | hflip, as the array is read */
@@ -4150,10 +4275,12 @@ static int s5kgnk_set_ctrl(struct v4l2_ctrl *ctrl)
 
 		v4l2_subdev_state_get_format(state, 0)->code = s5kgnk_codes[s5kgnk_orientation(gnk)];
 	}
-	if (ctrl->id == V4L2_CID_VBLANK)
-		__v4l2_ctrl_modify_range(gnk->exposure, 4,
-					 S5KGNK_HEIGHT + ctrl->val - S5KGNK_EXPOSURE_MARGIN,
-					 1, gnk->exposure->val);
+	if (ctrl->id == V4L2_CID_VBLANK) {
+		int max = gnk->mode->height + ctrl->val - S5KGNK_EXPOSURE_MARGIN;
+
+		__v4l2_ctrl_modify_range(gnk->exposure, 4, max, 1,
+					 min(gnk->exposure->default_value, max));
+	}
 
 	if (!pm_runtime_get_if_in_use(dev))
 		return 0;
@@ -4166,7 +4293,7 @@ static int s5kgnk_set_ctrl(struct v4l2_ctrl *ctrl)
 		cci_write(gnk->regmap, S5KGNK_REG_AGAIN, ctrl->val, &ret);
 		break;
 	case V4L2_CID_VBLANK:
-		cci_write(gnk->regmap, S5KGNK_REG_FLL, S5KGNK_HEIGHT + ctrl->val, &ret);
+		cci_write(gnk->regmap, S5KGNK_REG_FLL, gnk->mode->height + ctrl->val, &ret);
 		break;
 	case V4L2_CID_HFLIP:
 	case V4L2_CID_VFLIP:
@@ -4179,11 +4306,18 @@ static int s5kgnk_set_ctrl(struct v4l2_ctrl *ctrl)
 
 static const struct v4l2_ctrl_ops s5kgnk_ctrl_ops = { .s_ctrl = s5kgnk_set_ctrl };
 
+/* Blanking for S5KGNK_DEFAULT_FPS, which every mode can run faster than */
+static unsigned int s5kgnk_default_vblank(const struct s5kgnk_mode *mode)
+{
+	return div_u64(S5KGNK_PIXEL_RATE, mode->llp * S5KGNK_DEFAULT_FPS) - mode->height;
+}
+
 static int s5kgnk_init_controls(struct s5kgnk *gnk)
 {
 	struct v4l2_ctrl_handler *h = &gnk->ctrls;
 	struct v4l2_fwnode_device_properties props;
 	struct v4l2_ctrl *c;
+	unsigned int vblank;
 	int ret;
 
 	/* How the module is mounted, for userspace to turn the image upright */
@@ -4196,15 +4330,17 @@ static int s5kgnk_init_controls(struct s5kgnk *gnk)
 			      S5KGNK_PIXEL_RATE, 1, S5KGNK_PIXEL_RATE);
 	if (c)
 		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
-	c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_HBLANK, S5KGNK_LLP - S5KGNK_WIDTH,
-			      S5KGNK_LLP - S5KGNK_WIDTH, 1, S5KGNK_LLP - S5KGNK_WIDTH);
-	if (c)
-		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+	gnk->hblank = v4l2_ctrl_new_std(h, NULL, V4L2_CID_HBLANK, S5KGNK_LLP - S5KGNK_WIDTH,
+					S5KGNK_LLP - S5KGNK_WIDTH, 1, S5KGNK_LLP - S5KGNK_WIDTH);
+	if (gnk->hblank)
+		gnk->hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+	vblank = s5kgnk_default_vblank(gnk->mode);
 	gnk->vblank = v4l2_ctrl_new_std(h, &s5kgnk_ctrl_ops, V4L2_CID_VBLANK,
-					S5KGNK_FLL - S5KGNK_HEIGHT, S5KGNK_FLL_MAX - S5KGNK_HEIGHT,
-					1, S5KGNK_FLL - S5KGNK_HEIGHT);
+					gnk->mode->fll_min - gnk->mode->height,
+					S5KGNK_FLL_MAX - gnk->mode->height, 1, vblank);
 	gnk->exposure = v4l2_ctrl_new_std(h, &s5kgnk_ctrl_ops, V4L2_CID_EXPOSURE, 4,
-					  S5KGNK_FLL - S5KGNK_EXPOSURE_MARGIN, 1, 2000);
+					  gnk->mode->height + vblank - S5KGNK_EXPOSURE_MARGIN,
+					  1, S5KGNK_DEFAULT_EXPOSURE);
 	v4l2_ctrl_new_std(h, &s5kgnk_ctrl_ops, V4L2_CID_ANALOGUE_GAIN, S5KGNK_AGAIN_MIN,
 			  S5KGNK_AGAIN_MAX, 1, 0x40);
 	gnk->hflip = v4l2_ctrl_new_std(h, &s5kgnk_ctrl_ops, V4L2_CID_HFLIP, 0, 1, 1, 0);
@@ -4235,10 +4371,13 @@ static int s5kgnk_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 static int s5kgnk_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				  struct v4l2_subdev_frame_size_enum *fse)
 {
-	if (fse->index || fse->code != s5kgnk_codes[s5kgnk_orientation(to_s5kgnk(sd))])
+	if (fse->index >= ARRAY_SIZE(s5kgnk_modes) ||
+	    fse->code != s5kgnk_codes[s5kgnk_orientation(to_s5kgnk(sd))])
 		return -EINVAL;
-	fse->min_width = fse->max_width = S5KGNK_WIDTH;
-	fse->min_height = fse->max_height = S5KGNK_HEIGHT;
+	fse->min_width = s5kgnk_modes[fse->index].width;
+	fse->max_width = fse->min_width;
+	fse->min_height = s5kgnk_modes[fse->index].height;
+	fse->max_height = fse->min_height;
 	return 0;
 }
 
@@ -4248,17 +4387,41 @@ static int s5kgnk_set_pad_format(struct v4l2_subdev *sd,
 				 struct v4l2_subdev_format *fmt)
 {
 	struct v4l2_mbus_framefmt *f = v4l2_subdev_state_get_format(state, 0);
+	struct s5kgnk *gnk = to_s5kgnk(sd);
+	const struct s5kgnk_mode *mode;
+	unsigned int vblank;
+	int ret;
 
-	f->code = s5kgnk_codes[s5kgnk_orientation(to_s5kgnk(sd))];
-	f->width = S5KGNK_WIDTH;
-	f->height = S5KGNK_HEIGHT;
+	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE && v4l2_subdev_is_streaming(sd))
+		return -EBUSY;
+
+	mode = v4l2_find_nearest_size(s5kgnk_modes, ARRAY_SIZE(s5kgnk_modes), width, height,
+				      fmt->format.width, fmt->format.height);
+
+	f->code = s5kgnk_codes[s5kgnk_orientation(gnk)];
+	f->width = mode->width;
+	f->height = mode->height;
 	f->field = V4L2_FIELD_NONE;
 	f->colorspace = V4L2_COLORSPACE_RAW;
 	f->ycbcr_enc = V4L2_YCBCR_ENC_601;
 	f->quantization = V4L2_QUANTIZATION_FULL_RANGE;
 	f->xfer_func = V4L2_XFER_FUNC_NONE;
 	fmt->format = *f;
-	return 0;
+	*v4l2_subdev_state_get_crop(state, 0) = mode->crop;
+
+	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY || mode == gnk->mode)
+		return 0;
+
+	gnk->mode = mode;
+	vblank = s5kgnk_default_vblank(mode);
+	ret = __v4l2_ctrl_modify_range(gnk->hblank, mode->llp - mode->width,
+				       mode->llp - mode->width, 1, mode->llp - mode->width);
+	if (!ret)
+		ret = __v4l2_ctrl_modify_range(gnk->vblank, mode->fll_min - mode->height,
+					       S5KGNK_FLL_MAX - mode->height, 1, vblank);
+	if (!ret)
+		ret = __v4l2_ctrl_s_ctrl(gnk->vblank, vblank);
+	return ret;
 }
 
 static int s5kgnk_get_selection(struct v4l2_subdev *sd,
@@ -4267,11 +4430,12 @@ static int s5kgnk_get_selection(struct v4l2_subdev *sd,
 				struct v4l2_subdev_selection *sel)
 {
 	switch (sel->target) {
+	case V4L2_SEL_TGT_CROP:
+		sel->r = *v4l2_subdev_state_get_crop(state, 0);
+		return 0;
 	case V4L2_SEL_TGT_NATIVE_SIZE:
 	case V4L2_SEL_TGT_CROP_BOUNDS:
 	case V4L2_SEL_TGT_CROP_DEFAULT:
-	case V4L2_SEL_TGT_CROP:
-		/* one mode, the whole array binned 2x2 */
 		sel->r.left = 0;
 		sel->r.top = 0;
 		sel->r.width = S5KGNK_WIDTH;
@@ -4283,7 +4447,10 @@ static int s5kgnk_get_selection(struct v4l2_subdev *sd,
 
 static int s5kgnk_init_state(struct v4l2_subdev *sd, struct v4l2_subdev_state *state)
 {
-	struct v4l2_subdev_format fmt = { .which = V4L2_SUBDEV_FORMAT_TRY };
+	struct v4l2_subdev_format fmt = {
+		.which = V4L2_SUBDEV_FORMAT_TRY,
+		.format = { .width = S5KGNK_WIDTH, .height = S5KGNK_HEIGHT },
+	};
 
 	return s5kgnk_set_pad_format(sd, NULL, state, &fmt);
 }
@@ -4351,18 +4518,22 @@ static int s5kgnk_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 	/*
 	 * The reset sequence boots the sensor's firmware, which wants a cold
 	 * sensor: once loaded, it keeps its tables through a stop, and a
-	 * stream that follows within the autosuspend delay only starts it.
+	 * stream that follows within the autosuspend delay only starts it, or
+	 * loads another mode's.
 	 */
-	if (!gnk->initialised) {
+	if (!gnk->loaded) {
 		ret = cci_multi_reg_write(gnk->regmap, s5kgnk_reset,
 					  ARRAY_SIZE(s5kgnk_reset), NULL);
 		fsleep(10000);
 		if (!ret)
 			ret = s5kgnk_write_regs(gnk, s5kgnk_init, ARRAY_SIZE(s5kgnk_init));
+	}
+	if (!ret && gnk->loaded != gnk->mode) {
+		ret = s5kgnk_write_regs(gnk, s5kgnk_4080x3072_regs,
+					ARRAY_SIZE(s5kgnk_4080x3072_regs));
 		if (!ret)
-			ret = s5kgnk_write_regs(gnk, s5kgnk_mode_4032x3024,
-						ARRAY_SIZE(s5kgnk_mode_4032x3024));
-		gnk->initialised = !ret;
+			ret = s5kgnk_write_regs(gnk, gnk->mode->regs, gnk->mode->num_regs);
+		gnk->loaded = ret ? NULL : gnk->mode;
 	}
 	if (!ret)
 		ret = __v4l2_ctrl_handler_setup(&gnk->ctrls);
@@ -4437,7 +4608,7 @@ static int s5kgnk_power_off(struct device *dev)
 	struct s5kgnk *gnk = to_s5kgnk(dev_get_drvdata(dev));
 	int i;
 
-	gnk->initialised = false;
+	gnk->loaded = NULL;
 	clk_disable_unprepare(gnk->mclk);
 	gpiod_set_value_cansleep(gnk->reset, 0);
 	for (i = ARRAY_SIZE(s5kgnk_supplies); i-- > 0;)
@@ -4456,6 +4627,7 @@ static int s5kgnk_probe(struct i2c_client *client)
 	if (!gnk)
 		return -ENOMEM;
 	v4l2_i2c_subdev_init(&gnk->sd, client, &s5kgnk_subdev_ops);
+	gnk->mode = &s5kgnk_modes[0];
 	gnk->regmap = devm_cci_regmap_init_i2c(client, 16);
 	if (IS_ERR(gnk->regmap))
 		return PTR_ERR(gnk->regmap);
