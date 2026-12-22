@@ -810,8 +810,8 @@ static u32 becore_ltm_tone_adjust_identity(u32 index)
 				 EXYNOS_BECORE_LTM_TONE_ADJUST_POINTS - 1);
 }
 
-static int becore_yuvp_ltm_value(const struct becore_raster *chain, u32 offset,
-				 u32 *value)
+static int becore_yuvp_ltm_value(const struct becore_raster *picture, u32 chain_x,
+				 u32 offset, u32 *value)
 {
 	u32 scale;
 	int ret;
@@ -843,6 +843,8 @@ static int becore_yuvp_ltm_value(const struct becore_raster *chain, u32 offset,
 		*value = BECORE_LTM_LUMA_Q12_B;
 		return 0;
 	case 0x120:				/* SLCGRID_START_X_POS */
+		*value = chain_x;
+		return 0;
 	case 0x124:				/* SLCGRID_START_Y_POS */
 		*value = 0;
 		return 0;
@@ -949,7 +951,7 @@ static int becore_yuvp_ltm_value(const struct becore_raster *chain, u32 offset,
 	case 0x134:				/* SLCGRID_GRID_X_SCALE */
 	case 0x138:				/* ..._X_SCALE_HALF */
 		ret = becore_ltm_grid_scale(BECORE_LTM_SLCGRID_COLUMNS,
-					    chain->width, &scale);
+					    picture->width, &scale);
 		if (ret)
 			return ret;
 		*value = offset == 0x134 ? scale : scale >> 1;
@@ -957,7 +959,7 @@ static int becore_yuvp_ltm_value(const struct becore_raster *chain, u32 offset,
 	case 0x13c:				/* SLCGRID_GRID_Y_SCALE */
 	case 0x140:				/* ..._Y_SCALE_HALF */
 		ret = becore_ltm_grid_scale(BECORE_LTM_SLCGRID_ROWS,
-					    chain->height, &scale);
+					    picture->height, &scale);
 		if (ret)
 			return ret;
 		*value = offset == 0x13c ? scale : scale >> 1;
@@ -1972,15 +1974,58 @@ static u32 becore_csc_coefficient(const struct becore_csc_coefficient *coef,
 	return (u32)magnitude & mask;
 }
 
-static int becore_rgbp_csc_value(u32 offset, u32 *value)
+/* round(sqrt(x / 4096) * 4096), which is exactly round(sqrt(x << 12)). */
+static u32 becore_rgbp_gamma_encode(u32 x)
+{
+	u32 n = x << BECORE_RGBP_GAMMA_Q;
+	u32 root = int_sqrt(n);
+
+	return n - root * root > root ? root + 1 : root;
+}
+
+/*
+ * A raw frame's white balance.
+ *
+ * The balance belongs in front of RGBP's forward gamma, which has one curve
+ * for all three channels and nowhere to put it.  But that curve is a square
+ * root, so a gain ahead of it is the gain's own square root behind it, exactly,
+ * and this matrix is what comes next.  Its columns are scaled down from the
+ * largest gain rather than up from the smallest, so that a channel the balance
+ * takes past white still fits; YUVP's inverse curve multiplies all three back
+ * up, and is where each of them clips.
+ */
+static u32 becore_raw_balance_peak(const struct exynos_becore_input_gains *gains)
+{
+	return max3(gains->red, (gains->green_red + gains->green_blue) / 2,
+		    gains->blue);
+}
+
+static u32 becore_raw_balance_root(const struct exynos_becore_input_gains *gains,
+				   u32 channel)
+{
+	const u32 gain[] = {
+		gains->red, (gains->green_red + gains->green_blue) / 2, gains->blue,
+	};
+
+	return becore_rgbp_gamma_encode((gain[channel] << BECORE_RGBP_GAMMA_Q) /
+					becore_raw_balance_peak(gains));
+}
+
+static int becore_rgbp_csc_value(const struct exynos_becore_input_gains *gains,
+				 u32 offset, u32 *value)
 {
 	if (offset & 3)
 		return -EINVAL;
 	if (offset >= 0x04 && offset < 0x28) {
 		u32 index = (offset - 0x04) / 4;
+		struct becore_csc_coefficient coef =
+			becore_csc_matrix[index / 3][index % 3];
 
-		*value = becore_csc_coefficient(&becore_csc_matrix[index / 3]
-								 [index % 3],
+		if (gains) {
+			coef.numerator *= (s32)becore_raw_balance_root(gains, index / 3);
+			coef.denominator <<= BECORE_RGBP_GAMMA_Q;
+		}
+		*value = becore_csc_coefficient(&coef,
 						BECORE_RGBP_CSC_Q,
 						BECORE_RGBP_CSC_FIELD_MASK);
 		return 0;
@@ -2207,7 +2252,7 @@ static int becore_rgbp_chroma_lpf_value(u32 offset, u32 *value)
 }
 
 static int
-becore_rgbp_dns_geometry_value(const struct becore_raster *array,
+becore_rgbp_dns_geometry_value(const struct becore_raster *array, u32 array_x,
 			       u32 offset, u32 *value)
 {
 	s32 x;
@@ -2229,7 +2274,7 @@ becore_rgbp_dns_geometry_value(const struct becore_raster *array,
 	 * difference: every one of them halves to an even number already.
 	 */
 	case 0x1c0:
-		x = -(s32)(array->width >> 1);
+		x = (s32)array_x - (s32)(array->width >> 1);
 		y = -(s32)(array->height >> 1);
 		*value = ((y & BECORE_RGBP_DNS_CENTRE_MASK) << 16) |
 			 (x & BECORE_RGBP_DNS_CENTRE_MASK);
@@ -2513,6 +2558,7 @@ int
 becore_yuvnr_geometry_value(const struct becore_raster *array,
 			    const struct becore_rect *window,
 			    const struct becore_raster *chain,
+			    const struct becore_raster *picture,
 			    u32 offset, u32 *value)
 {
 	struct becore_rect crop;
@@ -2542,7 +2588,9 @@ becore_yuvnr_geometry_value(const struct becore_raster *array,
 		*value = ((u32)x & BECORE_YUVNR_BINNING_MASK) |
 			 (((u32)y & BECORE_YUVNR_BINNING_MASK) <<
 			  BECORE_YUVNR_BINNING_Y_SHIFT) |
-			 (becore_yuvnr_radius_bucket(crop.width, crop.height) <<
+			 (becore_yuvnr_radius_bucket(crop.width * picture->width /
+						     chain->width,
+						     crop.height) <<
 			  BECORE_YUVNR_BUCKET_SHIFT);
 		return 0;
 	case BECORE_YUVNR_RADIAL_CENTER:
@@ -2680,41 +2728,50 @@ static int becore_rgbp_gamma_knot(u32 index, u32 *x)
 	return 0;
 }
 
-/* round(sqrt(x / 4096) * 4096), which is exactly round(sqrt(x << 12)). */
-static u32 becore_rgbp_gamma_encode(u32 x)
+/*
+ * A frame that still has its pedestal starts the grid there, so that the knots
+ * stay finest where the light starts.  What is below the pedestal is black, and
+ * takes the two knots the grid no longer needs at the other end.
+ */
+static int becore_rgbp_gamma_point(u32 pedestal, u32 index, bool encode,
+				   u32 *value)
 {
-	u32 n = x << BECORE_RGBP_GAMMA_Q;
-	u32 root = int_sqrt(n);
-
-	return n - root * root > root ? root + 1 : root;
-}
-
-static int becore_rgbp_gamma_point(u32 index, bool encode, u32 *value)
-{
+	const u32 one = 1 << BECORE_RGBP_GAMMA_Q;
 	u32 x;
 	int ret;
 
 	if (index >= BECORE_RGBP_GAMMA_KNOTS)
 		return -EINVAL;
-	ret = becore_rgbp_gamma_knot(index, &x);
-	if (ret)
-		return ret;
-	*value = encode ? becore_rgbp_gamma_encode(x) : x;
+	if (pedestal && index < 2) {
+		x = index * pedestal / 2;
+	} else if (pedestal && index == BECORE_RGBP_GAMMA_KNOTS - 1) {
+		x = one;
+	} else {
+		ret = becore_rgbp_gamma_knot(pedestal ? index - 2 : index, &x);
+		if (ret)
+			return ret;
+		x = min(x + pedestal, one);
+	}
+	if (encode)
+		x = becore_rgbp_gamma_encode((x > pedestal ? x - pedestal : 0) *
+					     one / (one - pedestal));
+	*value = x;
 
 	return 0;
 }
 
 /* Two points per register, the lower-numbered one in the low half. */
-static int becore_rgbp_gamma_pair(u32 index, bool encode, u32 *value)
+static int becore_rgbp_gamma_pair(u32 pedestal, u32 index, bool encode,
+				  u32 *value)
 {
 	u32 low;
 	u32 high;
 	int ret;
 
-	ret = becore_rgbp_gamma_point(index, encode, &low);
+	ret = becore_rgbp_gamma_point(pedestal, index, encode, &low);
 	if (ret)
 		return ret;
-	ret = becore_rgbp_gamma_point(index + 1, encode, &high);
+	ret = becore_rgbp_gamma_point(pedestal, index + 1, encode, &high);
 	if (ret)
 		return ret;
 	*value = (high << 16) | low;
@@ -2730,16 +2787,18 @@ static int becore_rgbp_gamma_pair(u32 index, bool encode, u32 *value)
  * unwritten -- but take the magnitude rather than the difference anyway, so a
  * curve that did fall would encode a small number here instead of wrapping.
  */
-static int becore_rgbp_gamma_delta(bool encode, u32 *value)
+static int becore_rgbp_gamma_delta(u32 pedestal, bool encode, u32 *value)
 {
 	u32 last;
 	u32 prev;
 	int ret;
 
-	ret = becore_rgbp_gamma_point(BECORE_RGBP_GAMMA_KNOTS - 1, encode, &last);
+	ret = becore_rgbp_gamma_point(pedestal, BECORE_RGBP_GAMMA_KNOTS - 1, encode,
+				      &last);
 	if (ret)
 		return ret;
-	ret = becore_rgbp_gamma_point(BECORE_RGBP_GAMMA_KNOTS - 2, encode, &prev);
+	ret = becore_rgbp_gamma_point(pedestal, BECORE_RGBP_GAMMA_KNOTS - 2, encode,
+				      &prev);
 	if (ret)
 		return ret;
 	*value = last > prev ? last - prev : prev - last;
@@ -2747,7 +2806,7 @@ static int becore_rgbp_gamma_delta(bool encode, u32 *value)
 	return 0;
 }
 
-static int becore_rgbp_gamma_value(u32 offset, u32 *value)
+static int becore_rgbp_gamma_value(u32 pedestal, u32 offset, u32 *value)
 {
 	if (offset & 3)
 		return -EINVAL;
@@ -2758,27 +2817,29 @@ static int becore_rgbp_gamma_value(u32 offset, u32 *value)
 		*value = 0;
 		return 0;
 	case 0x08c:		/* R_GAMMA_TBL last-knot delta */
-		return becore_rgbp_gamma_delta(true, value);
+		return becore_rgbp_gamma_delta(pedestal, true, value);
 	case 0x250:		/* X_PNTS_TBL last-knot delta */
-		return becore_rgbp_gamma_delta(false, value);
+		return becore_rgbp_gamma_delta(pedestal, false, value);
 	case 0x254:		/* X_PNTS_LSHIFT */
-		*value = BECORE_RGBP_GAMMA_X_LSHIFT;
+		*value = BECORE_RGBP_GAMMA_X_LSHIFT -
+			 (pedestal ? BECORE_RAW10_LSHIFT : 0);
 		return 0;
 	}
 
 	if (offset >= 0x00c && offset < 0x08c)
-		return becore_rgbp_gamma_pair((offset - 0x00c) / 4 * 2, true,
-					      value);
+		return becore_rgbp_gamma_pair(pedestal, (offset - 0x00c) / 4 * 2,
+					      true, value);
 	if (offset >= 0x1c0 && offset <= 0x1ec)
-		return becore_rgbp_gamma_pair((offset - 0x1c0) / 4 * 2, false,
-					      value);
+		return becore_rgbp_gamma_pair(pedestal, (offset - 0x1c0) / 4 * 2,
+					      false, value);
 	/*
 	 * The four-register hole between points 23 and 24 is 0x1f0..0x1fc. No
 	 * range covers it and the capture writes nothing there, so it is never
 	 * asked for; if it were, the -EINVAL below would reject it.
 	 */
 	if (offset >= 0x200 && offset < 0x250)
-		return becore_rgbp_gamma_pair((offset - 0x200) / 4 * 2 + 24,
+		return becore_rgbp_gamma_pair(pedestal,
+					      (offset - 0x200) / 4 * 2 + 24,
 					      false, value);
 
 	return -EINVAL;
@@ -2950,7 +3011,7 @@ static int becore_yuvp_gamma_identity(u32 reg, u32 *value)
  * established. What is established is that these 65 values are bit-identical
  * on three cameras and at all eighteen captured readouts.
  */
-static int becore_yuvp_degamma_point(u32 index, u32 *value)
+static int becore_yuvp_degamma_point(u32 peak, u32 index, u32 *value)
 {
 	u32 first;
 	u32 slope;
@@ -2962,7 +3023,7 @@ static int becore_yuvp_degamma_point(u32 index, u32 *value)
 		return ret;
 	if (index >= BECORE_YUVP_DEGAMMA_TOE_KNOTS) {
 		*value = DIV_ROUND_CLOSEST(x * x, 1 << BECORE_YUVP_GAMMA_Q);
-		return 0;
+		goto scale;
 	}
 	ret = becore_rgbp_gamma_knot(1, &first);
 	if (ret)
@@ -2979,20 +3040,26 @@ static int becore_yuvp_degamma_point(u32 index, u32 *value)
 		return -EINVAL;
 	*value = DIV_ROUND_CLOSEST(x * first, slope);
 
+scale:
+	/* A raw frame's largest gain, and white where a channel clips */
+	if (peak && index < BECORE_RGBP_GAMMA_KNOTS - 1)
+		*value = min(mult_frac(*value, peak, EXYNOS_BECORE_WBG_UNITY_Q12),
+			     (1U << BECORE_YUVP_GAMMA_Q) - 1);
+
 	return 0;
 }
 
 /* Two knots per register, the lower-numbered one in the low half. */
-static int becore_yuvp_degamma_pair(u32 index, u32 *value)
+static int becore_yuvp_degamma_pair(u32 peak, u32 index, u32 *value)
 {
 	u32 low;
 	u32 high;
 	int ret;
 
-	ret = becore_yuvp_degamma_point(index, &low);
+	ret = becore_yuvp_degamma_point(peak, index, &low);
 	if (ret)
 		return ret;
-	ret = becore_yuvp_degamma_point(index + 1, &high);
+	ret = becore_yuvp_degamma_point(peak, index + 1, &high);
 	if (ret)
 		return ret;
 	*value = (high << 16) | low;
@@ -3001,16 +3068,16 @@ static int becore_yuvp_degamma_pair(u32 index, u32 *value)
 }
 
 /* The 65th knot as its distance from the 64th, as a magnitude. */
-static int becore_yuvp_degamma_delta(u32 *value)
+static int becore_yuvp_degamma_delta(u32 peak, u32 *value)
 {
 	u32 last;
 	u32 prev;
 	int ret;
 
-	ret = becore_yuvp_degamma_point(BECORE_RGBP_GAMMA_KNOTS - 1, &last);
+	ret = becore_yuvp_degamma_point(peak, BECORE_RGBP_GAMMA_KNOTS - 1, &last);
 	if (ret)
 		return ret;
-	ret = becore_yuvp_degamma_point(BECORE_RGBP_GAMMA_KNOTS - 2, &prev);
+	ret = becore_yuvp_degamma_point(peak, BECORE_RGBP_GAMMA_KNOTS - 2, &prev);
 	if (ret)
 		return ret;
 	*value = last > prev ? last - prev : prev - last;
@@ -3018,7 +3085,7 @@ static int becore_yuvp_degamma_delta(u32 *value)
 	return 0;
 }
 
-static int becore_yuvp_degamma_value(u32 reg, u32 *value)
+static int becore_yuvp_degamma_value(u32 peak, u32 reg, u32 *value)
 {
 	u32 offset = reg - BECORE_YUVP_DEGAMMA_BASE;
 
@@ -3031,13 +3098,13 @@ static int becore_yuvp_degamma_value(u32 reg, u32 *value)
 		*value = 0;
 		return 0;
 	case 0x08c:		/* the curve's last-knot delta */
-		return becore_yuvp_degamma_delta(value);
+		return becore_yuvp_degamma_delta(peak, value);
 	case 0x250:		/* X_PNTS_TBL last-knot delta */
 		return becore_yuvp_gamma_x_delta(value);
 	}
 
 	if (offset >= 0x00c && offset < 0x08c)
-		return becore_yuvp_degamma_pair((offset - 0x00c) / 4 * 2,
+		return becore_yuvp_degamma_pair(peak, (offset - 0x00c) / 4 * 2,
 						value);
 	if (offset >= 0x1c0 && offset <= 0x1ec)
 		return becore_yuvp_gamma_x_pair((offset - 0x1c0) / 4 * 2,
@@ -3373,6 +3440,7 @@ static int becore_sc_ratio(const struct becore_device *becore,
 				   BECORE_RGBP_SC_H_RATIO;
 		return becore_rgbp_input_value(becore_rgbp_input_profile(becore),
 					       &becore->array,
+					       &becore->strip.array,
 					       becore_crop_window(becore),
 					       &becore->chain, index,
 					       becore_rgbp_input_regs[index],
@@ -3380,7 +3448,7 @@ static int becore_sc_ratio(const struct becore_device *becore,
 	}
 	if (id != BECORE_MCSC)
 		return -EINVAL;
-	return becore_mcsc_chain_ratio(&becore->scaled, vertical, ratio);
+	return becore_mcsc_chain_ratio(&becore->strip.scaled, vertical, ratio);
 }
 
 u32 becore_generated_word_count(enum becore_block_id id)
@@ -3444,6 +3512,9 @@ int becore_generated_tables_validate(struct device *dev)
 int becore_generated_value(const struct becore_device *becore,
 			   enum becore_block_id id, u32 reg, u16 *entry, u32 *value)
 {
+	const struct exynos_becore_input_gains gains = becore_frame_gains(becore);
+	/* What a raw frame is corrected with comes with the frame */
+	bool raw = becore->run_input && becore_rgbp_input_profile(becore)->raw;
 	const struct becore_generated_range *table;
 	size_t count;
 	size_t i = 0;
@@ -3484,8 +3555,8 @@ int becore_generated_value(const struct becore_device *becore,
 			result = 0;
 			break;
 		case BECORE_GEN_DECOMP_SIZE:
-			result = becore_pack_size(becore->array.height,
-						  becore->array.width);
+			result = becore_pack_size(becore->strip.array.height,
+						  becore->strip.array.width);
 			break;
 		case BECORE_GEN_NOISE_SLOPE:
 		case BECORE_GEN_NOISE_SHIFT:
@@ -3505,7 +3576,9 @@ int becore_generated_value(const struct becore_device *becore,
 				return -EINVAL;
 			break;
 		case BECORE_GEN_CSC:
-			if (becore_rgbp_csc_value(reg - (id == BECORE_RGBP ?
+			if (becore_rgbp_csc_value(id == BECORE_RGBP && raw ? &gains :
+									     NULL,
+						  reg - (id == BECORE_RGBP ?
 							 BECORE_RGBP_CSC_BASE :
 							 BECORE_YUVP_CSC_BASE),
 						  &result))
@@ -3563,8 +3636,9 @@ int becore_generated_value(const struct becore_device *becore,
 		case BECORE_GEN_DNS_GEOMETRY: {
 			u32 offset = reg - BECORE_RGBP_DNS_BASE;
 
-			if (becore_rgbp_dns_geometry_value(&becore->array, offset,
-							   &result))
+			if (becore_rgbp_dns_geometry_value(&becore->array,
+							   becore->strip.array_x,
+							   offset, &result))
 				return -EINVAL;
 			break;
 		}
@@ -3603,13 +3677,25 @@ int becore_generated_value(const struct becore_device *becore,
 						   &result))
 				return -EINVAL;
 			break;
-		case BECORE_GEN_NR_GEOMETRY:
-			if (becore_yuvnr_geometry_value(&becore->array,
-						becore_crop_window(becore), &becore->chain,
+		case BECORE_GEN_NR_GEOMETRY: {
+			struct becore_raster picture =
+				becore_chain_picture(&becore->array, &becore->chain);
+			const struct becore_rect *window = becore_crop_window(becore);
+			struct becore_rect strip;
+
+			/* A strip's window is where in the strip it is */
+			if (becore->strip.array_x) {
+				strip = *window;
+				strip.x += becore->strip.array_x;
+				window = &strip;
+			}
+			if (becore_yuvnr_geometry_value(&becore->array, window,
+							&becore->chain, &picture,
 							reg - BECORE_YUVP_PHYS_BASE,
 							&result))
 				return -EINVAL;
 			break;
+		}
 		case BECORE_GEN_NR_LUMA_GRID:
 			if (becore_yuvp_nr_luma_grid(reg -
 						     BECORE_YUVP_PHYS_BASE,
@@ -3644,7 +3730,7 @@ int becore_generated_value(const struct becore_device *becore,
 			result = 0;
 			break;
 		case BECORE_GEN_SHARPEN_GEOMETRY:
-			if (becore_sharpen_geometry_value(&becore->array,
+			if (becore_sharpen_geometry_value(&becore->strip.array,
 						becore_crop_window(becore), &becore->chain,
 							  reg, &result))
 				return -EINVAL;
@@ -3699,7 +3785,8 @@ int becore_generated_value(const struct becore_device *becore,
 				return -EINVAL;
 			break;
 		case BECORE_GEN_GAMMA:
-			if (becore_rgbp_gamma_value(reg -
+			if (becore_rgbp_gamma_value(raw ? max(becore->run_input->pedestal, 2U) : 0,
+						    reg -
 						    BECORE_RGBP_GAMMA_BASE,
 						    &result))
 				return -EINVAL;
@@ -3709,7 +3796,8 @@ int becore_generated_value(const struct becore_device *becore,
 				return -EINVAL;
 			break;
 		case BECORE_GEN_YUVP_DEGAMMA:
-			if (becore_yuvp_degamma_value(reg, &result))
+			if (becore_yuvp_degamma_value(raw ? becore_raw_balance_peak(&gains) : 0,
+						      reg, &result))
 				return -EINVAL;
 			break;
 		case BECORE_GEN_GTM:
@@ -3717,12 +3805,16 @@ int becore_generated_value(const struct becore_device *becore,
 						  &result))
 				return -EINVAL;
 			break;
-		case BECORE_GEN_LTM:
-			if (becore_yuvp_ltm_value(&becore->chain,
+		case BECORE_GEN_LTM: {
+			struct becore_raster picture =
+				becore_chain_picture(&becore->array, &becore->chain);
+
+			if (becore_yuvp_ltm_value(&picture, becore->strip.chain_x,
 						  reg - BECORE_YUVP_LTM_BASE,
 						  &result))
 				return -EINVAL;
 			break;
+		}
 		case BECORE_GEN_CLUT_1DLUT:
 			if (becore_yuvp_clut_1dlut_value(reg - table[i].first,
 							 &result))
@@ -3762,13 +3854,13 @@ int becore_generated_value(const struct becore_device *becore,
 			result = becore_pack_size(0, 0);
 			break;
 		case BECORE_GEN_CHAIN_SIZE:
-			result = becore_pack_size(becore->scaled.width,
-						  becore->scaled.height);
+			result = becore_pack_size(becore->strip.scaled.width,
+						  becore->strip.scaled.height);
 			break;
 		case BECORE_GEN_CHAIN_RATIO: {
 			bool vertical = reg == BECORE_MCSC_SC0_V_RATIO_REG ||
 					reg == BECORE_MCSC_PC0_V_RATIO_REG;
-			int err = becore_mcsc_chain_ratio(&becore->scaled,
+			int err = becore_mcsc_chain_ratio(&becore->strip.scaled,
 							  vertical, &result);
 
 			if (err)

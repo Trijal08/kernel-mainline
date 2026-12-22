@@ -177,7 +177,8 @@ static dma_addr_t becore_address_dma(struct becore_device *becore, u32 reg)
 	switch (reg) {
 	case BECORE_RGBP_INPUT_IMAGE_REG:
 		return input->dma +
-		       becore_rgbp_input_image_offset(profile, &becore->array);
+		       becore_rgbp_input_image_offset(profile, &becore->array) +
+		       becore_strip_offset(becore);
 	/*
 	 * A profile with no header plane leaves the image at offset zero, so
 	 * these two name the same page.  That is the right answer rather than
@@ -327,6 +328,10 @@ int becore_recipe_records_validate(struct becore_device *becore,
 	int ret;
 
 	ret = becore_recipe_header_validate(becore);
+	if (ret)
+		return ret;
+	/* The strips differ in where they are, not in what can be encoded */
+	ret = becore_strip_select(becore, 0);
 	if (ret)
 		return ret;
 
@@ -1097,6 +1102,11 @@ int becore_mcsc_recipe_validate(struct becore_device *becore)
 	u32 typed_count = 0;
 	u32 generated_count = 0;
 	u32 i;
+	int ret;
+
+	ret = becore_strip_select(becore, 0);
+	if (ret)
+		return ret;
 
 	if (becore->mcsc_recipe_staged_bytes != BECORE_MCSC_RECIPE_BYTES ||
 	    get_unaligned_le32(header) != BECORE_MCSC_RECIPE_MAGIC ||
@@ -1161,6 +1171,7 @@ int becore_mcsc_recipe_validate(struct becore_device *becore)
 					return -EINVAL;
 				reg = shape->pair_registers[word / 2];
 				if (becore_mcsc_dma_value(&becore->chain,
+							  &becore->strip,
 							  &becore->scaled,
 							  typed_count, reg,
 							  BECORE_MCSC_INPUT_CAPTURED_VOTF,
@@ -1246,6 +1257,7 @@ becore_encode_mcsc(struct becore_device *becore,
 			if (shape->typed_mask & BIT(word)) {
 				reg = shape->pair_registers[word / 2];
 				if (becore_mcsc_dma_value(&becore->chain,
+							  &becore->strip,
 							  &becore->scaled,
 							  typed_count, reg,
 							  transport,
