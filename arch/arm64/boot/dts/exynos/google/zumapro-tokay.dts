@@ -50,6 +50,10 @@
 	ldo5-supply = <&slg51002_ldo1>;
 };
 
+&rear_ois {
+	avdd-supply = <&slg51002_ldo1>;
+};
+
 &slg51002_ldo1 {
 	regulator-min-microvolt = <2900000>;
 	regulator-max-microvolt = <2900000>;
