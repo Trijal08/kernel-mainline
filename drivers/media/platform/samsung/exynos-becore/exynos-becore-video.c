@@ -802,6 +802,7 @@ static int becore_start_streaming(struct vb2_queue *q, unsigned int count)
 	becore->completed_generation = 0;
 	becore->completed_output_size = 0;
 	becore_video_controls_snapshot(becore, &stream_config);
+	stream_config.frame_interval = becore->frame_interval;
 	becore->video_streaming = true;
 	mutex_unlock(&becore->lock);
 
@@ -1280,6 +1281,48 @@ static int becore_enum_framesizes(struct file *file, void *priv,
 	return 0;
 }
 
+/*
+ * The rate the producer is about to run at, stated by whoever sets the
+ * sensor's: the back end takes frames as they come, but how fast it has to be
+ * clocked to keep up is a property of the stream and not of any one frame.
+ */
+static int becore_g_parm(struct file *file, void *priv,
+			 struct v4l2_streamparm *parm)
+{
+	struct becore_device *becore = video_drvdata(file);
+
+	if (parm->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
+		return -EINVAL;
+
+	parm->parm.capture.capability = V4L2_CAP_TIMEPERFRAME;
+	parm->parm.capture.readbuffers = 0;
+	mutex_lock(&becore->lock);
+	parm->parm.capture.timeperframe = becore->frame_interval;
+	mutex_unlock(&becore->lock);
+
+	return 0;
+}
+
+static int becore_s_parm(struct file *file, void *priv,
+			 struct v4l2_streamparm *parm)
+{
+	struct becore_device *becore = video_drvdata(file);
+	struct v4l2_fract *interval = &parm->parm.capture.timeperframe;
+	int ret;
+
+	if (parm->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
+		return -EINVAL;
+
+	mutex_lock(&becore->lock);
+	ret = becore_set_frame_interval(becore, interval);
+	mutex_unlock(&becore->lock);
+
+	parm->parm.capture.capability = V4L2_CAP_TIMEPERFRAME;
+	parm->parm.capture.readbuffers = 0;
+
+	return ret;
+}
+
 static const struct v4l2_ioctl_ops becore_ioctl_ops = {
 	.vidioc_querycap = becore_querycap,
 	.vidioc_enum_fmt_vid_cap = becore_enum_fmt,
@@ -1288,6 +1331,8 @@ static const struct v4l2_ioctl_ops becore_ioctl_ops = {
 	.vidioc_try_fmt_vid_cap = becore_try_fmt,
 	.vidioc_enum_framesizes = becore_enum_framesizes,
 	.vidioc_g_selection = becore_g_selection,
+	.vidioc_g_parm = becore_g_parm,
+	.vidioc_s_parm = becore_s_parm,
 	.vidioc_reqbufs = vb2_ioctl_reqbufs,
 	.vidioc_create_bufs = vb2_ioctl_create_bufs,
 	.vidioc_prepare_buf = vb2_ioctl_prepare_buf,
