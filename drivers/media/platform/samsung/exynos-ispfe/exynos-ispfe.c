@@ -2239,6 +2239,7 @@ static const struct ispfe_format ispfe_formats[] = {
 
 /* Exact ultrawide session requests measured at downstream's public APIs. */
 #define ISPFE_MEMORY_BW_KBPS		974745U
+#define ISPFE_MEMORY_BW_FPS		30U
 #define ISPFE_CAM_SETUP_RATE		711000000UL
 
 struct ispfe_device {
@@ -8127,8 +8128,23 @@ static int ispfe_qos_disable(struct ispfe_device *ispfe)
 	return cam_ret ?: memory_ret;
 }
 
-static int ispfe_qos_enable(struct ispfe_device *ispfe)
+/* The measured vote is for 30 frames a second, and grows with the rate */
+static u32 ispfe_memory_bw(const struct exynos_becore_input_stream_config *config)
 {
+	const struct v4l2_fract *interval = config ? &config->frame_interval : NULL;
+
+	if (!interval || !interval->numerator)
+		return ISPFE_MEMORY_BW_KBPS;
+
+	return max_t(u32, ISPFE_MEMORY_BW_KBPS,
+		     div_u64((u64)ISPFE_MEMORY_BW_KBPS * interval->denominator,
+			     interval->numerator * ISPFE_MEMORY_BW_FPS));
+}
+
+static int ispfe_qos_enable(struct ispfe_device *ispfe,
+			    const struct exynos_becore_input_stream_config *config)
+{
+	u32 bw = ispfe_memory_bw(config);
 	int cleanup_ret;
 	int ret;
 
@@ -8143,8 +8159,7 @@ static int ispfe_qos_enable(struct ispfe_device *ispfe)
 	if (!ispfe->saved_cam_rate)
 		return -EIO;
 
-	ret = icc_set_bw(ispfe->memory_path, ISPFE_MEMORY_BW_KBPS,
-			 ISPFE_MEMORY_BW_KBPS);
+	ret = icc_set_bw(ispfe->memory_path, bw, bw);
 	if (ret)
 		goto err_clear;
 	ispfe->memory_vote_active = true;
@@ -8467,7 +8482,7 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	memset(ispfe->pd_seen, 0, sizeof(ispfe->pd_seen));
 	memset(ispfe->pdma_seen, 0, sizeof(ispfe->pdma_seen));
 
-	ret = ispfe_qos_enable(ispfe);
+	ret = ispfe_qos_enable(ispfe, stream_config);
 	if (ret) {
 		dev_err_probe(ispfe->dev, ret, "cannot establish camera QoS\n");
 		goto err_backend_early;

@@ -3,6 +3,7 @@
 #define __MEDIA_EXYNOS_BECORE_H__
 
 #include <linux/types.h>
+#include <linux/videodev2.h>
 
 struct device;
 struct media_entity;
@@ -26,6 +27,8 @@ struct exynos_becore_input_stream_config {
 	 */
 	u32 red_balance;
 	u32 blue_balance;
+	/* The shortest time between two frames, for the front end to size its votes */
+	struct v4l2_fract frame_interval;
 };
 
 /* Unsigned Q12 white balance gains, in the Bayer channel order R, Gr, Gb, B. */

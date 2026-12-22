@@ -203,6 +203,23 @@ static_assert(BECORE_YUVP_CLUT_HEADER < BECORE_YUVP_HEADER_COUNT);
  */
 #define BECORE_TNR_ACTIVE_RATE		233000000UL
 
+/*
+ * What a frame costs: the hardware moves 3.66 pixels of the chain a clock,
+ * measured over 4160x3120 at 233 MHz, taken here as three; and encoding its
+ * program and starting it are the CPU's, which no clock shortens.
+ */
+#define BECORE_PIXELS_PER_CLOCK		3
+#define BECORE_FRAME_OVERHEAD_US	4000U
+
+#define BECORE_DEFAULT_FPS		30
+/* No sensor here reads out faster, and the overhead has to fit in a frame */
+#define BECORE_MAX_FPS			240
+
+/* INTCAM's ladder above the default, which only an exact rung reaches */
+static const unsigned long becore_intcam_rates[] = {
+	BECORE_INTCAM_ACTIVE_RATE, 310000000, 465000000, 533000000, 664000000,
+};
+
 static const struct {
 	const char *name;
 	unsigned long rate;
@@ -773,6 +790,59 @@ static int becore_qos_disable(struct becore_device *becore)
 	return ret;
 }
 
+/* The slowest rung at which a frame is done before the next one arrives */
+static unsigned long becore_intcam_rate(struct becore_device *becore)
+{
+	const struct v4l2_fract *interval = &becore->frame_interval;
+	u32 frame_us = div_u64((u64)USEC_PER_SEC * interval->numerator,
+			       interval->denominator);
+	u32 pixels = becore->chain.width * becore->chain.height;
+	u64 needed = div_u64((u64)pixels * USEC_PER_SEC,
+			     BECORE_PIXELS_PER_CLOCK *
+			     (frame_us - BECORE_FRAME_OVERHEAD_US));
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(becore_intcam_rates) - 1; i++)
+		if (becore_intcam_rates[i] >= needed)
+			break;
+
+	return becore_intcam_rates[i];
+}
+
+static unsigned long becore_dvfs_rate(struct becore_device *becore,
+				      enum becore_dvfs domain)
+{
+	return domain == BECORE_DVFS_INTCAM ? becore_intcam_rate(becore) :
+					      becore_dvfs_domains[domain].rate;
+}
+
+/*
+ * Set how often frames come at most.  A rate outside what the back end can
+ * run at is clamped to it, and a stream already running moves to the clock
+ * the new one needs.
+ */
+int becore_set_frame_interval(struct becore_device *becore,
+			      struct v4l2_fract *interval)
+{
+	struct becore_dvfs_vote *vote = &becore->dvfs[BECORE_DVFS_INTCAM];
+
+	lockdep_assert_held(&becore->lock);
+
+	if (!interval->numerator || !interval->denominator)
+		*interval = (struct v4l2_fract) { 1, BECORE_DEFAULT_FPS };
+	if (interval->denominator / interval->numerator >= BECORE_MAX_FPS)
+		*interval = (struct v4l2_fract) { 1, BECORE_MAX_FPS };
+	else if (interval->numerator > interval->denominator)
+		*interval = (struct v4l2_fract) { 1, 1 };
+	becore->frame_interval = *interval;
+
+	if (!vote->raised)
+		return 0;
+
+	return clk_set_rate(vote->clk, max(vote->saved_rate,
+					   becore_intcam_rate(becore)));
+}
+
 static int becore_qos_enable(struct becore_device *becore)
 {
 	unsigned int i;
@@ -797,7 +867,7 @@ static int becore_qos_enable(struct becore_device *becore)
 		/* A transport error can arrive after firmware accepted the request. */
 		vote->raised = true;
 		ret = clk_set_rate(vote->clk, max(vote->saved_rate,
-						  becore_dvfs_domains[i].rate));
+						  becore_dvfs_rate(becore, i)));
 		if (ret)
 			goto unwind;
 	}
@@ -3321,6 +3391,7 @@ static int becore_probe(struct platform_device *pdev)
 	init_completion(&becore->run_completion);
 	INIT_LIST_HEAD(&becore->queued_outputs);
 	INIT_LIST_HEAD(&becore->queued_params);
+	becore->frame_interval = (struct v4l2_fract) { 1, BECORE_DEFAULT_FPS };
 	INIT_WORK(&becore->video_work, becore_video_work);
 	/*
 	 * A frame's work has the next frame's arrival for a deadline, and is
