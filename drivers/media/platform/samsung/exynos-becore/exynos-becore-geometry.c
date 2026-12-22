@@ -522,6 +522,13 @@ int becore_chain_validate(struct device *dev,
  * 4208x2368 at (0, 376) -- the vendor's own 16:9 readout, to the pixel, from
  * the other direction.
  *
+ * An array much smaller than the box -- a sensor binning for speed -- is its
+ * own box: there is nothing to gain from a chain larger than what was read, and
+ * a frame's time is the chain's size.
+ *
+ * The height is taken down to a whole number of VOTF tokens, and a little
+ * further where that makes the aspect ratio exact: 16:9 lands on 4096x2304.
+ *
  * The width alignment is the chain's own, and taking it *down* is deliberate:
  * a chain wider than the box would have nothing to crop from.  What that costs
  * is at most four columns of aspect, and the two ratios that matter are exact
@@ -532,10 +539,19 @@ int becore_chain_validate(struct device *dev,
  * those, because the caller is the one that knows the array.
  */
 int becore_chain_for_output(const struct becore_raster *scaled,
+			    const struct becore_raster *array,
 			    struct becore_raster *chain)
 {
+	struct becore_raster box = {
+		.width = BECORE_CHAIN_WIDTH,
+		.height = BECORE_CHAIN_HEIGHT,
+	};
 	u32 width = scaled->width;
 	u32 height = scaled->height;
+	u32 lines;
+
+	if (array->width <= BECORE_CHAIN_WIDTH / 2)
+		box = *array;
 
 	/*
 	 * A zero extent has no aspect ratio, and inventing one for it would be
@@ -554,14 +570,30 @@ int becore_chain_for_output(const struct becore_raster *scaled,
 	 * smaller type first would lose the ratio rather than bound it, and
 	 * 200000x100000 would come back square instead of 2:1.
 	 */
-	if ((u64)width * BECORE_CHAIN_HEIGHT >= (u64)height * BECORE_CHAIN_WIDTH) {
-		chain->width = BECORE_CHAIN_WIDTH;
+	if ((u64)width * box.height >= (u64)height * box.width) {
+		chain->width = box.width;
 		chain->height = (u32)DIV_ROUND_CLOSEST_ULL(
-			(u64)BECORE_CHAIN_WIDTH * height, width);
+			(u64)box.width * height, width);
 	} else {
-		chain->height = BECORE_CHAIN_HEIGHT;
+		chain->height = box.height;
 		chain->width = (u32)DIV_ROUND_CLOSEST_ULL(
-			(u64)BECORE_CHAIN_HEIGHT * width, height);
+			(u64)box.height * width, height);
+	}
+
+	/* The tallest that keeps the ratio, or failing one the tallest */
+	lines = rounddown(chain->height, BECORE_CHAIN_HEIGHT_ALIGN);
+	for (u32 h = lines; h && h + 4 * BECORE_CHAIN_HEIGHT_ALIGN > lines;
+	     h -= BECORE_CHAIN_HEIGHT_ALIGN) {
+		if ((u64)h * width % height ||
+		    (u32)div_u64((u64)h * width, height) % BECORE_CHAIN_WIDTH_ALIGN)
+			continue;
+		lines = h;
+		break;
+	}
+	if (lines >= BECORE_SCALED_EXTENT_MIN) {
+		chain->height = lines;
+		chain->width = (u32)DIV_ROUND_CLOSEST_ULL((u64)lines * width,
+							  height);
 	}
 
 	chain->width = ALIGN_DOWN(chain->width, BECORE_CHAIN_WIDTH_ALIGN);
