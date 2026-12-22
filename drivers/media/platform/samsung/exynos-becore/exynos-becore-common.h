@@ -285,7 +285,13 @@ enum becore_mcsc_dma_word {
 
 struct becore_device;
 
-#define BECORE_INPUT_SLOT_COUNT	3
+/*
+ * The front end writes into one pool, which holds this many of the largest
+ * frames there are and more of any smaller: a sensor's fast modes are both
+ * smaller and in need of them.
+ */
+#define BECORE_INPUT_POOL_FRAMES	3
+#define BECORE_INPUT_SLOT_COUNT	8
 
 struct becore_dma_buffer {
 	void *cpu;
@@ -691,6 +697,9 @@ struct becore_device {
 	spinlock_t run_lock;
 	struct completion run_completion;
 	struct becore_input_slot inputs[BECORE_INPUT_SLOT_COUNT];
+	unsigned int input_slots;	/* how many of them are in use */
+	struct becore_dma_buffer input_pool;
+	size_t input_capacity;		/* the largest frame a slot can be made for */
 	struct becore_input_slot *run_input;
 	struct becore_dma_buffer grid;
 	struct becore_dma_buffer output;
@@ -830,8 +839,8 @@ struct exynos_becore_input {
 	refcount_t callback_users;
 	wait_queue_head_t callback_wait;
 	bool disconnected;
-	struct sg_table sgts[BECORE_INPUT_SLOT_COUNT];
-	dma_addr_t dmas[BECORE_INPUT_SLOT_COUNT];
+	struct sg_table sgt;
+	dma_addr_t dma;
 };
 
 /*
@@ -1164,6 +1173,7 @@ int becore_run_frame(struct becore_device *becore, u32 input_profile,
 		     struct vb2_buffer *capture, bool packed_output,
 		     bool run_mcsc);
 int becore_stream_power_get(struct becore_device *becore);
+void becore_input_split(struct becore_device *becore);
 int becore_set_frame_interval(struct becore_device *becore,
 			      struct v4l2_fract *interval);
 void becore_stream_power_put(struct becore_device *becore);

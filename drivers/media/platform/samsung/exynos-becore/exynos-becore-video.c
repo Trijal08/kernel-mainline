@@ -189,12 +189,12 @@ static int becore_latch_input_format(struct becore_device *becore)
 	 * is the producer writing past the allocation.
 	 */
 	if (becore_input_allocation_size(&array) >
-	    becore->inputs[0].buffer.size) {
+	    becore->input_capacity) {
 		dev_err(becore->dev,
 			"producer sends %ux%u, which lays out in %zu bytes a slot where the slots are %zu\n",
 			array.width, array.height,
 			becore_input_allocation_size(&array),
-			becore->inputs[0].buffer.size);
+			becore->input_capacity);
 		return -ENOSPC;
 	}
 	ret = becore_rgbp_crop(&array, NULL, &becore->chain, &crop);
@@ -220,6 +220,7 @@ static int becore_latch_input_format(struct becore_device *becore)
 	 * has just said it does not write.
 	 */
 	becore->producer_array = array;
+	becore_input_split(becore);
 
 	return 0;
 }

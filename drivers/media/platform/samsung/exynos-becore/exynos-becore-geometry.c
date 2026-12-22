@@ -1499,11 +1499,11 @@ int becore_geometry_apply(struct becore_device *becore,
 	if (ret)
 		return ret;
 	allocation = becore_input_allocation_size(array);
-	if (allocation > becore->inputs[0].buffer.size) {
+	if (allocation > becore->input_capacity) {
 		dev_err(becore->dev,
 			"a %ux%u array lays out in %zu bytes and an input slot is %zu\n",
 			array->width, array->height, allocation,
-			becore->inputs[0].buffer.size);
+			becore->input_capacity);
 		return -ENOSPC;
 	}
 	ret = becore_chain_validate(becore->dev, chain);
