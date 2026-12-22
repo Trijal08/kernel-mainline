@@ -366,7 +366,7 @@ struct drm_gem_object *gcip_vm_find_bo(struct gcip_vm *vm, u64 addr, u32 size, u
 	struct drm_mm_node *node;
 
 	guard(mutex)(&vm->lock);
-	drm_mm_for_each_node(node, &vm->mm) {
+	drm_mm_for_each_node_in_range(node, &vm->mm, addr, addr + 1) {
 		if (addr >= node->start && addr - node->start <= node->size &&
 		    size <= node->size - (addr - node->start)) {
 			struct gcip_bo_mapping *map =
