@@ -184,82 +184,6 @@
 
 #define MAX_CONTRAST 255
 
-const struct ssd130x_deviceinfo ssd130x_variants[] = {
-	[SH1106_ID] = {
-		.default_vcomh = 0x40,
-		.default_dclk_div = 1,
-		.default_dclk_frq = 5,
-		.default_width = 132,
-		.default_height = 64,
-		.page_mode_only = 1,
-		.family_id = SSD130X_FAMILY,
-	},
-	[SSD1305_ID] = {
-		.default_vcomh = 0x34,
-		.default_dclk_div = 1,
-		.default_dclk_frq = 7,
-		.default_width = 132,
-		.default_height = 64,
-		.family_id = SSD130X_FAMILY,
-	},
-	[SSD1306_ID] = {
-		.default_vcomh = 0x20,
-		.default_dclk_div = 1,
-		.default_dclk_frq = 8,
-		.need_chargepump = 1,
-		.default_width = 128,
-		.default_height = 64,
-		.family_id = SSD130X_FAMILY,
-	},
-	[SSD1307_ID] = {
-		.default_vcomh = 0x20,
-		.default_dclk_div = 2,
-		.default_dclk_frq = 12,
-		.need_pwm = 1,
-		.default_width = 128,
-		.default_height = 39,
-		.family_id = SSD130X_FAMILY,
-	},
-	[SSD1309_ID] = {
-		.default_vcomh = 0x34,
-		.default_dclk_div = 1,
-		.default_dclk_frq = 10,
-		.default_width = 128,
-		.default_height = 64,
-		.family_id = SSD130X_FAMILY,
-	},
-	/* ssd132x family */
-	[SSD1322_ID] = {
-		.default_width = 480,
-		.default_height = 128,
-		.family_id = SSD132X_FAMILY,
-	},
-	[SSD1325_ID] = {
-		.default_width = 128,
-		.default_height = 80,
-		.family_id = SSD132X_FAMILY,
-	},
-	[SSD1327_ID] = {
-		.default_width = 128,
-		.default_height = 128,
-		.family_id = SSD132X_FAMILY,
-	},
-	/* ssd133x family */
-	[SSD1331_ID] = {
-		.default_width = 96,
-		.default_height = 64,
-		.family_id = SSD133X_FAMILY,
-	},
-	/* ssd135x family */
-	[SSD1351_ID] = {
-		.default_width = 128,
-		.default_height = 128,
-		.family_id = SSD135X_FAMILY,
-		.cmd_params_are_data = true,
-	},
-};
-EXPORT_SYMBOL_NS_GPL(ssd130x_variants, "DRM_SSD130X");
-
 struct ssd130x_crtc_state {
 	struct drm_crtc_state base;
 	/* Buffer to store pixels in HW format and written to the panel */
@@ -655,6 +579,11 @@ static int ssd132x_init(struct ssd130x_device *ssd130x)
 	return ssd130x_run_cmd_seq(ssd130x, cmds);
 }
 
+static int ssd130x_set_contrast(struct ssd130x_device *ssd130x, u32 brightness)
+{
+	return ssd130x_write_cmd(ssd130x, 2, SSD13XX_CONTRAST, brightness);
+}
+
 /* Scale a channel's white-balance calibration contrast by the requested brightness */
 static u8 ssd130x_scale_contrast(u8 calibration, u32 brightness)
 {
@@ -773,6 +702,102 @@ static int ssd135x_init(struct ssd130x_device *ssd130x)
 
 	return ssd135x_set_contrast(ssd130x, ssd130x->contrast);
 }
+
+const struct ssd130x_deviceinfo ssd130x_variants[] = {
+	[SH1106_ID] = {
+		.default_vcomh = 0x40,
+		.default_dclk_div = 1,
+		.default_dclk_frq = 5,
+		.default_width = 132,
+		.default_height = 64,
+		.page_mode_only = 1,
+		.family_id = SSD130X_FAMILY,
+		.init = ssd130x_init,
+		.set_contrast = ssd130x_set_contrast,
+	},
+	[SSD1305_ID] = {
+		.default_vcomh = 0x34,
+		.default_dclk_div = 1,
+		.default_dclk_frq = 7,
+		.default_width = 132,
+		.default_height = 64,
+		.family_id = SSD130X_FAMILY,
+		.init = ssd130x_init,
+		.set_contrast = ssd130x_set_contrast,
+	},
+	[SSD1306_ID] = {
+		.default_vcomh = 0x20,
+		.default_dclk_div = 1,
+		.default_dclk_frq = 8,
+		.need_chargepump = 1,
+		.default_width = 128,
+		.default_height = 64,
+		.family_id = SSD130X_FAMILY,
+		.init = ssd130x_init,
+		.set_contrast = ssd130x_set_contrast,
+	},
+	[SSD1307_ID] = {
+		.default_vcomh = 0x20,
+		.default_dclk_div = 2,
+		.default_dclk_frq = 12,
+		.need_pwm = 1,
+		.default_width = 128,
+		.default_height = 39,
+		.family_id = SSD130X_FAMILY,
+		.init = ssd130x_init,
+		.set_contrast = ssd130x_set_contrast,
+	},
+	[SSD1309_ID] = {
+		.default_vcomh = 0x34,
+		.default_dclk_div = 1,
+		.default_dclk_frq = 10,
+		.default_width = 128,
+		.default_height = 64,
+		.family_id = SSD130X_FAMILY,
+		.init = ssd130x_init,
+		.set_contrast = ssd130x_set_contrast,
+	},
+	/* ssd132x family */
+	[SSD1322_ID] = {
+		.default_width = 480,
+		.default_height = 128,
+		.family_id = SSD132X_FAMILY,
+		.init = ssd132x_init,
+		.set_contrast = ssd130x_set_contrast,
+	},
+	[SSD1325_ID] = {
+		.default_width = 128,
+		.default_height = 80,
+		.family_id = SSD132X_FAMILY,
+		.init = ssd132x_init,
+		.set_contrast = ssd130x_set_contrast,
+	},
+	[SSD1327_ID] = {
+		.default_width = 128,
+		.default_height = 128,
+		.family_id = SSD132X_FAMILY,
+		.init = ssd132x_init,
+		.set_contrast = ssd130x_set_contrast,
+	},
+	/* ssd133x family */
+	[SSD1331_ID] = {
+		.default_width = 96,
+		.default_height = 64,
+		.family_id = SSD133X_FAMILY,
+		.init = ssd133x_init,
+		.set_contrast = ssd133x_set_contrast,
+	},
+	/* ssd135x family */
+	[SSD1351_ID] = {
+		.default_width = 128,
+		.default_height = 128,
+		.family_id = SSD135X_FAMILY,
+		.cmd_params_are_data = true,
+		.init = ssd135x_init,
+		.set_contrast = ssd135x_set_contrast,
+	},
+};
+EXPORT_SYMBOL_NS_GPL(ssd130x_variants, "DRM_SSD130X");
 
 static int ssd130x_update_rect(struct ssd130x_device *ssd130x,
 			       struct drm_rect *rect, u8 *buf,
@@ -1844,83 +1869,7 @@ static void ssd130x_encoder_atomic_enable(struct drm_encoder *encoder,
 	if (ret)
 		return;
 
-	ret = ssd130x_init(ssd130x);
-	if (ret)
-		goto power_off;
-
-	ssd130x_write_cmd(ssd130x, 1, SSD13XX_DISPLAY_ON);
-
-	backlight_enable(ssd130x->bl_dev);
-
-	return;
-
-power_off:
-	ssd130x_power_off(ssd130x);
-	return;
-}
-
-static void ssd132x_encoder_atomic_enable(struct drm_encoder *encoder,
-					  struct drm_atomic_commit *state)
-{
-	struct drm_device *drm = encoder->dev;
-	struct ssd130x_device *ssd130x = drm_to_ssd130x(drm);
-	int ret;
-
-	ret = ssd130x_power_on(ssd130x);
-	if (ret)
-		return;
-
-	ret = ssd132x_init(ssd130x);
-	if (ret)
-		goto power_off;
-
-	ssd130x_write_cmd(ssd130x, 1, SSD13XX_DISPLAY_ON);
-
-	backlight_enable(ssd130x->bl_dev);
-
-	return;
-
-power_off:
-	ssd130x_power_off(ssd130x);
-}
-
-static void ssd133x_encoder_atomic_enable(struct drm_encoder *encoder,
-					  struct drm_atomic_commit *state)
-{
-	struct drm_device *drm = encoder->dev;
-	struct ssd130x_device *ssd130x = drm_to_ssd130x(drm);
-	int ret;
-
-	ret = ssd130x_power_on(ssd130x);
-	if (ret)
-		return;
-
-	ret = ssd133x_init(ssd130x);
-	if (ret)
-		goto power_off;
-
-	ssd130x_write_cmd(ssd130x, 1, SSD13XX_DISPLAY_ON);
-
-	backlight_enable(ssd130x->bl_dev);
-
-	return;
-
-power_off:
-	ssd130x_power_off(ssd130x);
-}
-
-static void ssd135x_encoder_atomic_enable(struct drm_encoder *encoder,
-					  struct drm_atomic_commit *state)
-{
-	struct drm_device *drm = encoder->dev;
-	struct ssd130x_device *ssd130x = drm_to_ssd130x(drm);
-	int ret;
-
-	ret = ssd130x_power_on(ssd130x);
-	if (ret)
-		return;
-
-	ret = ssd135x_init(ssd130x);
+	ret = ssd130x->device_info->init(ssd130x);
 	if (ret)
 		goto power_off;
 
@@ -1947,23 +1896,9 @@ static void ssd130x_encoder_atomic_disable(struct drm_encoder *encoder,
 	ssd130x_power_off(ssd130x);
 }
 
-static const struct drm_encoder_helper_funcs ssd130x_encoder_helper_funcs[] = {
-	[SSD130X_FAMILY] = {
-		.atomic_enable = ssd130x_encoder_atomic_enable,
-		.atomic_disable = ssd130x_encoder_atomic_disable,
-	},
-	[SSD132X_FAMILY] = {
-		.atomic_enable = ssd132x_encoder_atomic_enable,
-		.atomic_disable = ssd130x_encoder_atomic_disable,
-	},
-	[SSD133X_FAMILY] = {
-		.atomic_enable = ssd133x_encoder_atomic_enable,
-		.atomic_disable = ssd130x_encoder_atomic_disable,
-	},
-	[SSD135X_FAMILY] = {
-		.atomic_enable = ssd135x_encoder_atomic_enable,
-		.atomic_disable = ssd130x_encoder_atomic_disable,
-	},
+static const struct drm_encoder_helper_funcs ssd130x_encoder_helper_funcs = {
+	.atomic_enable = ssd130x_encoder_atomic_enable,
+	.atomic_disable = ssd130x_encoder_atomic_disable,
 };
 
 static const struct drm_encoder_funcs ssd130x_encoder_funcs = {
@@ -2015,53 +1950,14 @@ static const struct drm_driver ssd130x_drm_driver = {
 static int ssd130x_update_bl(struct backlight_device *bdev)
 {
 	struct ssd130x_device *ssd130x = bl_get_data(bdev);
-	int brightness = backlight_get_brightness(bdev);
-	int ret;
-
-	ssd130x->contrast = brightness;
-
-	ret = ssd130x_write_cmd(ssd130x, 1, SSD13XX_CONTRAST);
-	if (ret < 0)
-		return ret;
-
-	ret = ssd130x_write_cmd(ssd130x, 1, ssd130x->contrast);
-	if (ret < 0)
-		return ret;
-
-	return 0;
-}
-
-static int ssd133x_update_bl(struct backlight_device *bdev)
-{
-	struct ssd130x_device *ssd130x = bl_get_data(bdev);
 
 	ssd130x->contrast = backlight_get_brightness(bdev);
 
-	return ssd133x_set_contrast(ssd130x, ssd130x->contrast);
+	return ssd130x->device_info->set_contrast(ssd130x, ssd130x->contrast);
 }
 
-static int ssd135x_update_bl(struct backlight_device *bdev)
-{
-	struct ssd130x_device *ssd130x = bl_get_data(bdev);
-
-	ssd130x->contrast = backlight_get_brightness(bdev);
-
-	return ssd135x_set_contrast(ssd130x, ssd130x->contrast);
-}
-
-static const struct backlight_ops ssd130xfb_bl_ops[] = {
-	[SSD130X_FAMILY] = {
-		.update_status	= ssd130x_update_bl,
-	},
-	[SSD132X_FAMILY] = {
-		.update_status	= ssd130x_update_bl,
-	},
-	[SSD133X_FAMILY] = {
-		.update_status	= ssd133x_update_bl,
-	},
-	[SSD135X_FAMILY] = {
-		.update_status	= ssd135x_update_bl,
-	},
+static const struct backlight_ops ssd130xfb_bl_ops = {
+	.update_status	= ssd130x_update_bl,
 };
 
 static void ssd130x_parse_properties(struct ssd130x_device *ssd130x)
@@ -2186,7 +2082,7 @@ static int ssd130x_init_modeset(struct ssd130x_device *ssd130x)
 		return ret;
 	}
 
-	drm_encoder_helper_add(encoder, &ssd130x_encoder_helper_funcs[family_id]);
+	drm_encoder_helper_add(encoder, &ssd130x_encoder_helper_funcs);
 
 	encoder->possible_crtcs = drm_crtc_mask(crtc);
 
@@ -2257,8 +2153,7 @@ struct ssd130x_device *ssd130x_probe(struct device *dev, struct regmap *regmap)
 		return ERR_PTR(ret);
 
 	bl = devm_backlight_device_register(dev, dev_name(dev), dev, ssd130x,
-					    &ssd130xfb_bl_ops[ssd130x->device_info->family_id],
-					    NULL);
+					    &ssd130xfb_bl_ops, NULL);
 	if (IS_ERR(bl))
 		return ERR_PTR(dev_err_probe(dev, PTR_ERR(bl),
 					     "Unable to register backlight device\n"));

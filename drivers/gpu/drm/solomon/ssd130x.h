@@ -48,6 +48,8 @@ enum ssd130x_variants {
 	NR_SSD130X_VARIANTS
 };
 
+struct ssd130x_device;
+
 struct ssd130x_deviceinfo {
 	u32 default_vcomh;
 	u32 default_dclk_div;
@@ -64,6 +66,9 @@ struct ssd130x_deviceinfo {
 	bool cmd_params_are_data;
 
 	enum ssd130x_family_ids family_id;
+
+	int (*init)(struct ssd130x_device *ssd130x);
+	int (*set_contrast)(struct ssd130x_device *ssd130x, u32 brightness);
 };
 
 struct ssd130x_device {
