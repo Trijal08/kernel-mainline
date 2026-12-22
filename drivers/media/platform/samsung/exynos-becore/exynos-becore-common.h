@@ -560,6 +560,15 @@ struct becore_dvfs_vote {
 	bool raised;
 };
 
+/*
+ * How many words each block hands to becore_generated_value(). Held here
+ * rather than in the generated table so that a recipe which quietly stopped
+ * carrying one of them fails validation instead of programming the capture.
+ */
+#define BECORE_RGBP_GENERATED_WORDS	348
+#define BECORE_YUVP_GENERATED_WORDS	1365
+#define BECORE_MCSC_GENERATED_WORDS	116
+
 struct becore_device {
 	struct device *dev;
 	struct becore_dvfs_vote dvfs[BECORE_NUM_DVFS];
@@ -673,6 +682,7 @@ struct becore_device {
 	spinlock_t queue_lock;
 	struct list_head queued_outputs;
 	struct work_struct video_work;
+	struct workqueue_struct *video_wq;
 	/* Serializes staging, input ownership, execution, and output inspection. */
 	struct mutex lock;
 	/* Protects IRQ-driven command-hold/frame completion state. */
@@ -697,6 +707,8 @@ struct becore_device {
 	u64 producer_sequence;
 	u64 input_sequence;
 	struct becore_cmdq_program program[BECORE_NUM_BLOCKS];
+	/* Which range each generated word's value comes from, once looked up */
+	u16 generated_entry[BECORE_NUM_BLOCKS][BECORE_YUVP_GENERATED_WORDS];
 	struct becore_cmdq_program gtnr_program;
 	struct becore_cmdq_program mcsc_program;
 	u8 *recipe;
@@ -905,15 +917,6 @@ extern const struct exynos_becore_params_yuvnr becore_yuvnr_off;
 extern const struct exynos_becore_params_dmsc becore_dmsc_neutral;
 
 /*
- * How many words each block hands to becore_generated_value(). Held here
- * rather than in the generated table so that a recipe which quietly stopped
- * carrying one of them fails validation instead of programming the capture.
- */
-#define BECORE_RGBP_GENERATED_WORDS	348
-#define BECORE_YUVP_GENERATED_WORDS	1365
-#define BECORE_MCSC_GENERATED_WORDS	116
-
-/*
  * What a raster has to be before anything derives a register from it.  Every
  * clause here is a silent failure rather than a loud one, which is why they
  * are checked at all: none of them is reachable while the three rasters are
@@ -1077,7 +1080,7 @@ extern const struct becore_yuvp_output_profile
 
 /* exynos-becore-generated.c */
 int becore_generated_value(const struct becore_device *becore,
-			   enum becore_block_id id, u32 reg, u32 *value);
+			   enum becore_block_id id, u32 reg, u16 *entry, u32 *value);
 u32 becore_generated_word_count(enum becore_block_id id);
 int becore_generated_tables_validate(struct device *dev);
 int becore_noise_knots_resolve(struct device *dev);

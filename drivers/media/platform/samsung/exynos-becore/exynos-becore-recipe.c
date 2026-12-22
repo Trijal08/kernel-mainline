@@ -289,7 +289,7 @@ static int becore_recipe_block_validate(struct becore_device *becore,
 				u32 reg;
 
 				if (becore_shape_register(&shape[i], word, &reg) ||
-				    becore_generated_value(becore, id, reg, NULL))
+				    becore_generated_value(becore, id, reg, NULL, NULL))
 					return -EINVAL;
 				generated_count++;
 			}
@@ -743,7 +743,9 @@ static int becore_encode_block(struct becore_device *becore,
 
 			if (shape[i].generated_mask & BIT(word)) {
 				if (becore_shape_register(&shape[i], word, &reg) ||
-				    becore_generated_value(becore, id, reg, &value))
+				    becore_generated_value(becore, id, reg,
+							   &becore->generated_entry[id][generated_count],
+							   &value))
 					return -EINVAL;
 				put_unaligned_le32(value, payload + word * 4);
 				generated_count++;
@@ -1172,7 +1174,7 @@ int becore_mcsc_recipe_validate(struct becore_device *becore)
 
 				if (becore_shape_register(shape, word, &reg) ||
 				    becore_generated_value(becore, BECORE_MCSC, reg,
-							   NULL))
+							   NULL, NULL))
 					return -EINVAL;
 				generated_count++;
 			}
@@ -1258,6 +1260,7 @@ becore_encode_mcsc(struct becore_device *becore,
 			if (shape->generated_mask & BIT(word)) {
 				if (becore_shape_register(shape, word, &reg) ||
 				    becore_generated_value(becore, BECORE_MCSC, reg,
+							   &becore->generated_entry[BECORE_MCSC][generated_count],
 							   &value))
 					return -EINVAL;
 				put_unaligned_le32(value, payload + word * 4);

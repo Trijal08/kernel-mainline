@@ -2665,7 +2665,7 @@ int exynos_becore_input_producer_complete(struct exynos_becore_input *input,
 	slot->ready_sequence = ++becore->input_sequence;
 	slot->state = BECORE_INPUT_READY;
 	if (becore->video_streaming && becore->producer_streaming)
-		schedule_work(&becore->video_work);
+		queue_work(becore->video_wq, &becore->video_work);
 
 unlock:
 	mutex_unlock(&becore->lock);
@@ -3322,6 +3322,14 @@ static int becore_probe(struct platform_device *pdev)
 	INIT_LIST_HEAD(&becore->queued_outputs);
 	INIT_LIST_HEAD(&becore->queued_params);
 	INIT_WORK(&becore->video_work, becore_video_work);
+	/*
+	 * A frame's work has the next frame's arrival for a deadline, and is
+	 * long enough to matter where it runs.
+	 */
+	becore->video_wq = devm_alloc_workqueue(dev, "exynos-becore",
+						WQ_HIGHPRI | WQ_UNBOUND, 1);
+	if (!becore->video_wq)
+		return -ENOMEM;
 	INIT_WORK(&becore->params_work, becore_params_work);
 	becore->output_first_changed = U32_MAX;
 	becore->mcsc_output_first_changed = U32_MAX;
