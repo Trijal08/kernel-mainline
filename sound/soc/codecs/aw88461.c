@@ -28,6 +28,7 @@
 #define AW88461_I2SCTRL1		0x06
 #define AW88461_NGCTRL3		0x5e
 #define AW88461_CHIP_ID		0x2308
+#define AW88461_ACF_FILE	"aw88461_acf.bin"
 #define AW88461_SOFT_RESET	0x55aa
 #define AW88461_PWDN		BIT(0)
 #define AW88461_AMPPD		BIT(1)
@@ -353,7 +354,7 @@ static int aw88461_load_profile(struct aw88461 *amp)
 
 	ret = device_property_read_string(aw_dev->dev, "firmware-name", &name);
 	if (ret)
-		return ret;
+		name = AW88461_ACF_FILE;
 	ret = request_firmware(&fw, name, aw_dev->dev);
 	if (ret)
 		return ret;
