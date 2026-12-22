@@ -96,6 +96,8 @@ struct gdc_ctx {
 	/* The command queue program that streams the grid in */
 	u32				*prog;
 	dma_addr_t			prog_dma;
+	/* The last vertex, which the queue leaves over: X and Y */
+	u32				last_vertex[2];
 	bool				prog_dirty;
 
 	struct gdc_q_data		q_data[2];
@@ -169,7 +171,8 @@ static u32 gdc_grid_word(s16 q4, unsigned int width)
 
 /*
  * The command queue program: every header streams sixteen words into a grid
- * port, X's whole grid and then Y's, from the payload that follows them.
+ * port, X's whole grid and then Y's, from the payload that follows them. That
+ * is every vertex but the last, which is written once the queue is done.
  */
 static void gdc_build_program(struct gdc_ctx *ctx)
 {
@@ -187,6 +190,7 @@ static void gdc_build_program(struct gdc_ctx *ctx)
 
 		for (i = 0; i < GDC_GRID_WORDS; i++)
 			*payload++ = gdc_grid_word((s16)(map[i] >> shift), width);
+		ctx->last_vertex[axis] = gdc_grid_word((s16)(map[i] >> shift), width);
 
 		for (i = 0; i < GDC_GRID_WORDS; i += GDC_CMDQ_HDR_WORDS) {
 			*hdr++ = GDC_CMDQ_HDR_STREAM;
@@ -809,8 +813,15 @@ static irqreturn_t gdc_irq_handler(int irq, void *dev_id)
 
 	gdc_write(gdc, GDC_INT0_CLEAR, status);
 
-	if (status & GDC_INT0_CMDQ_HOLD)
+	if (status & GDC_INT0_CMDQ_HOLD) {
+		struct gdc_ctx *ctx = v4l2_m2m_get_curr_priv(gdc->m2m_dev);
+
+		if (ctx) {
+			gdc_write(gdc, GDC_GRID_X_PORT, ctx->last_vertex[0]);
+			gdc_write(gdc, GDC_GRID_Y_PORT, ctx->last_vertex[1]);
+		}
 		gdc_write(gdc, GDC_CMDQ_ADD_TO_QUEUE_0, 1);
+	}
 
 	if (!(status & (GDC_INT0_FRAME_END | GDC_INT0_ERRORS)))
 		return IRQ_HANDLED;

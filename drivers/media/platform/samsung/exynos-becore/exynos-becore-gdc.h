@@ -129,8 +129,9 @@ int becore_gdc_init(struct platform_device *pdev);
 
 /*
  * The grid: the displacements of 65 x 65 vertices, each axis streamed into a
- * port of its own, row by row. The last vertex has no word. A displacement is
- * in units of 1/65536 of a cell's width, on both axes.
+ * port of its own, row by row; the port moves on by itself. The queue streams
+ * sixteen words at a time, which leaves the last vertex over. A displacement
+ * is in units of 1/65536 of a cell's width, on both axes.
  */
 #define GDC_GRID_X_INDEX0		0x1ce0
 #define GDC_GRID_X_INDEX1		0x1ce4
