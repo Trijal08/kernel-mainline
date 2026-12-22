@@ -1010,10 +1010,12 @@ static u32 becore_video_clamp(u32 want, u32 chain)
 		       ALIGN_DOWN(chain, 2));
 }
 
-static void becore_video_negotiate(const struct becore_device *becore,
+static void becore_video_negotiate(struct becore_device *becore,
 				   struct becore_raster *scaled,
+				   struct becore_raster *array,
 				   struct becore_raster *chain)
 {
+	struct v4l2_mbus_framefmt format;
 	struct becore_raster derived;
 	struct becore_raster candidate;
 
@@ -1032,6 +1034,22 @@ static void becore_video_negotiate(const struct becore_device *becore,
 	chain->height = BECORE_CHAIN_HEIGHT;
 
 	/*
+	 * The array the next stream will be read from, which the producer's pad
+	 * says before the stream does: a sensor's fast modes are smaller, and
+	 * the chain follows them.
+	 */
+	*array = becore->array;
+	if (!becore_input_format(becore, &format) && format.width && format.height) {
+		array->width = format.width;
+		array->height = format.height;
+	}
+	/* A picture larger than that will not come from the mode it is in now */
+	if (array->width < scaled->width || array->height < scaled->height) {
+		array->width = BECORE_ARRAY_WIDTH;
+		array->height = BECORE_ARRAY_HEIGHT;
+	}
+
+	/*
 	 * And a derived chain is taken only if the *pair* it makes is one
 	 * %VIDIOC_S_FMT would accept.  Deriving it is arithmetic; whether it
 	 * works with an output is three ratio checks, and running the same
@@ -1044,12 +1062,12 @@ static void becore_video_negotiate(const struct becore_device *becore,
 	 * *output*, so checking the unclamped request would be checking a
 	 * geometry nobody was going to run.
 	 */
-	if (!becore_chain_for_output(scaled, &derived)) {
+	if (!becore_chain_for_output(scaled, array, &derived)) {
 		candidate.width = becore_video_clamp(scaled->width,
 						     derived.width);
 		candidate.height = becore_video_clamp(scaled->height,
 						      derived.height);
-		if (!becore_geometry_ratios(NULL, &becore->array, &derived,
+		if (!becore_geometry_ratios(NULL, array, &derived,
 					    &candidate)) {
 			*chain = derived;
 			*scaled = candidate;
@@ -1182,9 +1200,9 @@ static int becore_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 		.width = f->fmt.pix.width,
 		.height = f->fmt.pix.height,
 	};
-	struct becore_raster chain;
+	struct becore_raster array, chain;
 
-	becore_video_negotiate(becore, &scaled, &chain);
+	becore_video_negotiate(becore, &scaled, &array, &chain);
 	becore_video_fill_pix(&scaled, &f->fmt.pix);
 
 	return 0;
@@ -1216,13 +1234,13 @@ static int becore_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 		.width = f->fmt.pix.width,
 		.height = f->fmt.pix.height,
 	};
-	struct becore_raster chain;
+	struct becore_raster array, chain;
 	int ret;
 
 	if (vb2_is_busy(&becore->queue))
 		return -EBUSY;
 
-	becore_video_negotiate(becore, &scaled, &chain);
+	becore_video_negotiate(becore, &scaled, &array, &chain);
 
 	/*
 	 * @video_lock is already held: it is the video device's own, so the
@@ -1242,8 +1260,7 @@ static int becore_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 		 chain.height == becore->chain.height)
 		ret = 0;
 	else
-		ret = becore_geometry_apply(becore, &becore->array,
-					    &chain, &scaled);
+		ret = becore_geometry_apply(becore, &array, &chain, &scaled);
 	mutex_unlock(&becore->lock);
 	if (ret)
 		return ret;
