@@ -33,9 +33,13 @@
 #define AW88461_AMPPD		BIT(1)
 #define AW88461_HMUTE		BIT(8)
 #define AW88461_TXEN		BIT(13)
-#define AW88461_I2SEN		BIT(3)
 #define AW88461_ULS_HMUTE	BIT(15)
 #define AW88461_VOLUME		GENMASK(9, 0)
+#define AW88461_I2SSR		GENMASK(3, 0)
+#define AW88461_I2SBCK		GENMASK(5, 4)
+#define AW88461_I2SFS		GENMASK(7, 6)
+#define AW88461_I2SCTRL1_MASK	(AW88461_I2SSR | AW88461_I2SBCK | AW88461_I2SFS)
+#define AW88461_I2SSR_48KHZ	8
 #define AW88461_NOISE_GATE	BIT(0)
 #define AW88461_PLL_LOCK		(BIT(4) | BIT(0))
 #define AW88461_BOOST_READY	BIT(9)
@@ -159,7 +163,7 @@ static int aw88461_recover(struct aw88461 *amp, unsigned int status)
 		return -EIO;
 	if (amp->i2sctrl1)
 		regmap_update_bits(amp->aw_dev.regmap, AW88461_I2SCTRL1,
-				   GENMASK(9, 0), amp->i2sctrl1);
+				   AW88461_I2SCTRL1_MASK, amp->i2sctrl1);
 	return aw88461_down(amp, -EIO);
 }
 
@@ -421,11 +425,12 @@ static int aw88461_hw_params(struct snd_pcm_substream *substream,
 		return -EINVAL;
 	}
 	frame = params_physical_width(params) == 16 ? 0 : 2;
-	val = FIELD_PREP(GENMASK(7, 6), width) |
-	      FIELD_PREP(GENMASK(5, 4), frame) | AW88461_I2SEN;
+	val = FIELD_PREP(AW88461_I2SFS, width) |
+	      FIELD_PREP(AW88461_I2SBCK, frame) |
+	      FIELD_PREP(AW88461_I2SSR, AW88461_I2SSR_48KHZ);
 	guard(mutex)(&amp->lock);
 	ret = regmap_update_bits(amp->aw_dev.regmap, AW88461_I2SCTRL1,
-				 GENMASK(9, 0), val);
+				 AW88461_I2SCTRL1_MASK, val);
 	if (ret)
 		return aw88461_down(amp, ret);
 	amp->i2sctrl1 = val;
