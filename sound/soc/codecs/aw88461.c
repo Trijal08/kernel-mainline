@@ -17,6 +17,7 @@
 #include <linux/unaligned.h>
 #include <linux/workqueue.h>
 #include <sound/pcm_params.h>
+#include <sound/tlv.h>
 #include <sound/soc.h>
 
 #include "aw88395/aw88395_device.h"
@@ -42,6 +43,8 @@
 #define AW88461_I2SFS		GENMASK(7, 6)
 #define AW88461_I2SCTRL1_MASK	(AW88461_I2SSR | AW88461_I2SBCK | AW88461_I2SFS)
 #define AW88461_I2SSR_48KHZ	8
+#define AW88461_MUTE_VOL	1023
+#define AW88461_VOL_MIN_DB	(-9623)	/* 0.01 dB units */
 #define AW88461_NOISE_GATE	BIT(0)
 #define AW88461_PLL_LOCK		(BIT(4) | BIT(0))
 #define AW88461_BOOST_READY	BIT(9)
@@ -153,7 +156,8 @@ static int aw88461_down(struct aw88461 *amp, int error)
 	if (regmap_update_bits(map, AW88461_SYSCTRL, AW88461_TXEN, 0))
 		dev_err(amp->aw_dev.dev, "failed to disable the transmitter\n");
 	/* Write the register directly: aw88461_set_volume() is defined below. */
-	if (regmap_update_bits(map, AW88461_SYSCTRL2, AW88461_VOLUME, 1023))
+	if (regmap_update_bits(map, AW88461_SYSCTRL2, AW88461_VOLUME,
+			       AW88461_MUTE_VOL))
 		dev_err(amp->aw_dev.dev, "failed to reset the volume\n");
 	if (regmap_update_bits(map, AW88461_SYSCTRL,
 			       AW88461_AMPPD | AW88461_PWDN,
@@ -185,7 +189,8 @@ static int aw88461_recover(struct aw88461 *amp, unsigned int status)
 static int aw88461_set_volume(struct aw88461 *amp, unsigned int attenuation)
 {
 	return regmap_update_bits(amp->aw_dev.regmap, AW88461_SYSCTRL2,
-				  AW88461_VOLUME, min(attenuation, 1023U));
+				  AW88461_VOLUME,
+				  min(attenuation, (unsigned int)AW88461_MUTE_VOL));
 }
 
 static int aw88461_fade(struct aw88461 *amp, int from, int to,
@@ -216,8 +221,8 @@ static int aw88461_stop(struct aw88461 *amp)
 				 AW88461_ULS_HMUTE, AW88461_ULS_HMUTE);
 	if (ret)
 		return aw88461_down(amp, ret);
-	ret = aw88461_fade(amp, min(amp->profile_volume + 1023 - amp->volume, 1023U),
-			   1023, 500);
+	ret = aw88461_fade(amp, AW88461_MUTE_VOL - amp->volume,
+			   AW88461_MUTE_VOL, 500);
 	if (ret)
 		return aw88461_down(amp, ret);
 	ret = regmap_update_bits(map, AW88461_SYSCTRL, AW88461_HMUTE, AW88461_HMUTE);
@@ -304,8 +309,8 @@ static int aw88461_start(struct aw88461 *amp)
 				 AW88461_HMUTE | AW88461_ULS_HMUTE, 0);
 	if (ret)
 		goto down;
-	ret = aw88461_fade(amp, 1023,
-			   min(amp->profile_volume + 1023 - amp->volume, 1023U), 100);
+	ret = aw88461_fade(amp, AW88461_MUTE_VOL,
+			   AW88461_MUTE_VOL - amp->volume, 100);
 	if (ret)
 		goto down;
 	return 0;
@@ -523,13 +528,13 @@ static int aw88461_volume_put(struct snd_kcontrol *kcontrol,
 	long volume = value->value.integer.value[0];
 	int ret;
 
-	if (volume < 0 || volume > 1023)
+	if (volume < 0 || volume > AW88461_MUTE_VOL)
 		return -EINVAL;
 	guard(mutex)(&amp->lock);
 	if (amp->volume == volume)
 		return 0;
 	if (amp->powered) {
-		ret = aw88461_set_volume(amp, amp->profile_volume + 1023 - volume);
+		ret = aw88461_set_volume(amp, AW88461_MUTE_VOL - volume);
 		if (ret)
 			return aw88461_down(amp, ret);
 	}
@@ -537,9 +542,13 @@ static int aw88461_volume_put(struct snd_kcontrol *kcontrol,
 	return 1;
 }
 
+static const DECLARE_TLV_DB_MINMAX(aw88461_volume_tlv,
+				   AW88461_VOL_MIN_DB, 0);
+
 static const struct snd_kcontrol_new aw88461_controls[] = {
-	SOC_SINGLE_EXT("Playback Volume", SND_SOC_NOPM, 0, 1023, 0,
-		       aw88461_volume_get, aw88461_volume_put),
+	SOC_SINGLE_EXT_TLV("PCM Playback Volume", SND_SOC_NOPM, 0,
+			   AW88461_MUTE_VOL, 0, aw88461_volume_get,
+			   aw88461_volume_put, aw88461_volume_tlv),
 };
 
 static int aw88461_event(struct snd_soc_dapm_widget *w,
@@ -614,7 +623,7 @@ static int aw88461_probe(struct i2c_client *client)
 	amp->aw_dev.chip_id = AW88461_CHIP_ID;
 	amp->aw_dev.prof_info.prof_type = AW88395_DEV_NONE_TYPE_ID;
 	/* Play at the profile level until userspace sets a volume. */
-	amp->volume = 1023;
+	amp->volume = AW88461_MUTE_VOL;
 	ret = device_property_read_u32(&client->dev, "awinic,audio-channel", &amp->aw_dev.channel);
 	if (ret && device_property_present(&client->dev, "awinic,audio-channel"))
 		return ret;
@@ -645,6 +654,8 @@ static int aw88461_probe(struct i2c_client *client)
 	ret = aw88461_load_profile(amp);
 	if (ret)
 		return dev_err_probe(&client->dev, ret, "amplifier profile load failed\n");
+	/* Start at the level the ACF profile asks for (it is in raw steps). */
+	amp->volume = AW88461_MUTE_VOL - amp->profile_volume;
 	ret = devm_add_action_or_reset(&client->dev, aw88461_cancel_work, amp);
 	if (ret)
 		return ret;
