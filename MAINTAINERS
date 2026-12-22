@@ -24966,6 +24966,14 @@ B:	mailto:linux-samsung-soc@vger.kernel.org
 F:	Documentation/devicetree/bindings/sound/samsung*
 F:	sound/soc/samsung/
 
+SAMSUNG ELECTRO-MECHANICS SEM1215SA LENS DRIVER
+M:	Trijal Saha <trijalsaha2012@gmail.com>
+L:	linux-media@vger.kernel.org
+S:	Maintained
+T:	git git://linuxtv.org/media.git
+F:	Documentation/devicetree/bindings/media/i2c/samsung,sem1215sa.yaml
+F:	drivers/media/i2c/sem1215.c
+
 SAMSUNG EXYNOS2200 SoC SUPPORT
 M:	Ivaylo Ivanov <ivo.ivanov.ivanov1@gmail.com>
 L:	linux-arm-kernel@lists.infradead.org (moderated for non-subscribers)
