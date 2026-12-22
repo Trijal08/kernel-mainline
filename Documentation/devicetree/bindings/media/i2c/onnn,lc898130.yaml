@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/i2c/onnn,lc898130.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: onsemi LC898130 optical image stabilisation controller
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The LC898130 is an optical image stabilisation controller for camera
+  modules. It runs a program of its own, reading the module's gyro and hall
+  sensors and driving the lens actuator, and is controlled over I2C.
+
+properties:
+  compatible:
+    const: onnn,lc898130
+
+  reg:
+    maxItems: 1
+
+  avdd-supply:
+    description: Analogue supply (AVDD30)
+
+  iovdd-supply:
+    description: I/O supply (IOVDD)
+
+  vm-supply:
+    description: Actuator driver supply (VM)
+
+required:
+  - compatible
+  - reg
+  - avdd-supply
+  - iovdd-supply
+  - vm-supply
+
+additionalProperties: false
+
+examples:
+  - |
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        ois@24 {
+            compatible = "onnn,lc898130";
+            reg = <0x24>;
+            avdd-supply = <&vreg_ois_avdd>;
+            iovdd-supply = <&vreg_io>;
+            vm-supply = <&vreg_ois_vm>;
+        };
+    };
+
+...
