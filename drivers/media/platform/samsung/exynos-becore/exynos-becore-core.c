@@ -267,7 +267,7 @@ static ktime_t becore_timing_mark(u64 *phase_ns, enum becore_timing_phase phase,
 {
 	ktime_t now = ktime_get();
 
-	phase_ns[phase] = ktime_to_ns(ktime_sub(now, since));
+	phase_ns[phase] += ktime_to_ns(ktime_sub(now, since));
 
 	return now;
 }
@@ -796,10 +796,11 @@ static unsigned long becore_intcam_rate(struct becore_device *becore)
 	const struct v4l2_fract *interval = &becore->frame_interval;
 	u32 frame_us = div_u64((u64)USEC_PER_SEC * interval->numerator,
 			       interval->denominator);
-	u32 pixels = becore->chain.width * becore->chain.height;
+	unsigned int strips = becore_strip_count(&becore->array);
+	u32 pixels = strips * becore->chain.width * becore->chain.height;
 	u64 needed = div_u64((u64)pixels * USEC_PER_SEC,
 			     BECORE_PIXELS_PER_CLOCK *
-			     (frame_us - BECORE_FRAME_OVERHEAD_US));
+			     (frame_us - strips * BECORE_FRAME_OVERHEAD_US));
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(becore_intcam_rates) - 1; i++)
@@ -1795,6 +1796,42 @@ int becore_ltm_grid_generate(struct becore_device *becore)
 }
 
 /*
+ * The block finds a line's place in the grid from a counter that stops at
+ * 4096, and every line past that reads the padding below the grid.  So for a
+ * chain that is taller, the padding holds what the grid says at that line: the
+ * tone stops varying there instead of falling to nothing.
+ */
+#define BECORE_LTM_GRID_LINES_MAX	4096
+
+static void becore_ltm_grid_extend(struct becore_device *becore)
+{
+	const u32 last = EXYNOS_BECORE_LTM_GRID_ROWS - 1;
+	struct becore_dma_buffer *grid = &becore->grid;
+	u32 height = becore->chain.height;
+	const __le16 *above, *below;
+	u32 position, weight, i;
+	__le16 *row;
+
+	if (height <= BECORE_LTM_GRID_LINES_MAX || !becore_ltm_grid_fits(grid))
+		return;
+
+	/* A grid row is at the middle of the lines it covers; Q8 */
+	position = BECORE_LTM_GRID_LINES_MAX * EXYNOS_BECORE_LTM_GRID_ROWS *
+		   256 / height - 128;
+	weight = position % 256;
+	above = grid->cpu + position / 256 * BECORE_LTM_GRID_ROW_BYTES;
+	below = grid->cpu + min(position / 256 + 1, last) *
+			    BECORE_LTM_GRID_ROW_BYTES;
+	row = grid->cpu + EXYNOS_BECORE_LTM_GRID_ROWS * BECORE_LTM_GRID_ROW_BYTES;
+	for (i = 0; i < BECORE_LTM_GRID_ROW_BYTES / sizeof(*row); i++)
+		row[i] = cpu_to_le16(((s16)le16_to_cpu(above[i]) * (s32)(256 - weight) +
+				      (s16)le16_to_cpu(below[i]) * (s32)weight) / 256);
+	for (i = EXYNOS_BECORE_LTM_GRID_ROWS + 1; i < BECORE_LTM_GRID_BUFFER_ROWS; i++)
+		memcpy(grid->cpu + i * BECORE_LTM_GRID_ROW_BYTES, row,
+		       BECORE_LTM_GRID_ROW_BYTES);
+}
+
+/*
  * How the block is told to read the grid, from the grid itself.
  *
  * The two registers are exponents: the block reads each gain as a fraction of
@@ -1915,10 +1952,15 @@ static void becore_free_shared_input(struct becore_device *becore)
 
 static int becore_alloc_shared_input(struct becore_device *becore)
 {
+	static const struct becore_raster wide = {
+		.width = BECORE_WIDE_ARRAY_WIDTH,
+		.height = BECORE_WIDE_ARRAY_HEIGHT,
+	};
 	struct becore_dma_buffer *pool = &becore->input_pool;
 	int ret = -ENOMEM;
 
-	becore->input_capacity = becore_input_allocation_size(&becore->array);
+	becore->input_capacity = max(becore_input_allocation_size(&becore->array),
+				     becore_input_allocation_size(&wide));
 	pool->size = ALIGN(becore->input_capacity, SZ_64K) *
 		     BECORE_INPUT_POOL_FRAMES;
 	pool->sgt = dma_alloc_noncontiguous(becore->dev, pool->size,
@@ -2737,6 +2779,7 @@ int exynos_becore_input_producer_complete(struct exynos_becore_input *input,
 	 * producer's: a frame is at the balance whoever took it took it at.
 	 */
 	slot->gains = buffer->gains;
+	slot->pedestal = min(buffer->pedestal, EXYNOS_BECORE_PEDESTAL_MAX_Q12);
 	/* And which frame it is, for the buffer this slot ends up as. */
 	slot->producer_frame = buffer->sequence;
 	slot->producer_timestamp = buffer->timestamp;
@@ -2940,6 +2983,57 @@ becore_next_input(struct becore_device *becore, bool allow_staged)
 	return NULL;
 }
 
+/* Encode the strip that is selected, for every block it goes through */
+static int becore_encode_strip(struct becore_device *becore, bool run_mcsc)
+{
+	enum becore_mcsc_input_transport transport = becore->active_votf ?
+		BECORE_MCSC_INPUT_CAPTURED_VOTF : BECORE_MCSC_INPUT_MEMORY;
+	int ret;
+
+	ret = becore_encode_programs(becore);
+	if (ret || !run_mcsc)
+		return ret;
+	ret = becore_encode_mcsc(becore, transport);
+	if (ret)
+		return ret;
+	becore->mcsc_encoded_generation = becore->mcsc_recipe_generation;
+	becore->mcsc_encoded_transport = transport;
+
+	return 0;
+}
+
+/* And run it */
+static int becore_run_strip(struct becore_device *becore, bool run_mcsc,
+			    u64 *phase_ns, ktime_t *mark)
+{
+	int ret;
+
+	if (becore->active_votf) {
+		/*
+		 * One stage, because the two halves of a VOTF link have to be
+		 * running at the same time.  becore_run_stage() already starts
+		 * every block in the mask together and waits for all their
+		 * frame-ends, so the whole of what this needs already exists.
+		 */
+		becore_c2serv_link_start(becore);
+		ret = becore_run_stage(becore, BECORE_YUVP_STAGE_BLOCKS |
+					       BIT(BECORE_MCSC));
+		becore_c2serv_link_sample(becore, &becore->c2serv_done);
+		becore_c2serv_link_stop(becore, ret);
+		*mark = becore_timing_mark(phase_ns, BECORE_TIMING_STAGE1, *mark);
+		return ret;
+	}
+
+	ret = becore_run_stage(becore, BECORE_YUVP_STAGE_BLOCKS);
+	*mark = becore_timing_mark(phase_ns, BECORE_TIMING_STAGE1, *mark);
+	if (!ret && run_mcsc) {
+		ret = becore_run_stage(becore, BIT(BECORE_MCSC));
+		*mark = becore_timing_mark(phase_ns, BECORE_TIMING_STAGE2, *mark);
+	}
+
+	return ret;
+}
+
 int becore_run_frame(struct becore_device *becore, u32 input_profile,
 		     u32 output_profile, bool ready_only,
 		     struct vb2_buffer *capture, bool packed_output,
@@ -3004,7 +3098,7 @@ int becore_run_frame(struct becore_device *becore, u32 input_profile,
 	 * and a slot it completed carries a non-zero ready sequence where the
 	 * staged slot zero is handed out from FREE and carries none.
 	 */
-	if (input_profile != BECORE_RGBP_INPUT_SBWC &&
+	if (input_profile != becore_live_input_profile(&becore->array) &&
 	    (!diagnostic_output || becore->run_input->ready_sequence)) {
 		ret = -EINVAL;
 		goto record_error;
@@ -3115,21 +3209,11 @@ int becore_run_frame(struct becore_device *becore, u32 input_profile,
 	 * back out.
 	 */
 	becore_params_consume(becore);
+	becore_ltm_grid_extend(becore);
 
-	ret = becore_encode_programs(becore);
+	ret = becore_encode_strip(becore, run_mcsc);
 	if (ret)
 		goto put_power;
-	if (run_mcsc) {
-		enum becore_mcsc_input_transport transport = use_votf ?
-			BECORE_MCSC_INPUT_CAPTURED_VOTF :
-			BECORE_MCSC_INPUT_MEMORY;
-
-		ret = becore_encode_mcsc(becore, transport);
-		if (ret)
-			goto put_power;
-		becore->mcsc_encoded_generation = becore->mcsc_recipe_generation;
-		becore->mcsc_encoded_transport = transport;
-	}
 	mark = becore_timing_mark(phase_ns, BECORE_TIMING_ENCODE, mark);
 
 	if (diagnostic_output) {
@@ -3176,27 +3260,21 @@ int becore_run_frame(struct becore_device *becore, u32 input_profile,
 		becore->run_input->cpu_dirty = false;
 	}
 	mark = becore_timing_mark(phase_ns, BECORE_TIMING_ARM, mark);
-	if (use_votf) {
-		/*
-		 * One stage, because the two halves of a VOTF link have to be
-		 * running at the same time.  becore_run_stage() already starts
-		 * every block in the mask together and waits for all their
-		 * frame-ends, so the whole of what this needs already exists.
-		 */
-		becore_c2serv_link_start(becore);
-		ret = becore_run_stage(becore, BECORE_YUVP_STAGE_BLOCKS |
-					       BIT(BECORE_MCSC));
-		becore_c2serv_link_sample(becore, &becore->c2serv_done);
-		becore_c2serv_link_stop(becore, ret);
-		mark = becore_timing_mark(phase_ns, BECORE_TIMING_STAGE1, mark);
-	} else {
-		ret = becore_run_stage(becore, BECORE_YUVP_STAGE_BLOCKS);
-		mark = becore_timing_mark(phase_ns, BECORE_TIMING_STAGE1, mark);
-		if (!ret && run_mcsc) {
-			ret = becore_run_stage(becore, BIT(BECORE_MCSC));
-			mark = becore_timing_mark(phase_ns,
-						  BECORE_TIMING_STAGE2, mark);
+	/* The first strip was encoded above, before anything was running */
+	for (i = 0; !ret && i < becore_strip_count(&becore->array); i++) {
+		if (i) {
+			ret = becore_strip_select(becore, i);
+			if (!ret)
+				ret = becore_encode_strip(becore, run_mcsc);
+			spin_lock_irqsave(&becore->run_lock, flags);
+			becore->cmdq_hold_mask = 0;
+			becore->frame_done_mask = 0;
+			spin_unlock_irqrestore(&becore->run_lock, flags);
+			mark = becore_timing_mark(phase_ns, BECORE_TIMING_ENCODE,
+						  mark);
 		}
+		if (!ret)
+			ret = becore_run_strip(becore, run_mcsc, phase_ns, &mark);
 	}
 
 	/* A failed run's CRCs say how far the stream got, so read them too. */

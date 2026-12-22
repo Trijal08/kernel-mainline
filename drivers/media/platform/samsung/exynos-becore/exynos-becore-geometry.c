@@ -50,7 +50,8 @@ becore_rgbp_inputs[BECORE_RGBP_INPUT_PROFILE_COUNT] = {
 		.data_format = 0x18,
 		.comp_control = 0x9,
 		.sbwc_block_width = 256,
-		.bytes_per_pixel = 2,
+		.bits_per_pixel = 16,
+		.stride_align = 1,
 		.header_stride = 0x40,
 		.businfo = 0,
 	},
@@ -74,9 +75,25 @@ becore_rgbp_inputs[BECORE_RGBP_INPUT_PROFILE_COUNT] = {
 		.data_format = 0x1a,
 		.comp_control = 0,
 		.sbwc_block_width = 1,
-		.bytes_per_pixel = 2,
+		.bits_per_pixel = 16,
+		.stride_align = 1,
 		.header_stride = 0,
 		.businfo = 0,
+	},
+	/*
+	 * What a sensor sends, in MIPI's order of four high bytes and one of
+	 * the low bits: an array wider than the front end's own processing can
+	 * take reaches memory no other way.
+	 */
+	[BECORE_RGBP_INPUT_RAW10] = {
+		.data_format = 0x7,
+		.comp_control = 0,
+		.sbwc_block_width = 1,
+		.bits_per_pixel = 10,
+		.stride_align = 32,
+		.header_stride = 0,
+		.businfo = 0,
+		.raw = true,
 	},
 };
 
@@ -246,8 +263,9 @@ static u32
 becore_rgbp_input_stride(const struct becore_rgbp_input_profile *profile,
 			 const struct becore_raster *array)
 {
-	return becore_rgbp_input_storage_width(profile, array) *
-	       profile->bytes_per_pixel;
+	return ALIGN(becore_rgbp_input_storage_width(profile, array) *
+		     profile->bits_per_pixel / BITS_PER_BYTE,
+		     profile->stride_align);
 }
 
 size_t
@@ -277,8 +295,16 @@ becore_rgbp_input_size(const struct becore_rgbp_input_profile *profile,
  */
 size_t becore_input_allocation_size(const struct becore_raster *array)
 {
-	return becore_rgbp_input_size(&becore_rgbp_inputs[BECORE_RGBP_INPUT_SBWC],
+	return becore_rgbp_input_size(&becore_rgbp_inputs[becore_live_input_profile(array)],
 				      array);
+}
+
+/* How the producer lays a frame of this array out */
+enum becore_rgbp_input_profile_id
+becore_live_input_profile(const struct becore_raster *array)
+{
+	return array->width > BECORE_ARRAY_WIDTH ? BECORE_RGBP_INPUT_RAW10 :
+						   BECORE_RGBP_INPUT_SBWC;
 }
 
 /* The array raster is becore_raster_validate()'s; this checks the profiles. */
@@ -291,11 +317,15 @@ int becore_input_profiles_validate(struct device *dev,
 		const struct becore_rgbp_input_profile *profile =
 			&becore_rgbp_inputs[i];
 
-		if (!profile->bytes_per_pixel ||
+		if (!profile->bits_per_pixel ||
+		    !is_power_of_2(profile->stride_align) ||
 		    !is_power_of_2(profile->sbwc_block_width))
 			return dev_err_probe(dev, -EINVAL,
 					     "input profile %u is degenerate\n",
 					     i);
+		/* A wide array has one layout: nothing else can be read in strips */
+		if (becore_strip_count(array) > 1 && !profile->raw)
+			continue;
 		if (becore_rgbp_input_size(profile, array) >
 		    becore_input_allocation_size(array))
 			return dev_err_probe(dev, -EINVAL,
@@ -522,6 +552,9 @@ int becore_chain_validate(struct device *dev,
  * 4208x2368 at (0, 376) -- the vendor's own 16:9 readout, to the pixel, from
  * the other direction.
  *
+ * An array wider than the chain is carried in strips, so its box is what two
+ * of them reach, and the chain that comes back is the one each of them runs.
+ *
  * An array much smaller than the box -- a sensor binning for speed -- is its
  * own box: there is nothing to gain from a chain larger than what was read, and
  * a frame's time is the chain's size.
@@ -546,12 +579,19 @@ int becore_chain_for_output(const struct becore_raster *scaled,
 		.width = BECORE_CHAIN_WIDTH,
 		.height = BECORE_CHAIN_HEIGHT,
 	};
+	unsigned int strips = becore_strip_count(array);
+	u32 width_align = BECORE_CHAIN_WIDTH_ALIGN * strips;
 	u32 width = scaled->width;
 	u32 height = scaled->height;
 	u32 lines;
 
-	if (array->width <= BECORE_CHAIN_WIDTH / 2)
+	if (array->width <= BECORE_CHAIN_WIDTH / 2) {
 		box = *array;
+	} else if (strips > 1) {
+		box.width = min(array->width,
+				strips * (BECORE_CHAIN_WIDTH - BECORE_STRIP_MARGIN));
+		box.height = array->height;
+	}
 
 	/*
 	 * A zero extent has no aspect ratio, and inventing one for it would be
@@ -585,7 +625,7 @@ int becore_chain_for_output(const struct becore_raster *scaled,
 	for (u32 h = lines; h && h + 4 * BECORE_CHAIN_HEIGHT_ALIGN > lines;
 	     h -= BECORE_CHAIN_HEIGHT_ALIGN) {
 		if ((u64)h * width % height ||
-		    (u32)div_u64((u64)h * width, height) % BECORE_CHAIN_WIDTH_ALIGN)
+		    (u32)div_u64((u64)h * width, height) % width_align)
 			continue;
 		lines = h;
 		break;
@@ -596,8 +636,10 @@ int becore_chain_for_output(const struct becore_raster *scaled,
 							  height);
 	}
 
-	chain->width = ALIGN_DOWN(chain->width, BECORE_CHAIN_WIDTH_ALIGN);
+	chain->width = ALIGN_DOWN(chain->width, width_align);
 	chain->height = ALIGN_DOWN(chain->height, 2);
+	if (strips > 1)
+		chain->width = chain->width / strips + BECORE_STRIP_MARGIN;
 
 	/*
 	 * And an aspect ratio so extreme that the chain cannot carry the
@@ -697,17 +739,107 @@ int becore_rgbp_crop(const struct becore_raster *array,
 	return 0;
 }
 
+unsigned int becore_strip_count(const struct becore_raster *array)
+{
+	return array->width > BECORE_ARRAY_WIDTH ? BECORE_STRIPS_MAX : 1;
+}
+
+/* The whole picture at the chain's scale, which its strips are parts of */
+struct becore_raster becore_chain_picture(const struct becore_raster *array,
+					  const struct becore_raster *chain)
+{
+	unsigned int strips = becore_strip_count(array);
+	struct becore_raster picture = *chain;
+
+	if (strips > 1)
+		picture.width = strips * (chain->width - BECORE_STRIP_MARGIN);
+
+	return picture;
+}
+
+/*
+ * Where one strip of a picture comes from and goes to.
+ *
+ * A strip is not scaled on its way into the chain: all of the scaling is
+ * MCSC's, which starts exactly where the other strip ended.  A strip's first
+ * column is read from an address, so it is rounded down to one the read DMA
+ * can start at, and what that adds is cropped off again.
+ */
+#define BECORE_STRIP_READ_ALIGN		128
+
+int becore_strip_layout(const struct becore_raster *array,
+			const struct becore_raster *chain,
+			const struct becore_raster *scaled, unsigned int index,
+			struct becore_strip *strip)
+{
+	struct becore_raster picture;
+	u32 half;
+	u32 x;
+
+	if (becore_strip_count(array) == 1) {
+		*strip = (struct becore_strip) {
+			.array = *array,
+			.source_width = chain->width,
+			.scaled = *scaled,
+		};
+		return 0;
+	}
+
+	if (chain->width <= 2 * BECORE_STRIP_MARGIN || scaled->width % 4)
+		return -ERANGE;
+	picture = becore_chain_picture(array, chain);
+	half = picture.width / 2;
+	if (picture.width > array->width || picture.height > array->height)
+		return -ERANGE;
+
+	strip->chain_x = index ? picture.width - chain->width : 0;
+	x = ALIGN_DOWN((array->width - picture.width) / 2, 4) + strip->chain_x;
+	strip->array_x = ALIGN_DOWN(x, BECORE_STRIP_READ_ALIGN);
+	strip->window.x = x - strip->array_x;
+	strip->window.y = ALIGN_DOWN((array->height - picture.height) / 2, 4);
+	strip->window.width = chain->width;
+	strip->window.height = chain->height;
+	strip->array.width = strip->window.x + chain->width;
+	strip->array.height = array->height;
+	strip->source_x = index * half - strip->chain_x;
+	strip->source_width = half;
+	strip->scaled.width = scaled->width / 2;
+	strip->scaled.height = scaled->height;
+	strip->scaled_x = index * strip->scaled.width;
+
+	return 0;
+}
+
+/* Encode for one strip from here on */
+int becore_strip_select(struct becore_device *becore, unsigned int index)
+{
+	return becore_strip_layout(&becore->array, &becore->chain,
+				   &becore->scaled, index, &becore->strip);
+}
+
+/* Where in a frame the strip being encoded for starts */
+size_t becore_strip_offset(const struct becore_device *becore)
+{
+	return becore->strip.array_x *
+	       becore_rgbp_input_profile(becore)->bits_per_pixel / BITS_PER_BYTE;
+}
+
 /*
  * The window a frame is taken from, if userspace set one and it lies in the
  * image the producer sends; a window that does not is left alone rather than
  * clipped, since a clipped one is not the view that was asked for, and the
  * frame is taken from the whole image.  The parameters block checked it is on
  * the colour pattern.
+ *
+ * A strip has a window of its own, and a picture made of strips is always the
+ * whole of the image.
  */
 const struct becore_rect *becore_crop_window(const struct becore_device *becore)
 {
 	const struct becore_rect *window = &becore->params.crop;
 
+	if (becore_strip_count(&becore->array) > 1)
+		return &becore->strip.window;
 	if (!becore->params.crop_valid)
 		return NULL;
 	if (window->x > becore->array.width ||
@@ -731,6 +863,7 @@ const struct becore_rect *becore_crop_window(const struct becore_device *becore)
  * are the only ones never checked before the hardware sees them.
  */
 int becore_rgbp_input_value(const struct becore_rgbp_input_profile *profile,
+			    const struct becore_raster *frame,
 			    const struct becore_raster *array,
 			    const struct becore_rect *window,
 			    const struct becore_raster *chain,
@@ -786,7 +919,7 @@ int becore_rgbp_input_value(const struct becore_rgbp_input_profile *profile,
 		result = array->height;
 		break;
 	case BECORE_RGBP_INPUT_STRIDE:
-		result = becore_rgbp_input_stride(profile, array);
+		result = becore_rgbp_input_stride(profile, frame);
 		break;
 	case BECORE_RGBP_INPUT_HEADER_STRIDE:
 		result = profile->header_stride;
@@ -1120,49 +1253,9 @@ size_t becore_mcsc_output_size(const struct becore_raster *output)
 	return ALIGN(becore_mcsc_output_active_size(output), SZ_4K);
 }
 
-/*
- * How much of DJAG's input the output is taken from. The captured program
- * crops 3536 x 2652 out of the 4160 x 3120 YUVP surface and scales that up to
- * fill 4000 x 3000, reserving a margin the vendor spends on electronic
- * stabilisation. This driver has no stabilisation to spend it on, so it takes
- * the whole raster and downscales instead, covering the full field.
- *
- * These say that against the raster rather than beside it. A margin carried
- * separately would have gone on describing the raster the driver was built
- * against, and DJAG would have cropped a window larger than its own input the
- * first time the raster moved.
- */
-static u32 becore_mcsc_djag_crop_width(const struct becore_raster *chain)
-{
-	return chain->width;
-}
-
-static u32 becore_mcsc_djag_crop_height(const struct becore_raster *chain)
-{
-	return chain->height;
-}
-
-/*
- * The crop is centred in the scaler's input, so its origin is derived rather
- * than carried. An odd margin would land the window off a chroma boundary on a
- * 4:2:0 output, so refuse it instead of silently rounding.
- */
-static int becore_mcsc_djag_origin(const struct becore_raster *chain,
-				   u32 *x, u32 *y)
-{
-	if (becore_mcsc_djag_crop_width(chain) > chain->width ||
-	    becore_mcsc_djag_crop_height(chain) > chain->height)
-		return -ERANGE;
-	*x = (chain->width - becore_mcsc_djag_crop_width(chain)) / 2;
-	*y = (chain->height - becore_mcsc_djag_crop_height(chain)) / 2;
-	if ((*x | *y) & 1)
-		return -ERANGE;
-
-	return 0;
-}
-
 int
 becore_mcsc_dma_value(const struct becore_raster *chain,
+		      const struct becore_strip *strip,
 		      const struct becore_raster *output, u32 index, u32 reg,
 		      enum becore_mcsc_input_transport transport,
 		      const u32 *requested_token, u32 *value)
@@ -1225,10 +1318,10 @@ becore_mcsc_dma_value(const struct becore_raster *chain,
 		*value = becore_mcsc_output.comp_control;
 		break;
 	case BECORE_MCSC_OUTPUT_WIDTH:
-		*value = output->width;
+		*value = strip->scaled.width;
 		break;
 	case BECORE_MCSC_OUTPUT_HEIGHT:
-		*value = output->height;
+		*value = strip->scaled.height;
 		break;
 	case BECORE_MCSC_OUTPUT_STRIDE1:
 	case BECORE_MCSC_OUTPUT_STRIDE2:
@@ -1249,28 +1342,28 @@ becore_mcsc_dma_value(const struct becore_raster *chain,
 	case BECORE_MCSC_DJAG_IMG_SIZE:
 		*value = becore_pack_size(chain->width, chain->height);
 		break;
-	case BECORE_MCSC_DJAG_PS_SRC_POS: {
-		u32 x, y;
-		int ret = becore_mcsc_djag_origin(chain, &x, &y);
-
-		if (ret)
-			return ret;
-		*value = becore_pack_size(x, y);
+	/*
+	 * The output is taken from all of the chain but a strip's margin. The
+	 * captured program takes less, 3536 x 2652 out of 4160 x 3120, and
+	 * keeps the rest for electronic stabilisation; this driver has none
+	 * to spend it on.
+	 */
+	case BECORE_MCSC_DJAG_PS_SRC_POS:
+		*value = becore_pack_size(strip->source_x, 0);
 		break;
-	}
 	case BECORE_MCSC_DJAG_PS_SRC_SIZE:
-		*value = becore_pack_size(becore_mcsc_djag_crop_width(chain),
-					  becore_mcsc_djag_crop_height(chain));
+		*value = becore_pack_size(strip->source_width, chain->height);
 		break;
 	case BECORE_MCSC_DJAG_PS_DST_SIZE:
-		*value = becore_pack_size(output->width, output->height);
+		*value = becore_pack_size(strip->scaled.width,
+					  strip->scaled.height);
 		break;
 	case BECORE_MCSC_DJAG_PS_H_RATIO:
-		return becore_mcsc_djag_ratio(becore_mcsc_djag_crop_width(chain),
-					      output->width, value);
+		return becore_mcsc_djag_ratio(strip->source_width,
+					      strip->scaled.width, value);
 	case BECORE_MCSC_DJAG_PS_V_RATIO:
-		return becore_mcsc_djag_ratio(becore_mcsc_djag_crop_height(chain),
-					      output->height, value);
+		return becore_mcsc_djag_ratio(chain->height,
+					      strip->scaled.height, value);
 	default:
 		return -EINVAL;
 	}
@@ -1316,9 +1409,9 @@ dma_addr_t becore_mcsc_address_dma(struct becore_device *becore, u32 reg)
 		       becore_yuvp_output_plane2_offset(becore_chain_surface(),
 							&becore->chain);
 	case BECORE_MCSC_OUTPUT_PLANE1_REG:
-		return becore->mcsc_dest_dma;
+		return becore->mcsc_dest_dma + becore->strip.scaled_x;
 	case BECORE_MCSC_OUTPUT_PLANE2_REG:
-		return becore->mcsc_dest_dma +
+		return becore->mcsc_dest_dma + becore->strip.scaled_x +
 		       becore_mcsc_output_plane2_offset(&becore->scaled);
 	default:
 		return DMA_MAPPING_ERROR;
@@ -1342,6 +1435,7 @@ int becore_typed_value(struct becore_device *becore,
 	if (id == BECORE_RGBP)
 		return becore_rgbp_input_value(becore_rgbp_input_profile(becore),
 					       &becore->array,
+					       &becore->strip.array,
 					       becore_crop_window(becore),
 					       &becore->chain, index, reg, value);
 	if (id == BECORE_YUVP)
@@ -1431,11 +1525,15 @@ int becore_geometry_ratios(struct device *dev,
 			   const struct becore_raster *chain,
 			   const struct becore_raster *scaled)
 {
+	struct becore_strip strip;
 	struct becore_rect crop;
 	u32 ratio;
 	int ret;
 
-	ret = becore_rgbp_crop(array, NULL, chain, &crop);
+	/* Every strip has the same shape */
+	ret = becore_strip_layout(array, chain, scaled, 0, &strip);
+	if (!ret)
+		ret = becore_rgbp_crop(array, NULL, chain, &crop);
 	if (ret) {
 		if (dev)
 			dev_err(dev, "no crop of %ux%u reaches a %ux%u chain\n",
@@ -1443,7 +1541,7 @@ int becore_geometry_ratios(struct device *dev,
 				chain->width, chain->height);
 		return ret;
 	}
-	ret = becore_yuvnr_geometry_value(array, NULL, chain,
+	ret = becore_yuvnr_geometry_value(array, NULL, chain, chain,
 					  BECORE_YUVNR_BINNING, &ratio);
 	if (ret) {
 		if (dev)
@@ -1454,7 +1552,8 @@ int becore_geometry_ratios(struct device *dev,
 				chain->width, chain->height);
 		return ret;
 	}
-	ret = becore_mcsc_djag_ratio(chain->width, scaled->width, &ratio);
+	ret = becore_mcsc_djag_ratio(strip.source_width, strip.scaled.width,
+				     &ratio);
 	if (!ret)
 		ret = becore_mcsc_djag_ratio(chain->height, scaled->height,
 					     &ratio);

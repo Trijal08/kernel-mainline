@@ -154,6 +154,7 @@ static int becore_latch_input_format(struct becore_device *becore)
 {
 	struct v4l2_mbus_framefmt format;
 	struct becore_raster array;
+	struct becore_strip strip;
 	struct becore_rect crop;
 	int ret;
 
@@ -197,7 +198,11 @@ static int becore_latch_input_format(struct becore_device *becore)
 			becore->input_capacity);
 		return -ENOSPC;
 	}
-	ret = becore_rgbp_crop(&array, NULL, &becore->chain, &crop);
+	/* A wide array's chain was made for its strips, and only for them */
+	ret = becore_strip_layout(&array, &becore->chain, &becore->scaled, 0,
+				  &strip);
+	if (!ret)
+		ret = becore_rgbp_crop(&strip.array, NULL, &becore->chain, &crop);
 	if (ret) {
 		dev_err(becore->dev,
 			"no crop of %ux%u reaches the %ux%u chain\n",
@@ -207,6 +212,7 @@ static int becore_latch_input_format(struct becore_device *becore)
 	}
 
 	becore->input_code = format.code;
+	becore->active_input_profile = becore_live_input_profile(&array);
 	becore->array = array;
 	/*
 	 * And what a frame the producer hands over will be stamped with, which
@@ -625,7 +631,8 @@ void becore_video_work(struct work_struct *work)
 		list_del(&buf->list);
 		spin_unlock_irq(&becore->queue_lock);
 
-		ret = becore_run_frame(becore, BECORE_RGBP_INPUT_SBWC,
+		ret = becore_run_frame(becore,
+				       READ_ONCE(becore->active_input_profile),
 				       BECORE_YUVP_OUTPUT_SBWCL,
 				       true, &buf->vb.vb2_buf, false, true);
 		if (ret == -ENODATA || ret == -EBUSY) {
@@ -1019,6 +1026,7 @@ static void becore_video_negotiate(struct becore_device *becore,
 	struct v4l2_mbus_framefmt format;
 	struct becore_raster derived;
 	struct becore_raster candidate;
+	struct becore_raster picture;
 
 	/*
 	 * The fallback is the compiled-in box, and deliberately not the chain
@@ -1064,10 +1072,11 @@ static void becore_video_negotiate(struct becore_device *becore,
 	 * geometry nobody was going to run.
 	 */
 	if (!becore_chain_for_output(scaled, array, &derived)) {
+		picture = becore_chain_picture(array, &derived);
 		candidate.width = becore_video_clamp(scaled->width,
-						     derived.width);
+						     picture.width);
 		candidate.height = becore_video_clamp(scaled->height,
-						      derived.height);
+						      picture.height);
 		if (!becore_geometry_ratios(NULL, array, &derived,
 					    &candidate)) {
 			*chain = derived;
@@ -1136,6 +1145,7 @@ static int becore_g_selection(struct file *file, void *priv,
 			      struct v4l2_selection *sel)
 {
 	struct becore_device *becore = video_drvdata(file);
+	struct becore_strip strip;
 	struct becore_rect crop;
 	int ret = 0;
 
@@ -1166,11 +1176,19 @@ static int becore_g_selection(struct file *file, void *priv,
 		 * becore_rgbp_crop() returns, because %ERANGE is a set-side
 		 * answer about @flags.
 		 */
-		if (becore_rgbp_crop(&becore->array, becore_crop_window(becore),
+		if (becore_strip_layout(&becore->array, &becore->chain,
+					&becore->scaled, 0, &strip) ||
+		    becore_rgbp_crop(&strip.array,
+				     becore_crop_window(becore),
 				     &becore->chain, &crop)) {
 			ret = -EINVAL;
 			break;
 		}
+		/* The strips are side by side, so together they are wider */
+		crop.x += strip.array_x;
+		if (becore_strip_count(&becore->array) > 1)
+			crop.width = becore_chain_picture(&becore->array,
+							  &becore->chain).width;
 		sel->r.left = crop.x;
 		sel->r.top = crop.y;
 		sel->r.width = crop.width;
@@ -1274,11 +1292,21 @@ static int becore_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 static int becore_enum_framesizes(struct file *file, void *priv,
 				  struct v4l2_frmsizeenum *fsize)
 {
+	static const struct becore_raster wide = {
+		.width = BECORE_WIDE_ARRAY_WIDTH,
+		.height = BECORE_WIDE_ARRAY_HEIGHT,
+	};
+	static const struct becore_raster chain = {
+		.width = BECORE_CHAIN_WIDTH,
+		.height = BECORE_WIDE_ARRAY_HEIGHT,
+	};
+
 	if (fsize->index || fsize->pixel_format != V4L2_PIX_FMT_NV21)
 		return -EINVAL;
 
 	/*
-	 * The box the chain is fitted inside rather than the chain in force,
+	 * The box a wide array's strips are fitted inside, which is the largest
+	 * there is, rather than the chain in force,
 	 * because the chain now follows whatever aspect ratio is asked for --
 	 * so what is reachable does not depend on which size was set last, and
 	 * an enumeration that quoted the current chain would shrink after a
@@ -1290,10 +1318,10 @@ static int becore_enum_framesizes(struct file *file, void *priv,
 	 */
 	fsize->type = V4L2_FRMSIZE_TYPE_STEPWISE;
 	fsize->stepwise.min_width = BECORE_SCALED_EXTENT_MIN;
-	fsize->stepwise.max_width = ALIGN_DOWN(BECORE_CHAIN_WIDTH, 2);
+	fsize->stepwise.max_width = becore_chain_picture(&wide, &chain).width;
 	fsize->stepwise.step_width = 2;
 	fsize->stepwise.min_height = BECORE_SCALED_EXTENT_MIN;
-	fsize->stepwise.max_height = ALIGN_DOWN(BECORE_CHAIN_HEIGHT, 2);
+	fsize->stepwise.max_height = wide.height;
 	fsize->stepwise.step_height = 2;
 
 	return 0;

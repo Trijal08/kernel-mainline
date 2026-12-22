@@ -739,7 +739,7 @@ static const struct becore_byr_dns_reg *becore_byr_dns_lookup(u32 reg)
  * frame -- the record walk STREAMON runs to prove every word encodes -- where
  * it decides nothing, because that walk only asks whether a value exists.
  */
-static struct exynos_becore_input_gains
+struct exynos_becore_input_gains
 becore_frame_gains(const struct becore_device *becore)
 {
 	if (becore->run_input)
@@ -817,6 +817,20 @@ int becore_byrdns_value(const struct becore_device *becore,
 		return -ENOENT;
 
 	gains = becore_frame_gains(becore);
+	/*
+	 * A raw frame is balanced further down, so its noise is the sensor's,
+	 * and its samples are a quarter of what the tuning's are.  The noise
+	 * of light goes with the root of the signal, so read off the curve a
+	 * quarter of the way up it is half of what it should be, in units four
+	 * times too small.
+	 */
+	if (becore_rgbp_input_profile(becore)->raw)
+		gains = (struct exynos_becore_input_gains) {
+			.red = EXYNOS_BECORE_WBG_UNITY_Q12 / 2,
+			.green_red = EXYNOS_BECORE_WBG_UNITY_Q12 / 2,
+			.green_blue = EXYNOS_BECORE_WBG_UNITY_Q12 / 2,
+			.blue = EXYNOS_BECORE_WBG_UNITY_Q12 / 2,
+		};
 	word = entry->constant;
 	for (i = 0; i < entry->count; i++) {
 		const struct becore_byr_dns_field *field =
