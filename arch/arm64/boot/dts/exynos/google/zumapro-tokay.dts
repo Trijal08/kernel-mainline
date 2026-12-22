@@ -53,6 +53,11 @@
 	avdd-supply = <&slg51002_ldo1>;
 };
 
+/* Mounted the same way up as the main, half a turn from the Pro boards' */
+&rear_uw_camera {
+	rotation = <90>;
+};
+
 &slg51002_ldo1 {
 	regulator-min-microvolt = <2900000>;
 	regulator-max-microvolt = <2900000>;
