@@ -2184,7 +2184,8 @@ static const struct ispfe_link_cfg ispfe_link_cfg_tegu[CSIS_NUM_LINKS] = {
 
 /*
  * The Pixel 9 Pro and 9 Pro XL: rear main S5KGNK on link 0, ultrawide and
- * tele IMX858s on links 1 and 2, front IMX858 on link 6, all C-PHY.  The PHYs
+ * tele IMX858s on links 1 and 2, front IMX858 on link 6, all C-PHY.  The
+ * Pixel 9 has the first two of them, and its front camera is another.  The PHYs
  * and the analog words are what the stock device programs with each camera
  * streaming.  The mode words are not known for these modes; their registers
  * are left as reset, which is how frames have been received from all four.
@@ -13040,7 +13041,8 @@ static int ispfe_probe(struct platform_device *pdev)
 	ispfe->dev = dev;
 	/* Which cameras sit on which links is the board's */
 	ispfe->link_cfg = of_machine_is_compatible("google,komodo") ||
-			  of_machine_is_compatible("google,caiman") ?
+			  of_machine_is_compatible("google,caiman") ||
+			  of_machine_is_compatible("google,tokay") ?
 			  ispfe_link_cfg_caimito : ispfe_link_cfg_tegu;
 	ispfe->cam_clk = devm_clk_get(dev, "cam");
 	if (IS_ERR(ispfe->cam_clk))
