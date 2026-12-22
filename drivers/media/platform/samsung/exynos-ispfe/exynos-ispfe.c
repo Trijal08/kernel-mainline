@@ -1656,6 +1656,14 @@ struct ispfe_pdma_program {
 	bool patch_backend_output;
 	bool backend_recipe;
 	/*
+	 * What the back end takes from this program is the receiver's own
+	 * frame, packed, of an array too wide for the line memory.  Its gains
+	 * and @pedestal, the sensor's black level in unsigned Q12, then travel
+	 * with the frame for the back end to apply.
+	 */
+	bool backend_raw;
+	u32 pedestal;
+	/*
 	 * The mosaic it was captured for, or 0 for a program that is the only
 	 * one at its size.  It tells apart two cameras at the same size, whose
 	 * programs carry a tuning each; the mosaic the line memory is told is
@@ -1836,6 +1844,26 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.raw_output = true,
 		.pd_output = true,
 		.pd_stats = true,
+	},	{	/* Pixel 9 Pro rear main S5KGNK at its full resolution the same, for the back end */
+		.cmds = ispfe_pdma_caimito_rear_8k_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_caimito_rear_8k_recipe),
+		.relocs = ispfe_pdma_caimito_rear_8k_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_caimito_rear_8k_relocs),
+		.inputs = ispfe_pdma_caimito_rear_8k_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_caimito_rear_8k_inputs),
+		.width = 8160, .height = 4576, .stride = 10208,
+		.recipe_bytes = ISPFE_PDMA_CAIMITO_REAR_8K_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_CAIMITO_REAR_8K_BLOCKS_BYTES,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 1,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+		.raw_output = true,
+		.backend_raw = true,
+		.pedestal = 256,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.pd_output = true,
+		.pd_stats = true,
 	},
 	{	/* Pixel 9 Pro rear main S5KGNK binned for speed, re-based onto its own capture */
 		.cmds = ispfe_pdma_caimito_rear_fhd_recipe,
@@ -1937,6 +1965,12 @@ static_assert(ISPFE_PDMA_CAIMITO_REAR_FHD_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_TELE_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 
+/* Whether a program is one of those that feed the back end */
+static bool ispfe_program_is_backend(const struct ispfe_pdma_program *prog)
+{
+	return prog->backend_recipe || prog->backend_raw;
+}
+
 /* The line memory's number for a mosaic, or -EINVAL for one it does not take */
 static int ispfe_mosaic(u32 code)
 {
@@ -1956,7 +1990,7 @@ static int ispfe_mosaic(u32 code)
 
 /* The recipe for a geometry and mosaic, or NULL if none was captured for it. */
 static const struct ispfe_pdma_program *ispfe_program_for(u32 width, u32 height,
-						  u32 code, bool backend_recipe)
+						  u32 code, bool backend)
 {
 	unsigned int i;
 
@@ -1965,7 +1999,7 @@ static const struct ispfe_pdma_program *ispfe_program_for(u32 width, u32 height,
 		    ispfe_pdma_programs[i].height == height &&
 		    (!ispfe_pdma_programs[i].code ||
 		     ispfe_pdma_programs[i].code == code) &&
-		    ispfe_pdma_programs[i].backend_recipe == backend_recipe)
+		    ispfe_program_is_backend(&ispfe_pdma_programs[i]) == backend)
 			return &ispfe_pdma_programs[i];
 
 	return NULL;
@@ -4497,6 +4531,11 @@ static_assert(!(ISPFE_LMP_STATISTICS_GATES & ISPFE_LMP_TAPOUT_GATES));
  * refused their programs outright.
  */
 #define ISPFE_LMP_INSTANCE_STRIDE	0x1698
+/* The receiver's Bayer write DMA, as far as the driver states it */
+#define ISPFE_CSIS_WDMA_FORMAT_REG	0x00020550
+#define ISPFE_CSIS_WDMA_FORMAT_PACKED	4
+#define ISPFE_CSIS_WDMA_STRIDE_REG	0x00020554
+#define ISPFE_CSIS_WDMA_APPLIED		2
 /* Which of the five the back-end recipe runs on */
 #define ISPFE_LMP_BACKEND_INSTANCE	3
 /*
@@ -4780,38 +4819,6 @@ static void ispfe_pdaf_lut_unity(u8 *area)
 					 ISPFE_LMP_ALSC_WBG_CONFIG)
 
 /*
- * Replace the captured gain words with the recipe's semantic profile.  The
- * generated header stays the byte-exact diagnostic oracle, while the built-in
- * program no longer takes these policy values from its opaque payload.
- */
-static int ispfe_pdma_apply_wbg(struct ispfe_device *ispfe,
-				const struct ispfe_pdma_cmd *cmd,
-				u8 *payload, unsigned int *applied)
-{
-	const struct ispfe_lmp_wbg_profile *wbg = &ispfe->active_lmp_wbg;
-	unsigned int config;
-
-	if (!ispfe->prog->lmp_wbg)
-		return 0;
-	if (cmd->reg == ISPFE_LMP_WBG_CONFIG_REG)
-		config = ISPFE_LMP_WBG_CONFIG;
-	else if (cmd->reg == ISPFE_LMP_ALSC_WBG_CONFIG_REG)
-		config = ISPFE_LMP_ALSC_WBG_CONFIG;
-	else
-		return 0;
-	if (cmd->len != ISPFE_LMP_WBG_CONFIG_SIZE || (*applied & config))
-		return -EINVAL;
-
-	put_unaligned_le32(wbg->red, payload + 0x04);
-	put_unaligned_le32(wbg->green_red, payload + 0x08);
-	put_unaligned_le32(wbg->green_blue, payload + 0x0c);
-	put_unaligned_le32(wbg->blue, payload + 0x10);
-	*applied |= config;
-
-	return 0;
-}
-
-/*
  * Whether a register is one of the bayer instances' copies of another, given
  * the back-end recipe's.  Not the first instance's: its range is shared with
  * the phase-detect blocks, and no recipe runs on it.
@@ -4826,6 +4833,38 @@ static bool ispfe_lmp_instance_is(u32 reg, u32 backend_reg, u32 stride)
 static bool ispfe_lmp_block_is(u32 reg, u32 block)
 {
 	return ispfe_lmp_instance_is(reg, block, ISPFE_LMP_INSTANCE_STRIDE);
+}
+
+/*
+ * Replace the captured gain words with the recipe's semantic profile.  The
+ * generated header stays the byte-exact diagnostic oracle, while the built-in
+ * program no longer takes these policy values from its opaque payload.
+ */
+static int ispfe_pdma_apply_wbg(struct ispfe_device *ispfe,
+				const struct ispfe_pdma_cmd *cmd,
+				u8 *payload, unsigned int *applied)
+{
+	const struct ispfe_lmp_wbg_profile *wbg = &ispfe->active_lmp_wbg;
+	unsigned int config;
+
+	if (!ispfe->prog->lmp_wbg)
+		return 0;
+	if (ispfe_lmp_block_is(cmd->reg, ISPFE_LMP_WBG_CONFIG_REG))
+		config = ISPFE_LMP_WBG_CONFIG;
+	else if (ispfe_lmp_block_is(cmd->reg, ISPFE_LMP_ALSC_WBG_CONFIG_REG))
+		config = ISPFE_LMP_ALSC_WBG_CONFIG;
+	else
+		return 0;
+	if (cmd->len != ISPFE_LMP_WBG_CONFIG_SIZE || (*applied & config))
+		return -EINVAL;
+
+	put_unaligned_le32(wbg->red, payload + 0x04);
+	put_unaligned_le32(wbg->green_red, payload + 0x08);
+	put_unaligned_le32(wbg->green_blue, payload + 0x0c);
+	put_unaligned_le32(wbg->blue, payload + 0x10);
+	*applied |= config;
+
+	return 0;
 }
 
 /*
@@ -4949,7 +4988,8 @@ static int ispfe_pdma_apply_dpc(struct ispfe_device *ispfe,
 	const struct ispfe_lmp_wbg_profile *wbg = &ispfe->active_lmp_wbg;
 	u64 red, blue;
 
-	if (!ispfe->prog->lmp_wbg || cmd->reg != ISPFE_LMP_DPC_CONFIG_REG)
+	if (!ispfe->prog->lmp_wbg ||
+	    !ispfe_lmp_block_is(cmd->reg, ISPFE_LMP_DPC_CONFIG_REG))
 		return 0;
 	if (cmd->len != ISPFE_LMP_DPC_CONFIG_SIZE || *applied)
 		return -EINVAL;
@@ -4965,6 +5005,38 @@ static int ispfe_pdma_apply_dpc(struct ispfe_device *ispfe,
 	*applied = true;
 
 	return 0;
+}
+
+/*
+ * The receiver's write DMA, which a grouped write sets up a register at a time:
+ * the recipes have it widen every sample to 16 bits, and the back end reads
+ * them as the sensor packs them.
+ */
+static int ispfe_pdma_apply_raw_format(struct ispfe_device *ispfe,
+				       const struct ispfe_pdma_cmd *cmd,
+				       u8 *payload, unsigned int *applied)
+{
+	unsigned int i;
+
+	if (!ispfe->prog->backend_raw || cmd->op != ISPFE_PDMA_GROUPED_WRITE)
+		return 0;
+
+	for (i = 0; i + 8 <= cmd->len; i += 8) {
+		switch (get_unaligned_le32(payload + i)) {
+		case ISPFE_CSIS_WDMA_FORMAT_REG:
+			put_unaligned_le32(ISPFE_CSIS_WDMA_FORMAT_PACKED,
+					   payload + i + 4);
+			break;
+		case ISPFE_CSIS_WDMA_STRIDE_REG:
+			put_unaligned_le32(ispfe->prog->stride, payload + i + 4);
+			break;
+		default:
+			continue;
+		}
+		(*applied)++;
+	}
+
+	return *applied > ISPFE_CSIS_WDMA_APPLIED ? -EINVAL : 0;
 }
 
 static int ispfe_pdma_apply_backend_output(struct ispfe_device *ispfe,
@@ -6408,6 +6480,7 @@ static int ispfe_pdma_encode(struct ispfe_device *ispfe, unsigned int slot,
 	bool lmp_batch_applied = false;
 	bool lmp_active_ifs_applied = false;
 	unsigned int lmp_scalers_applied = 0;
+	unsigned int raw_format_applied = 0;
 	unsigned int i;
 	u8 *program;
 	size_t at = 0;
@@ -6417,6 +6490,10 @@ static int ispfe_pdma_encode(struct ispfe_device *ispfe, unsigned int slot,
 		return -EINVAL;
 
 	program = ispfe->programs + slot * PDMA_SLOT_STRIDE;
+
+	/* The receiver's frame is then the one the back end waits for */
+	if (prog->backend_raw)
+		bayer = backend;
 
 	/*
 	 * Give this slot its own copy of the shading table before anything
@@ -6535,6 +6612,10 @@ static int ispfe_pdma_encode(struct ispfe_device *ispfe, unsigned int slot,
 			if (ret)
 				return ret;
 		}
+		ret = ispfe_pdma_apply_raw_format(ispfe, cmd, program + at,
+						  &raw_format_applied);
+		if (ret)
+			return ret;
 		ret = ispfe_pdma_apply_backend_output(ispfe, cmd, backend,
 						      program + at, at,
 						      &backend_image_lo,
@@ -6619,7 +6700,9 @@ static int ispfe_pdma_encode(struct ispfe_device *ispfe, unsigned int slot,
 	     (lmp_wbg_configs != ISPFE_LMP_WBG_CONFIGS ||
 	      !lmp_dpc_applied)) ||
 	    reloc != last || !awb_lo || !awb_hi ||
-	    (prog->raw_output && !bayer_lo)) {
+	    (prog->raw_output && !bayer_lo) ||
+	    (prog->backend_raw &&
+	     raw_format_applied != ISPFE_CSIS_WDMA_APPLIED)) {
 		dev_err(ispfe->dev, "PDMA recipe relocations do not match it\n");
 		return -EINVAL;
 	}
@@ -6851,6 +6934,7 @@ static void ispfe_backend_queue_arm(struct ispfe_device *ispfe)
 				.green_blue = wbg.green_blue,
 				.blue = wbg.blue,
 			};
+			buf->ticket.pedestal = ispfe->prog->pedestal;
 			ret = ispfe_pdma_encode(ispfe, program_slot,
 						ispfe->frame_dma,
 						buf->ticket.dma, stats,
@@ -8513,6 +8597,10 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 		source.fcctx = ispfe->prog->required_fcctx;
 		fc_axi_max_ost = ispfe->prog->required_fc_axi_max_ost;
 	}
+	if (ispfe->prog->backend_raw &&
+	    size_mul(ispfe->prog->stride, ispfe->prog->height) >
+	    ispfe->backend_input_size)
+		return -ENOSPC;
 	if (backend_consumer) {
 		/*
 		 * lmp_wbg with the rest: the back end is told the gains every
@@ -8520,7 +8608,7 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 		 * stage has none to tell it.  Refusing here says so once,
 		 * where refusing at the first frame would only say -ERANGE.
 		 */
-		if (!ispfe->prog->backend_recipe ||
+		if (!ispfe_program_is_backend(ispfe->prog) ||
 		    !ispfe->prog->fixed_resources ||
 		    !ispfe->prog->lmp_wbg)
 			return -EINVAL;
@@ -8555,7 +8643,11 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	    backend_recipe > 1 || source.width - 1 >= U16_MAX ||
 	    source.height - 1 >= U16_MAX)
 		return -EINVAL;
-	if (ispfe->prog->backend_recipe && ispfe->owner == ISPFE_OWNER_V4L2)
+	if (ispfe_program_is_backend(ispfe->prog) &&
+	    ispfe->owner == ISPFE_OWNER_V4L2)
+		return -EOPNOTSUPP;
+	/* A raw program has nowhere to write but the slots of a queue */
+	if (ispfe->prog->backend_raw && ispfe->owner != ISPFE_OWNER_BACKEND)
 		return -EOPNOTSUPP;
 	/*
 	 * A recipe carrying the phase-detect write path needs a camera that
@@ -8600,7 +8692,7 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 		return -EINVAL;
 	}
 	if (pdma_program_override) {
-		if (ispfe->prog->backend_recipe)
+		if (ispfe_program_is_backend(ispfe->prog))
 			return -EINVAL;
 		ret = ispfe_pdma_staged_validate(ispfe);
 		if (ret) {
@@ -13029,7 +13121,7 @@ static int ispfe_backend_init(struct ispfe_device *ispfe)
 
 	ispfe->backend_input_size =
 		exynos_becore_input_size(ispfe->backend_input);
-	if (ispfe->backend_input_size != ISPFE_BACKEND_INPUT_SIZE) {
+	if (ispfe->backend_input_size < ISPFE_BACKEND_INPUT_SIZE) {
 		ret = -EINVAL;
 		goto err_unmap;
 	}
