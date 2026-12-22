@@ -767,12 +767,9 @@ static int becore_status_show(struct seq_file *s, void *unused)
 	}
 	seq_puts(s, " Q12\n");
 	if (becore->input_producer) {
-		seq_printf(s, "input_producer   %s iovas",
+		seq_printf(s, "input_producer   %s iova",
 			   dev_name(becore->input_producer->producer));
-		for (i = 0; i < BECORE_INPUT_SLOT_COUNT; i++)
-			seq_printf(s, " %u:%pad", i,
-				   &becore->input_producer->dmas[i]);
-		seq_putc(s, '\n');
+		seq_printf(s, " %pad\n", &becore->input_producer->dma);
 	}
 	seq_printf(s, "grid             %zu/%zu bytes, generation %u, iova %pad\n",
 		   becore->grid.staged_bytes, becore->grid.size,
