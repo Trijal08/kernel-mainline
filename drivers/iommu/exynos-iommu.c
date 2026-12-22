@@ -26,7 +26,7 @@
 #include "dma-iommu.h"
 #include "iommu-pages.h"
 
-typedef u32 sysmmu_iova_t;
+typedef u64 sysmmu_iova_t;
 typedef u32 sysmmu_pte_t;
 static struct iommu_domain exynos_identity_domain;
 
@@ -121,11 +121,12 @@ static u32 lv2ent_offset(sysmmu_iova_t iova)
 #define LV1TABLE_SIZE (NUM_LV1ENTRIES * sizeof(sysmmu_pte_t))
 /*
  * A v9 System MMU walks a 36-bit address space: its first-level table has 64K
- * entries and must be aligned to its full size, even though only the first
- * 4K entries (4 GiB) are used here. A smaller table makes the walker read
+ * entries and must be aligned to its full size, even in a domain that only
+ * uses the first 4K entries (4 GiB). A smaller table makes the walker read
  * whatever follows it.
  */
-#define V9_LV1TABLE_SIZE SZ_256K
+#define V9_NUM_LV1ENTRIES 65536
+#define V9_LV1TABLE_SIZE (V9_NUM_LV1ENTRIES * sizeof(sysmmu_pte_t))
 static size_t lv1table_alloc = LV1TABLE_SIZE;
 #define LV2TABLE_SIZE (NUM_LV2ENTRIES * sizeof(sysmmu_pte_t))
 
@@ -153,6 +154,8 @@ static size_t lv1table_alloc = LV1TABLE_SIZE;
 #define CAPA0_CAPA1_EXIST		BIT(11)
 #define CAPA1_VCR_ENABLED		BIT(14)
 #define CAPA1_NO_BLOCK_MODE		BIT(15)
+#define V9_FAULT_INFO_VA_36		BIT(21)
+#define V9_FAULT_INFO_VA_HIGH		GENMASK(25, 22)
 #define FAULT_INFO_AXID			GENMASK(15, 0)
 #define FAULT_INFO_AXLEN		GENMASK(19, 16)
 #define FAULT_INFO_WRITE		BIT(20)
@@ -434,6 +437,8 @@ static int exynos_sysmmu_v9_get_fault_info(struct sysmmu_drvdata *data,
 
 	info = readl(SYSMMU_VM_REG(data, fault_info, fault->vid));
 	fault->addr = readl(SYSMMU_VM_REG(data, fault_va, fault->vid));
+	if (info & V9_FAULT_INFO_VA_36)
+		fault->addr |= (u64)FIELD_GET(V9_FAULT_INFO_VA_HIGH, info) << 32;
 	fault->name = sysmmu_v9_fault_names[itype];
 	fault->type = (info & BIT(20)) ? IOMMU_FAULT_WRITE : IOMMU_FAULT_READ;
 
@@ -684,7 +689,7 @@ static void show_fault_information(struct sysmmu_drvdata *data,
 	phys_addr_t pgtable = data->pgtable;
 	sysmmu_pte_t *ent;
 
-	dev_err(data->sysmmu, "%s: [%s] %s FAULT occurred at %#x in VM %u\n",
+	dev_err(data->sysmmu, "%s: [%s] %s FAULT occurred at %#llx in VM %u\n",
 		dev_name(data->master),
 		fault->type == IOMMU_FAULT_READ ? "READ" : "WRITE",
 		fault->name, fault->addr, fault->vid);
@@ -1174,7 +1179,20 @@ static inline void exynos_iommu_set_pte(sysmmu_pte_t *ent, sysmmu_pte_t val)
 				   DMA_TO_DEVICE);
 }
 
-static struct iommu_domain *exynos_iommu_domain_alloc_paging(struct device *dev)
+/* How much of the first-level table all of a master's System MMUs can walk */
+static unsigned int exynos_iommu_lv1entries(struct device *dev)
+{
+	struct exynos_iommu_owner *owner = dev_iommu_priv_get(dev);
+	struct sysmmu_drvdata *data;
+
+	list_for_each_entry(data, &owner->controllers, owner_node)
+		if (MMU_MAJ_VER(data->version) < 9)
+			return NUM_LV1ENTRIES;
+
+	return V9_NUM_LV1ENTRIES;
+}
+
+static struct iommu_domain *exynos_iommu_domain_alloc(unsigned int entries)
 {
 	struct exynos_iommu_domain *domain;
 	dma_addr_t handle;
@@ -1191,7 +1209,8 @@ static struct iommu_domain *exynos_iommu_domain_alloc_paging(struct device *dev)
 	if (!domain->pgtable)
 		goto err_pgtable;
 
-	domain->lv2entcnt = iommu_alloc_pages_sz(GFP_KERNEL, SZ_8K);
+	domain->lv2entcnt = iommu_alloc_pages_sz(GFP_KERNEL,
+						 entries * sizeof(*domain->lv2entcnt));
 	if (!domain->lv2entcnt)
 		goto err_counter;
 
@@ -1214,16 +1233,11 @@ static struct iommu_domain *exynos_iommu_domain_alloc_paging(struct device *dev)
 
 	domain->domain.geometry.aperture_start = 0;
 	/*
-	 * The first-level table has NUM_LV1ENTRIES entries of SECT_SIZE each,
-	 * so it can only describe the first 4 GiB, and sysmmu_iova_t is u32 --
-	 * an address above that is truncated on its way into lv1ent_offset()
-	 * and aliases onto some other buffer's entry.  ~0UL was the same 4 GiB
-	 * back when this driver was 32-bit only; on 64-bit it claims an
-	 * aperture 4 billion times larger than the table, and the DMA-IOMMU
-	 * allocator will happily hand out an IOVA from up there.
+	 * No further than the first-level table describes: the DMA-IOMMU
+	 * allocator hands out addresses from the top of the aperture.
 	 */
 	domain->domain.geometry.aperture_end   =
-		(u64)NUM_LV1ENTRIES * SECT_SIZE - 1;
+		(u64)entries * SECT_SIZE - 1;
 	domain->domain.geometry.force_aperture = true;
 
 	return &domain->domain;
@@ -1235,6 +1249,11 @@ err_counter:
 err_pgtable:
 	kfree(domain);
 	return NULL;
+}
+
+static struct iommu_domain *exynos_iommu_domain_alloc_paging(struct device *dev)
+{
+	return exynos_iommu_domain_alloc(exynos_iommu_lv1entries(dev));
 }
 
 static void exynos_iommu_domain_free(struct iommu_domain *iommu_domain)
@@ -1343,6 +1362,10 @@ static int exynos_iommu_attach_device(struct iommu_domain *iommu_domain,
 	/* Already some master's PASID context; see set_dev_pasid */
 	if (domain->vm_data)
 		return -EBUSY;
+	/* A System MMU older than the domain was made for cannot reach all of it */
+	if (iommu_domain->geometry.aperture_end >=
+	    (u64)exynos_iommu_lv1entries(dev) * SECT_SIZE)
+		return -EINVAL;
 
 	err = exynos_iommu_identity_attach(&exynos_identity_domain, dev, old);
 	if (err)
@@ -1470,8 +1493,9 @@ static int exynos_iommu_blocked_attach(struct iommu_domain *blocked,
 	static struct iommu_domain *empty;
 
 	scoped_guard(mutex, &lock) {
+		/* Shared by all masters, so it must suit any System MMU */
 		if (!empty)
-			empty = exynos_iommu_domain_alloc_paging(dev);
+			empty = exynos_iommu_domain_alloc(NUM_LV1ENTRIES);
 		if (!empty)
 			return -ENOMEM;
 	}
@@ -1491,7 +1515,7 @@ static sysmmu_pte_t *alloc_lv2entry(struct exynos_iommu_domain *domain,
 		sysmmu_pte_t *sent, sysmmu_iova_t iova, short *pgcounter)
 {
 	if (lv1ent_section(sent)) {
-		WARN(1, "Trying mapping on %#08x mapped with 1MiB page", iova);
+		WARN(1, "Trying mapping on %#08llx mapped with 1MiB page", iova);
 		return ERR_PTR(-EADDRINUSE);
 	}
 
@@ -1553,14 +1577,14 @@ static int lv1set_section(struct exynos_iommu_domain *domain,
 			  phys_addr_t paddr, int prot, short *pgcnt)
 {
 	if (lv1ent_section(sent)) {
-		WARN(1, "Trying mapping on 1MiB@%#08x that is mapped",
+		WARN(1, "Trying mapping on 1MiB@%#08llx that is mapped",
 			iova);
 		return -EADDRINUSE;
 	}
 
 	if (lv1ent_page(sent)) {
 		if (*pgcnt != NUM_LV2ENTRIES) {
-			WARN(1, "Trying mapping on 1MiB@%#08x that is mapped",
+			WARN(1, "Trying mapping on 1MiB@%#08llx that is mapped",
 				iova);
 			return -EADDRINUSE;
 		}
@@ -1683,7 +1707,7 @@ static int exynos_iommu_map(struct iommu_domain *iommu_domain,
 	}
 
 	if (ret)
-		pr_err("%s: Failed(%d) to map %#zx bytes @ %#x\n",
+		pr_err("%s: Failed(%d) to map %#zx bytes @ %#llx\n",
 			__func__, ret, size, iova);
 	else
 		*mapped = size;
@@ -1817,7 +1841,7 @@ done:
 err:
 	spin_unlock_irqrestore(&domain->pgtablelock, flags);
 
-	pr_err("%s: Failed: size(%#zx) @ %#x is smaller than page size %#zx\n",
+	pr_err("%s: Failed: size(%#zx) @ %#llx is smaller than page size %#zx\n",
 		__func__, size, iova, err_pgsize);
 
 	return 0;
