@@ -27,6 +27,7 @@
 #include <linux/delay.h>
 #include <linux/completion.h>
 #include <linux/gpio/consumer.h>
+#include <linux/interrupt.h>
 #include <linux/ktime.h>
 #include <linux/sizes.h>
 #include <linux/module.h>
@@ -34,6 +35,8 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/pm_wakeirq.h>
+#include <linux/pm_wakeup.h>
 #include <linux/skbuff.h>
 #include <linux/soc/google/aoc.h>
 #include <linux/unaligned.h>
@@ -121,6 +124,34 @@ static const u8 aoc_bt_baud_tmpl[] = {
  */
 #define AOC_BT_BAUD_OPER	3000000
 
+/*
+ * Low power mode, as the vendor runs it (firmware_config.json for the EFW
+ * transport, nitrous.c for the pins).  Set_Sleep_Mode puts the chip in UART
+ * sleep mode with both wake lines active high: it then sleeps whenever
+ * BT_DEV_WAKE is low and it has nothing to do, and raises BT_HOST_WAKE while
+ * it has something to say.  The host's side of the bargain is to hold
+ * BT_DEV_WAKE across everything it sends.
+ */
+#define AOC_BT_VSC_SLEEP_MODE	0xfc27
+#define AOC_BT_TX_IDLE_MS	100	/* nitrous: sleep 100 ms after a TX */
+#define AOC_BT_RX_AWAKE_MS	1000	/* nitrous: stay awake 1 s after an RX */
+
+static const u8 aoc_bt_sleep_mode[] = {
+	0x01,		/* sleep mode: UART */
+	0x01,		/* host idle threshold */
+	0x01,		/* controller idle threshold */
+	0x01,		/* BT_DEV_WAKE active high */
+	0x01,		/* BT_HOST_WAKE active high */
+	0x01,		/* allow host sleep during SCO */
+	0x01,		/* combine sleep mode and LPM */
+	0x00,		/* no UART TXD tristate */
+	0x00, 0x00, 0x00, 0x00,
+};
+
+static bool lpm = true;
+module_param(lpm, bool, 0644);
+MODULE_PARM_DESC(lpm, "Let the controller sleep between transmissions (default on)");
+
 static const u8 aoc_bt_power_off[] = {
 	0x27, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x08, 0x00, 0x0c, 0x00,
 	0x07, 0x00, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
@@ -156,7 +187,15 @@ struct aoc_bt {
 	struct gpio_desc *reg_on;	/* BT_REG_ON */
 	struct gpio_desc *reg_on_latch;	/* clocks BT_REG_ON into the chip */
 	struct gpio_desc *dev_wake;
+	struct gpio_desc *host_wake;
 	struct work_struct rx_work;
+
+	/* Low power mode: BT_DEV_WAKE follows our transmissions. */
+	struct mutex wake_lock;
+	struct delayed_work idle_work;
+	unsigned long last_tx;
+	bool lpm_on;			/* the chip took Set_Sleep_Mode */
+	bool dev_awake;			/* BT_DEV_WAKE is asserted */
 	struct mutex ctl_lock;		/* the ctl queue has no writer locking */
 
 	/* EFW transport state; the geometry is all learned from the sync. */
@@ -514,12 +553,81 @@ static int aoc_bt_transact(struct aoc_bt *bt, const u8 *req, size_t len)
 	return bt->xact_status;
 }
 
+/*
+ * BT_DEV_WAKE goes up before a packet is handed to the AOC and comes down
+ * once nothing has been sent for a while.  Until the chip has taken
+ * Set_Sleep_Mode the line just stays up, as the power sequence left it.
+ */
+static void aoc_bt_idle_work(struct work_struct *work)
+{
+	struct aoc_bt *bt = container_of(to_delayed_work(work), struct aoc_bt,
+					 idle_work);
+	unsigned long idle_at;
+
+	mutex_lock(&bt->wake_lock);
+	idle_at = bt->last_tx + msecs_to_jiffies(AOC_BT_TX_IDLE_MS);
+	if (!bt->lpm_on || !bt->dev_awake) {
+		/* nothing to do */
+	} else if (time_before(jiffies, idle_at)) {
+		schedule_delayed_work(&bt->idle_work, idle_at - jiffies);
+	} else {
+		gpiod_set_value_cansleep(bt->dev_wake, 0);
+		bt->dev_awake = false;
+	}
+	mutex_unlock(&bt->wake_lock);
+}
+
+static void aoc_bt_tx_wake(struct aoc_bt *bt)
+{
+	mutex_lock(&bt->wake_lock);
+	bt->last_tx = jiffies;
+	if (bt->lpm_on && !bt->dev_awake) {
+		gpiod_set_value_cansleep(bt->dev_wake, 1);
+		bt->dev_awake = true;
+		schedule_delayed_work(&bt->idle_work,
+				      msecs_to_jiffies(AOC_BT_TX_IDLE_MS));
+	}
+	mutex_unlock(&bt->wake_lock);
+}
+
+static void aoc_bt_lpm_stop(struct aoc_bt *bt)
+{
+	mutex_lock(&bt->wake_lock);
+	bt->lpm_on = false;
+	mutex_unlock(&bt->wake_lock);
+	cancel_delayed_work_sync(&bt->idle_work);
+}
+
+/* The chip raises BT_HOST_WAKE while it has data for the host.  The AOC is the
+ * one reading its UART, so all there is to do here is keep the AP from
+ * suspending under the packets that are about to arrive. */
+static irqreturn_t aoc_bt_host_wake_irq(int irq, void *data)
+{
+	struct aoc_bt *bt = data;
+
+	if (gpiod_get_value(bt->host_wake))
+		pm_stay_awake(bt->dev);
+	else
+		pm_wakeup_dev_event(bt->dev, AOC_BT_RX_AWAKE_MS, false);
+	return IRQ_HANDLED;
+}
+
+/* With BT_HOST_WAKE wired up the controller can wake the AP by itself, so
+ * the core may leave links and wake filters in place across a suspend. */
+static bool aoc_bt_wakeup(struct hci_dev *hdev)
+{
+	struct aoc_bt *bt = hci_get_drvdata(hdev);
+
+	return bt->host_wake && device_may_wakeup(bt->dev);
+}
+
 static int aoc_bt_send_frame(struct hci_dev *hdev, struct sk_buff *skb)
 {
 	struct aoc_bt *bt = hci_get_drvdata(hdev);
 	u8 pre[6] = { AOC_BT_ID_HCI, 0, 0, 0, 0, hci_skb_pkt_type(skb) };
 	int ret;
 
+	aoc_bt_tx_wake(bt);
 	ret = aoc_bt_tx(bt, AOC_BT_MSG_DATA, pre, sizeof(pre), skb->data,
 			skb->len);
 	if (ret) {
@@ -567,10 +675,12 @@ static void aoc_bt_power(struct aoc_bt *bt, bool on)
 		gpiod_set_value_cansleep(bt->reg_on, 1);
 		aoc_bt_latch(bt);
 		gpiod_set_value_cansleep(bt->dev_wake, 1);
+		bt->dev_awake = true;
 		/* The vendor HAL's reg_on_delay_ms; 10-20 ms leaves HCI mute. */
 		msleep(100);
 	} else {
 		gpiod_set_value_cansleep(bt->dev_wake, 0);
+		bt->dev_awake = false;
 		gpiod_set_value_cansleep(bt->reg_on, 0);
 		aoc_bt_latch(bt);
 	}
@@ -642,6 +752,8 @@ static int aoc_bt_close(struct hci_dev *hdev)
 {
 	struct aoc_bt *bt = hci_get_drvdata(hdev);
 
+	aoc_bt_lpm_stop(bt);
+
 	/* Before the handlers go: the reply comes back through rx_work. */
 	if (bt->state == AOC_BT_ST_READY)
 		aoc_bt_transact(bt, aoc_bt_power_off, sizeof(aoc_bt_power_off));
@@ -689,6 +801,32 @@ static int aoc_bt_set_baud(struct aoc_bt *bt, u32 baud)
 	return aoc_bt_aoc_baud(bt, baud);
 }
 
+/* Not fatal: without it the chip simply never sleeps. */
+static void aoc_bt_lpm_start(struct aoc_bt *bt)
+{
+	struct sk_buff *skb;
+
+	if (!lpm || !bt->dev_wake)
+		return;
+
+	skb = __hci_cmd_sync(bt->hdev, AOC_BT_VSC_SLEEP_MODE,
+			     sizeof(aoc_bt_sleep_mode), aoc_bt_sleep_mode,
+			     HCI_INIT_TIMEOUT);
+	if (IS_ERR(skb)) {
+		bt_dev_warn(bt->hdev, "no low power mode: Set_Sleep_Mode failed (%ld)",
+			    PTR_ERR(skb));
+		return;
+	}
+	kfree_skb(skb);
+
+	mutex_lock(&bt->wake_lock);
+	bt->lpm_on = true;
+	bt->last_tx = jiffies;
+	schedule_delayed_work(&bt->idle_work,
+			      msecs_to_jiffies(AOC_BT_TX_IDLE_MS));
+	mutex_unlock(&bt->wake_lock);
+}
+
 /*
  * Controller bring-up is the ordinary Broadcom sequence (chip name, matching
  * .hcd patchram, re-read local version), reused from btbcm.  The AOC-to-chip
@@ -718,7 +856,11 @@ static int aoc_bt_setup_once(struct hci_dev *hdev)
 	}
 	if (ret)
 		return ret;
-	return btbcm_finalize(hdev, &fw_load_done, false);
+	ret = btbcm_finalize(hdev, &fw_load_done, false);
+	if (ret)
+		return ret;
+	aoc_bt_lpm_start(bt);
+	return 0;
 }
 
 /*
@@ -790,7 +932,16 @@ static int aoc_bt_probe(struct platform_device *pdev)
 		goto err_put;
 	}
 
+	bt->host_wake = devm_gpiod_get_optional(dev, "host-wakeup", GPIOD_IN);
+	if (IS_ERR(bt->host_wake)) {
+		ret = dev_err_probe(dev, PTR_ERR(bt->host_wake),
+				    "bad host-wakeup GPIO\n");
+		goto err_put;
+	}
+
 	INIT_WORK(&bt->rx_work, aoc_bt_rx_work);
+	INIT_DELAYED_WORK(&bt->idle_work, aoc_bt_idle_work);
+	mutex_init(&bt->wake_lock);
 	init_completion(&bt->synced);
 	init_completion(&bt->xact_done);
 	mutex_init(&bt->ctl_lock);
@@ -826,8 +977,22 @@ static int aoc_bt_probe(struct platform_device *pdev)
 	/* Every close cuts power, and with it the patchram. */
 	hci_set_quirk(hdev, HCI_QUIRK_NON_PERSISTENT_SETUP);
 	hdev->set_bdaddr = btbcm_set_bdaddr;
+	hdev->wakeup = aoc_bt_wakeup;
 
 	platform_set_drvdata(pdev, bt);
+
+	if (bt->host_wake) {
+		ret = devm_request_irq(dev, gpiod_to_irq(bt->host_wake),
+				       aoc_bt_host_wake_irq,
+				       IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
+				       "bt_host_wake", bt);
+		if (ret) {
+			dev_err_probe(dev, ret, "cannot take the host-wakeup IRQ\n");
+			goto err_free;
+		}
+		device_init_wakeup(dev, true);
+		dev_pm_set_wake_irq(dev, gpiod_to_irq(bt->host_wake));
+	}
 
 	ret = hci_register_dev(hdev);
 	if (ret < 0) {
@@ -838,6 +1003,10 @@ static int aoc_bt_probe(struct platform_device *pdev)
 	return 0;
 
 err_free:
+	if (bt->host_wake) {
+		dev_pm_clear_wake_irq(dev);
+		device_init_wakeup(dev, false);
+	}
 	hci_free_dev(hdev);
 err_put:
 	put_device(bt->aoc_dev);
@@ -849,6 +1018,10 @@ static void aoc_bt_remove(struct platform_device *pdev)
 	struct aoc_bt *bt = platform_get_drvdata(pdev);
 
 	hci_unregister_dev(bt->hdev);	/* runs close(): drops the services */
+	if (bt->host_wake) {
+		dev_pm_clear_wake_irq(&pdev->dev);
+		device_init_wakeup(&pdev->dev, false);
+	}
 	cancel_work_sync(&bt->rx_work);
 	hci_free_dev(bt->hdev);
 	put_device(bt->aoc_dev);
