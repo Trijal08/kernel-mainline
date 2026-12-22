@@ -116,6 +116,7 @@ static ssize_t becore_stage_write(struct becore_device *becore,
 			 * is what the controls hold when the stage begins.
 			 */
 			slot->gains = becore_stream_gains(becore);
+			slot->pedestal = BECORE_STAGED_PEDESTAL;
 		}
 	}
 	if (*ppos != *staged_bytes) {
@@ -1164,6 +1165,8 @@ static ssize_t becore_geometry_write(struct file *file, const char __user *buf,
 		ret = -EBUSY;
 	else
 		ret = becore_geometry_apply(becore, &array, &chain, &scaled);
+	if (!ret)
+		becore_input_split(becore);
 	mutex_unlock(&becore->lock);
 	mutex_unlock(&becore->video_lock);
 
