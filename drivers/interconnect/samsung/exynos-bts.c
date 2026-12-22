@@ -567,8 +567,11 @@ static int exynos_bts_set_rate(struct clk *clk, unsigned long rate)
 	if (ret)
 		return ret;
 
-	/* The firmware may take the request now and act on it in a while. */
-	return read_poll_timeout(clk_get_rate, cur, cur == rate,
+	/*
+	 * The firmware may take the request now and act on it in a while, and
+	 * runs the clock faster than that for as long as a coprocessor asks.
+	 */
+	return read_poll_timeout(clk_get_rate, cur, cur >= rate,
 				 BTS_RATE_POLL_US, BTS_RATE_TIMEOUT_US, false,
 				 clk) ? -EIO : 0;
 }
