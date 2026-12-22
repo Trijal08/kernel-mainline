@@ -615,24 +615,24 @@ static int aw88461_probe(struct i2c_client *client)
 	unsigned int id;
 	int ret;
 
-	amp = devm_kzalloc(&client->dev, sizeof(*amp), GFP_KERNEL);
+	amp = devm_kzalloc_obj(&client->dev, *amp);
 	if (!amp)
 		return -ENOMEM;
 	amp->aw_dev.dev = &client->dev;
 	amp->aw_dev.i2c = client;
 	amp->aw_dev.chip_id = AW88461_CHIP_ID;
 	amp->aw_dev.prof_info.prof_type = AW88395_DEV_NONE_TYPE_ID;
-	/* Play at the profile level until userspace sets a volume. */
-	amp->volume = AW88461_MUTE_VOL;
+	/* The binding requires the property. */
 	ret = device_property_read_u32(&client->dev, "awinic,audio-channel", &amp->aw_dev.channel);
-	if (ret && device_property_present(&client->dev, "awinic,audio-channel"))
-		return ret;
+	if (ret)
+		return dev_err_probe(&client->dev, ret, "missing awinic,audio-channel\n");
 	mutex_init(&amp->lock);
 	INIT_WORK(&amp->start_work, aw88461_start_work);
 	i2c_set_clientdata(client, amp);
 	amp->aw_dev.regmap = devm_regmap_init_i2c(client, &aw88461_regmap_config);
 	if (IS_ERR(amp->aw_dev.regmap))
-		return PTR_ERR(amp->aw_dev.regmap);
+		return dev_err_probe(&client->dev, PTR_ERR(amp->aw_dev.regmap),
+				     "failed to init the regmap\n");
 	ret = devm_regulator_get_enable(&client->dev, "dvdd");
 	if (ret)
 		return dev_err_probe(&client->dev, ret, "failed to enable the DVDD supply\n");
