@@ -1657,9 +1657,9 @@ struct ispfe_pdma_program {
 	bool backend_recipe;
 	/*
 	 * The mosaic it was captured for, or 0 for a program that is the only
-	 * one at its size. A program carries the line memory's idea of the
-	 * mosaic and of where the phase-detect sites are, so two cameras at the
-	 * same size reading out in different orders need one each.
+	 * one at its size.  It tells apart two cameras at the same size, whose
+	 * programs carry a tuning each; the mosaic the line memory is told is
+	 * the one the sensor sends, whichever program runs.
 	 */
 	u32 code;
 	const struct ispfe_lmp_wbg_profile *lmp_wbg;
@@ -1936,6 +1936,23 @@ static_assert(ISPFE_PDMA_CAIMITO_REAR_4K_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_REAR_FHD_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_TELE_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+
+/* The line memory's number for a mosaic, or -EINVAL for one it does not take */
+static int ispfe_mosaic(u32 code)
+{
+	switch (code) {
+	case MEDIA_BUS_FMT_SRGGB10_1X10:
+		return 0;
+	case MEDIA_BUS_FMT_SGRBG10_1X10:
+		return 1;
+	case MEDIA_BUS_FMT_SGBRG10_1X10:
+		return 2;
+	case MEDIA_BUS_FMT_SBGGR10_1X10:
+		return 3;
+	default:
+		return -EINVAL;
+	}
+}
 
 /* The recipe for a geometry and mosaic, or NULL if none was captured for it. */
 static const struct ispfe_pdma_program *ispfe_program_for(u32 width, u32 height,
@@ -2420,6 +2437,7 @@ struct ispfe_device {
 	/* Select the captured ordinary back-end program for a debugfs run. */
 	u32 backend_recipe;
 	bool active_backend_recipe;
+	u8 mosaic;		/* what the running stream's sensor sends */
 	/*
 	 * Idle-only debugfs staging for runtime PDMA experiments.  The program
 	 * remains tied to the selected captured recipe: its command grammar,
@@ -6288,6 +6306,75 @@ static int ispfe_pdma_staged_validate(struct ispfe_device *ispfe)
 }
 
 /*
+ * Where the line memory's blocks are told the mosaic: two bits each, which
+ * count from RGGB, one for a horizontal flip and two for a vertical one.
+ * Every captured program of every camera agrees on them in the blocks it runs,
+ * whichever way up its sensor is read.
+ */
+static const struct ispfe_lmp_mosaic_field {
+	u32 reg;	/* the back-end recipe's */
+	u8 offset;
+	u8 shift;
+} ispfe_lmp_mosaic_fields[] = {
+	{ 0x000546a8, 0x00, 2 },	/* linearization */
+	{ 0x000546ac, 0x00, 2 },	/* blc_config */
+	{ 0x000546b8, 0x00, 2 },	/* dg_config */
+	{ 0x000546cc, 0x00, 4 },	/* greenimbalance */
+	{ 0x00054724, 0x00, 2 },	/* dpc_config */
+	{ 0x00054780, 0x00, 2 },	/* lsc_config */
+	{ 0x000547b4, 0x00, 2 },	/* lsc_stats */
+	{ 0x000547e8, 0x00, 2 },	/* awb_stats */
+	{ 0x0005481c, 0x00, 4 },	/* histogram */
+	{ 0x00054870, 0x00, 2 },	/* post_lsc_ae_stats */
+	{ 0x00054a38, 0x00, 2 },	/* mm_wbg | wbg */
+	{ 0x00054a50, 0x00, 2 },	/* motion_metering */
+	{ 0x00054a94, 0x00, 2 },	/* alsc_wbg */
+	{ 0x00054aac, 0x00, 30 },	/* demosaic */
+	{ 0x00054abc, 0x00, 1 },	/* dds */
+	{ 0x00054e28, 0x04, 2 },	/* alignment_formatter */
+};
+
+/* And the one that names the colour of each site instead, two bits a site */
+#define ISPFE_LMP_HLR_CONFIG_REG	0x00054acc
+#define ISPFE_LMP_HLR_CONFIG_SITES	0x24
+#define ISPFE_LMP_HLR_SITES_RGGB	0xe4
+
+/* The order the sensor sends, in place of the one the program was captured with */
+static int ispfe_pdma_apply_mosaic(struct ispfe_device *ispfe,
+				   const struct ispfe_pdma_cmd *cmd, u8 *payload)
+{
+	unsigned int i;
+	u32 value;
+
+	if (cmd->op != ISPFE_PDMA_INLINE_BURST)
+		return 0;
+
+	if (ispfe_lmp_block_is(cmd->reg, ISPFE_LMP_HLR_CONFIG_REG)) {
+		if (cmd->len < ISPFE_LMP_HLR_CONFIG_SITES + 4)
+			return -EINVAL;
+		payload[ISPFE_LMP_HLR_CONFIG_SITES] =
+			ISPFE_LMP_HLR_SITES_RGGB ^ ispfe->mosaic * 0x55;
+		return 0;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(ispfe_lmp_mosaic_fields); i++) {
+		const struct ispfe_lmp_mosaic_field *field = &ispfe_lmp_mosaic_fields[i];
+
+		if (!ispfe_lmp_block_is(cmd->reg, field->reg))
+			continue;
+		if (cmd->len < field->offset + 4)
+			return -EINVAL;
+		value = get_unaligned_le32(payload + field->offset);
+		value &= ~(3U << field->shift);
+		value |= (u32)ispfe->mosaic << field->shift;
+		put_unaligned_le32(value, payload + field->offset);
+		break;
+	}
+
+	return 0;
+}
+
+/*
  * Build the program PDMA fetches at each frame boundary.  The recipe carries
  * opcodes, target registers and payloads; every address in it is named rather
  * than stored, so what reaches the hardware is always this driver's own
@@ -6442,6 +6529,9 @@ static int ispfe_pdma_encode(struct ispfe_device *ispfe, unsigned int slot,
 			ret = ispfe_pdma_apply_rgb(ispfe, cmd, program + at,
 						   &lmp_rgb,
 						   &lmp_scalers_applied);
+			if (ret)
+				return ret;
+			ret = ispfe_pdma_apply_mosaic(ispfe, cmd, program + at);
 			if (ret)
 				return ret;
 		}
@@ -8367,6 +8457,10 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 			source.width, source.height);
 		return -EINVAL;
 	}
+	ret = ispfe_mosaic(code);
+	if (ret < 0)
+		return ret;
+	ispfe->mosaic = ret;
 	if (ispfe->prog->lmp_wbg)
 		lmp_wbg = *ispfe->prog->lmp_wbg;
 	/*
