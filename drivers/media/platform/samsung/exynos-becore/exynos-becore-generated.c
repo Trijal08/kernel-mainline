@@ -3442,11 +3442,11 @@ int becore_generated_tables_validate(struct device *dev)
 }
 
 int becore_generated_value(const struct becore_device *becore,
-			   enum becore_block_id id, u32 reg, u32 *value)
+			   enum becore_block_id id, u32 reg, u16 *entry, u32 *value)
 {
 	const struct becore_generated_range *table;
 	size_t count;
-	size_t i;
+	size_t i = 0;
 
 	if (id == BECORE_RGBP) {
 		table = becore_rgbp_generated;
@@ -3461,11 +3461,18 @@ int becore_generated_value(const struct becore_device *becore,
 		return -EINVAL;
 	}
 
-	for (i = 0; i < count; i++) {
+	/* The first range that has it, which is the one found for it before */
+	if (entry && *entry < count && reg >= table[*entry].first &&
+	    reg <= table[*entry].last)
+		i = *entry;
+
+	for (; i < count; i++) {
 		u32 result;
 
 		if (reg < table[i].first || reg > table[i].last)
 			continue;
+		if (entry)
+			*entry = i;
 		switch (table[i].kind) {
 		case BECORE_GEN_OFF:
 			result = 0;
