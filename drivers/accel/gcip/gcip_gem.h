@@ -59,6 +59,7 @@ struct gcip_gem_ops {
  * @lock: protects @mappings
  * @mappings: the clients' address spaces it is mapped into
  * @fixed: where its first mapping must go, or 0 for anywhere
+ * @high: its first mapping may go above 4 GiB
  */
 struct gcip_bo {
 	struct drm_gem_shmem_object base;
@@ -66,14 +67,15 @@ struct gcip_bo {
 	struct mutex lock;
 	struct list_head mappings;
 	u64 fixed;
+	bool high;
 };
 
 #define to_gcip_bo(obj) container_of(to_drm_gem_shmem_obj(obj), struct gcip_bo, base)
 
 struct drm_gem_object *gcip_gem_create_object(struct drm_device *drm, size_t size,
 					      const struct gcip_gem_ops *ops);
-int gcip_gem_create(struct drm_file *file, size_t size, u64 fixed, u32 *handle,
-		    u64 *dma_address, u64 *offset);
+int gcip_gem_create(struct drm_file *file, size_t size, u64 fixed, bool high,
+		    u32 *handle, u64 *dma_address, u64 *offset);
 int gcip_gem_info(struct drm_file *file, u32 handle, u64 *dma_address, u64 *offset);
 struct drm_gem_object *gcip_vm_find_bo(struct gcip_vm *vm, u64 addr, u32 size, u64 *offset);
 int gcip_gem_huge_pages(struct drm_device *drm);

@@ -86,11 +86,11 @@ struct regmap;
 #define MBOX_WRAP				BIT(10)
 
 /*
- * What clients see of the TPU's address space: everything below is the
- * firmware's, and the page tables reach 4 GiB.
+ * What clients see of the TPU's 36-bit address space: everything below is the
+ * firmware's.
  */
 #define EDGETPU_VA_START			0x18000000ULL
-#define EDGETPU_VA_END				SZ_4G
+#define EDGETPU_VA_END				SZ_64G
 
 /* Firmware contexts for clients, and the VMs they translate through */
 #define EDGETPU_MAX_CLIENTS			7
