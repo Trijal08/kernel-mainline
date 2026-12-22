@@ -707,6 +707,10 @@ static int aoc_bt_setup_once(struct hci_dev *hdev)
 		ret = aoc_bt_set_baud(bt, AOC_BT_BAUD_OPER);
 	if (!ret)
 		ret = btbcm_initialize(hdev, &fw_load_done, false);
+	/* btbcm carries on past a failed download; do not follow it into a
+	 * round of timeouts when the download was cut short by a teardown. */
+	if (!ret && hci_dev_test_flag(hdev, HCI_UNREGISTER))
+		ret = -ENODEV;
 	if (!ret && fw_load_done) {
 		ret = aoc_bt_aoc_baud(bt, AOC_BT_BAUD_INIT);
 		if (!ret)
@@ -730,6 +734,10 @@ static int aoc_bt_setup(struct hci_dev *hdev)
 		ret = aoc_bt_setup_once(hdev);
 		if (ret != -ETIMEDOUT || tries == AOC_BT_SETUP_TRIES)
 			return ret;
+		/* Nothing answers once the core is tearing the device down,
+		 * and it waits for us to give up before it goes on. */
+		if (hci_dev_test_flag(hdev, HCI_UNREGISTER))
+			return -ENODEV;
 		bt_dev_warn(hdev, "controller silent, power cycling (%d)", tries);
 		aoc_bt_close(hdev);
 		msleep(1000);
