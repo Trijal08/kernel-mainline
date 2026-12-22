@@ -13,6 +13,7 @@
  * Copyright 2026 Trijal Saha <trijalsaha2012@gmail.com>
  */
 
+#include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/mfd/syscon.h>
@@ -219,6 +220,10 @@ static int edgetpu_probe(struct platform_device *pdev)
 	ret = devm_mutex_init(dev, &etdev->clients_lock);
 	if (ret)
 		return ret;
+
+	ret = dma_set_mask(dev, DMA_BIT_MASK(36));
+	if (ret)
+		return dev_err_probe(dev, ret, "no 36-bit DMA\n");
 
 	etdev->regs = devm_platform_ioremap_resource_byname(pdev, "tpu");
 	if (IS_ERR(etdev->regs))

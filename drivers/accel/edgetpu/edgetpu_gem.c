@@ -46,10 +46,10 @@ int edgetpu_ioctl_create_bo(struct drm_device *drm, void *data, struct drm_file 
 {
 	struct drm_edgetpu_create_bo *args = data;
 
-	if (args->flags || !args->size)
+	if ((args->flags & ~DRM_EDGETPU_BO_HIGH) || !args->size)
 		return -EINVAL;
-	return gcip_gem_create(file, args->size, 0, &args->handle, &args->dma_address,
-			       &args->offset);
+	return gcip_gem_create(file, args->size, 0, args->flags & DRM_EDGETPU_BO_HIGH,
+			       &args->handle, &args->dma_address, &args->offset);
 }
 
 int edgetpu_ioctl_bo_info(struct drm_device *drm, void *data, struct drm_file *file)
