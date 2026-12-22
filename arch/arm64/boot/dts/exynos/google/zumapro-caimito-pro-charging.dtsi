@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Direct charging on the caimito boards (caiman, komodo, tokay): an LN8411
+ * Direct charging on the Pro caimito boards (caiman, komodo): an LN8411
  * charge pump on hsi2c_10, beside the max77779 charger.
  *
  * Copyright 2026 Trijal Saha - <trijalsaha2012@gmail.com>
