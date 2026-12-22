@@ -104,14 +104,18 @@ struct becore_rgbp_input_profile {
 	u32 data_format;
 	u32 comp_control;
 	u32 sbwc_block_width;
-	u32 bytes_per_pixel;
+	u32 bits_per_pixel;
+	u32 stride_align;
 	u32 header_stride;
 	u32 businfo;
+	/* As the sensor sent it: neither the pedestal nor the balance is applied */
+	bool raw;
 };
 
 enum becore_rgbp_input_profile_id {
 	BECORE_RGBP_INPUT_SBWC,
 	BECORE_RGBP_INPUT_LINEAR,
+	BECORE_RGBP_INPUT_RAW10,
 	BECORE_RGBP_INPUT_PROFILE_COUNT,
 };
 
@@ -161,6 +165,30 @@ enum becore_rgbp_input_word {
 struct becore_raster {
 	u32 width;
 	u32 height;
+};
+
+/*
+ * An array wider than the chain can carry arrives as the sensor sent it and is
+ * processed as two strips, side by side, one after the other.  The strips
+ * overlap by this many columns, so that what the filters make of a strip's
+ * inner edge is cut off by the scaler rather than shown.
+ */
+#define BECORE_STRIPS_MAX		2
+#define BECORE_STRIP_MARGIN		128U
+/* The largest such array, which is what the input pool is sized for */
+#define BECORE_WIDE_ARRAY_WIDTH		8160U
+#define BECORE_WIDE_ARRAY_HEIGHT	4576U
+
+/* One strip of a picture, or all of it when one strip is all there is */
+struct becore_strip {
+	struct becore_raster array;	/* what is read of the array */
+	u32 array_x;			/* and the column that starts at */
+	struct becore_rect window;	/* what of that the chain carries */
+	u32 chain_x;			/* where in the picture the chain starts */
+	u32 source_x;			/* what of the chain the scaler takes */
+	u32 source_width;
+	struct becore_raster scaled;	/* what the scaler makes of it */
+	u32 scaled_x;			/* and where in the output it goes */
 };
 
 struct becore_yuvp_output_profile {
@@ -292,6 +320,8 @@ struct becore_device;
  */
 #define BECORE_INPUT_POOL_FRAMES	3
 #define BECORE_INPUT_SLOT_COUNT	8
+/* What a staged raw frame's black level is taken to be: 64 of 1023 */
+#define BECORE_STAGED_PEDESTAL	256U
 
 struct becore_dma_buffer {
 	void *cpu;
@@ -351,6 +381,8 @@ struct becore_input_slot {
 	 * replaced by whatever the producer states when it completes one.
 	 */
 	struct exynos_becore_input_gains gains;
+	/* The sensor's black level, in a frame that still has it; Q12 */
+	u32 pedestal;
 	enum becore_input_slot_state state;
 	bool cpu_dirty;
 	u64 producer_cookie;
@@ -794,6 +826,8 @@ struct becore_device {
 	 * as the thing to compare a result against.
 	 */
 	u32 votf;
+	/* The part of the picture being encoded for; see becore_strip_select() */
+	struct becore_strip strip;
 	/* Debug geometry: zero means the captured value, per plane. */
 	u32 votf_tws_limit;
 	u32 votf_trs_limit;
@@ -911,6 +945,8 @@ int becore_yuvnr_tnr_lut_x(const struct exynos_becore_params_yuvnr *params,
 			   u32 reg, u32 *value);
 int becore_yuvnr_tnr_slope(const struct exynos_becore_params_yuvnr *params,
 			   u32 reg, u32 *value);
+struct exynos_becore_input_gains
+becore_frame_gains(const struct becore_device *becore);
 int becore_byrdns_value(const struct becore_device *becore,
 			const struct exynos_becore_params_byr_dns *params,
 			u32 reg, u32 *value);
@@ -1064,7 +1100,19 @@ int becore_rgbp_crop(const struct becore_raster *array,
 		     const struct becore_raster *chain,
 		     struct becore_rect *crop);
 const struct becore_rect *becore_crop_window(const struct becore_device *becore);
+unsigned int becore_strip_count(const struct becore_raster *array);
+int becore_strip_layout(const struct becore_raster *array,
+			const struct becore_raster *chain,
+			const struct becore_raster *scaled, unsigned int index,
+			struct becore_strip *strip);
+int becore_strip_select(struct becore_device *becore, unsigned int index);
+struct becore_raster becore_chain_picture(const struct becore_raster *array,
+					  const struct becore_raster *chain);
+enum becore_rgbp_input_profile_id
+becore_live_input_profile(const struct becore_raster *array);
+size_t becore_strip_offset(const struct becore_device *becore);
 int becore_rgbp_input_value(const struct becore_rgbp_input_profile *profile,
+			    const struct becore_raster *frame,
 			    const struct becore_raster *array,
 			    const struct becore_rect *window,
 			    const struct becore_raster *chain,
@@ -1085,6 +1133,7 @@ u32 becore_mcsc_output_stride(const struct becore_raster *output);
 size_t becore_mcsc_output_active_size(const struct becore_raster *output);
 size_t becore_mcsc_output_size(const struct becore_raster *output);
 int becore_mcsc_dma_value(const struct becore_raster *chain,
+			  const struct becore_strip *strip,
 			  const struct becore_raster *output, u32 index, u32 reg,
 			  enum becore_mcsc_input_transport transport,
 			  const u32 *requested_token, u32 *value);
@@ -1115,6 +1164,7 @@ int becore_geometry_apply(struct becore_device *becore,
 int becore_yuvnr_geometry_value(const struct becore_raster *array,
 				const struct becore_rect *window,
 				const struct becore_raster *chain,
+				const struct becore_raster *picture,
 				u32 offset, u32 *value);
 int becore_yuvp_gamma_curve_value(const struct becore_params_state *params,
 				  u32 reg, u32 *value);

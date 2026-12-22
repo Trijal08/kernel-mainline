@@ -16,6 +16,8 @@ struct exynos_becore_input;
 #define EXYNOS_BECORE_WBG_GAIN_MAX_Q12		32751U
 /* A gain of 1.0, and what the greens are captured at rather than held at. */
 #define EXYNOS_BECORE_WBG_UNITY_Q12		4096U
+/* The brightest black a sensor can have, an eighth of white */
+#define EXYNOS_BECORE_PEDESTAL_MAX_Q12		512U
 #define EXYNOS_BECORE_WBG_RED_DEFAULT_Q12	8473U
 #define EXYNOS_BECORE_WBG_BLUE_DEFAULT_Q12	6851U
 
@@ -103,6 +105,13 @@ struct exynos_becore_input_buffer {
 	u64 cookie;
 	unsigned int slot;
 	struct exynos_becore_input_gains gains;
+	/*
+	 * The sensor's black level, of a frame that arrives as the sensor sent
+	 * it; unsigned Q12.  Set by the producer when it completes a buffer,
+	 * and only read for such a frame, whose gains are then what the
+	 * consumer is to apply rather than what has been applied already.
+	 */
+	u32 pedestal;
 	/*
 	 * Which frame this is, and when it ended, in the producer's own
 	 * numbering.  Set by the producer when it completes a buffer and
