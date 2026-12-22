@@ -948,6 +948,14 @@ extern const struct exynos_becore_params_dmsc becore_dmsc_neutral;
 #define BECORE_SCALED_EXTENT_MIN	32
 
 /*
+ * Lines the chain's height has to be a whole number of for a frame to reach
+ * MCSC over the VOTF link: the producer's token is 12 of luma, and 4 of chroma
+ * is 8 of the picture, so 24 for both.  Any other height goes through memory,
+ * and costs a second pass.
+ */
+#define BECORE_CHAIN_HEIGHT_ALIGN	24
+
+/*
  * The array's bound is tighter, and it comes from the two blocks that state a
  * radial fall-off centre.  BYR_DNS writes -(array extent / 2) and YUVNR writes
  * -(crop extent / 2), both into a 15-bit signed field, so the largest array
@@ -1040,6 +1048,7 @@ int becore_raster_validate(struct device *dev, const char *name,
 int becore_chain_validate(struct device *dev,
 			  const struct becore_raster *chain);
 int becore_chain_for_output(const struct becore_raster *scaled,
+			    const struct becore_raster *array,
 			    struct becore_raster *chain);
 int becore_rgbp_crop(const struct becore_raster *array,
 		     const struct becore_rect *window,
