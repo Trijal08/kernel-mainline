@@ -2071,7 +2071,8 @@
 			      <0x1d020400 0x4>,
 			      <0x1c460000 0x10000>,
 			      <0x1c860000 0x10000>,
-			      <0x1d050000 0x10000>;
+			      <0x1d050000 0x10000>,
+			      <0x1d440000 0x10000>;
 			reg-names = "rgbp", "mcfp", "yuvp", "ssmt-rgbp",
 				    "ssmt-yuvp", "sysreg-rgbp", "ssmt-mcfp0",
 				    "ssmt-mcfp1", "ssmt-mcfp2", "ssmt-mcfp3",
@@ -2079,7 +2080,7 @@
 				    "ssmt-mcsc1", "ssmt-mcsc2", "ssmt-mcsc3",
 				    "ssmt-mcsc4", "ssmt-mcsc5", "ssmt-mcsc6",
 				    "sysreg-mcsc", "rgbp-c2serv", "yuvp-c2serv",
-				    "mcsc-c2serv";
+				    "mcsc-c2serv", "gdc";
 			interrupts = <GIC_SPI 673 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 674 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 663 IRQ_TYPE_LEVEL_HIGH 0>,
@@ -2087,11 +2088,13 @@
 				     <GIC_SPI 744 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 745 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 502 IRQ_TYPE_LEVEL_HIGH 0>,
-				     <GIC_SPI 503 IRQ_TYPE_LEVEL_HIGH 0>;
+				     <GIC_SPI 503 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 359 IRQ_TYPE_LEVEL_HIGH 0>;
 			interrupt-names = "rgbp-int0", "rgbp-int1",
 					  "mcfp-int0", "mcfp-int1",
 					  "yuvp-int0", "yuvp-int1",
-					  "mcsc-int0", "mcsc-int1";
+					  "mcsc-int0", "mcsc-int1",
+					  "gdc-int0";
 			power-domains = <&pd_yuvp>, <&pd_rgbp>, <&pd_gdc>,
 					<&pd_mcsc>;
 			power-domain-names = "yuvp", "rgbp", "gdc", "mcsc";
@@ -2103,8 +2106,9 @@
 			 * settings and this is the one knob that moves them.
 			 */
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_INTCAM>,
-				 <&acpm_ipc GS101_CLK_ACPM_DVFS_TNR>;
-			clock-names = "intcam", "tnr";
+				 <&acpm_ipc GS101_CLK_ACPM_DVFS_TNR>,
+				 <&cmu_top CLK_GOUT_CMU_GDC_GDC0>;
+			clock-names = "intcam", "tnr", "gdc";
 			iommus = <&sysmmu_yuvp>, <&sysmmu_rgbp_s0>,
 				 <&sysmmu_rgbp_s1>, <&sysmmu_gdc>, <&sysmmu_mcsc>;
 			/* the VOTF windows it signals through, mapped one-to-one */
