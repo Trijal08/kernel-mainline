@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * The cameras the caimito Pro boards (caiman, komodo) have beyond the ones
+ * every caimito board shares: the folded tele and the IMX858 front camera.
+ */
+
+#include "zumapro-caimito-camera.dtsi"
+
+/* Sensor I2C buses: usi1 tele, usi3 front */
+&usi1 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&usi3 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+/*
+ * Rear folded tele ("taotie-tele", Sony IMX858 at 0x33), on CSIS link 2 with
+ * two trios, focused by a SEM1215SA at 0x61 with a reset of its own.
+ */
+&hsi2c_1 {
+	clock-frequency = <950000>;
+	status = "okay";
+
+	rear_tele_camera: camera@33 {
+		compatible = "sony,imx858";
+		orientation = <1>;
+		rotation = <270>;
+		/* folded: the prism flips the image along the sensor's columns */
+		sony,optics-vflip;
+		reg = <0x33>;
+		reset-gpios = <&gpp2 2 GPIO_ACTIVE_HIGH>;
+		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK2>;
+		clock-names = "mclk";
+		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK2>;
+		assigned-clock-rates = <24000000>;
+		pinctrl-0 = <&sensor_mclk3_fn>;
+		pinctrl-1 = <&sensor_mclk3_out>;
+		pinctrl-names = "default", "sleep";
+		/* power-up order from the vendor lwis sequence */
+		pp3200_bb-supply = <&cam_pp3200_bb>;
+		pp1350-supply = <&cam_pp1350>;
+		vdig-supply = <&slg51002_ldo7>;
+		vana-supply = <&slg51002_ldo3>;
+		vddio-supply = <&s_ldo12_reg>;
+		af-supply = <&slg51002_gpio3>;
+		lens-focus = <&rear_tele_lens>;
+
+		port {
+			rear_tele_camera_out: endpoint {
+				remote-endpoint = <&ispfe_in2>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2>;
+			};
+		};
+	};
+
+	/* Its OIS and autofocus controller */
+	rear_tele_lens: camera-lens@61 {
+		compatible = "samsung,sem1215sa";
+		reg = <0x61>;
+		reset-gpios = <&gpp24 2 GPIO_ACTIVE_LOW>;
+		vio-supply = <&s_ldo12_reg>;
+		vdd-supply = <&slg51002_ldo5>;
+		vm-supply = <&slg51002_gpio3>;
+	};
+};
+
+/* Front camera ("taotie", a Sony IMX part; model id still to be read) */
+&hsi2c_3 {
+	clock-frequency = <950000>;
+	status = "okay";
+
+	front_camera: camera@1a {
+		compatible = "sony,imx858";
+		orientation = <0>;
+		rotation = <90>;
+		reg = <0x1a>;
+		reset-gpios = <&gpp6 2 GPIO_ACTIVE_HIGH>;
+		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
+		clock-names = "mclk";
+		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
+		assigned-clock-rates = <24000000>;
+		pinctrl-0 = <&sensor_mclk2_fn>;
+		pinctrl-1 = <&sensor_mclk2_out>;
+		pinctrl-names = "default", "sleep";
+		/* power-up order from the vendor lwis sequence */
+		pp3200_bb-supply = <&cam_pp3200_bb>;
+		pp1350-supply = <&cam_pp1350>;
+		vdig-supply = <&slg51002_gpio1>;
+		vddio-supply = <&s_ldo12_reg>;
+		af-supply = <&slg51002_gpio2>;
+		lens-focus = <&front_lens>;
+
+		port {
+			front_camera_out: endpoint {
+				remote-endpoint = <&ispfe_in6>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+			};
+		};
+	};
+
+	/* Its focus actuator: on the motor rail and the module's VDIG/VDDA switch */
+	front_lens: lens@c {
+		compatible = "asahi-kasei,ak7375";
+		reg = <0x0c>;
+		vdd-supply = <&slg51002_gpio2>;
+		vio-supply = <&slg51002_gpio1>;
+	};
+};
+
+&ispfe {
+	ports {
+		port@2 {
+			reg = <2>;
+			ispfe_in2: endpoint {
+				remote-endpoint = <&rear_tele_camera_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2>;
+			};
+		};
+
+		port@6 {
+			reg = <6>;
+			ispfe_in6: endpoint {
+				remote-endpoint = <&front_camera_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+			};
+		};
+	};
+};
