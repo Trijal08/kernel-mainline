@@ -641,6 +641,8 @@ static_assert((BECORE_YUVP_ROI_REGION_LAST - BECORE_YUVP_ROI_REGION_FIRST) /
 #define BECORE_RGBP_GAMMA_Q		12
 /* The grid is stored at Q12; the block is told to meet its wider input. */
 #define BECORE_RGBP_GAMMA_X_LSHIFT	5
+/* What a 10-bit sample, which is not aligned to the 12 the block has, is short */
+#define BECORE_RAW10_LSHIFT		2
 #define BECORE_RGBP_GTM_BASE		(BECORE_RGBP_PHYS_BASE + 0x3900)
 #define BECORE_RGBP_GTM_LAST		(BECORE_RGBP_PHYS_BASE + 0x3a94)
 #define BECORE_RGBP_GTM_BYPASS		0x000
