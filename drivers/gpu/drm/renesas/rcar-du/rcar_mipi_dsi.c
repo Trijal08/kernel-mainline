@@ -616,6 +616,11 @@ static int rcar_mipi_dsi_startup(struct rcar_mipi_dsi *dsi,
 	rcar_mipi_dsi_clr(dsi, TXSETR, TXSETR_LANECNT_MASK);
 	rcar_mipi_dsi_set(dsi, TXSETR, dsi->lanes - 1);
 
+	if (dsi->mode_flags & MIPI_DSI_MODE_NO_EOT_PACKET)
+		rcar_mipi_dsi_clr(dsi, TXSETR, TXSETR_EOTPEN);
+	else
+		rcar_mipi_dsi_set(dsi, TXSETR, TXSETR_EOTPEN);
+
 	ppisetr = ((BIT(dsi->lanes) - 1) & PPISETR_DLEN_MASK) | PPISETR_CLEN;
 	rcar_mipi_dsi_write(dsi, PPISETR, ppisetr);
 

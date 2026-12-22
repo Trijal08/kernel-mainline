@@ -13,6 +13,7 @@
 #define LINKSR_HSBUSY			BIT_U32(0)
 
 #define TXSETR				0x100
+#define TXSETR_EOTPEN			BIT_U32(12)
 #define TXSETR_LANECNT_MASK		GENMASK_U32(1, 0)
 
 /*
