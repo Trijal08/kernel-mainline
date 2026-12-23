@@ -1091,6 +1091,10 @@ static void brcmf_pcie_poll_mb_data(struct brcmf_pciedev_info *devinfo)
 	u32 dtoh_mb_data;
 
 	shared = &devinfo->shared;
+	/* the firmware sends it over the control ring instead */
+	if (shared->mb_via_ctl)
+		return;
+
 	addr = shared->dtoh_mb_data_addr;
 	dtoh_mb_data = brcmf_pcie_read_tcm32(devinfo, addr);
 
@@ -1929,23 +1933,18 @@ static void brcmf_pcie_poll_worker(struct work_struct *work)
 	schedule_delayed_work(&devinfo->poll_work, msecs_to_jiffies(2));
 }
 
-static int brcmf_pcie_preinit(struct device *dev)
+/* Hold every save/restore power domain up, the way the vendor driver does
+ * (si_srpwr_request with SRPWR_DMN_ALL). The firmware otherwise
+ * power-collapses the SAQM (D11 TX scheduler, domain 6) during a DVFS voltage
+ * transition; if txq_hw_fill touches the SAQM mid-collapse it dereferences
+ * NULL (dfar 0, r3 0) and traps -- which happens within seconds of any real TX
+ * (apk update, a download). The earlier DMN0/DMN1-only request left the
+ * MAC/SAQM domains free to collapse.
+ */
+static void brcmf_pcie_request_power(struct brcmf_pciedev_info *devinfo)
 {
-	struct brcmf_bus *bus_if = dev_get_drvdata(dev);
-	struct brcmf_pciedev *buspub = bus_if->bus_priv.pcie;
-	struct brcmf_pciedev_info *devinfo = buspub->devinfo;
 	u32 val;
 
-	brcmf_dbg(PCIE, "Enter\n");
-
-	/* Hold every save/restore power domain up, the way the vendor driver
-	 * does (si_srpwr_request with SRPWR_DMN_ALL). The firmware otherwise
-	 * power-collapses the SAQM (D11 TX scheduler, domain 6) during a DVFS
-	 * voltage transition; if txq_hw_fill touches the SAQM mid-collapse it
-	 * dereferences NULL (dfar 0, r3 0) and traps -- which happens within
-	 * seconds of any real TX (apk update, a download). The earlier
-	 * DMN0/DMN1-only request left the MAC/SAQM domains free to collapse.
-	 */
 	brcmf_pcie_select_core(devinfo, BCMA_CORE_CHIPCOMMON);
 	val = brcmf_pcie_read_reg32(devinfo, BRCMF_CHIPCREG_POWERCONTROL);
 	brcmf_pcie_write_reg32(devinfo, BRCMF_CHIPCREG_POWERCONTROL,
@@ -1954,6 +1953,17 @@ static int brcmf_pcie_preinit(struct device *dev)
 		 val, brcmf_pcie_read_reg32(devinfo,
 					    BRCMF_CHIPCREG_POWERCONTROL));
 	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
+}
+
+static int brcmf_pcie_preinit(struct device *dev)
+{
+	struct brcmf_bus *bus_if = dev_get_drvdata(dev);
+	struct brcmf_pciedev *buspub = bus_if->bus_priv.pcie;
+	struct brcmf_pciedev_info *devinfo = buspub->devinfo;
+
+	brcmf_dbg(PCIE, "Enter\n");
+
+	brcmf_pcie_request_power(devinfo);
 
 	brcmf_pcie_intr_enable(devinfo);
 	brcmf_pcie_hostready(devinfo);
@@ -3856,6 +3866,9 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 	intmask = brcmf_pcie_read_pcie32(devinfo, devinfo->reginfo->intmask);
 	if (intmask != 0 && intmask != 0xffffffff) {
 		brcmf_dbg(PCIE, "Try to wakeup device....\n");
+		/* the window register doesn't survive the link going down */
+		brcmf_pcie_init_tcm_window(devinfo);
+		brcmf_pcie_request_power(devinfo);
 		/* Set the device up, so we can write the MB data message in ring mode */
 		devinfo->state = BRCMFMAC_PCIE_STATE_UP;
 		if (brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_D0_INFORM))
