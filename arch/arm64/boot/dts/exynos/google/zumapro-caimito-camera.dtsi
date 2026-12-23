@@ -110,12 +110,18 @@
 			};
 			slg51002_gpio1: gpio1 {
 				regulator-name = "cam_gpio1";
+				/* front camera core and analog */
+				vin-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_gpio2: gpio2 {
 				regulator-name = "cam_gpio2";
+				/* front lens motor */
+				vin-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_gpio3: gpio3 {
 				regulator-name = "cam_gpio3";
+				/* rear tele lens motor */
+				vin-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_gpio4: gpio4 {
 				regulator-name = "cam_gpio4";

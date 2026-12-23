@@ -111,6 +111,7 @@ static const struct regulator_ops slg51002_gpio_ops = {
 #define SLG51002_GPIO(_n)					\
 	{							\
 		.name = "gpio" #_n,				\
+		.supply_name = "vin",				\
 		.of_match = of_match_ptr("gpio" #_n),		\
 		.regulators_node = of_match_ptr("regulators"),	\
 		.id = SLG51002_NUM_LDOS + _n - 1,		\
