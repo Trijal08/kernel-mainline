@@ -446,8 +446,7 @@ static struct tipc_msg_buf *vds_get_txbuf(struct tipc_virtio_dev *vds,
 /*
  * ---------------------------------------------------------------------------
  * /proc/trustydump -- a timestamped capture of every tipc message crossing the
- * AP<->Trusty boundary, in the same record container the modem's /proc sitdump
- * (drivers/net/wwan/s5xxx_modem.c) uses so one parser reads both:
+ * AP<->Trusty boundary, as a sequence of these records:
  *
  *     [u64 ts_ns][u16 len][u16 tag][len bytes: the framed tipc message]
  *
