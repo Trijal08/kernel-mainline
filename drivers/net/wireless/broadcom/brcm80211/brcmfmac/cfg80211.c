@@ -5,6 +5,7 @@
 
 /* Toplevel file. Relies on dhd_linux.c to send commands to the dongle. */
 
+#include <linux/bitfield.h>
 #include <linux/cleanup.h>
 #include <linux/kernel.h>
 #include <linux/etherdevice.h>
@@ -34,11 +35,12 @@
 #include "vendor.h"
 #include "bus.h"
 #include "common.h"
-#include "feature.h"
 #include "fwvid.h"
 #include "xtlv.h"
 #include "ratespec.h"
 #include "interface_create.h"
+#include "join_param.h"
+#include "scan_param.h"
 
 #define BRCMF_SCAN_IE_LEN_MAX		2048
 
@@ -130,13 +132,6 @@ struct cca_msrmnt_query {
 	u32 time_req;
 };
 
-/* algo bit vector */
-#define KEY_ALGO_MASK(_algo)	(1 << (_algo))
-
-/* start enum value for BSS properties */
-#define WL_WSEC_INFO_BSS_BASE 0x0100
-#define WL_WSEC_INFO_BSS_ALGOS (WL_WSEC_INFO_BSS_BASE + 6)
-
 static bool check_vif_up(struct brcmf_cfg80211_vif *vif)
 {
 	if (!test_bit(BRCMF_VIF_STATUS_READY, &vif->sme_state)) {
@@ -193,12 +188,12 @@ static struct ieee80211_rate __wl_rates[] = {
 
 #define CHAN6G(_channel) {					\
 	.band			= NL80211_BAND_6GHZ,		\
-	.center_freq		= ((_channel == 2) ? 5935 : 5950 + (5 * (_channel))),	\
+	.center_freq		= (_channel) == 2 ? 5935 :	\
+				  5950 + (5 * (_channel)),	\
 	.hw_value		= (_channel),			\
 	.max_antenna_gain	= 0,				\
 	.max_power		= 30,				\
 }
-
 
 static struct ieee80211_channel __wl_2ghz_channels[] = {
 	CHAN2G(1, 2412), CHAN2G(2, 2417), CHAN2G(3, 2422), CHAN2G(4, 2427),
@@ -231,12 +226,6 @@ static struct ieee80211_channel __wl_6ghz_channels[] = {
 	CHAN6G(197),	CHAN6G(201), CHAN6G(205), CHAN6G(209), CHAN6G(213),
 	CHAN6G(217),	CHAN6G(221), CHAN6G(225), CHAN6G(229), CHAN6G(233),
 };
-
-/* Two iftype_data entries per band: one for station mode, one for AP mode.
- * They have to be separate because cfg80211 rejects an EHT entry that lists
- * AP and non-AP interface types together.
- */
-struct ieee80211_sband_iftype_data sdata[NUM_NL80211_BANDS][2];
 
 /* Band templates duplicated per wiphy. The channel info
  * above is added to the band during setup.
@@ -271,25 +260,25 @@ static const struct ieee80211_regdomain brcmf_regdom = {
 	.alpha2 =  "99",
 	.reg_rules = {
 		/* IEEE 802.11b/g, channels 1..11 */
-		REG_RULE(2412 - 10, 2472 + 10, 40, 6, 20, 0),
+		REG_RULE(2412-10, 2472+10, 40, 6, 20, 0),
 		/* If any */
 		/* IEEE 802.11 channel 14 - Only JP enables
 		 * this and for 802.11b only
 		 */
-		REG_RULE(2484 - 10, 2484 + 10, 20, 6, 20, 0),
+		REG_RULE(2484-10, 2484+10, 20, 6, 20, 0),
 		/* IEEE 802.11a, channel 36..64 */
-		REG_RULE(5150 - 10, 5350 + 10, 160, 6, 20, 0),
+		REG_RULE(5150-10, 5350+10, 160, 6, 20, 0),
 		/* IEEE 802.11a, channel 100..165 */
-		REG_RULE(5470 - 10, 5850 + 10, 160, 6, 20, 0),
+		REG_RULE(5470-10, 5850+10, 160, 6, 20, 0),
 		/* IEEE 802.11ax, 6E */
-		REG_RULE(5935 - 10, 7115 + 10, 160, 6, 20, 0), }
+		REG_RULE(5935-10, 7115+10, 160, 6, 20, 0), }
 };
 
 /* Note: brcmf_cipher_suites is an array of int defining which cipher suites
  * are supported. A pointer to this array and the number of entries is passed
  * on to upper layers. AES_CMAC defines whether or not the driver supports MFP.
- * MFP support includes a few other suites,  so if MFP is not supported,
- * then the number of suites will be decreased by 4
+ * So the cipher suites for MFP have to be the last ones in the array, and when
+ * device does not support MFP then the number of suites will be decreased by 4
  */
 static const u32 brcmf_cipher_suites[] = {
 	WLAN_CIPHER_SUITE_WEP40,
@@ -341,7 +330,7 @@ static u8 nl80211_band_to_fwil(enum nl80211_band band)
 	return 0;
 }
 
-static int nl80211_band_to_chanspec_band(enum nl80211_band band)
+static u8 nl80211_band_to_chanspec_band(enum nl80211_band band)
 {
 	switch (band) {
 	case NL80211_BAND_2GHZ:
@@ -353,9 +342,31 @@ static int nl80211_band_to_chanspec_band(enum nl80211_band band)
 	case NL80211_BAND_60GHZ:
 	default:
 		WARN_ON_ONCE(1);
-		// Choose a safe default
 		return BRCMU_CHAN_BAND_2G;
 	}
+}
+
+enum nl80211_band brcmf_chan_band_to_nl80211(u8 band)
+{
+	switch (band) {
+	case BRCMU_CHAN_BAND_2G:
+		return NL80211_BAND_2GHZ;
+	case BRCMU_CHAN_BAND_6G:
+		return NL80211_BAND_6GHZ;
+	default:
+		return NL80211_BAND_5GHZ;
+	}
+}
+
+/* NULL if cfg80211 doesn't know the channel */
+static struct ieee80211_channel *
+brcmf_get_control_channel(struct wiphy *wiphy, const struct brcmu_chan *ch)
+{
+	enum nl80211_band band = brcmf_chan_band_to_nl80211(ch->band);
+
+	return ieee80211_get_channel(wiphy,
+				     ieee80211_channel_to_frequency(ch->control_ch_num,
+								    band));
 }
 
 u16 chandef_to_chanspec(struct brcmu_d11inf *d11inf,
@@ -785,18 +796,12 @@ static int brcmf_cfg80211_set_monitor_channel(struct wiphy *wiphy,
 	u32 channel;
 	int err;
 
-	/* cfg80211 only reaches here with a monitor interface up, and it is
-	 * the one passed; fall back to the tracked monitor interface so a
-	 * stored-channel caller still has somewhere to aim.
-	 */
 	ifp = dev ? netdev_priv(dev) : cfg->pub->mon_if;
 	if (!ifp)
 		return -ENODEV;
 
-	/* Monitor mode has no BSS, so the firmware refuses the chanspec
-	 * iovar; the plain channel command is what retunes the radio while
-	 * monitoring. It carries only the control channel, so a capture is
-	 * 20 MHz wide on whichever channel is chosen.
+	/* The firmware refuses the chanspec iovar without a BSS. This takes
+	 * only a control channel, which limits monitoring to 20 MHz.
 	 */
 	channel = ieee80211_frequency_to_channel(chandef->chan->center_freq);
 	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_CHANNEL, channel);
@@ -915,15 +920,16 @@ static s32 brcmf_finish_escan(struct brcmf_cfg80211_info *cfg,
 	timer_delete_sync(&cfg->escan_timeout);
 
 	if (fw_abort) {
-		u32 len;
-		void *data = drvr->scan_param_handler.get_struct_for_request(cfg, &len, NULL);
-		if (data) {
-			brcmf_dbg(SCAN, "ABORT scan in firmware\n");
-			err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SCAN, data, len);
-			kfree(data);
-		} else {
-			err = -ENOMEM;
-		}
+		size_t len;
+		void *data;
+
+		brcmf_dbg(SCAN, "ABORT scan in firmware\n");
+		err = -ENOMEM;
+		data = brcmf_scan_params_alloc(cfg, NULL, 0, &len);
+		if (data)
+			err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SCAN, data,
+						     len);
+		kfree(data);
 		if (err)
 			bphy_err(drvr, "Scan abort failed\n");
 	}
@@ -962,6 +968,13 @@ static s32 brcmf_finish_escan(struct brcmf_cfg80211_info *cfg,
 		brcmf_dbg(SCAN, "Scan complete, probably P2P scan\n");
 
 	return err;
+}
+
+s32 brcmf_notify_escan_complete(struct brcmf_cfg80211_info *cfg,
+				struct brcmf_if *ifp, bool aborted, bool fw_abort)
+{
+	guard(mutex)(&cfg->escan_info.lock);
+	return brcmf_finish_escan(cfg, ifp, aborted, fw_abort);
 }
 
 static int brcmf_cfg80211_del_apsta_iface(struct wiphy *wiphy,
@@ -1042,13 +1055,6 @@ int brcmf_cfg80211_del_iface(struct wiphy *wiphy, struct wireless_dev *wdev)
 		return -EINVAL;
 	}
 	return -EOPNOTSUPP;
-}
-
-s32 brcmf_notify_escan_complete(struct brcmf_cfg80211_info *cfg,
-				struct brcmf_if *ifp, bool aborted, bool fw_abort)
-{
-	guard(mutex)(&cfg->escan_info.lock);
-	return brcmf_finish_escan(cfg, ifp, aborted, fw_abort);
 }
 
 static s32
@@ -1156,49 +1162,22 @@ brcmf_run_escan(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp,
 		struct cfg80211_scan_request *request)
 {
 	struct brcmf_pub *drvr = cfg->pub;
-	u32 struct_size = 0;
-	void *prepped_params = NULL;
-	u32 params_size = 0;
 	struct brcmf_escan_params_le *params;
-	s32 err = 0;
+	size_t params_size;
+	s32 err;
 
 	brcmf_dbg(SCAN, "E-SCAN START\n");
 
-	prepped_params = drvr->scan_param_handler.get_struct_for_request(cfg, &struct_size, request);
-	if (!prepped_params) {
-		err = -EINVAL;
-		goto exit;
-	}
-	params_size = struct_size +
-		      offsetof(struct brcmf_escan_params_le, params_v4_le);
-	if (!params_size) {
-		err = -EINVAL;
-		goto exit;
-	}
+	params = brcmf_scan_params_alloc(cfg, request,
+					 offsetof(struct brcmf_escan_params_le,
+						  params_le), &params_size);
+	if (!params)
+		return -ENOMEM;
 
-	params = kzalloc(params_size, GFP_KERNEL);
-	if (!params) {
-		err = -ENOMEM;
-		goto exit;
-	}
-	/* Copy into the largest part */
-	unsafe_memcpy(
-		&params->params_v4_le, prepped_params, struct_size,
-		/* A composite flex-array that is at least as large as the memcpy due to the allocation above */);
-
-	/* We can now free the original prepped parameters */
-	kfree(prepped_params);
-	params->version = cpu_to_le32(drvr->scan_param_handler.version);
+	params->version = cpu_to_le32(drvr->scan_ver);
 	params->action = cpu_to_le16(WL_ESCAN_ACTION_START);
-	/*
-	 * Name every scan differently. The sync id is how the firmware tells
-	 * one scan from the next, and it comes back in every result; a constant
-	 * leaves a new request indistinguishable from the one being torn down,
-	 * so the firmware can fold the two together -- taking the request
-	 * without complaint and then never completing it. Observed on a
-	 * BCM4390 as a scan that reports BCME_BUSY to itself once a second for
-	 * as long as the host waits, ending in the host's own timeout, with
-	 * every later scan going the same way.
+	/* The firmware can take a new scan for the one that is being aborted
+	 * if both have the same id, and never completes it then.
 	 */
 	if (++cfg->escan_info.sync_id == 0)
 		cfg->escan_info.sync_id = 1;
@@ -1213,7 +1192,6 @@ brcmf_run_escan(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp,
 	}
 
 	kfree(params);
-exit:
 	return err;
 }
 
@@ -1252,8 +1230,7 @@ static s32 brcmf_start_scan(struct brcmf_if *ifp,
 	u32 i;
 	s32 err;
 
-	if (cfg->pub->bus_if->chip != BRCM_CC_4390_CHIP_ID ||
-	    cfg->pub->scan_param_handler.version != BRCMF_SCAN_PARAMS_VERSION_V4 ||
+	if (cfg->pub->scan_ver < BRCMF_SCAN_PARAMS_VERSION_V4 ||
 	    escan->run != brcmf_run_escan ||
 	    request->wdev->iftype != NL80211_IFTYPE_STATION ||
 	    !request->n_ssids || request->n_6ghz_params)
@@ -1302,10 +1279,6 @@ static s32 brcmf_start_scan(struct brcmf_if *ifp,
 	return err;
 }
 
-/* How long to wait for a scan before giving up on it, matching what the vendor
- * driver allows: see BRCMF_ESCAN_TIMER_INTERVAL_MS. 6GHz is counted separately
- * because it is what makes a scan long, and the vendor sizes it that way too.
- */
 static unsigned int brcmf_escan_timeout_ms(struct brcmf_cfg80211_info *cfg)
 {
 	unsigned int timeout = BRCMF_ESCAN_TIMER_INTERVAL_MS;
@@ -1532,8 +1505,77 @@ static int brcmf_set_pmk(struct brcmf_if *ifp, const u8 *pmk_data, u16 pmk_len)
 	return brcmf_set_wsec(ifp, pmk_data, pmk_len, 0);
 }
 
+static int brcmf_apf_config_filter(struct brcmf_if *ifp, bool enable)
+{
+	struct brcmf_pkt_filter_enable_le filter = {
+		.id = cpu_to_le32(BRCMF_APF_FILTER_ID),
+		.enable = cpu_to_le32(enable),
+	};
+
+	return brcmf_fil_iovar_data_set(ifp, "pkt_filter_enable", &filter,
+					sizeof(filter));
+}
+
+static int brcmf_apf_delete_filter(struct brcmf_if *ifp)
+{
+	return brcmf_fil_iovar_int_set(ifp, "pkt_filter_delete",
+				       BRCMF_APF_FILTER_ID);
+}
+
+static int brcmf_apf_disable_locked(struct brcmf_cfg80211_vif *vif)
+{
+	int err;
+
+	lockdep_assert_held(&vif->apf_mutex);
+
+	if (!vif->apf_filter_enabled)
+		return 0;
+
+	err = brcmf_apf_config_filter(vif->ifp, false);
+	if (!err) {
+		vif->apf_filter_enabled = false;
+		return 0;
+	}
+
+	/* Deleting is a safe fallback if firmware rejected disable. */
+	if (vif->apf_filter_installed &&
+	    !brcmf_apf_delete_filter(vif->ifp)) {
+		vif->apf_filter_installed = false;
+		vif->apf_filter_enabled = false;
+		return 0;
+	}
+
+	return err;
+}
+
 static int brcmf_apf_cleanup_locked(struct brcmf_cfg80211_vif *vif,
-				    bool firmware_available);
+				    bool firmware_available)
+{
+	int err;
+
+	lockdep_assert_held(&vif->apf_mutex);
+
+	if (!firmware_available) {
+		vif->apf_filter_installed = false;
+		vif->apf_filter_enabled = false;
+		return 0;
+	}
+
+	err = brcmf_apf_disable_locked(vif);
+	if (err)
+		return err;
+
+	if (!vif->apf_filter_installed)
+		return 0;
+
+	err = brcmf_apf_delete_filter(vif->ifp);
+	if (!err) {
+		vif->apf_filter_installed = false;
+		vif->apf_filter_enabled = false;
+	}
+
+	return err;
+}
 
 static void brcmf_free_apf_program_locked(struct brcmf_cfg80211_vif *vif)
 {
@@ -1651,19 +1693,20 @@ static void brcmf_link_down(struct brcmf_cfg80211_vif *vif, u16 reason,
 	brcmf_dbg(TRACE, "Exit\n");
 }
 
-static s32 brcmf_cfg80211_join_ibss(struct wiphy *wiphy,
-				    struct net_device *ndev,
-				    struct cfg80211_ibss_params *params)
+static s32
+brcmf_cfg80211_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
+		      struct cfg80211_ibss_params *params)
 {
 	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
 	struct brcmf_if *ifp = netdev_priv(ndev);
 	struct brcmf_cfg80211_profile *profile = &ifp->vif->profile;
 	struct brcmf_pub *drvr = cfg->pub;
+	struct brcmf_join_target target = {};
+	size_t join_params_size;
 	void *join_params;
-	u32 join_params_size = 0;
+	s32 err = 0;
 	s32 wsec = 0;
 	s32 bcnprd;
-	s32 err = 0;
 
 	brcmf_dbg(TRACE, "Enter\n");
 	if (!check_vif_up(ifp->vif))
@@ -1737,38 +1780,50 @@ static s32 brcmf_cfg80211_join_ibss(struct wiphy *wiphy,
 		goto done;
 	}
 
-	if (params->bssid) {
+	/* Configure required join parameter */
+	target.ssid = params->ssid;
+	target.ssid_len = params->ssid_len;
+	target.bssid = params->bssid;
+
+	if (params->bssid)
 		memcpy(profile->bssid, params->bssid, ETH_ALEN);
-	} else {
+	else
 		eth_zero_addr(profile->bssid);
-	}
 
-	cfg->ibss_starter = false;
-	cfg->channel = 0;
+	/* Channel */
 	if (params->chandef.chan) {
-		u16 chanspec;
-		cfg->channel = ieee80211_frequency_to_channel(
-			params->chandef.chan->center_freq);
-		/* adding chanspec */
-		chanspec = chandef_to_chanspec(&cfg->d11inf, &params->chandef);
+		u32 target_channel;
 
-		/* set chanspec */
-		err = brcmf_fil_iovar_int_set(ifp, "chanspec", chanspec);
+		cfg->channel =
+			ieee80211_frequency_to_channel(
+				params->chandef.chan->center_freq);
+		if (params->channel_fixed) {
+			target.has_chanspec = true;
+			target.chanspec = chandef_to_chanspec(&cfg->d11inf,
+							      &params->chandef);
+		}
+
+		/* set channel for starter */
+		target_channel = cfg->channel;
+		err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_CHANNEL,
+					    target_channel);
 		if (err) {
-			bphy_err(drvr, "Setting chanspec failed (%d)\n", err);
+			bphy_err(drvr, "WLC_SET_CHANNEL failed (%d)\n", err);
 			goto done;
 		}
-	}
+	} else
+		cfg->channel = 0;
 
-	join_params = drvr->join_param_handler.get_struct_for_ibss(
-		cfg, &join_params_size, params);
+	cfg->ibss_starter = false;
+
+	join_params = brcmf_join_params_alloc(drvr, &target, &join_params_size);
 	if (!join_params) {
-		bphy_err(drvr, "Converting join params failed\n");
+		err = -ENOMEM;
 		goto done;
 	}
-	err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_SSID, join_params,
-				     join_params_size);
-	/* Free params no matter what */
+
+	err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_SSID,
+				     join_params, join_params_size);
 	kfree(join_params);
 	if (err) {
 		bphy_err(drvr, "WLC_SET_SSID failed (%d)\n", err);
@@ -1879,43 +1934,31 @@ static s32 brcmf_set_auth_type(struct net_device *ndev,
 
 static s32 brcmf_set_wsec_info_algos(struct brcmf_if *ifp, u32 algos, u32 mask)
 {
-	struct brcmf_pub *drvr = ifp->drvr;
-	s32 err = 0;
-	struct brcmf_wsec_info *wsec_info;
-	struct brcmf_xtlv *wsec_info_tlv;
-	u16 tlv_data_len;
-	u8 tlv_data[8];
-	u32 param_len;
-	u8 *buf;
+	struct brcmf_wsec_info_algos_le algos_le = {
+		.algos = cpu_to_le32(algos),
+		.mask = cpu_to_le32(mask),
+	};
+	struct brcmf_wsec_info *info;
+	size_t len;
+	s32 err;
 
-	brcmf_dbg(TRACE, "Enter\n");
-
-	buf = kzalloc(sizeof(struct brcmf_wsec_info) + sizeof(tlv_data),
-		      GFP_KERNEL);
-	if (!buf) {
-		bphy_err(drvr, "unable to allocate.\n");
+	len = struct_size(info, tlvs, brcmf_xtlv_data_size(sizeof(algos_le), 0));
+	info = kzalloc(len, GFP_KERNEL);
+	if (!info)
 		return -ENOMEM;
-	}
-	wsec_info = (struct brcmf_wsec_info *)buf;
-	wsec_info->version = BRCMF_WSEC_INFO_VER;
-	wsec_info_tlv =
-		(struct brcmf_xtlv *)(buf +
-				      offsetof(struct brcmf_wsec_info, tlvs));
-	wsec_info->num_tlvs++;
-	tlv_data_len = sizeof(tlv_data);
-	memcpy(tlv_data, &algos, sizeof(algos));
-	memcpy(tlv_data + sizeof(algos), &mask, sizeof(mask));
-	brcmf_xtlv_pack_header(wsec_info_tlv, WL_WSEC_INFO_BSS_ALGOS,
-			       tlv_data_len, tlv_data, 0);
 
-	param_len = offsetof(struct brcmf_wsec_info, tlvs) +
-		    offsetof(struct brcmf_wsec_info_tlv, data) + tlv_data_len;
+	info->version = BRCMF_WSEC_INFO_VER;
+	info->num_tlvs = 1;
+	brcmf_xtlv_pack_header((struct brcmf_xtlv *)info->tlvs,
+			       BRCMF_WSEC_INFO_BSS_ALGOS, sizeof(algos_le),
+			       (u8 *)&algos_le, 0);
 
-	err = brcmf_fil_bsscfg_data_set(ifp, "wsec_info", buf, param_len);
+	brcmf_dbg(CONN, "algos (0x%x) mask (0x%x)\n", algos, mask);
+	err = brcmf_fil_bsscfg_data_set(ifp, "wsec_info", info, len);
 	if (err)
-		brcmf_err("set wsec_info_error:%d\n", err);
+		bphy_err(ifp->drvr, "set wsec_info error (%d)\n", err);
 
-	kfree(buf);
+	kfree(info);
 	return err;
 }
 
@@ -1951,12 +1994,12 @@ brcmf_set_wsec_mode(struct net_device *ndev,
 			break;
 		case WLAN_CIPHER_SUITE_GCMP_256:
 			if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
-				brcmf_err("This chip does not support GCMP\n");
+				bphy_err(drvr, "GCMP not supported\n");
 				return -EOPNOTSUPP;
 			}
 			pval = AES_ENABLED;
-			algos = KEY_ALGO_MASK(CRYPTO_ALGO_AES_GCM256);
-			mask = algos | KEY_ALGO_MASK(CRYPTO_ALGO_AES_CCM);
+			algos = BIT(CRYPTO_ALGO_AES_GCM256);
+			mask = algos | BIT(CRYPTO_ALGO_AES_CCM);
 			break;
 		default:
 			bphy_err(drvr, "invalid cipher pairwise (%d)\n",
@@ -1981,12 +2024,12 @@ brcmf_set_wsec_mode(struct net_device *ndev,
 			break;
 		case WLAN_CIPHER_SUITE_GCMP_256:
 			if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
-				brcmf_err("This chip does not support GCMP\n");
+				bphy_err(drvr, "GCMP not supported\n");
 				return -EOPNOTSUPP;
 			}
 			gval = AES_ENABLED;
-			algos = KEY_ALGO_MASK(CRYPTO_ALGO_AES_GCM256);
-			mask = algos | KEY_ALGO_MASK(CRYPTO_ALGO_AES_CCM);
+			algos = BIT(CRYPTO_ALGO_AES_GCM256);
+			mask = algos | BIT(CRYPTO_ALGO_AES_CCM);
 			break;
 		default:
 			bphy_err(drvr, "invalid cipher group (%d)\n",
@@ -1996,7 +2039,6 @@ brcmf_set_wsec_mode(struct net_device *ndev,
 	}
 
 	brcmf_dbg(CONN, "pval (%d) gval (%d)\n", pval, gval);
-	brcmf_dbg(CONN, "algos (0x%x) mask (0x%x)\n", algos, mask);
 	/* In case of privacy, but no security and WPS then simulate */
 	/* setting AES. WPS-2.0 allows no security                   */
 	if (brcmf_find_wpsie(sme->ie, sme->ie_len) && !pval && !gval &&
@@ -2010,13 +2052,9 @@ brcmf_set_wsec_mode(struct net_device *ndev,
 		return err;
 	}
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
-		brcmf_dbg(CONN, "set_wsec_info algos (0x%x) mask (0x%x)\n",
-			  algos, mask);
 		err = brcmf_set_wsec_info_algos(ifp, algos, mask);
-		if (err) {
-			brcmf_err("set wsec_info error (%d)\n", err);
+		if (err)
 			return err;
-		}
 	}
 
 	sec = &profile->sec;
@@ -2330,18 +2368,9 @@ static void brcmf_set_join_pref(struct brcmf_if *ifp,
 		bphy_err(drvr, "Set join_pref error (%d)\n", err);
 }
 
-/*
- * Whether a multi-link association is allowed to carry this connection.
- *
- * Two things have to agree. A multi-link association reaches userspace as a
- * set of links rather than one, which userspace has to be ready to read, so
- * only offer one where it has said it is. And 802.11be only permits one under
- * the stronger key managements -- SAE, and then only deriving the password
- * element by hash-to-element, OWE, or 802.1X -- so a PSK network cannot have
- * one however willing both ends are. Offering the firmware a multi-link
- * configuration for a connection that is not allowed to use it gains nothing
- * and is what the vendor driver avoids to keep away from interoperability
- * trouble.
+/* 802.11be permits multi-link only together with SAE hash-to-element, OWE or
+ * 802.1X. Userspace has to know about it as well, as it gets a set of links to
+ * handle instead of one.
  */
 static bool brcmf_mlo_allowed(struct cfg80211_connect_params *params)
 {
@@ -2367,19 +2396,9 @@ static bool brcmf_mlo_allowed(struct cfg80211_connect_params *params)
 	}
 }
 
-/*
- * Offer the firmware a multi-link configuration, or withdraw it.
- *
- * Without one it associates on a single link whatever the AP offers, so this
- * is what makes a multi-link association possible at all. What is handed over
- * is an MLD address -- ours, the one the interface already uses -- and an
- * address per link the firmware may bring up; it decides how many it actually
- * uses from the AP it finds. The link addresses are derived from the MLD
- * address the way the vendor driver derives them, by counting up the last
- * octet, so they stay within the address the interface owns.
- *
- * Quiet about a firmware that has no multi-link: there is nothing wrong with
- * that and the association that follows is an ordinary one.
+/* Give the firmware the addresses for a multi-link association, or take them
+ * back. It uses a single link without them. The link addresses count up from
+ * the MLD address.
  */
 static int brcmf_mlo_config(struct brcmf_cfg80211_info *cfg,
 			    struct brcmf_if *ifp, bool enable)
@@ -2433,15 +2452,8 @@ static int brcmf_mlo_config(struct brcmf_cfg80211_info *cfg,
 	return err;
 }
 
-/*
- * Let the association that follows use EHT, or hold it back.
- *
- * The firmware carries a standing set of EHT sub-features, one bit of which
- * keeps a station interface off EHT, and it comes up with that bit set. It
- * also outlives the connection it was set for, so a connection asking for EHT
- * to be left out would otherwise take EHT away from every connection after
- * it. Say which way this connection wants it, and only write when that is a
- * change -- the firmware is told this on the way into every join.
+/* The firmware starts with EHT disabled for stations, and remembers the setting
+ * for the connections after this one.
  */
 static void brcmf_eht_config(struct brcmf_cfg80211_info *cfg,
 			     struct brcmf_if *ifp, bool enable)
@@ -2474,17 +2486,16 @@ static void brcmf_eht_config(struct brcmf_cfg80211_info *cfg,
 
 static s32
 brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
-		       struct cfg80211_connect_params *params)
+		       struct cfg80211_connect_params *sme)
 {
 	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
 	struct brcmf_if *ifp = netdev_priv(ndev);
 	struct brcmf_cfg80211_profile *profile = &ifp->vif->profile;
-	struct ieee80211_channel *chan = params->channel;
+	struct ieee80211_channel *chan = sme->channel;
 	struct brcmf_pub *drvr = ifp->drvr;
+	struct brcmf_join_target target = {};
+	size_t join_params_size;
 	void *join_params;
-	u32 join_params_size;
-	void *fallback_join_params;
-	u32 fallback_join_params_size;
 	const struct brcmf_tlv *rsn_ie;
 	const struct brcmf_vs_tlv *wpa_ie;
 	const void *ie;
@@ -2496,30 +2507,30 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	if (!check_vif_up(ifp->vif))
 		return -EIO;
 
-	if (!params->ssid) {
+	if (!sme->ssid) {
 		bphy_err(drvr, "Invalid ssid\n");
 		return -EOPNOTSUPP;
 	}
 
-	if (params->channel_hint)
-		chan = params->channel_hint;
+	if (sme->channel_hint)
+		chan = sme->channel_hint;
 
-	if (params->bssid_hint)
-		params->bssid = params->bssid_hint;
+	if (sme->bssid_hint)
+		sme->bssid = sme->bssid_hint;
 
 	if (ifp->vif == cfg->p2p.bss_idx[P2PAPI_BSSCFG_PRIMARY].vif) {
 		/* A normal (non P2P) connection request setup. */
 		ie = NULL;
 		ie_len = 0;
 		/* find the WPA_IE */
-		wpa_ie = brcmf_find_wpaie((u8 *)params->ie, params->ie_len);
+		wpa_ie = brcmf_find_wpaie((u8 *)sme->ie, sme->ie_len);
 		if (wpa_ie) {
 			ie = wpa_ie;
 			ie_len = wpa_ie->len + TLV_HDR_LEN;
 		} else {
 			/* find the RSN_IE */
-			rsn_ie = brcmf_parse_tlvs((const u8 *)params->ie,
-						  params->ie_len,
+			rsn_ie = brcmf_parse_tlvs((const u8 *)sme->ie,
+						  sme->ie_len,
 						  WLAN_EID_RSN);
 			if (rsn_ie) {
 				ie = rsn_ie;
@@ -2530,7 +2541,7 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	}
 
 	err = brcmf_vif_set_mgmt_ie(ifp->vif, BRCMF_VNDR_IE_ASSOCREQ_FLAG,
-				    params->ie, params->ie_len);
+				    sme->ie, sme->ie_len);
 	if (err)
 		bphy_err(drvr, "Set Assoc REQ IE Failed\n");
 	else
@@ -2541,9 +2552,9 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	/* both have to be in place before the join, the firmware builds the
 	 * association from them
 	 */
-	eht = !(params->flags & ASSOC_REQ_DISABLE_EHT);
+	eht = !(sme->flags & ASSOC_REQ_DISABLE_EHT);
 	brcmf_eht_config(cfg, ifp, eht);
-	brcmf_mlo_config(cfg, ifp, eht && brcmf_mlo_allowed(params));
+	brcmf_mlo_config(cfg, ifp, eht && brcmf_mlo_allowed(sme));
 
 	if (chan) {
 		cfg->channel =
@@ -2554,45 +2565,45 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 		cfg->channel = 0;
 	}
 
-	brcmf_dbg(INFO, "ie (%p), ie_len (%zd)\n", params->ie, params->ie_len);
+	brcmf_dbg(INFO, "ie (%p), ie_len (%zd)\n", sme->ie, sme->ie_len);
 
-	err = brcmf_set_wpa_version(ndev, params);
+	err = brcmf_set_wpa_version(ndev, sme);
 	if (err) {
 		bphy_err(drvr, "wl_set_wpa_version failed (%d)\n", err);
 		goto done;
 	}
 
-	params->auth_type = brcmf_war_auth_type(ifp, params->auth_type);
-	err = brcmf_set_auth_type(ndev, params);
+	sme->auth_type = brcmf_war_auth_type(ifp, sme->auth_type);
+	err = brcmf_set_auth_type(ndev, sme);
 	if (err) {
 		bphy_err(drvr, "wl_set_auth_type failed (%d)\n", err);
 		goto done;
 	}
 
-	err = brcmf_set_wsec_mode(ndev, params);
+	err = brcmf_set_wsec_mode(ndev, sme);
 	if (err) {
 		bphy_err(drvr, "wl_set_set_cipher failed (%d)\n", err);
 		goto done;
 	}
 
-	err = brcmf_set_key_mgmt(ndev, params);
+	err = brcmf_set_key_mgmt(ndev, sme);
 	if (err) {
 		bphy_err(drvr, "wl_set_key_mgmt failed (%d)\n", err);
 		goto done;
 	}
 
-	err = brcmf_set_sharedkey(ndev, params);
+	err = brcmf_set_sharedkey(ndev, sme);
 	if (err) {
 		bphy_err(drvr, "brcmf_set_sharedkey failed (%d)\n", err);
 		goto done;
 	}
 
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_FWSUP)) {
-		u32 akm = params->crypto.n_akm_suites ? params->crypto.akm_suites[0] : 0;
+		u32 akm = sme->crypto.n_akm_suites ? sme->crypto.akm_suites[0] : 0;
 		bool is_sae_akm = akm == WLAN_AKM_SUITE_SAE ||
 			akm == WLAN_AKM_SUITE_FT_OVER_SAE;
 
-		if (params->crypto.psk && !is_sae_akm &&
+		if (sme->crypto.psk && !is_sae_akm &&
 		    profile->use_fwsup != BRCMF_PROFILE_FWSUP_SAE) {
 			if (profile->use_fwsup == BRCMF_PROFILE_FWSUP_NONE) {
 				brcmf_dbg(INFO, "using PSK offload\n");
@@ -2614,63 +2625,59 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 			err = brcmf_fil_iovar_int_set(ifp, "sup_wpa", 0);
 		}
 		if (profile->use_fwsup == BRCMF_PROFILE_FWSUP_PSK)
-			err = brcmf_set_pmk(ifp, params->crypto.psk,
+			err = brcmf_set_pmk(ifp, sme->crypto.psk,
 					    BRCMF_WSEC_MAX_PSK_LEN);
 		else if (profile->use_fwsup == BRCMF_PROFILE_FWSUP_SAE &&
-			 params->crypto.sae_pwd &&
+			 sme->crypto.sae_pwd &&
 			 brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE)) {
 			/* clean up user-space RSNE */
 			if (brcmf_fil_iovar_data_set(ifp, "wpaie", NULL, 0)) {
 				bphy_err(drvr, "failed to clean up user-space RSNE\n");
 				goto done;
 			}
-			err = brcmf_fwvid_set_sae_password(ifp, &params->crypto);
-			if (!err && params->crypto.psk)
-				err = brcmf_set_pmk(ifp, params->crypto.psk,
+			err = brcmf_fwvid_set_sae_password(ifp, &sme->crypto);
+			if (!err && sme->crypto.psk)
+				err = brcmf_set_pmk(ifp, sme->crypto.psk,
 						    BRCMF_WSEC_MAX_PSK_LEN);
 		}
 		if (err)
 			goto done;
 	}
-	brcmf_set_join_pref(ifp, &params->bss_select);
-	if (params->ssid_len < IEEE80211_MAX_SSID_LEN)
-		brcmf_dbg(CONN, "SSID \"%s\", len (%zu)\n", params->ssid,
-			  params->ssid_len);
-	join_params = drvr->join_param_handler.get_struct_for_connect(
-		cfg, &join_params_size, params);
+	brcmf_set_join_pref(ifp, &sme->bss_select);
+	if (sme->ssid_len < IEEE80211_MAX_SSID_LEN)
+		brcmf_dbg(CONN, "SSID \"%s\", len (%zu)\n", sme->ssid,
+			  sme->ssid_len);
 
-	if (join_params) {
-		err = brcmf_fil_bsscfg_data_set(ifp, "join", join_params,
-						join_params_size);
-
-		/* We only free the join parameters if we were successful.
-		 * Otherwise they are used to extract the fallback, below */
-		if (!err) {
-			kfree(join_params);
-			/* This is it. join command worked, we are done */
-			goto done;
-		}
-		/* For versions >= 1, this should have worked, so report the error */
-		if (drvr->join_param_handler.version >= 1) {
-			bphy_err(drvr, "Failed to use join iovar to join: %d\n",
-				 err);
-		}
+	target.ssid = sme->ssid;
+	target.ssid_len = sme->ssid_len;
+	target.bssid = sme->bssid;
+	if (chan) {
+		target.has_chanspec = true;
+		target.chanspec = channel_to_chanspec(&cfg->d11inf, chan);
 	}
 
-	/* Fallback to using WLC_SET_SSID approach, which just uses join_params parts of the structure */
-	fallback_join_params = drvr->join_param_handler.get_join_from_ext_join(
-		join_params, &fallback_join_params_size);
-	if (!fallback_join_params) {
-		bphy_err(drvr, "Unable to generate fallback join params\n");
-		kfree(join_params);
+	join_params = brcmf_ext_join_params_alloc(drvr, &target,
+						  &join_params_size);
+	if (!join_params) {
+		err = -ENOMEM;
+		goto done;
+	}
+	err  = brcmf_fil_bsscfg_data_set(ifp, "join", join_params,
+					 join_params_size);
+	kfree(join_params);
+	if (!err)
+		/* This is it. join command worked, we are done */
+		goto done;
+
+	/* join command failed, fallback to set ssid */
+	join_params = brcmf_join_params_alloc(drvr, &target, &join_params_size);
+	if (!join_params) {
+		err = -ENOMEM;
 		goto done;
 	}
 	err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_SSID,
-				     fallback_join_params,
-				     fallback_join_params_size);
-
+				     join_params, join_params_size);
 	kfree(join_params);
-	kfree(fallback_join_params);
 	if (err)
 		bphy_err(drvr, "BRCMF_C_SET_SSID failed (%d)\n", err);
 
@@ -2977,26 +2984,26 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct wireless_dev *wdev,
 		break;
 	case WLAN_CIPHER_SUITE_GCMP_256:
 		if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
-			brcmf_err("the low layer not support GCMP\n");
+			bphy_err(drvr, "GCMP not supported\n");
 			err = -EOPNOTSUPP;
 			goto done;
 		}
 		key->algo = CRYPTO_ALGO_AES_GCM256;
 		val = AES_ENABLED;
 		brcmf_dbg(CONN, "WLAN_CIPHER_SUITE_GCMP_256\n");
-		algos = KEY_ALGO_MASK(CRYPTO_ALGO_AES_GCM256);
-		mask = algos | KEY_ALGO_MASK(CRYPTO_ALGO_AES_CCM);
+		algos = BIT(CRYPTO_ALGO_AES_GCM256);
+		mask = algos | BIT(CRYPTO_ALGO_AES_CCM);
 		break;
 	case WLAN_CIPHER_SUITE_BIP_GMAC_256:
 		if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
-			brcmf_err("the low layer not support GCMP\n");
+			bphy_err(drvr, "GCMP not supported\n");
 			err = -EOPNOTSUPP;
 			goto done;
 		}
 		key->algo = CRYPTO_ALGO_BIP_GMAC256;
 		val = AES_ENABLED;
-		algos = KEY_ALGO_MASK(CRYPTO_ALGO_BIP_GMAC256);
-		mask = algos | KEY_ALGO_MASK(CRYPTO_ALGO_AES_CCM);
+		algos = BIT(CRYPTO_ALGO_BIP_GMAC256);
+		mask = algos | BIT(CRYPTO_ALGO_AES_CCM);
 		brcmf_dbg(CONN, "WLAN_CIPHER_SUITE_BIP_GMAC_256\n");
 		break;
 	default:
@@ -3020,17 +3027,8 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct wireless_dev *wdev,
 		bphy_err(drvr, "set wsec error (%d)\n", err);
 		goto done;
 	}
-	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
-		brcmf_dbg(CONN,
-			  "set_wsdec_info algos (0x%x) mask (0x%x)\n",
-			  algos, mask);
+	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP))
 		err = brcmf_set_wsec_info_algos(ifp, algos, mask);
-		if (err) {
-			brcmf_err("set wsec_info error (%d)\n", err);
-			return err;
-		}
-	}
-
 
 done:
 	brcmf_dbg(TRACE, "Exit\n");
@@ -3255,8 +3253,7 @@ brcmf_cfg80211_get_station_ibss(struct brcmf_if *ifp,
 static void brcmf_convert_ratespec_to_rateinfo(u32 ratespec,
 					       struct rate_info *rateinfo)
 {
-	/* First extract the bandwidth info */
-	switch (ratespec & BRCMF_RSPEC_BW_MASK) {
+	switch (FIELD_GET(BRCMF_RSPEC_BW, ratespec)) {
 	case BRCMF_RSPEC_BW_20MHZ:
 		rateinfo->bw = RATE_INFO_BW_20;
 		break;
@@ -3273,47 +3270,53 @@ static void brcmf_convert_ratespec_to_rateinfo(u32 ratespec,
 		rateinfo->bw = RATE_INFO_BW_320;
 		break;
 	default:
-		/* Fill in nothing */
 		break;
 	}
-	if (BRCMF_RSPEC_ISHT(ratespec)) {
+
+	switch (FIELD_GET(BRCMF_RSPEC_ENCODING, ratespec)) {
+	case BRCMF_RSPEC_ENCODING_HT:
 		rateinfo->flags |= RATE_INFO_FLAGS_MCS;
-		rateinfo->mcs = ratespec & BRCMF_RSPEC_HT_MCS_MASK;
-	} else if (BRCMF_RSPEC_ISVHT(ratespec)) {
+		rateinfo->mcs = FIELD_GET(BRCMF_RSPEC_HT_MCS, ratespec);
+		return;
+	case BRCMF_RSPEC_ENCODING_VHT:
 		rateinfo->flags |= RATE_INFO_FLAGS_VHT_MCS;
-		rateinfo->mcs = ratespec & BRCMF_RSPEC_VHT_MCS_MASK;
-		rateinfo->nss = (ratespec & BRCMF_RSPEC_VHT_NSS_MASK) >>
-				BRCMF_RSPEC_VHT_NSS_SHIFT;
-	} else if (BRCMF_RSPEC_ISHE(ratespec)) {
-		u32 ltf_gi = BRCMF_RSPEC_HE_LTF_GI(ratespec);
-
+		break;
+	case BRCMF_RSPEC_ENCODING_HE:
 		rateinfo->flags |= RATE_INFO_FLAGS_HE_MCS;
-		rateinfo->mcs = ratespec & BRCMF_RSPEC_HE_MCS_MASK;
-		rateinfo->nss = (ratespec & BRCMF_RSPEC_HE_NSS_MASK) >>
-				BRCMF_RSPEC_HE_NSS_SHIFT;
-		rateinfo->he_dcm = BRCMF_RSPEC_HE_DCM(ratespec);
-		if (HE_IS_GI_0_8us(ltf_gi)) {
+		rateinfo->he_dcm = FIELD_GET(BRCMF_RSPEC_DCM, ratespec);
+		switch (FIELD_GET(BRCMF_RSPEC_LTF_GI, ratespec)) {
+		case BRCMF_RSPEC_HE_1X_LTF_GI_0_8:
+		case BRCMF_RSPEC_HE_2X_LTF_GI_0_8:
 			rateinfo->he_gi = NL80211_RATE_INFO_HE_GI_0_8;
-		} else if (HE_IS_GI_1_6us(ltf_gi)) {
+			break;
+		case BRCMF_RSPEC_HE_2X_LTF_GI_1_6:
 			rateinfo->he_gi = NL80211_RATE_INFO_HE_GI_1_6;
-		} else if (HE_IS_GI_3_2us(ltf_gi)) {
+			break;
+		case BRCMF_RSPEC_HE_4X_LTF_GI_3_2:
 			rateinfo->he_gi = NL80211_RATE_INFO_HE_GI_3_2;
+			break;
 		}
-	} else if (BRCMF_RSPEC_ISEHT(ratespec)) {
-		u32 ltf_gi = BRCMF_RSPEC_EHT_LTF_GI(ratespec);
-
+		break;
+	case BRCMF_RSPEC_ENCODING_EHT:
 		rateinfo->flags |= RATE_INFO_FLAGS_EHT_MCS;
-		rateinfo->mcs = ratespec & BRCMF_RSPEC_EHT_MCS_MASK;
-		rateinfo->nss = (ratespec & BRCMF_RSPEC_EHT_NSS_MASK) >>
-				BRCMF_RSPEC_EHT_NSS_SHIFT;
-		if (EHT_IS_GI_0_8us(ltf_gi)) {
+		switch (FIELD_GET(BRCMF_RSPEC_LTF_GI, ratespec)) {
+		case BRCMF_RSPEC_EHT_2X_LTF_GI_0_8:
+		case BRCMF_RSPEC_EHT_4X_LTF_GI_0_8:
 			rateinfo->eht_gi = NL80211_RATE_INFO_EHT_GI_0_8;
-		} else if (EHT_IS_GI_1_6us(ltf_gi)) {
+			break;
+		case BRCMF_RSPEC_EHT_2X_LTF_GI_1_6:
 			rateinfo->eht_gi = NL80211_RATE_INFO_EHT_GI_1_6;
-		} else if (EHT_IS_GI_3_2us(ltf_gi)) {
+			break;
+		case BRCMF_RSPEC_EHT_4X_LTF_GI_3_2:
 			rateinfo->eht_gi = NL80211_RATE_INFO_EHT_GI_3_2;
+			break;
 		}
+		break;
+	default:
+		return;
 	}
+	rateinfo->mcs = FIELD_GET(BRCMF_RSPEC_MCS, ratespec);
+	rateinfo->nss = FIELD_GET(BRCMF_RSPEC_NSS, ratespec);
 }
 
 static s32
@@ -3348,22 +3351,14 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 	err = brcmf_fil_iovar_data_get(ifp, "tdls_sta_info",
 				       &sta_info_le,
 				       sizeof(sta_info_le));
-	/* Firmware that answers this for any station it knows, rather than
-	 * only for a TDLS peer, would have every association reported as one.
-	 * The one station that certainly is not a TDLS peer is the AP the
-	 * interface is associated to.
-	 */
+	/* some firmware answers for any station, not only for TDLS peers */
 	is_tdls_peer = !err && memcmp(mac, ifp->vif->profile.bssid, ETH_ALEN);
 	if (err) {
 		err = brcmf_fil_iovar_data_get(ifp, "sta_info",
 					       &sta_info_le,
 					       sizeof(sta_info_le));
 		if (err < 0) {
-			/* Asking about a station we are not associated to is
-			 * routine -- a status poll can land either side of a
-			 * connect -- and the firmware simply has no entry to
-			 * report. Only a connected station failing is a fault.
-			 */
+			/* fails if the connection is gone by now */
 			if (test_bit(BRCMF_VIF_STATUS_CONNECTED,
 				     &ifp->vif->sme_state))
 				bphy_err(drvr, "GET STA INFO failed, %d\n",
@@ -3463,11 +3458,8 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 			}
 		}
 	}
-	/* Version 7 carries a ratespec for each direction and how long the
-	 * station has been received for. Ask only for as much as each of
-	 * those needs: a reply is as long as the firmware chose to make it,
-	 * and one that stops short of the fields this driver knows about
-	 * still holds the earlier ones.
+	/* The firmware decides on the length of the reply, so check that each
+	 * of the fields is in there.
 	 */
 	if (struct_ver >= 7) {
 		u32 tx_rspec = 0;
@@ -3497,8 +3489,8 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 
 			err = brcmf_fil_iovar_int_get(ifp, "nrate", &nrate);
 			if (!err)
-				brcmf_convert_ratespec_to_rateinfo(
-					nrate, &sinfo->txrate);
+				brcmf_convert_ratespec_to_rateinfo(nrate,
+								   &sinfo->txrate);
 		}
 
 		if (info_len >= offsetofend(struct brcmf_sta_info_le,
@@ -3607,11 +3599,7 @@ static s32 brcmf_inform_single_bss(struct brcmf_cfg80211_info *cfg,
 	struct wiphy *wiphy = cfg_to_wiphy(cfg);
 	struct brcmf_pub *drvr = cfg->pub;
 	struct cfg80211_bss *bss;
-	enum nl80211_band band;
 	struct brcmu_chan ch;
-	u16 chanspec;
-	u16 channel;
-	u32 freq;
 	u16 notify_capability;
 	u16 notify_interval;
 	u8 *notify_ie;
@@ -3625,39 +3613,16 @@ static s32 brcmf_inform_single_bss(struct brcmf_cfg80211_info *cfg,
 		return -EINVAL;
 	}
 
-	chanspec = le16_to_cpu(bi->chanspec);
-	if (!bi->ctl_ch) {
-		ch.chspec = chanspec;
-		cfg->d11inf.decchspec(&ch);
-		bi->ctl_ch = ch.control_ch_num;
-	}
-	channel = bi->ctl_ch;
+	ch.chspec = le16_to_cpu(bi->chanspec);
+	cfg->d11inf.decchspec(&ch);
+	if (bi->ctl_ch)
+		ch.control_ch_num = bi->ctl_ch;
 
-	if (CHSPEC_IS6G(chanspec))
-		band = NL80211_BAND_6GHZ;
-	else if (CHSPEC_IS5G(chanspec))
-		band = NL80211_BAND_5GHZ;
-	else
-		band = NL80211_BAND_2GHZ;
-
-	freq = ieee80211_channel_to_frequency(channel, band);
-	if (!freq) {
-		brcmf_err("Invalid frequency %d returned for channel %d, band %d. chanspec was %04x\n",
-			  freq, channel, band, bi->chanspec);
-
-		/* We ignore this BSS ID rather than try to continue on.
-		 * Otherwise we will cause an OOPs because our frequency is 0.
-		 * The main case this occurs is some new frequency band
-		 * we have not seen before, and if we return an error,
-		 * we will cause the scan to fail.  It seems better to
-		 * report the error, skip this BSS, and move on.
-		 */
-		return 0;
-	}
-	bss_data.chan = ieee80211_get_channel(wiphy, freq);
+	bss_data.chan = brcmf_get_control_channel(wiphy, &ch);
 	if (!bss_data.chan) {
-		brcmf_err("Could not convert frequency into channel for channel %d, band %d, chanspec was %04x\n",
-			  channel, band, bi->chanspec);
+		/* leave out this one but keep the rest of the results */
+		brcmf_dbg(CONN, "unknown channel %u, chanspec 0x%04x\n",
+			  ch.control_ch_num, ch.chspec);
 		return 0;
 	}
 	bss_data.boottime_ns = ktime_to_ns(ktime_get_boottime());
@@ -3669,18 +3634,12 @@ static s32 brcmf_inform_single_bss(struct brcmf_cfg80211_info *cfg,
 	bss_data.signal = (s16)le16_to_cpu(bi->RSSI) * 100;
 
 	brcmf_dbg(CONN, "bssid: %pM\n", bi->BSSID);
-	brcmf_dbg(CONN, "Channel: %d(%d)\n", channel, freq);
+	brcmf_dbg(CONN, "Channel: %d(%d)\n", ch.control_ch_num,
+		  bss_data.chan->center_freq);
 	brcmf_dbg(CONN, "Capability: %X\n", notify_capability);
 	brcmf_dbg(CONN, "Beacon interval: %d\n", notify_interval);
 	brcmf_dbg(CONN, "Signal: %d\n", bss_data.signal);
 
-	/* A probe response answers with more than a beacon advertises, and the
-	 * firmware says which of the two this was. Pass that on: cfg80211
-	 * keeps the elements of each apart and reports the probe response's,
-	 * where calling every result an unknown frame files all of them as
-	 * beacon elements -- so for a BSS that keeps being heard, a beacon
-	 * overwrites what a probe response had already told us.
-	 */
 	ftype = bi->flags & BRCMF_BSS_FLAGS_FROM_BEACON ?
 		CFG80211_BSS_FTYPE_BEACON : CFG80211_BSS_FTYPE_PRESP;
 
@@ -3720,10 +3679,7 @@ static s32 brcmf_inform_bss(struct brcmf_cfg80211_info *cfg)
 	int i;
 
 	bss_list = (struct brcmf_scan_results *)cfg->escan_info.escan_buf;
-	/* Newer firmware (e.g. BCM4390/4398, v114) only appends fields after
-	 * the ones brcmf_bss_info_le exposes and records are walked using the
-	 * firmware-provided length, so the same parser handles those versions.
-	 */
+	/* newer versions only add fields at the end */
 	if (bss_list->count != 0 &&
 	    (bss_list->version < BRCMF_BSS_INFO_MIN_VERSION ||
 	    bss_list->version > BRCMF_BSS_INFO_MAX_VERSION)) {
@@ -3748,12 +3704,10 @@ static s32 brcmf_inform_ibss(struct brcmf_cfg80211_info *cfg,
 	struct brcmf_pub *drvr = cfg->pub;
 	struct ieee80211_channel *notify_channel;
 	struct brcmf_bss_info_le *bi = NULL;
-	struct ieee80211_supported_band *band;
 	struct cfg80211_bss *bss;
 	struct brcmu_chan ch;
 	u8 *buf = NULL;
 	s32 err = 0;
-	u32 freq;
 	u16 notify_capability;
 	u16 notify_interval;
 	u8 *notify_ie;
@@ -3782,22 +3736,14 @@ static s32 brcmf_inform_ibss(struct brcmf_cfg80211_info *cfg,
 	ch.chspec = le16_to_cpu(bi->chanspec);
 	cfg->d11inf.decchspec(&ch);
 
-	if (ch.band == BRCMU_CHAN_BAND_2G)
-		band = wiphy->bands[NL80211_BAND_2GHZ];
-	else if (ch.band == BRCMU_CHAN_BAND_5G)
-		band = wiphy->bands[NL80211_BAND_5GHZ];
-	else
-		band = wiphy->bands[NL80211_BAND_6GHZ];
-
-	freq = ieee80211_channel_to_frequency(ch.control_ch_num, band->band);
-	if (freq == 0) {
-		brcmf_err("Invalid frequency %d returned for channel %d, band %d. chanspec was %04x\n",
-			  freq, ch.control_ch_num, ch.band, bi->chanspec);
+	notify_channel = brcmf_get_control_channel(wiphy, &ch);
+	if (!notify_channel) {
+		bphy_err(drvr, "unknown channel %u, chanspec 0x%04x\n",
+			 ch.control_ch_num, ch.chspec);
+		err = -EINVAL;
 		goto cleanup;
 	}
-
-	cfg->channel = freq;
-	notify_channel = ieee80211_get_channel(wiphy, freq);
+	cfg->channel = notify_channel->center_freq;
 
 	notify_capability = le16_to_cpu(bi->capability);
 	notify_interval = le16_to_cpu(bi->beacon_period);
@@ -3805,7 +3751,8 @@ static s32 brcmf_inform_ibss(struct brcmf_cfg80211_info *cfg,
 	notify_ielen = le32_to_cpu(bi->ie_length);
 	notify_signal = (s16)le16_to_cpu(bi->RSSI) * 100;
 
-	brcmf_dbg(CONN, "channel: %d(%d)\n", ch.control_ch_num, freq);
+	brcmf_dbg(CONN, "channel: %d(%d)\n", ch.control_ch_num,
+		  notify_channel->center_freq);
 	brcmf_dbg(CONN, "capability: %X\n", notify_capability);
 	brcmf_dbg(CONN, "beacon interval: %d\n", notify_interval);
 	brcmf_dbg(CONN, "signal: %d\n", notify_signal);
@@ -3958,7 +3905,6 @@ brcmf_cfg80211_escan_handler(struct brcmf_if *ifp,
 	struct brcmf_scan_results *list;
 	u32 i;
 	bool aborted;
-
 	struct escan_info *escan = &cfg->escan_info;
 	s32 err;
 
@@ -3985,12 +3931,7 @@ brcmf_cfg80211_escan_handler(struct brcmf_if *ifp,
 			bphy_err(drvr, "Invalid escan result (NULL pointer)\n");
 			goto exit;
 		}
-		/*
-		 * A result from a scan we have already finished with. The
-		 * firmware can still be draining one when the next is armed,
-		 * and folding its BSSes into the new scan's buffer reports
-		 * them against the wrong request.
-		 */
+		/* left over from the scan before this one */
 		if (le16_to_cpu(escan_result_le->sync_id) !=
 		    cfg->escan_info.sync_id) {
 			brcmf_dbg(SCAN, "stale result, sync_id %u want %u\n",
@@ -4051,16 +3992,9 @@ brcmf_cfg80211_escan_handler(struct brcmf_if *ifp,
 				le32_to_cpu(bss->length)) : list->bss_info_le;
 			if (brcmf_compare_update_same_bss(cfg, bss,
 							  bss_info_le)) {
-				/* The buffer holds one record per BSS and
-				 * this one is already in it, so the elements
-				 * that came with this report are about to be
-				 * dropped. Where the two were heard
-				 * differently -- one in a beacon, one in a
-				 * probe response -- they do not carry the
-				 * same elements, and what is kept would be
-				 * all that is ever reported. cfg80211 holds
-				 * both and prefers the probe response, so
-				 * hand it this one on the way out.
+				/* A beacon and a probe response don't have the
+				 * same elements, so report this one now if the
+				 * buffer has the other kind.
 				 */
 				if ((bss->flags ^ bss_info_le->flags) &
 				    BRCMF_BSS_FLAGS_FROM_BEACON)
@@ -4138,7 +4072,8 @@ brcmf_alloc_internal_escan_request(struct wiphy *wiphy, u32 n_netinfo) {
 }
 
 static int brcmf_internal_escan_add_info(struct cfg80211_scan_request *req,
-					 u8 *ssid, u8 ssid_len, u8 channel, enum nl80211_band band)
+					 const u8 *ssid, u8 ssid_len, u8 channel,
+					 enum nl80211_band band)
 {
 	struct ieee80211_channel *chan;
 	int freq, i;
@@ -4205,24 +4140,24 @@ static int brcmf_start_internal_escan(struct brcmf_if *ifp, u32 fwmap,
  * scan request in the form of cfg80211_scan_request. For timebeing, create
  * cfg80211_scan_request one out of the received PNO event.
  */
-static s32 brcmf_notify_sched_scan_results(struct brcmf_if *ifp,
-					   const struct brcmf_event_msg *e,
-					   void *data)
+static s32
+brcmf_notify_sched_scan_results(struct brcmf_if *ifp,
+				const struct brcmf_event_msg *e, void *data)
 {
 	struct brcmf_pub *drvr = ifp->drvr;
 	struct brcmf_cfg80211_info *cfg = drvr->config;
 	struct cfg80211_scan_request *request = NULL;
 	struct wiphy *wiphy = cfg_to_wiphy(cfg);
+	struct brcmf_pno_scanresults_le *pfn_result = data;
+	struct brcmf_pno_result result;
 	int i, err = 0;
 	u32 bucket_map;
 	u32 result_count;
 	u32 status;
-	u32 min_data_len;
 
 	brcmf_dbg(SCAN, "Enter\n");
-	min_data_len = drvr->pno_handler.get_min_data_len();
 
-	if (e->datalen < min_data_len) {
+	if (e->datalen < sizeof(*pfn_result)) {
 		brcmf_dbg(SCAN, "Event data too small. Ignore\n");
 		return 0;
 	}
@@ -4232,8 +4167,8 @@ static s32 brcmf_notify_sched_scan_results(struct brcmf_if *ifp,
 		return 0;
 	}
 
-	result_count = drvr->pno_handler.get_result_count(data);
-	status = drvr->pno_handler.get_result_status(data);
+	result_count = le32_to_cpu(pfn_result->count);
+	status = lower_16_bits(le32_to_cpu(pfn_result->status));
 
 	/* PFN event is limited to fit 512 bytes so we may get
 	 * multiple NET_FOUND events. For now place a warning here.
@@ -4244,33 +4179,37 @@ static s32 brcmf_notify_sched_scan_results(struct brcmf_if *ifp,
 		bphy_err(drvr, "FALSE PNO Event. (pfn_count == 0)\n");
 		goto out_err;
 	}
-	err = drvr->pno_handler.validate_pfn_results(data, e->datalen);
+
+	/* all of them are there if the last one is */
+	err = brcmf_pno_get_result(cfg, data, e->datalen, result_count - 1,
+				   &result);
 	if (err) {
-		bphy_err(drvr, "Invalid escan results (%d)", err);
+		bphy_err(drvr, "invalid PNO results (%d)\n", err);
 		goto out_err;
 	}
-	request = brcmf_alloc_internal_escan_request(wiphy, result_count);
+
+	request = brcmf_alloc_internal_escan_request(wiphy,
+						     result_count);
 	if (!request) {
 		err = -ENOMEM;
 		goto out_err;
 	}
+
 	bucket_map = 0;
 	for (i = 0; i < result_count; i++) {
-		u8 channel;
-		enum nl80211_band band;
-		u8 ssid[IEEE80211_MAX_SSID_LEN];
-		u8 ssid_len;
-
-		drvr->pno_handler.get_result_info(data, i, &ssid, &ssid_len,
-						 &channel, &band);
-		brcmf_dbg(SCAN, "SSID:%.32s Channel:%d Band:%d\n", ssid,
-			  channel, band);
-		bucket_map |= drvr->pno_handler.get_bucket_map(data, i, cfg->pno);
-		err = brcmf_internal_escan_add_info(request, ssid, ssid_len,
-						    channel, band);
+		brcmf_pno_get_result(cfg, data, e->datalen, i, &result);
+		brcmf_dbg(SCAN, "SSID:%.*s Channel:%d Band:%d\n",
+			  result.ssid_len, result.ssid, result.channel,
+			  result.band);
+		bucket_map |= brcmf_pno_get_bucket_map(cfg->pno, &result);
+		err = brcmf_internal_escan_add_info(request, result.ssid,
+						    result.ssid_len,
+						    result.channel,
+						    result.band);
 		if (err)
 			goto out_err;
 	}
+
 	if (!bucket_map)
 		goto free_req;
 
@@ -4373,50 +4312,51 @@ static s32 brcmf_config_wowl_pattern(struct brcmf_if *ifp, u8 cmd[4],
 	return ret;
 }
 
-static s32 brcmf_wowl_nd_results(struct brcmf_if *ifp,
-				 const struct brcmf_event_msg *e, void *data)
+static s32
+brcmf_wowl_nd_results(struct brcmf_if *ifp, const struct brcmf_event_msg *e,
+		      void *data)
 {
 	struct brcmf_pub *drvr = ifp->drvr;
 	struct brcmf_cfg80211_info *cfg = drvr->config;
-	u32 min_data_len;
-	u8 channel;
-	enum nl80211_band band;
-	u8 ssid[IEEE80211_MAX_SSID_LEN];
-	u8 ssid_len;
+	struct brcmf_pno_scanresults_le *pfn_result = data;
+	struct brcmf_pno_result result;
 	u32 result_count;
+	int err;
 
 	brcmf_dbg(SCAN, "Enter\n");
 
-	min_data_len = drvr->pno_handler.get_min_data_len();
-
-	if (e->datalen < min_data_len) {
+	if (e->datalen < sizeof(*pfn_result)) {
 		brcmf_dbg(SCAN, "Event data too small. Ignore\n");
 		return 0;
 	}
-
 
 	if (e->event_code == BRCMF_E_PFN_NET_LOST) {
 		brcmf_dbg(SCAN, "PFN NET LOST event. Ignore\n");
 		return 0;
 	}
 
-	result_count = drvr->pno_handler.get_result_count(data);
+	result_count = le32_to_cpu(pfn_result->count);
 	if (result_count < 1) {
 		bphy_err(drvr, "Invalid result count, expected 1 (%d)\n",
 			 result_count);
 		return -EINVAL;
 	}
 
-	drvr->pno_handler.get_result_info(data, 0, &ssid, &ssid_len, &channel,
-					 &band);
-	memcpy(cfg->wowl.nd->ssid.ssid, ssid, ssid_len);
-	cfg->wowl.nd->ssid.ssid_len = ssid_len;
+	err = brcmf_pno_get_result(cfg, data, e->datalen, 0, &result);
+	if (err) {
+		bphy_err(drvr, "invalid PNO results (%d)\n", err);
+		return err;
+	}
+
+	memcpy(cfg->wowl.nd->ssid.ssid, result.ssid, result.ssid_len);
+	cfg->wowl.nd->ssid.ssid_len = result.ssid_len;
 	cfg->wowl.nd->n_channels = 1;
 	cfg->wowl.nd->channels[0] =
-		ieee80211_channel_to_frequency(channel, band);
+		ieee80211_channel_to_frequency(result.channel, result.band);
 
 	cfg->wowl.nd_info->n_matches = 1;
 	cfg->wowl.nd_info->matches[0] = cfg->wowl.nd;
+
 	/* Inform (the resume task) that the net detect information was recvd */
 	cfg->wowl.nd_data_completed = true;
 	wake_up(&cfg->wowl.nd_data_wait);
@@ -4502,78 +4442,6 @@ static void brcmf_report_wowl_wakeind(struct wiphy *wiphy, struct brcmf_if *ifp)
 }
 
 #endif /* CONFIG_PM */
-
-static int brcmf_apf_config_filter(struct brcmf_if *ifp, bool enable)
-{
-	struct brcmf_pkt_filter_enable_le filter = {
-		.id = cpu_to_le32(BRCMF_APF_FILTER_ID),
-		.enable = cpu_to_le32(enable),
-	};
-
-	return brcmf_fil_iovar_data_set(ifp, "pkt_filter_enable", &filter,
-					  sizeof(filter));
-}
-
-static int brcmf_apf_delete_filter(struct brcmf_if *ifp)
-{
-	return brcmf_fil_iovar_int_set(ifp, "pkt_filter_delete",
-				       BRCMF_APF_FILTER_ID);
-}
-
-static int brcmf_apf_disable_locked(struct brcmf_cfg80211_vif *vif)
-{
-	int err;
-
-	lockdep_assert_held(&vif->apf_mutex);
-
-	if (!vif->apf_filter_enabled)
-		return 0;
-
-	err = brcmf_apf_config_filter(vif->ifp, false);
-	if (!err) {
-		vif->apf_filter_enabled = false;
-		return 0;
-	}
-
-	/* Deleting is a safe fallback if firmware rejected disable. */
-	if (vif->apf_filter_installed &&
-	    !brcmf_apf_delete_filter(vif->ifp)) {
-		vif->apf_filter_installed = false;
-		vif->apf_filter_enabled = false;
-		return 0;
-	}
-
-	return err;
-}
-
-static int brcmf_apf_cleanup_locked(struct brcmf_cfg80211_vif *vif,
-				    bool firmware_available)
-{
-	int err;
-
-	lockdep_assert_held(&vif->apf_mutex);
-
-	if (!firmware_available) {
-		vif->apf_filter_installed = false;
-		vif->apf_filter_enabled = false;
-		return 0;
-	}
-
-	err = brcmf_apf_disable_locked(vif);
-	if (err)
-		return err;
-
-	if (!vif->apf_filter_installed)
-		return 0;
-
-	err = brcmf_apf_delete_filter(vif->ifp);
-	if (!err) {
-		vif->apf_filter_installed = false;
-		vif->apf_filter_enabled = false;
-	}
-
-	return err;
-}
 
 static int brcmf_apf_disable(struct brcmf_cfg80211_vif *vif)
 {
@@ -4726,7 +4594,7 @@ static s32 brcmf_cfg80211_resume(struct wiphy *wiphy)
 			brcmf_report_wowl_wakeind(wiphy, ifp);
 			brcmf_fil_iovar_int_set(ifp, "wowl_clear", 0);
 			brcmf_config_wowl_pattern(ifp, "clr", NULL, 0,
-						 NULL, 0);
+						  NULL, 0);
 			if (!brcmf_feat_is_enabled(ifp,
 						   BRCMF_FEAT_WOWL_ARP_ND))
 				brcmf_configure_arp_nd_offload(ifp, true);
@@ -4758,7 +4626,7 @@ static s32 brcmf_cfg80211_resume(struct wiphy *wiphy)
 			}
 
 			pm_err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM,
-						    cfg->wowl.pre_pmmode);
+						       cfg->wowl.pre_pmmode);
 			if (pm_err) {
 				bphy_err(cfg->pub, "failed to restore power-save mode: %d\n",
 					 pm_err);
@@ -4865,14 +4733,9 @@ static int brcmf_configure_wowl_any(struct brcmf_cfg80211_info *cfg,
 		return 1;
 	}
 
-	/* A program is expected to answer ARP and ping from firmware, and an
-	 * ARP request for our own address is broadcast, which is a frame the
-	 * unicast-only filter discards before the program can run. The two
-	 * therefore cannot both be enabled. Arming a program hands it the
-	 * group-address drop as well; the bytecode is opaque here, so that is
-	 * a contract on whoever installs it rather than something this driver
-	 * can check. The unicast filter stays the fallback for a suspend with
-	 * no program to arm.
+	/* The filter for unicast drops broadcast ARP requests before the
+	 * program gets to see and answer them, so only one of the two can be
+	 * on. It is up to the program to drop multicast.
 	 */
 	apf_err = brcmf_apf_arm(ifp->vif, &apf_armed);
 	if (apf_err) {
@@ -4891,12 +4754,8 @@ static int brcmf_configure_wowl_any(struct brcmf_cfg80211_info *cfg,
 		filter_buf.filter.type =
 			cpu_to_le32(BRCMF_PKT_FILTER_TYPE_PATTERN_MATCH);
 		filter_buf.filter.u.pattern.size_bytes = cpu_to_le32(1);
-		/*
-		 * One byte of mask followed by one byte of pattern: match
-		 * unicast Ethernet destinations (bit 0 of the first octet).
-		 * Written through data[] because mask_and_pattern[] is
-		 * declared with a single element, so indexing past it is out
-		 * of bounds even though the union reserves the room.
+		/* one byte of mask and one of pattern, to match unicast
+		 * destinations
 		 */
 		filter_buf.data[BRCMF_WOWL_ANY_PATTERN_OFF + 0] = 0x01;
 		filter_buf.data[BRCMF_WOWL_ANY_PATTERN_OFF + 1] = 0x00;
@@ -5940,6 +5799,67 @@ brcmf_parse_configure_security(struct brcmf_if *ifp,
 	return err;
 }
 
+/* BRCMF_C_SET_MACMODE */
+#define BRCMF_MACMODE_DISABLED	0
+#define BRCMF_MACMODE_DENY	1	/* deny the listed, allow the rest */
+#define BRCMF_MACMODE_ALLOW	2	/* allow the listed, deny the rest */
+
+/* BRCMF_C_SET_MACLIST payload: a count followed by that many MAC addresses */
+struct brcmf_maclist_le {
+	__le32 count;
+	u8 ea[][ETH_ALEN];
+};
+
+static int brcmf_cfg80211_set_mac_acl(struct wiphy *wiphy,
+				      struct net_device *ndev,
+				      const struct cfg80211_acl_data *params)
+{
+	struct brcmf_if *ifp = netdev_priv(ndev);
+	struct brcmf_pub *drvr = ifp->drvr;
+	struct brcmf_maclist_le *maclist;
+	u32 macmode = BRCMF_MACMODE_DISABLED;
+	int i, n = 0, err, len;
+
+	/* ACCEPT_UNLESS_LISTED is a deny list (block the named); its mirror,
+	 * DENY_UNLESS_LISTED, is an allow list (only the named may join).
+	 */
+	if (params) {
+		if (params->acl_policy == NL80211_ACL_POLICY_DENY_UNLESS_LISTED)
+			macmode = BRCMF_MACMODE_ALLOW;
+		else if (params->acl_policy ==
+				NL80211_ACL_POLICY_ACCEPT_UNLESS_LISTED &&
+			 params->n_acl_entries)
+			macmode = BRCMF_MACMODE_DENY;
+		n = params->n_acl_entries;
+	}
+
+	len = sizeof(*maclist) + n * ETH_ALEN;
+	maclist = kzalloc(len, GFP_KERNEL);
+	if (!maclist)
+		return -ENOMEM;
+
+	maclist->count = cpu_to_le32(n);
+	for (i = 0; i < n; i++)
+		memcpy(maclist->ea[i], params->mac_addrs[i].addr, ETH_ALEN);
+
+	/* install the list first, then turn on the mode that consumes it */
+	err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_MACLIST, maclist, len);
+	if (err) {
+		bphy_err(drvr, "SET_MACLIST failed (%d)\n", err);
+		goto out;
+	}
+	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_MACMODE, macmode);
+	if (err)
+		bphy_err(drvr, "SET_MACMODE failed (%d)\n", err);
+
+out:
+	kfree(maclist);
+	return err;
+}
+
+/* operation of the "bss" iovar, next to 0 for down and 1 for up */
+#define BRCMF_BSS_AP_CREATE	2
+
 static s32
 brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 			struct cfg80211_ap_settings *settings)
@@ -5972,24 +5892,24 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		  settings->inactivity_timeout);
 	dev_role = ifp->vif->wdev.iftype;
 	mbss = ifp->vif->mbss;
-	/* Bring firmware into correct state for AP mode*/
+
+	/* Newer firmware wants the BSS to be created as an AP before it takes
+	 * any of the settings. Older firmware does not know the operation and
+	 * does not need it.
+	 */
 	if (dev_role == NL80211_IFTYPE_AP) {
-		brcmf_dbg(TRACE, "set AP mode\n");
 		err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_AP, 1);
 		if (err < 0) {
-			bphy_err(drvr, "setting AP mode failed %d\n",
-				err);
+			bphy_err(drvr, "setting AP mode failed %d\n", err);
 			goto exit;
 		}
 
 		bss_enable.bsscfgidx = cpu_to_le32(ifp->bsscfgidx);
-		bss_enable.enable = cpu_to_le32(WLC_AP_IOV_OP_MANUAL_AP_BSSCFG_CREATE);
+		bss_enable.enable = cpu_to_le32(BRCMF_BSS_AP_CREATE);
 		err = brcmf_fil_iovar_data_set(ifp, "bss", &bss_enable,
-							sizeof(bss_enable));
-		if (err < 0) {
-			bphy_err(drvr, "AP role set error, %d\n", err);
-			goto exit;
-		}
+					       sizeof(bss_enable));
+		if (err < 0)
+			brcmf_dbg(INFO, "AP create not supported (%d)\n", err);
 	}
 
 	/* store current 11d setting */
@@ -6194,6 +6114,12 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		brcmf_dbg(TRACE, "GO mode configuration complete\n");
 	} else {
 		WARN_ON(1);
+	}
+
+	if (settings->acl) {
+		err = brcmf_cfg80211_set_mac_acl(wiphy, ndev, settings->acl);
+		if (err)
+			goto exit;
 	}
 
 	brcmf_config_ap_mgmt_ie(ifp->vif, &settings->beacon);
@@ -6559,10 +6485,10 @@ static int brcmf_cfg80211_get_channel(struct wiphy *wiphy,
 	struct net_device *ndev = wdev->netdev;
 	struct brcmf_pub *drvr = cfg->pub;
 	struct brcmu_chan ch;
-	enum nl80211_band band = 0;
+	enum nl80211_band band;
 	enum nl80211_chan_width width = 0;
 	u32 chanspec;
-	int freq, err;
+	int err;
 
 	if (!ndev || drvr->bus_if->state != BRCMF_BUS_UP)
 		return -ENODEV;
@@ -6575,18 +6501,6 @@ static int brcmf_cfg80211_get_channel(struct wiphy *wiphy,
 
 	ch.chspec = chanspec;
 	cfg->d11inf.decchspec(&ch);
-
-	switch (ch.band) {
-	case BRCMU_CHAN_BAND_2G:
-		band = NL80211_BAND_2GHZ;
-		break;
-	case BRCMU_CHAN_BAND_5G:
-		band = NL80211_BAND_5GHZ;
-		break;
-	case BRCMU_CHAN_BAND_6G:
-		band = NL80211_BAND_6GHZ;
-		break;
-	}
 
 	switch (ch.bw) {
 	case BRCMU_CHAN_BW_80:
@@ -6609,18 +6523,13 @@ static int brcmf_cfg80211_get_channel(struct wiphy *wiphy,
 		break;
 	}
 
-	freq = ieee80211_channel_to_frequency(ch.control_ch_num, band);
-	if (freq == 0) {
-		brcmf_err("Invalid frequency %d returned for channel %d, band %d. chanspec was %04x\n",
-			  freq, ch.control_ch_num, ch.band, chanspec);
-		return -EINVAL;
-	}
-	chandef->chan = ieee80211_get_channel(wiphy, freq);
+	band = brcmf_chan_band_to_nl80211(ch.band);
+	chandef->chan = brcmf_get_control_channel(wiphy, &ch);
 	chandef->width = width;
 	chandef->center_freq1 = ieee80211_channel_to_frequency(ch.chnum, band);
-	if (chandef->center_freq1 == 0) {
-		brcmf_err("Invalid frequency %d returned for channel %d, band %d. chanspec was %04x\n",
-			  freq, ch.chnum, ch.band, chanspec);
+	if (!chandef->chan || !chandef->center_freq1) {
+		bphy_err(drvr, "unknown channel %u, chanspec 0x%04x\n",
+			 ch.control_ch_num, ch.chspec);
 		return -EINVAL;
 	}
 	chandef->center_freq2 = 0;
@@ -6634,10 +6543,8 @@ static void brcmf_cfg80211_abort_scan(struct wiphy *wiphy,
 	brcmf_abort_scanning(wiphy_to_cfg(wiphy));
 }
 
-/* Only get_antenna is offered: on this firmware a chain *reduction* wedges
- * the radio -- it then refuses to go back up (every command, including a
- * direct txchain write, returns -EIO) until the driver is reloaded -- so
- * set_antenna is deliberately not wired.
+/* There is no set_antenna, as the firmware doesn't come up again after the
+ * number of chains was reduced.
  */
 static int brcmf_cfg80211_get_antenna(struct wiphy *wiphy, int radio_idx,
 				      u32 *tx_ant, u32 *rx_ant)
@@ -6659,10 +6566,15 @@ static int brcmf_cfg80211_get_antenna(struct wiphy *wiphy, int radio_idx,
 	return 0;
 }
 
-/* The firmware fixes a single rate (a ratespec); a cfg80211 mask is a set of
- * allowed rates. Only "exactly one rate" (fix it) and "unrestricted" (auto)
- * map cleanly, so count the selected rates: one -> encode it, anything else
- * -> 0, which the firmware reads as auto.
+static u32 brcmf_rspec(u32 encoding, u32 nss, u32 mcs)
+{
+	return FIELD_PREP(BRCMF_RSPEC_ENCODING, encoding) |
+	       FIELD_PREP(BRCMF_RSPEC_NSS, nss) |
+	       FIELD_PREP(BRCMF_RSPEC_MCS, mcs);
+}
+
+/* The firmware takes either one fixed rate or 0 for all rates, but no set of
+ * rates.
  */
 static u32 brcmf_rspec_from_bitrate_mask(const struct cfg80211_bitrate_mask *mask,
 					 struct ieee80211_supported_band *sband,
@@ -6685,38 +6597,32 @@ static u32 brcmf_rspec_from_bitrate_mask(const struct cfg80211_bitrate_mask *mas
 	if (n != 1)
 		return 0;
 
-	/* exactly one rate is selected: find it, newest PHY format first. The
-	 * array index is the 0-based stream count, the ratespec NSS field is
-	 * 1-based, so add one; HT carries the stream count inside the MCS.
-	 */
+	/* HT has the number of streams in the MCS */
 	for (i = 0; i < NL80211_EHT_NSS_MAX; i++)
 		if (mask->control[band].eht_mcs[i]) {
 			m = ffs(mask->control[band].eht_mcs[i]) - 1;
-			return BRCMF_RSPEC_ENCODE_EHT |
-			       ((i + 1) << BRCMF_RSPEC_NSS_SHIFT) | m;
+			return brcmf_rspec(BRCMF_RSPEC_ENCODING_EHT, i + 1, m);
 		}
 	for (i = 0; i < NL80211_HE_NSS_MAX; i++)
 		if (mask->control[band].he_mcs[i]) {
 			m = ffs(mask->control[band].he_mcs[i]) - 1;
-			return BRCMF_RSPEC_ENCODE_HE |
-			       ((i + 1) << BRCMF_RSPEC_NSS_SHIFT) | m;
+			return brcmf_rspec(BRCMF_RSPEC_ENCODING_HE, i + 1, m);
 		}
 	for (i = 0; i < NL80211_VHT_NSS_MAX; i++)
 		if (mask->control[band].vht_mcs[i]) {
 			m = ffs(mask->control[band].vht_mcs[i]) - 1;
-			return BRCMF_RSPEC_ENCODE_VHT |
-			       ((i + 1) << BRCMF_RSPEC_NSS_SHIFT) | m;
+			return brcmf_rspec(BRCMF_RSPEC_ENCODING_VHT, i + 1, m);
 		}
 	for (i = 0; i < IEEE80211_HT_MCS_MASK_LEN; i++)
 		if (mask->control[band].ht_mcs[i]) {
 			m = i * 8 + (ffs(mask->control[band].ht_mcs[i]) - 1);
-			return BRCMF_RSPEC_ENCODE_HT | m;
+			return FIELD_PREP(BRCMF_RSPEC_ENCODING,
+					  BRCMF_RSPEC_ENCODING_HT) | m;
 		}
 	if (legacy) {
 		i = ffs(legacy) - 1;
 		if (sband && i < sband->n_bitrates)
-			return BRCMF_RSPEC_ENCODE_RATE |
-			       (sband->bitrates[i].bitrate / 5);
+			return sband->bitrates[i].bitrate / 5;
 	}
 	return 0;
 }
@@ -6759,9 +6665,8 @@ static int brcmf_cfg80211_update_ft_ies(struct wiphy *wiphy,
 {
 	struct brcmf_if *ifp = netdev_priv(ndev);
 
-	/* 802.11r fast transition is offloaded: the firmware builds the MDE
-	 * and FTIE itself, so there is nothing to push down. Succeed when the
-	 * firmware carries the engine, so an FT association is not refused.
+	/* The firmware builds the elements itself, so there is nothing to pass
+	 * on.
 	 */
 	if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_FBT))
 		return -EOPNOTSUPP;
@@ -6785,11 +6690,7 @@ static int brcmf_cfg80211_set_tid_config(struct wiphy *wiphy,
 	unsigned int i;
 	int tid, err;
 
-	/* Only per-TID A-MPDU on/off is wired -- the one per-TID knob the
-	 * firmware exposes (ampdu_tid). tid_config_support advertises just
-	 * that, so cfg80211 rejects every other attribute before it reaches
-	 * here.
-	 */
+	/* cfg80211 rejects anything that is not in tid_config_support */
 	for (i = 0; i < tid_conf->n_tid_conf; i++) {
 		const struct cfg80211_tid_cfg *tc = &tid_conf->tid_conf[i];
 
@@ -6811,64 +6712,6 @@ static int brcmf_cfg80211_set_tid_config(struct wiphy *wiphy,
 		}
 	}
 	return 0;
-}
-
-/* BRCMF_C_SET_MACMODE values: which way the MAC filter list is read */
-#define BRCMF_MACMODE_DISABLED	0
-#define BRCMF_MACMODE_DENY	1	/* deny the listed, allow the rest */
-#define BRCMF_MACMODE_ALLOW	2	/* allow the listed, deny the rest */
-
-/* BRCMF_C_SET_MACLIST payload: a count followed by that many MAC addresses */
-struct brcmf_maclist_le {
-	__le32 count;
-	u8 ea[][ETH_ALEN];
-};
-
-static int brcmf_cfg80211_set_mac_acl(struct wiphy *wiphy,
-				      struct net_device *ndev,
-				      const struct cfg80211_acl_data *params)
-{
-	struct brcmf_if *ifp = netdev_priv(ndev);
-	struct brcmf_pub *drvr = ifp->drvr;
-	struct brcmf_maclist_le *maclist;
-	u32 macmode = BRCMF_MACMODE_DISABLED;
-	int i, n = 0, err, len;
-
-	/* ACCEPT_UNLESS_LISTED is a deny list (block the named); its mirror,
-	 * DENY_UNLESS_LISTED, is an allow list (only the named may join).
-	 */
-	if (params) {
-		if (params->acl_policy == NL80211_ACL_POLICY_DENY_UNLESS_LISTED)
-			macmode = BRCMF_MACMODE_ALLOW;
-		else if (params->acl_policy ==
-				NL80211_ACL_POLICY_ACCEPT_UNLESS_LISTED &&
-			 params->n_acl_entries)
-			macmode = BRCMF_MACMODE_DENY;
-		n = params->n_acl_entries;
-	}
-
-	len = sizeof(*maclist) + n * ETH_ALEN;
-	maclist = kzalloc(len, GFP_KERNEL);
-	if (!maclist)
-		return -ENOMEM;
-
-	maclist->count = cpu_to_le32(n);
-	for (i = 0; i < n; i++)
-		memcpy(maclist->ea[i], params->mac_addrs[i].addr, ETH_ALEN);
-
-	/* install the list first, then turn on the mode that consumes it */
-	err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_MACLIST, maclist, len);
-	if (err) {
-		bphy_err(drvr, "SET_MACLIST failed (%d)\n", err);
-		goto out;
-	}
-	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_MACMODE, macmode);
-	if (err)
-		bphy_err(drvr, "SET_MACMODE failed (%d)\n", err);
-
-out:
-	kfree(maclist);
-	return err;
 }
 
 static int brcmf_cfg80211_crit_proto_start(struct wiphy *wiphy,
@@ -7236,13 +7079,8 @@ static bool brcmf_is_linkup(struct brcmf_cfg80211_vif *vif,
 	if ((vif->profile.use_fwsup == BRCMF_PROFILE_FWSUP_PSK ||
 	     vif->profile.use_fwsup == BRCMF_PROFILE_FWSUP_SAE) &&
 	    event == BRCMF_E_PSK_SUP) {
-		/* The offloaded supplicant signals the unicast 4-way as done
-		 * with either FWSUP_COMPLETED (group key already in place) or
-		 * FWSUP_WAIT_G1 (unicast keyed, group handshake still pending).
-		 * Both authorize the data port; the vendor bcmdhd driver
-		 * accepts both. Only treating COMPLETED as success leaves the
-		 * connect unfinished when the firmware sends WAIT_G1, so the
-		 * supplicant/userspace gives up and retries.
+		/* The unicast keys are set in both of these states. The group
+		 * key can still be missing with FWSUP_WAIT_G1.
 		 */
 		if (status == BRCMF_E_STATUS_FWSUP_COMPLETED ||
 		    status == BRCMF_E_STATUS_FWSUP_WAIT_G1)
@@ -7594,12 +7432,10 @@ brcmf_bss_roaming_done(struct brcmf_cfg80211_info *cfg,
 	struct brcmf_cfg80211_connect_info *conn_info = cfg_to_conn(cfg);
 	struct wiphy *wiphy = cfg_to_wiphy(cfg);
 	struct ieee80211_channel *notify_channel = NULL;
-	struct ieee80211_supported_band *band;
 	struct brcmf_bss_info_le *bi;
 	struct brcmu_chan ch;
 	struct cfg80211_roam_info roam_info = {};
 	bool authorized = false;
-	u32 freq;
 	s32 err = 0;
 	u8 *buf;
 
@@ -7627,20 +7463,7 @@ brcmf_bss_roaming_done(struct brcmf_cfg80211_info *cfg,
 	ch.chspec = le16_to_cpu(bi->chanspec);
 	cfg->d11inf.decchspec(&ch);
 
-	if (ch.band == BRCMU_CHAN_BAND_2G)
-		band = wiphy->bands[NL80211_BAND_2GHZ];
-	else if (ch.band == BRCMU_CHAN_BAND_5G)
-		band = wiphy->bands[NL80211_BAND_5GHZ];
-	else
-		band = wiphy->bands[NL80211_BAND_6GHZ];
-
-	freq = ieee80211_channel_to_frequency(ch.control_ch_num, band->band);
-	if (freq == 0) {
-		brcmf_err("Invalid frequency %d returned for channel %d, band %d. chanspec was %04x\n",
-			  freq, ch.control_ch_num, ch.band, bi->chanspec);
-		goto done;
-	}
-	notify_channel = ieee80211_get_channel(wiphy, freq);
+	notify_channel = brcmf_get_control_channel(wiphy, &ch);
 
 done:
 	kfree(buf);
@@ -7687,19 +7510,6 @@ brcmf_fwsup_is_authorized(struct brcmf_cfg80211_profile *profile,
 /* The status reply grows with the number of operative links and their peers. */
 #define BRCMF_MLO_STATUS_BUFLEN		512
 
-static enum nl80211_band brcmf_chan_band_to_nl80211(u8 band)
-{
-	switch (band) {
-	case BRCMU_CHAN_BAND_2G:
-		return NL80211_BAND_2GHZ;
-	case BRCMU_CHAN_BAND_6G:
-		return NL80211_BAND_6GHZ;
-	case BRCMU_CHAN_BAND_5G:
-	default:
-		return NL80211_BAND_5GHZ;
-	}
-}
-
 static void brcmf_mlo_drop_links(struct wiphy *wiphy,
 				 struct cfg80211_connect_resp_params *cr)
 {
@@ -7718,18 +7528,10 @@ static void brcmf_mlo_drop_links(struct wiphy *wiphy,
 	cr->ap_mld_addr = NULL;
 }
 
-/*
- * Describe a multi-link association to cfg80211.
+/* Fill in the links of a multi-link association.
  *
- * The firmware runs the association itself, so there is nothing to drive from
- * here: by the time a connect completes it already knows which links came up,
- * and what is missing is only saying so. Ask it, and translate the answer into
- * the link set a connect result carries.
- *
- * Returns the buffer the reported addresses point into -- cfg80211 does not
- * copy them, so it has to outlive cfg80211_connect_done() and be freed after
- * it -- or NULL for an ordinary single-link association, where nothing was
- * filled in.
+ * Returns the buffer that the addresses point to, which has to stay until
+ * cfg80211_connect_done() has returned, or NULL if there is only one link.
  */
 static void *brcmf_mlo_collect_links(struct brcmf_cfg80211_info *cfg,
 				     struct brcmf_if *ifp,
@@ -7758,10 +7560,7 @@ static void *brcmf_mlo_collect_links(struct brcmf_cfg80211_info *cfg,
 			  le16_to_cpu(st->version));
 		goto single_link;
 	}
-	/* Go by the link count alone. The firmware documents multi-link as
-	 * operative when mode is non-zero, but reports mode 255 with no links
-	 * on a plain association, so mode says nothing useful on its own.
-	 */
+	/* the mode is no help, it is 255 for associations without multi-link */
 	if (st->num_links_operative < 2) {
 		brcmf_dbg(CONN, "MLO not operative: mode %u, %u link(s)\n",
 			  st->mode, st->num_links_operative);
@@ -7774,10 +7573,9 @@ static void *brcmf_mlo_collect_links(struct brcmf_cfg80211_info *cfg,
 
 	for (i = 0; i < st->num_links_operative; i++) {
 		struct brcmf_mlo_link_status_le *link = (void *)pos;
-		struct ieee80211_channel *chan = NULL;
+		struct ieee80211_channel *chan;
 		struct brcmu_chan ch;
 		size_t link_len;
-		u32 freq;
 
 		/* the entries are variable length, so check before reading */
 		if (pos + sizeof(*link) > end)
@@ -7795,10 +7593,7 @@ static void *brcmf_mlo_collect_links(struct brcmf_cfg80211_info *cfg,
 
 		ch.chspec = le16_to_cpu(link->chanspec);
 		cfg->d11inf.decchspec(&ch);
-		freq = ieee80211_channel_to_frequency(ch.control_ch_num,
-						      brcmf_chan_band_to_nl80211(ch.band));
-		if (freq)
-			chan = ieee80211_get_channel(wiphy, freq);
+		chan = brcmf_get_control_channel(wiphy, &ch);
 
 		cr->links[link->link_id].addr = link->link_addr;
 		cr->links[link->link_id].bssid = link->peer[0].link_addr;
@@ -8467,7 +8262,6 @@ static int brcmf_construct_chaninfo(struct brcmf_cfg80211_info *cfg,
 				break;
 			}
 		}
-
 		if (!channel) {
 			/* It seems firmware supports some channel we never
 			 * considered. Something new in IEEE standard?
@@ -8544,25 +8338,20 @@ static int brcmf_enable_bw40_2g(struct brcmf_cfg80211_info *cfg)
 	struct brcmu_chan ch;
 	u32 num_chan;
 	int i, j;
-	s32 updown;
 
 	/* verify support for bw_cap command */
 	val = WLC_BAND_2G;
 	err = brcmf_fil_iovar_int_query(ifp, "bw_cap", &val);
-	brcmf_dbg(INFO, "Check bw_cap support:%d\n", err);
 	if (!err) {
-		/* Setting the bw_cap is DOWN restricted. */
-		updown = 0;
-		brcmf_fil_cmd_data_set(ifp, BRCMF_C_DOWN, &updown, sizeof(s32));
+		/* bw_cap can only be set while the firmware is down */
+		brcmf_fil_cmd_int_set(ifp, BRCMF_C_DOWN, 0);
 		/* only set 2G bandwidth using bw_cap command */
 		band_bwcap.band = cpu_to_le32(WLC_BAND_2G);
 		band_bwcap.bw_cap = cpu_to_le32(WLC_BW_CAP_40MHZ);
 		err = brcmf_fil_iovar_data_set(ifp, "bw_cap", &band_bwcap,
 					       sizeof(band_bwcap));
-		brcmf_dbg(INFO, "set bw_cap support:%d\n", err);
 		brcmf_c_set_joinpref_default(ifp);
-		updown = 1;
-		brcmf_fil_cmd_data_set(ifp, BRCMF_C_UP, &updown, sizeof(s32));
+		brcmf_fil_cmd_int_set(ifp, BRCMF_C_UP, 1);
 	} else {
 		brcmf_dbg(INFO, "fallback to mimo_bw_cap\n");
 		val = WLC_N_BW_40ALL;
@@ -8624,7 +8413,7 @@ static int brcmf_enable_bw40_2g(struct brcmf_cfg80211_info *cfg)
 	return err;
 }
 
-static void brcmf_get_bwcap(struct brcmf_if *ifp, u32 bw_cap[4], bool has_6g)
+static void brcmf_get_bwcap(struct brcmf_if *ifp, u32 *bw_cap, bool has_6g)
 {
 	struct brcmf_pub *drvr = ifp->drvr;
 	u32 band, mimo_bwcap;
@@ -8635,26 +8424,21 @@ static void brcmf_get_bwcap(struct brcmf_if *ifp, u32 bw_cap[4], bool has_6g)
 	if (err)
 		goto fallback;
 	bw_cap[NL80211_BAND_2GHZ] = band;
+
 	band = WLC_BAND_5G;
-	err |= brcmf_fil_iovar_int_query(ifp, "bw_cap", &band);
+	err = brcmf_fil_iovar_int_query(ifp, "bw_cap", &band);
 	if (err)
 		goto fallback;
 	bw_cap[NL80211_BAND_5GHZ] = band;
-	if (!has_6g)
-		return;
-	band = WLC_BAND_6G;
-	err |= brcmf_fil_iovar_int_query(ifp, "bw_cap", &band);
-	/* Prior to the introduction of 6g, this function only
-	 * did fallback in the case of 2g and 5g -failing.
-	 * As mimo_bwcap does not have 6g bwcap info anyway,
-	 * we keep that behavior.
-	 */
-	if (err)
-		return;
-	bw_cap[NL80211_BAND_6GHZ] = band;
-	return;
-fallback:
 
+	if (has_6g) {
+		band = WLC_BAND_6G;
+		if (!brcmf_fil_iovar_int_query(ifp, "bw_cap", &band))
+			bw_cap[NL80211_BAND_6GHZ] = band;
+	}
+	return;
+
+fallback:
 	brcmf_dbg(INFO, "fallback to mimo_bw_cap info\n");
 	err = brcmf_fil_iovar_int_get(ifp, "mimo_bw_cap", &mimo_bwcap);
 	if (err)
@@ -8678,7 +8462,7 @@ fallback:
 }
 
 static void brcmf_update_ht_cap(struct ieee80211_supported_band *band,
-				u32 bw_cap[4], u32 nrxchain)
+				const u32 *bw_cap, u32 nrxchain)
 {
 	/* Not supported in 6G band */
 	if (band->band == NL80211_BAND_6GHZ)
@@ -8696,8 +8480,7 @@ static void brcmf_update_ht_cap(struct ieee80211_supported_band *band,
 	band->ht_cap.mcs.tx_params = IEEE80211_HT_MCS_TX_DEFINED;
 }
 
-static __le16 brcmf_get_mcs_map(u32 nstreams,
-				enum ieee80211_vht_mcs_support supp)
+static __le16 brcmf_get_mcs_map(u32 nstreams, u16 supp)
 {
 	u16 mcs_map;
 	int i;
@@ -8709,7 +8492,7 @@ static __le16 brcmf_get_mcs_map(u32 nstreams,
 }
 
 static void brcmf_update_vht_cap(struct ieee80211_supported_band *band,
-				 u32 bw_cap[4], u32 txstreams, u32 rxstreams,
+				 const u32 *bw_cap, u32 txstreams, u32 rxstreams,
 				 u32 txbf_bfe_cap, u32 txbf_bfr_cap,
 				 u32 ldpc_cap, u32 stbc_rx, u32 stbc_tx)
 {
@@ -8774,18 +8557,12 @@ static void brcmf_update_vht_cap(struct ieee80211_supported_band *band,
 
 static void brcmf_update_he_cap(struct ieee80211_supported_band *band,
 				struct ieee80211_sband_iftype_data *data,
-				u32 bw_cap[4])
+				const u32 *bw_cap, u32 txstreams, u32 rxstreams)
 {
-	int idx = 1;
 	struct ieee80211_sta_he_cap *he_cap = &data->he_cap;
 	struct ieee80211_he_cap_elem *he_cap_elem = &he_cap->he_cap_elem;
 	struct ieee80211_he_mcs_nss_supp *he_mcs = &he_cap->he_mcs_nss_supp;
 	struct ieee80211_he_6ghz_capa *he_6ghz_capa = &data->he_6ghz_capa;
-
-	if (!data) {
-		brcmf_err("failed to allocate sdata\n");
-		return;
-	}
 
 	data->types_mask = BIT(NL80211_IFTYPE_STATION);
 	he_cap->has_he = true;
@@ -8809,13 +8586,7 @@ static void brcmf_update_he_cap(struct ieee80211_supported_band *band,
 
 	he_cap_elem->mac_cap_info[4] = IEEE80211_HE_MAC_CAP4_AMSDU_IN_AMPDU;
 
-	/* HE PHY Capabilities Information
-	 *
-	 * The channel width set is per band, and each band has only its own
-	 * bits: 40 MHz belongs to 2.4 GHz, 40/80 and 160 MHz to the bands
-	 * above it. Which ones are true is what the firmware reported for
-	 * that band rather than the widest the standard allows.
-	 */
+	/* HE PHY Capabilities Information */
 	he_cap_elem->phy_cap_info[0] = 0;
 	if (band->band == NL80211_BAND_2GHZ) {
 		if (bw_cap[band->band] & WLC_BW_40MHZ_BIT)
@@ -8881,13 +8652,18 @@ static void brcmf_update_he_cap(struct ieee80211_supported_band *band,
 		IEEE80211_HE_PHY_CAP9_RX_FULL_BW_SU_USING_MU_WITH_NON_COMP_SIGB;
 
 	/* HE Supported MCS and NSS Set */
-	he_mcs->rx_mcs_80 = cpu_to_le16(0xfffa);
-	he_mcs->tx_mcs_80 = cpu_to_le16(0xfffa);
-	he_mcs->rx_mcs_160 = cpu_to_le16(0xfffa);
-	he_mcs->tx_mcs_160 = cpu_to_le16(0xfffa);
+	he_mcs->rx_mcs_80 = brcmf_get_mcs_map(rxstreams,
+					      IEEE80211_HE_MCS_SUPPORT_0_11);
+	he_mcs->tx_mcs_80 = brcmf_get_mcs_map(txstreams,
+					      IEEE80211_HE_MCS_SUPPORT_0_11);
+	he_mcs->rx_mcs_160 = brcmf_get_mcs_map(rxstreams,
+					       IEEE80211_HE_MCS_SUPPORT_0_11);
+	he_mcs->tx_mcs_160 = brcmf_get_mcs_map(txstreams,
+					       IEEE80211_HE_MCS_SUPPORT_0_11);
+
 	/* HE 6 GHz band capabilities */
 	if (band->band == NL80211_BAND_6GHZ) {
-		u16 capa = 0;
+		u16 capa;
 
 		capa = FIELD_PREP(IEEE80211_HE_6GHZ_CAP_MIN_MPDU_START,
 				  IEEE80211_HT_MPDU_DENSITY_8) |
@@ -8899,14 +8675,8 @@ static void brcmf_update_he_cap(struct ieee80211_supported_band *band,
 		       IEEE80211_HE_6GHZ_CAP_TX_ANTPAT_CONS;
 		he_6ghz_capa->capa = cpu_to_le16(capa);
 	}
-	band->n_iftype_data = idx;
-	band->iftype_data = data;
 }
 
-/* Does the firmware's own channel list offer 320 MHz anywhere in this band?
- * brcmf_construct_chaninfo() clears the flag per channel from the chanspecs the
- * firmware reports, so this asks the hardware rather than assuming.
- */
 static bool brcmf_band_has_320mhz(struct ieee80211_supported_band *band)
 {
 	int i;
@@ -8919,14 +8689,7 @@ static bool brcmf_band_has_320mhz(struct ieee80211_supported_band *band)
 	return false;
 }
 
-/* What the part can actually do, as the vendor driver advertises it: sounding
- * streams it can receive at 80 and 160 MHz, the beamforming Nc it supports, and
- * the EHT-LTF count. Two of the three are split across an octet boundary in the
- * capability element: the low bits go in one octet and the rest in the next,
- * so each half is masked or shifted down to just the bits it carries. Handing
- * a whole value to both halves does not build -- FIELD_PREP rejects a value
- * too wide for its field, where the vendor's open-coded masking truncates it.
- */
+/* There is no way to ask the firmware for these */
 #define BRCMF_EHT_BFE_SS_80MHZ		7
 #define BRCMF_EHT_BFE_SS_160MHZ		7
 #define BRCMF_EHT_MAX_NC		1
@@ -8934,7 +8697,7 @@ static bool brcmf_band_has_320mhz(struct ieee80211_supported_band *band)
 
 static void brcmf_update_eht_cap(struct ieee80211_supported_band *band,
 				 struct ieee80211_sband_iftype_data *data,
-				 u32 bw_cap[4], u32 nss)
+				 const u32 *bw_cap, u32 nss)
 {
 	struct ieee80211_sta_eht_cap *eht_cap = &data->eht_cap;
 	struct ieee80211_eht_cap_elem_fixed *elem = &eht_cap->eht_cap_elem;
@@ -8944,13 +8707,6 @@ static void brcmf_update_eht_cap(struct ieee80211_supported_band *band,
 		IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_40MHZ_80MHZ_IN_5G |
 		IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_160MHZ_IN_5G;
 	u8 rx_tx_nss;
-
-	/* EHT is defined on top of HE: an EHT element without HE caps beside
-	 * it is not a valid advertisement, and brcmf_update_he_cap() is what
-	 * claims the iftype entry both of them share.
-	 */
-	if (!data->he_cap.has_he)
-		return;
 
 	eht_cap->has_eht = true;
 
@@ -9008,12 +8764,7 @@ static void brcmf_update_eht_cap(struct ieee80211_supported_band *band,
 	nss = clamp_t(u32, nss, 1, 8);
 	rx_tx_nss = nss | (nss << 4);
 
-	/* Which of the two maps is in the element is decided by the widths
-	 * advertised, and a band with nothing above 20 MHz describes its
-	 * rates in the shorter one, which carries MCS 7 as well. Read the
-	 * widths back the same way the element is built from them so the map
-	 * that is filled is the map that is sent.
-	 */
+	/* the element has a different map if there is only 20 MHz */
 	if (!(data->he_cap.he_cap_elem.phy_cap_info[0] & he_widths) &&
 	    !(elem->phy_cap_info[0] & IEEE80211_EHT_PHY_CAP0_320MHZ_IN_6GHZ)) {
 		memset(mcs->only_20mhz.rx_tx_max_nss, rx_tx_nss,
@@ -9036,10 +8787,14 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 	struct brcmf_pub *drvr = cfg->pub;
 	struct brcmf_if *ifp = brcmf_get_ifp(drvr, 0);
 	struct wiphy *wiphy = cfg_to_wiphy(cfg);
-	u32 nmode;
+	u32 nmode = 0;
 	u32 vhtmode = 0;
-	/* 2GHZ, 5GHZ, 60GHZ, 6GHZ */
-	u32 bw_cap[4] = { 0, 0, 0, 0 };
+	u32 bw_cap[NUM_NL80211_BANDS] = {
+		[NL80211_BAND_2GHZ] = WLC_BW_20MHZ_BIT,
+		[NL80211_BAND_5GHZ] = WLC_BW_20MHZ_BIT,
+		[NL80211_BAND_6GHZ] = WLC_BW_20MHZ_BIT,
+	};
+	struct ieee80211_sband_iftype_data *data;
 	u32 rxchain;
 	u32 txchain;
 	u32 nrxchain;
@@ -9054,8 +8809,6 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 	u8 he_enable = 0;
 	u8 eht_enable = 0;
 	struct brcmf_mlo_cap_le mlo_cap;
-	struct brcmf_fil_country_le ccreq = {};
-	struct brcmf_he_defcap he_cap;
 	u32 ldpc_cap = 0;
 	u32 stbc_rx = 0;
 	u32 stbc_tx = 0;
@@ -9067,47 +8820,25 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 	err = brcmf_fil_xtlv_int8_get(ifp, "he", BRCMF_HE_CMD_ENABLE,
 				      &he_enable);
 	if (!err && he_enable) {
-		brcmf_fil_xtlv_data_get(ifp, "he", BRCMF_HE_CMD_DEFCAP, &he_cap,
-					sizeof(he_cap));
-		brcmf_dbg_hex_dump(BRCMF_INFO_ON(), he_cap.mac_cap, 6,
-				   "default HE mac cap\n");
-		brcmf_dbg_hex_dump(BRCMF_INFO_ON(), he_cap.phy_cap, 11,
-				   "default HE phy cap\n");
-
-		/* EHT sits on top of HE, so only ask once HE is up. A chip
-		 * without the "eht" iovar just fails the get and stays off.
-		 */
 		if (brcmf_fil_xtlv_int8_get(ifp, "eht", BRCMF_EHT_CMD_ENABLE,
 					    &eht_enable))
 			eht_enable = 0;
 		cfg->eht = eht_enable != 0;
 
-		/* How many links the firmware will put in an association, and
-		 * so how many addresses it wants offered. Zero leaves
-		 * multi-link alone entirely.
-		 */
 		if (eht_enable &&
 		    !brcmf_fil_xtlv_data_get(ifp, "mlo", BRCMF_MLO_CMD_CAP,
 					     &mlo_cap, sizeof(mlo_cap)))
 			cfg->mlo_max_links = mlo_cap.max_mlo_links;
 	}
 	err = brcmf_fil_iovar_int_get(ifp, "nmode", &nmode);
-	if (err) {
+	if (err)
 		bphy_err(drvr, "nmode error (%d)\n", err);
-	}
-	/* The country decides which channels are usable and which of them need
-	 * listening to rather than probing, so it belongs next to the rest of
-	 * what the bands were built from.
-	 */
-	(void)brcmf_fil_iovar_data_get(ifp, "country", &ccreq, sizeof(ccreq));
-
-	brcmf_get_bwcap(ifp, bw_cap, he_enable != 0);
-	brcmf_dbg(INFO,
-		  "nmode=%d, vhtmode=%d, bw_cap=(%d, %d, %d), he_enable=%d, eht_enable=%d, mlo_links=%u, ccode=%.2s/%d\n",
+	else
+		brcmf_get_bwcap(ifp, bw_cap, he_enable);
+	brcmf_dbg(INFO, "nmode=%d, vhtmode=%d, bw_cap=(%d, %d, %d), he=%d, eht=%d, mlo_links=%u\n",
 		  nmode, vhtmode, bw_cap[NL80211_BAND_2GHZ],
 		  bw_cap[NL80211_BAND_5GHZ], bw_cap[NL80211_BAND_6GHZ],
-		  he_enable, eht_enable, cfg->mlo_max_links,
-		  ccreq.ccode, le32_to_cpu(ccreq.rev));
+		  he_enable, eht_enable, cfg->mlo_max_links);
 
 	err = brcmf_fil_iovar_int_get(ifp, "rxchain", &rxchain);
 	if (err) {
@@ -9119,12 +8850,8 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 
 		rxchain = 1;
 	}
-	/* available_antennas is the chain bitmap cfg80211 expects; the count
-	 * loop below consumes rxchain, so take the bitmap from it first.
-	 */
 	wiphy->available_antennas_rx = rxchain;
-	for (nrxchain = 0; rxchain; nrxchain++)
-		rxchain = rxchain & (rxchain - 1);
+	nrxchain = hweight32(rxchain);
 	brcmf_dbg(INFO, "nrxchain=%d\n", nrxchain);
 
 	err = brcmf_fil_iovar_int_get(ifp, "txchain", &txchain);
@@ -9138,8 +8865,7 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 		txchain = 1;
 	}
 	wiphy->available_antennas_tx = txchain;
-	for (ntxchain = 0; txchain; ntxchain++)
-		txchain = txchain & (txchain - 1);
+	ntxchain = hweight32(txchain);
 	brcmf_dbg(INFO, "ntxchain=%d\n", ntxchain);
 
 	err = brcmf_construct_chaninfo(cfg, bw_cap);
@@ -9169,21 +8895,20 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 					     txbf_bfe_cap, txbf_bfr_cap,
 					     ldpc_cap, stbc_rx, stbc_tx);
 		if (he_enable) {
-			brcmf_update_he_cap(band, sdata[band->band], bw_cap);
+			data = cfg->iftype_data[i];
+			brcmf_update_he_cap(band, data, bw_cap, ntxchain,
+					    nrxchain);
 			if (eht_enable)
-				brcmf_update_eht_cap(band, sdata[band->band],
-						     bw_cap, nrxchain);
-			/* Offer the HE/EHT capabilities to AP mode as well, as
-			 * a second iftype_data entry copied from the station
-			 * one. SoftAP needs them -- a 6 GHz AP in particular
-			 * cannot start without an advertised HE 6 GHz
-			 * capability, there being no legacy PHY on that band.
+				brcmf_update_eht_cap(band, data, bw_cap,
+						     nrxchain);
+
+			/* cfg80211 doesn't take one entry for both station
+			 * and AP with EHT
 			 */
-			sdata[band->band][1] = sdata[band->band][0];
-			sdata[band->band][1].types_mask =
-				BIT(NL80211_IFTYPE_AP);
-			band->iftype_data = sdata[band->band];
-			band->n_iftype_data = 2;
+			data[1] = data[0];
+			data[1].types_mask = BIT(NL80211_IFTYPE_AP);
+			ieee80211_set_sband_iftype_data(band,
+							cfg->iftype_data[i]);
 		}
 	}
 
@@ -9317,11 +9042,7 @@ static int brcmf_setup_ifmodes(struct wiphy *wiphy, struct brcmf_if *ifp)
 		c0_limits[i++].types = BIT(NL80211_IFTYPE_MONITOR);
 	}
 	if (nan) {
-		/* A single non-netdev NAN management interface, like the
-		 * P2P device below. It does not count against the concurrent
-		 * data interfaces -- the firmware runs the NAN engine on its
-		 * own -- so it only needs a slot of its own in the combination.
-		 */
+		/* NAN doesn't count as one of the data interfaces */
 		c0_limits[i].max = 1;
 		c0_limits[i++].types = BIT(NL80211_IFTYPE_NAN);
 	}
@@ -9526,11 +9247,8 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 		wiphy_ext_feature_set(wiphy,
 				      NL80211_EXT_FEATURE_FAST_ROAM_OFFLOAD);
 
-	/* Radio resource measurement, if the firmware has any of it. The
-	 * iovar reads back the measurement capabilities it will advertise,
-	 * which is what goes in the RM Enabled Capabilities element of an
-	 * association request -- so a firmware with none of them has nothing
-	 * to offer a userspace that asks for it.
+	/* The iovar returns the capabilities that go into the RM enabled
+	 * capabilities element.
 	 */
 	if (!brcmf_fil_iovar_int_get(ifp, "rrm", &rrm) && rrm)
 		wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_RRM);
@@ -9541,11 +9259,16 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 	/* NAN (Wi-Fi Aware), if the firmware carries the engine. */
 	brcmf_nan_attach(wiphy_to_cfg(wiphy), ifp);
 
-	/* High accuracy and low power scans are always supported. */
-	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_HIGH_ACCURACY_SCAN);
-	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_LOW_POWER_SCAN);
-	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_LOW_SPAN_SCAN);
-	wiphy->features |= NL80211_FEATURE_LOW_PRIORITY_SCAN;
+	/* The scan type has room for flags from version 2 */
+	if (ifp->drvr->scan_ver >= BRCMF_SCAN_PARAMS_VERSION_V2) {
+		wiphy_ext_feature_set(wiphy,
+				      NL80211_EXT_FEATURE_HIGH_ACCURACY_SCAN);
+		wiphy_ext_feature_set(wiphy,
+				      NL80211_EXT_FEATURE_LOW_POWER_SCAN);
+		wiphy_ext_feature_set(wiphy,
+				      NL80211_EXT_FEATURE_LOW_SPAN_SCAN);
+		wiphy->features |= NL80211_FEATURE_LOW_PRIORITY_SCAN;
+	}
 
 	/* Per-TID config: only A-MPDU on/off is backed by a firmware iovar. */
 	wiphy->tid_config_support.vif = BIT(NL80211_TID_CONFIG_ATTR_AMPDU_CTRL);
@@ -9633,7 +9356,8 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 	}
 	if (wiphy->bands[NL80211_BAND_5GHZ] &&
 	    brcmf_feat_is_enabled(ifp, BRCMF_FEAT_DOT11H))
-		wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_DFS_OFFLOAD);
+		wiphy_ext_feature_set(wiphy,
+				      NL80211_EXT_FEATURE_DFS_OFFLOAD);
 
 	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_CQM_RSSI_LIST);
 
@@ -10138,11 +9862,9 @@ static void brcmf_cfg80211_reg_notifier(struct wiphy *wiphy,
 
 	err = brcmf_translate_country_code(ifp->drvr, req->alpha2, &ccreq);
 	if (err) {
-		/* Because we ignore the default country code above,
-		 * we will start out in our custom reg domain, but the chip
-		 * may already be set to the right country.
-		 * As such, we force the bands to be re-set the first
-		 * time we try to set a country for real.
+		/* The chip may already have the right country set, but the
+		 * bands still have to be set up when the first country is
+		 * requested.
 		 */
 		if (err != -EAGAIN || !cfg->force_band_setup)
 			return;
@@ -10279,7 +10001,7 @@ struct brcmf_cfg80211_info *brcmf_cfg80211_attach(struct brcmf_pub *drvr,
 	err = brcmf_setup_wiphybands(cfg);
 	if (err) {
 		bphy_err(drvr, "Setting wiphy bands failed (%d)\n", err);
-		goto wiphy_unreg_out;
+		goto priv_out;
 	}
 
 	err = wiphy_register(wiphy);
