@@ -136,6 +136,13 @@ properties:
       - const: tnr
       - const: gdc
 
+  interconnects:
+    maxItems: 1
+
+  interconnect-names:
+    items:
+      - const: memory
+
   iommus:
     items:
       - description: YUVP System MMU
@@ -172,6 +179,7 @@ examples:
   - |
     #include <dt-bindings/clock/google,zuma-acpm.h>
     #include <dt-bindings/clock/google,zuma.h>
+    #include <dt-bindings/interconnect/google,zumapro.h>
     #include <dt-bindings/interrupt-controller/arm-gic.h>
 
     camera@1c440000 {
@@ -226,6 +234,9 @@ examples:
                  <&acpm_ipc GS101_CLK_ACPM_DVFS_TNR>,
                  <&cmu_top CLK_GOUT_CMU_GDC_GDC0>;
         clock-names = "intcam", "tnr", "gdc";
+        interconnects = <&bts ZUMAPRO_BTS_MASTER_BECORE>,
+                        <&bts ZUMAPRO_BTS_SLAVE_MIF>;
+        interconnect-names = "memory";
         iommus = <&sysmmu_yuvp>, <&sysmmu_rgbp_s0>, <&sysmmu_rgbp_s1>,
                  <&sysmmu_gdc>, <&sysmmu_mcsc>;
         memory-region = <&votf_yuvp_c2serv>, <&votf_mcsc_c2serv>;
