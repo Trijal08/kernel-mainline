@@ -8,7 +8,6 @@
 
 /* for brcmu_d11inf */
 #include <brcmu_d11.h>
-#include <brcmu_wifi.h>
 
 #include "core.h"
 #include "fwil_types.h"
@@ -49,13 +48,8 @@
  * problematic on some systems and should be avoided.
  */
 #define BRCMF_ESCAN_BUF_SIZE		65000
-/*
- * E-Scan timeout. The firmware does not fail a scan it cannot start yet: while
- * its scan engine is busy it retries internally, once a second, and has been
- * seen still retrying thirteen seconds in. Give it as long as the vendor
- * driver does -- a 14s base, plus 6s on a chip that supports 6GHz, which is
- * the band that makes a scan long -- so a scan is not killed before the
- * firmware has given up on it.
+/* E-Scan timeout. The firmware tries a scan again every second while it is
+ * busy, which can go on for longer than ten seconds.
  */
 #define BRCMF_ESCAN_TIMER_INTERVAL_MS	14000
 #define BRCMF_ESCAN_TIMER_INTERVAL_6G_MS	6000
@@ -382,6 +376,7 @@ struct brcmf_cfg80211_wowl {
  * @conn_info: association info.
  * @pmk_list: wpa2 pmk list.
  * @scan_status: scan activity on the dongle.
+ * @iftype_data: HE and EHT capabilities of each band, for station and AP mode.
  * @eht: firmware has EHT and takes the EHT sub-feature commands.
  * @mlo_max_links: links the firmware will put in an association, zero for none.
  * @ftm: in-flight peer measurement (FTM) state.
@@ -418,6 +413,7 @@ struct brcmf_cfg80211_info {
 	struct brcmf_cfg80211_connect_info conn_info;
 	struct brcmf_pmk_list_le pmk_list;
 	unsigned long scan_status;
+	struct ieee80211_sband_iftype_data iftype_data[NUM_NL80211_BANDS][2];
 	bool eht;
 	u8 mlo_max_links;
 	struct brcmf_ftm ftm;
@@ -458,22 +454,6 @@ struct brcmf_tlv {
 	u8 len;
 	u8 data[];
 };
-
-static inline enum nl80211_band fwil_band_to_nl80211(u16 band)
-{
-	switch (band) {
-	case WLC_BAND_2G:
-		return NL80211_BAND_2GHZ;
-	case WLC_BAND_5G:
-		return NL80211_BAND_5GHZ;
-	case WLC_BAND_6G:
-		return NL80211_BAND_6GHZ;
-	default:
-		WARN_ON(1);
-		break;
-	}
-	return 0;
-}
 
 static inline struct wiphy *cfg_to_wiphy(struct brcmf_cfg80211_info *cfg)
 {
@@ -544,6 +524,7 @@ u16 channel_to_chanspec(struct brcmu_d11inf *d11inf,
 			struct ieee80211_channel *ch);
 u16 chandef_to_chanspec(struct brcmu_d11inf *d11inf,
 			struct cfg80211_chan_def *ch);
+enum nl80211_band brcmf_chan_band_to_nl80211(u8 band);
 bool brcmf_get_vif_state_any(struct brcmf_cfg80211_info *cfg,
 			     unsigned long state);
 void brcmf_cfg80211_arm_vif_event(struct brcmf_cfg80211_info *cfg,

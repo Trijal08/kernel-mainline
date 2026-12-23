@@ -61,12 +61,50 @@ void brcmf_pno_detach(struct brcmf_cfg80211_info *cfg);
 u64 brcmf_pno_find_reqid_by_bucket(struct brcmf_pno_info *pi, u32 bucket);
 
 /**
- * brcmf_pno_setup_for_version - setup our PNO handler for whatever version structures
- * are supported by the chip
+ * struct brcmf_pno_result - a network found by the firmware.
  *
- * @cfg: CFG to fill in.
- * @vers: Version to use
+ * @bssid: BSSID.
+ * @ssid: SSID.
+ * @ssid_len: length of @ssid.
+ * @channel: control channel.
+ * @band: band of @channel.
  */
-int brcmf_pno_setup_for_version(struct brcmf_pub *drvr, u8 vers);
+struct brcmf_pno_result {
+	const u8 *bssid;
+	const u8 *ssid;
+	u8 ssid_len;
+	u8 channel;
+	enum nl80211_band band;
+};
+
+/**
+ * brcmf_pno_get_result - read one network from a PNO event.
+ *
+ * @cfg: cfg80211 private data.
+ * @data: event data.
+ * @datalen: length of @data.
+ * @idx: index of the network.
+ * @result: filled with the network, points into @data.
+ *
+ * Return: 0 in case of success, error code otherwise.
+ */
+int brcmf_pno_get_result(struct brcmf_cfg80211_info *cfg, void *data,
+			 u32 datalen, u32 idx, struct brcmf_pno_result *result);
+
+/**
+ * brcmf_pno_get_bucket_map - determine bucket map for given result.
+ *
+ * @pi: pno instance used.
+ * @result: result to compare with bucket configuration.
+ */
+u32 brcmf_pno_get_bucket_map(struct brcmf_pno_info *pi,
+			     const struct brcmf_pno_result *result);
+
+/**
+ * brcmf_pno_set_version - find out which PNO parameters the firmware takes.
+ *
+ * @ifp: ifp object used to ask the firmware.
+ */
+void brcmf_pno_set_version(struct brcmf_if *ifp);
 
 #endif /* _BRCMF_PNO_H */
