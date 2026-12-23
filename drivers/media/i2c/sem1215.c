@@ -20,11 +20,12 @@
 #include <media/v4l2-ctrls.h>
 #include <media/v4l2-device.h>
 
-#define SEM1215_REG_STANDBY		CCI_REG8(0x0014)
+#define SEM1215_REG_STATUS		0x0001	/* read raw: polled while it wakes */
+#define SEM1215_STATUS_IDLE		1
+#define SEM1215_REG_STANDBY		0x0014	/* written raw: retried while it boots */
 #define SEM1215_STANDBY_OFF		0
 #define SEM1215_REG_AF_CTRL		CCI_REG8(0x0200)
 #define SEM1215_AF_CTRL_ON		BIT(0)
-#define SEM1215_REG_AF_STATUS		0x0201	/* read raw: polled while it boots */
 #define SEM1215_REG_AF_TARGET		CCI_REG16_LE(0x0204)
 
 #define SEM1215_POS_MAX			16383
@@ -32,6 +33,8 @@
 /* The firmware answers on I2C a few milliseconds after reset */
 #define SEM1215_BOOT_POLL_US		1000
 #define SEM1215_BOOT_TIMEOUT_US		50000
+/* It then takes this long to leave standby, and may refuse accesses meanwhile */
+#define SEM1215_WAKE_US			10000
 
 static const char * const sem1215_supply_names[] = {
 	"vio",
@@ -99,7 +102,7 @@ static int sem1215_power_off(struct device *dev)
 static int sem1215_power_on(struct device *dev)
 {
 	struct sem1215 *sem = to_sem1215(dev_get_drvdata(dev));
-	unsigned int status;
+	unsigned int status = 0;
 	int ret, err;
 
 	ret = regulator_bulk_enable(ARRAY_SIZE(sem->supplies), sem->supplies);
@@ -110,19 +113,30 @@ static int sem1215_power_on(struct device *dev)
 	gpiod_set_value_cansleep(sem->reset_gpio, 0);
 
 	/*
-	 * Read through the regmap rather than cci_read(), which logs every
+	 * Go through the regmap rather than the CCI helpers, which log every
 	 * failure: until its firmware is up the controller does not answer.
 	 */
-	ret = read_poll_timeout(regmap_read, err, !err, SEM1215_BOOT_POLL_US,
+	ret = read_poll_timeout(regmap_write, err, !err, SEM1215_BOOT_POLL_US,
 				SEM1215_BOOT_TIMEOUT_US, false, sem->regmap,
-				SEM1215_REG_AF_STATUS, &status);
+				SEM1215_REG_STANDBY, SEM1215_STANDBY_OFF);
 	if (ret) {
 		dev_err(dev, "no answer after reset: %d\n", err);
 		goto err_off;
 	}
 
-	cci_write(sem->regmap, SEM1215_REG_STANDBY, SEM1215_STANDBY_OFF, &ret);
-	cci_write(sem->regmap, SEM1215_REG_AF_CTRL, SEM1215_AF_CTRL_ON, &ret);
+	fsleep(SEM1215_WAKE_US);
+	ret = read_poll_timeout(regmap_read, err,
+				!err && status == SEM1215_STATUS_IDLE,
+				SEM1215_BOOT_POLL_US, SEM1215_BOOT_TIMEOUT_US,
+				false, sem->regmap, SEM1215_REG_STATUS,
+				&status);
+	if (ret) {
+		dev_err(dev, "stuck in standby: %d\n", err);
+		goto err_off;
+	}
+
+	ret = cci_write(sem->regmap, SEM1215_REG_AF_CTRL, SEM1215_AF_CTRL_ON,
+			NULL);
 	if (ret)
 		goto err_off;
 
