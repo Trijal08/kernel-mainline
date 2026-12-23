@@ -208,6 +208,7 @@ struct brcmf_pub {
 	u8 sta_mac_idx;
 	const struct brcmf_fwvid_ops *vops;
 	void *vdata;
+	bool fw_preinit;	/* firmware configured itself at boot */
 	u16 cnt_ver;
 	struct pno_struct_handler pno_handler;
 	struct scan_param_struct_handler scan_param_handler;
@@ -269,12 +270,7 @@ struct brcmf_if {
 	struct in6_addr ipv6_addr_tbl[NDOL_MAX_ENTRIES];
 	u8 ipv6addr_idx;
 	bool fwil_fwerr;
-	/* Per-interface GRO context. brcmfmac receives in a threaded IRQ with no
-	 * NAPI poll, so it hands each frame straight to netif_rx() -- no GRO. The
-	 * vendor bcmdhd runs NAPI+GRO (DHD_LB_RXP), which coalesces RX so the TCP
-	 * stack emits far fewer ACKs; with those ACKs A-MSDU-aggregated on TX, the
-	 * un-coalesced mainline ACK storm churns the dongle's alfrag pool and trips
-	 * the txq_hw_fill trap. gro_cells gives GRO from this threaded context. */
+	/* RX runs in a threaded interrupt handler without NAPI */
 	struct gro_cells gcells;
 	bool gcells_ok;
 };
