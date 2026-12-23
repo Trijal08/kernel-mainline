@@ -27,6 +27,8 @@
 #define S5KGNK_REG_DATA		CCI_REG16(0x6f12)
 #define S5KGNK_BURST_MAX	64
 #define S5KGNK_ID		0x08ef
+#define S5KGNK_REG_FRAME_COUNT	CCI_REG8(0x0005)
+#define S5KGNK_FRAME_COUNT_NONE	0xff	/* not streaming, or no frame sent yet */
 #define S5KGNK_REG_MODE_SELECT	CCI_REG16(0x0100)	/* high byte: stream; low: orientation */
 #define S5KGNK_MODE_STREAM	0x0100
 #define S5KGNK_REG_ORIENTATION	CCI_REG8(0x0101)	/* bit 0: h mirror, bit 1: v flip */
@@ -4769,9 +4771,20 @@ static int s5kgnk_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_sta
 				  u32 pad, u64 streams_mask)
 {
 	struct s5kgnk *gnk = to_s5kgnk(sd);
+	u64 count;
+	int ret;
 
+	ret = cci_read(gnk->regmap, S5KGNK_REG_FRAME_COUNT, &count, NULL);
 	cci_write(gnk->regmap, S5KGNK_REG_MODE_SELECT, s5kgnk_orientation(gnk), NULL);
-	pm_runtime_put_autosuspend(sd->dev);
+
+	/*
+	 * Stopped before its first frame, the sensor sends unusable ones from
+	 * the next start until it is powered down.
+	 */
+	if (ret || count == S5KGNK_FRAME_COUNT_NONE)
+		pm_runtime_put_sync_suspend(sd->dev);
+	else
+		pm_runtime_put_autosuspend(sd->dev);
 	return 0;
 }
 
