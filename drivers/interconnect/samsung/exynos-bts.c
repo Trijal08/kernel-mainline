@@ -365,6 +365,13 @@ static const struct exynos_bts_master_data gs401_masters[] = {
 		.num_policies = ARRAY_SIZE(gs401_camera_policies),
 	},
 	{
+		/* Behind the front end, whose floors and policy cover both */
+		.id = GS401_BTS_MASTER_BECORE,
+		.name = "becore",
+		.bus_width = 32,
+		.realtime = true,
+	},
+	{
 		.id = GS401_BTS_MASTER_MFC,
 		.name = "mfc",
 		.bus_width = 16,
