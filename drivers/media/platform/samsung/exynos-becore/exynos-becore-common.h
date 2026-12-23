@@ -610,6 +610,7 @@ struct becore_dvfs_vote {
 struct becore_device {
 	struct device *dev;
 	struct becore_dvfs_vote dvfs[BECORE_NUM_DVFS];
+	struct icc_path *memory_path;	/* NULL where the board gives none */
 	struct becore_block blocks[BECORE_NUM_BLOCKS];
 	struct becore_irq irqs[BECORE_NUM_BLOCKS * 2];
 	void __iomem *ssmt[14];
