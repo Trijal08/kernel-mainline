@@ -198,6 +198,14 @@ static int becore_latch_input_format(struct becore_device *becore)
 			becore->input_capacity);
 		return -ENOSPC;
 	}
+	/* The format may have been set for a wider array than this one */
+	if (becore->scaled.width >
+	    becore_chain_picture(&array, &becore->chain).width) {
+		dev_err(becore->dev, "%ux%u is too small for a picture of %ux%u\n",
+			array.width, array.height,
+			becore->scaled.width, becore->scaled.height);
+		return -EINVAL;
+	}
 	/* A wide array's chain was made for its strips, and only for them */
 	ret = becore_strip_layout(&array, &becore->chain, &becore->scaled, 0,
 				  &strip);
@@ -1054,8 +1062,10 @@ static void becore_video_negotiate(struct becore_device *becore,
 	}
 	/* A picture larger than that will not come from the mode it is in now */
 	if (array->width < scaled->width || array->height < scaled->height) {
-		array->width = BECORE_ARRAY_WIDTH;
-		array->height = BECORE_ARRAY_HEIGHT;
+		bool wide = scaled->width > BECORE_CHAIN_WIDTH;
+
+		array->width = wide ? BECORE_WIDE_ARRAY_WIDTH : BECORE_ARRAY_WIDTH;
+		array->height = wide ? BECORE_WIDE_ARRAY_HEIGHT : BECORE_ARRAY_HEIGHT;
 	}
 
 	/*
@@ -1179,7 +1189,8 @@ static int becore_g_selection(struct file *file, void *priv,
 		if (becore_strip_layout(&becore->array, &becore->chain,
 					&becore->scaled, 0, &strip) ||
 		    becore_rgbp_crop(&strip.array,
-				     becore_crop_window(becore),
+				     becore_strip_count(&becore->array) > 1 ?
+				     &strip.window : becore_crop_window(becore),
 				     &becore->chain, &crop)) {
 			ret = -EINVAL;
 			break;

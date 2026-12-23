@@ -318,7 +318,7 @@ struct becore_device;
  * frames there are and more of any smaller: a sensor's fast modes are both
  * smaller and in need of them.
  */
-#define BECORE_INPUT_POOL_FRAMES	3
+#define BECORE_INPUT_POOL_FRAMES	4
 #define BECORE_INPUT_SLOT_COUNT	8
 /* What a staged raw frame's black level is taken to be: 64 of 1023 */
 #define BECORE_STAGED_PEDESTAL	256U
