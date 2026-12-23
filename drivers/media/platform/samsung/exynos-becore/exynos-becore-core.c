@@ -29,6 +29,7 @@
 #include <linux/completion.h>
 #include <linux/debugfs.h>
 #include <linux/dma-mapping.h>
+#include <linux/interconnect.h>
 #include <linux/interrupt.h>
 #include <linux/iopoll.h>
 #include <linux/io.h>
@@ -50,6 +51,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/unaligned.h>
+#include <linux/units.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
 
@@ -787,7 +789,19 @@ static int becore_qos_disable(struct becore_device *becore)
 		vote->saved_rate = 0;
 	}
 
-	return ret;
+	return icc_set_bw(becore->memory_path, 0, 0) ?: ret;
+}
+
+/* Each frame is read from memory once, and its picture written once */
+static int becore_set_memory_bw(struct becore_device *becore)
+{
+	const struct v4l2_fract *interval = &becore->frame_interval;
+	u64 bytes = becore_input_allocation_size(&becore->array) +
+		    becore_mcsc_output_active_size(&becore->scaled);
+	u32 kbps = div_u64(bytes * interval->denominator,
+			   interval->numerator * KILO);
+
+	return icc_set_bw(becore->memory_path, kBps_to_icc(kbps), kBps_to_icc(kbps));
 }
 
 /* The slowest rung at which a frame is done before the next one arrives */
@@ -820,12 +834,13 @@ static unsigned long becore_dvfs_rate(struct becore_device *becore,
 /*
  * Set how often frames come at most.  A rate outside what the back end can
  * run at is clamped to it, and a stream already running moves to the clock
- * the new one needs.
+ * and the bandwidth the new one needs.
  */
 int becore_set_frame_interval(struct becore_device *becore,
 			      struct v4l2_fract *interval)
 {
 	struct becore_dvfs_vote *vote = &becore->dvfs[BECORE_DVFS_INTCAM];
+	int ret;
 
 	lockdep_assert_held(&becore->lock);
 
@@ -840,6 +855,10 @@ int becore_set_frame_interval(struct becore_device *becore,
 	if (!vote->raised)
 		return 0;
 
+	ret = becore_set_memory_bw(becore);
+	if (ret)
+		return ret;
+
 	return clk_set_rate(vote->clk, max(vote->saved_rate,
 					   becore_intcam_rate(becore)));
 }
@@ -852,6 +871,10 @@ static int becore_qos_enable(struct becore_device *becore)
 
 	/* Retry a restore the preceding stream left incomplete. */
 	ret = becore_qos_disable(becore);
+	if (ret)
+		return ret;
+
+	ret = becore_set_memory_bw(becore);
 	if (ret)
 		return ret;
 
@@ -3539,6 +3562,11 @@ static int becore_probe(struct platform_device *pdev)
 	if (IS_ERR(becore->dvfs[BECORE_DVFS_TNR].clk))
 		return dev_err_probe(dev, PTR_ERR(becore->dvfs[BECORE_DVFS_TNR].clk),
 				     "cannot get TNR clock\n");
+
+	becore->memory_path = devm_of_icc_get(dev, "memory");
+	if (IS_ERR(becore->memory_path))
+		return dev_err_probe(dev, PTR_ERR(becore->memory_path),
+				     "cannot get memory path\n");
 
 	ret = becore_map_resources(pdev, becore);
 	if (ret)
