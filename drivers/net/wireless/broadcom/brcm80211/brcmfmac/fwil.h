@@ -52,13 +52,10 @@
 #define BRCMF_C_GET_PM				85
 #define BRCMF_C_SET_PM				86
 #define BRCMF_C_GET_REVINFO			98
-#define BRCMF_C_GET_MACMODE			105
 #define BRCMF_C_SET_MACMODE			106
 #define BRCMF_C_GET_MONITOR			107
 #define BRCMF_C_SET_MONITOR			108
-/* set in what BRCMF_C_GET_MONITOR reports when the host, rather than
- * the firmware, has to turn monitor packets into radiotap
- */
+/* in the reply to BRCMF_C_GET_MONITOR: host has to add the radiotap header */
 #define BRCMF_MONITOR_HOST_RADIOTAP		BIT(31)
 #define BRCMF_C_GET_CURR_RATESET		114
 #define BRCMF_C_GET_AP				117
@@ -72,7 +69,6 @@
 #define BRCMF_C_GET_BSS_INFO			136
 #define BRCMF_C_GET_GET_PKTCNTS			137
 #define BRCMF_C_GET_BANDLIST			140
-#define BRCMF_C_SET_BAND			142
 #define BRCMF_C_SET_SCB_TIMEOUT			158
 #define BRCMF_C_GET_ASSOCLIST			159
 #define BRCMF_C_GET_PHYLIST			180
