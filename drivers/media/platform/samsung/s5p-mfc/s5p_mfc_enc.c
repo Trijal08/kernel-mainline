@@ -932,7 +932,7 @@ static struct mfc_control controls[] = {
 		.minimum = V4L2_MPEG_VIDEO_HEVC_REFRESH_NONE,
 		.maximum = V4L2_MPEG_VIDEO_HEVC_REFRESH_IDR,
 		.step = 1,
-		.default_value = V4L2_MPEG_VIDEO_HEVC_REFRESH_NONE,
+		.default_value = V4L2_MPEG_VIDEO_HEVC_REFRESH_IDR,
 	},
 	{
 		.id = V4L2_CID_MPEG_VIDEO_HEVC_CONST_INTRA_PRED,
