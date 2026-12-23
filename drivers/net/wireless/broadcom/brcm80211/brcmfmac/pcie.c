@@ -3,6 +3,7 @@
  * Copyright (c) 2014 Broadcom Corporation
  */
 
+#include <linux/bitfield.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/firmware.h>
@@ -10,8 +11,6 @@
 #include <linux/vmalloc.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
-#include <linux/gpio/consumer.h>
-#include <linux/of.h>
 #include <linux/bcma/bcma.h>
 #include <linux/sched.h>
 #include <linux/sched/signal.h>
@@ -235,63 +234,19 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 #define BRCMF_PCIE_SHARED_DMA_INDEX		0x10000
 #define BRCMF_PCIE_SHARED_DMA_2B_IDX		0x100000
 #define BRCMF_PCIE_SHARED_USE_MAILBOX		0x2000000
-#define BRCMF_PCIE_SHARED_TIMESTAMP_DB0		0x8000000
 #define BRCMF_PCIE_SHARED_HOSTRDY_DB1		0x10000000
-#define BRCMF_PCIE_SHARED_NO_OOB_DW		0x20000000
-#define BRCMF_PCIE_SHARED_INBAND_DS		0x40000000
 #define BRCMF_PCIE_SHARED_DAR			0x80000000
 
-#define BRCMF_PCIE_SHARED2_EXTENDED_TRAP_DATA	0x1
-#define BRCMF_PCIE_SHARED2_TXSTATUS_METADATA	0x2
-#define BRCMF_PCIE_SHARED2_BT_LOGGING		0x4
-#define BRCMF_PCIE_SHARED2_SNAPSHOT_UPLOAD	0x8
-#define BRCMF_PCIE_SHARED2_SUBMIT_COUNT_WAR	0x10
-#define BRCMF_PCIE_SHARED2_FAST_DELETE_RING	0x20
-#define BRCMF_PCIE_SHARED2_EVTBUF_MAX_MASK	0xC0
-#define BRCMF_PCIE_SHARED2_PKT_TX_STATUS	0x100
-#define BRCMF_PCIE_SHARED2_FW_SMALL_MEMDUMP	0x200
-#define BRCMF_PCIE_SHARED2_FW_HC_ON_TRAP	0x400
-#define BRCMF_PCIE_SHARED2_TXPOST_EXT		0x00400000
 #define BRCMF_PCIE_SHARED2_HSCB			0x800
-#define BRCMF_PCIE_SHARED2_EDL_RING		0x1000
-#define BRCMF_PCIE_SHARED2_DEBUG_BUF_DEST	0x2000
-#define BRCMF_PCIE_SHARED2_PCIE_ENUM_RESET_FLR	0x4000
-#define BRCMF_PCIE_SHARED2_PKT_TIMESTAMP	0x8000
-#define BRCMF_PCIE_SHARED2_HP2P			0x10000
-#define BRCMF_PCIE_SHARED2_HWA			0x20000
-#define BRCMF_PCIE_SHARED2_TRAP_ON_HOST_DB7	0x40000
-#define BRCMF_PCIE_SHARED2_DURATION_SCALE	0x100000
-#define BRCMF_PCIE_SHARED2_D2H_D11_TX_STATUS	0x40000000
-#define BRCMF_PCIE_SHARED2_H2D_D11_TX_STATUS	0x80000000
 
 #define BRCMF_PCIE_FLAGS_HTOD_SPLIT		0x4000
 #define BRCMF_PCIE_FLAGS_DTOH_SPLIT		0x8000
 
-#define BRCMF_HOSTCAP_PCIEAPI_VERSION_MASK	0x000000FF
-#define BRCMF_HOSTCAP_H2D_VALID_PHASE		0x00000100
-#define BRCMF_HOSTCAP_H2D_ENABLE_TRAP_ON_BADPHASE	0x00000200
 #define BRCMF_HOSTCAP_H2D_ENABLE_HOSTRDY	0x400
-#define BRCMF_HOSTCAP_DB0_TIMESTAMP		0x800
 #define BRCMF_HOSTCAP_DS_NO_OOB_DW		0x1000
-#define BRCMF_HOSTCAP_DS_INBAND_DW		0x2000
-#define BRCMF_HOSTCAP_H2D_IDMA			0x4000
-#define BRCMF_HOSTCAP_H2D_IFRM			0x8000
 #define BRCMF_HOSTCAP_H2D_DAR			0x10000
-#define BRCMF_HOSTCAP_EXTENDED_TRAP_DATA	0x20000
-#define BRCMF_HOSTCAP_TXSTATUS_METADATA		0x40000
-#define BRCMF_HOSTCAP_BT_LOGGING		0x80000
-#define BRCMF_HOSTCAP_SNAPSHOT_UPLOAD		0x100000
-#define BRCMF_HOSTCAP_FAST_DELETE_RING		0x200000
-#define BRCMF_HOSTCAP_PKT_TXSTATUS		0x400000
 #define BRCMF_HOSTCAP_UR_FW_NO_TRAP		0x800000
 #define BRCMF_HOSTCAP_HSCB			0x2000000
-#define BRCMF_HOSTCAP_EXT_TRAP_DBGBUF		0x4000000
-#define BRCMF_HOSTCAP_TXPOST_EXT		0x8000000
-#define BRCMF_HOSTCAP_EDL_RING			0x10000000
-#define BRCMF_HOSTCAP_PKT_TIMESTAMP		0x20000000
-#define BRCMF_HOSTCAP_PKT_HP2P			0x40000000
-#define BRCMF_HOSTCAP_HWA			0x80000000
-#define BRCMF_HOSTCAP2_DURATION_SCALE_MASK	0x3F
 
 #define BRCMF_SHARED_FLAGS_OFFSET		0
 #define BRCMF_SHARED_MAX_RXBUFPOST_OFFSET	34
@@ -313,43 +268,9 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 #define BRCMF_SHARED_HOST_CAP2_OFFSET		112
 #define BRCMF_SHARED_HOST_CAP3_OFFSET		116
 
-/* host_cap3: acknowledge the device-advertised extended TX work-item tag */
-#define BRCMF_PCIE_SHARED_HOST_CAP3_TXPOST_EXT	0x00000008
-
-/* pcie_aggr_sh_t (HOSTCAP_AGGR, ipc v9+): an 8-byte sub-structure that follows
- * host_cap3 (116) + etd_addr (120) + device_txpost_ext_tags_bitmask (124) +
- * ewp_info_addr (128) in pciedev_shared_t. Dongle-internal pointers are 32-bit
- * in this build (proven by flags3@108 / host_cap3@116 matching the layout), so
- * aggr_sh_info lands at 132. Verified further at runtime by sanity-checking the
- * flags byte against the four valid AGGR bits.
- *   +132 u8 flags       (dongle: supported aggregated work items)
- *   +133 u8 hostcap     (host:   requested aggregated work items)
- *   +134 u8 txpost_max  (host fills; unused here)
- *   +135 u8 rxpost_max  (host fills; unused here)
- *   +136 u8 txcpl_max   (dongle fills)
- *   +137 u8 rxcpl_max   (dongle fills)
- */
-#define BRCMF_SHARED_AGGR_FLAGS_OFFSET		132
-#define BRCMF_SHARED_AGGR_MAX_OFFSET		136
-#define BRCMF_PCIE_AGGR_TXPOST			0x01
-#define BRCMF_PCIE_AGGR_RXPOST			0x02
-#define BRCMF_PCIE_AGGR_TXCPL			0x04
-#define BRCMF_PCIE_AGGR_RXCPL			0x08
-#define BRCMF_PCIE_AGGR_ALL			0x0f
-/* Ceilings for the dongle-reported per-item aggregation counts (head + one ext
- * slot): TXCPL 4+6, RXCPL 2+5. A value outside this range means we misread the
- * struct offset -- do not enable. */
-#define BRCMF_PCIE_AGGR_TXCPL_MAX		10
-#define BRCMF_PCIE_AGGR_RXCPL_MAX		7
-
-/* ChipCommon SR power-request: hard-vote the PCIe/ARM power domains awake as a
- * fallback when no out-of-band WL_DEV_WAKE GPIO is available.
- */
+/* ChipCommon power control: the host's requests to keep power domains up */
 #define BRCMF_CHIPCREG_POWERCONTROL		0x1e8
-#define BRCMF_SRPWR_REQON_DMN0_DMN1		0x00000300
-/* REQON field (bits 8..) for domains 0..6: PCIE, ARM, MAC-Aux, MAC-Main,
- * MAC-Scan, BT, SAQM -- i.e. SRPWR_DMN_ALL for BCM4390.
- */
+/* PCIe, ARM, the MACs, Bluetooth and the TX scheduler (SAQM) */
 #define BRCMF_SRPWR_REQON_ALL			0x00007F00
 
 #define BRCMF_RING_H2D_RING_COUNT_OFFSET	0
@@ -380,14 +301,14 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 #define BRCMF_H2D_HOST_D3_INFORM		0x00000001
 #define BRCMF_H2D_HOST_DS_ACK			0x00000002
 #define BRCMF_H2D_HOST_DS_NAK			0x00000004
+
+/* H2D doorbell values that carry a ring index */
+#define BRCMF_H2D_DB_IDX			GENMASK(15, 0)
+#define BRCMF_H2D_DB_RING			GENMASK(23, 16)
+#define BRCMF_H2D_DB_RD_IDX			0xdd000000
+#define BRCMF_H2D_DB_WR_IDX			0xff000000
 #define BRCMF_H2D_HOST_D0_INFORM_IN_USE		0x00000008
 #define BRCMF_H2D_HOST_D0_INFORM		0x00000010
-/* In-band device-wake (PCIE_INB_DW). Asserting DEVICE_WAKE via the H2D mailbox
- * keeps the dongle out of autonomous deep sleep while the host is active; the
- * firmware advertises INBAND_DS in the shared flags and expects this handshake.
- * Values match the vendor bcmdhd H2DMB_DS_* (bcmpcie.h). */
-#define BRCMF_H2D_HOST_DS_ACTIVE		0x00000020
-#define BRCMF_H2D_HOST_DS_DEVICE_WAKE		0x00000040
 
 #define BRCMF_PCIE_MBDATA_TIMEOUT		msecs_to_jiffies(2000)
 
@@ -442,10 +363,6 @@ struct brcmf_pcie_shared_info {
 	dma_addr_t ringupd_dmahandle;
 	u8 version;
 	bool mb_via_ctl;
-	/* HOSTCAP_AGGR negotiation result (pcie_aggr_sh_t at shared+132) */
-	bool aggr_enab;
-	u8 aggr_txcpl_max;
-	u8 aggr_rxcpl_max;
 };
 
 #define BRCMF_OTP_MAX_PARAM_LEN 16
@@ -476,6 +393,7 @@ struct brcmf_pciedev_info {
 	u32 tcm_size;
 	u32 tcm_bar_win;
 	bool tcm_bar_switch;
+	spinlock_t tcm_lock;	/* protects the BAR1 window */
 	u32 ram_base;
 	u32 ram_size;
 	struct brcmf_chip *ci;
@@ -500,15 +418,6 @@ struct brcmf_pciedev_info {
 	struct brcmf_mp_device *settings;
 	struct brcmf_otp_params otp;
 	bool fwseed;
-	struct delayed_work poll_work;
-	bool poll_active;
-	unsigned long poll_busy_until;
-	/* Serializes brcmf_proto_msgbuf_rx_trigger between the MSI isr thread and
-	 * the poll worker, which runs alongside MSI as a missed-doorbell safety
-	 * net; without it the two contexts race on the D2H ring read pointers. */
-	struct mutex rx_lock;
-	int oob_irq;
-	struct gpio_desc *dev_wake_gpio;
 #ifdef DEBUG
 	u32 console_interval;
 	bool console_active;
@@ -641,25 +550,22 @@ brcmf_pcie_write_reg32(struct brcmf_pciedev_info *devinfo, u32 reg_offset,
 static u32
 brcmf_pcie_read_pcie32(struct brcmf_pciedev_info *devinfo, u32 reg_offset)
 {
-	return brcmf_pcie_read_reg32(devinfo, 0x2000 + reg_offset);
+	return brcmf_pcie_read_reg32(devinfo,
+				     BRCMF_PCIE_BARO_PCIE_ENUM_OFFSET + reg_offset);
 }
-
 
 static void
 brcmf_pcie_write_pcie32(struct brcmf_pciedev_info *devinfo, u32 reg_offset,
-		       u32 value)
+			u32 value)
 {
-	brcmf_pcie_write_reg32(devinfo, 0x2000 + reg_offset, value);
+	brcmf_pcie_write_reg32(devinfo,
+			       BRCMF_PCIE_BARO_PCIE_ENUM_OFFSET + reg_offset,
+			       value);
 }
 
-/* Program the BAR1 (TCM) backplane window so that the device backplane byte
- * address @mem_offset becomes reachable, and return the mapped iomem address.
- * On chips whose RAM fits within a single BAR1 mapping (tcm_bar_switch ==
- * false) the window is fixed and this is a plain offset.
- *
- * TODO: serialise the window against concurrent TCM access from the runtime
- * data path; today only the single-threaded firmware-download/attach paths
- * exercise window switching.
+/* Map a device memory address through BAR1. Memory that is larger than the BAR
+ * is reached by moving the window first, so callers hold tcm_lock until they
+ * are done with the address.
  */
 static void __iomem *
 brcmf_pcie_tcm_addr(struct brcmf_pciedev_info *devinfo, u32 mem_offset)
@@ -681,6 +587,8 @@ brcmf_pcie_tcm_addr(struct brcmf_pciedev_info *devinfo, u32 mem_offset)
 static u8
 brcmf_pcie_read_tcm8(struct brcmf_pciedev_info *devinfo, u32 mem_offset)
 {
+	guard(spinlock_irqsave)(&devinfo->tcm_lock);
+
 	return ioread8(brcmf_pcie_tcm_addr(devinfo, mem_offset));
 }
 
@@ -688,6 +596,8 @@ brcmf_pcie_read_tcm8(struct brcmf_pciedev_info *devinfo, u32 mem_offset)
 static u16
 brcmf_pcie_read_tcm16(struct brcmf_pciedev_info *devinfo, u32 mem_offset)
 {
+	guard(spinlock_irqsave)(&devinfo->tcm_lock);
+
 	return ioread16(brcmf_pcie_tcm_addr(devinfo, mem_offset));
 }
 
@@ -696,6 +606,8 @@ static void
 brcmf_pcie_write_tcm16(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
 		       u16 value)
 {
+	guard(spinlock_irqsave)(&devinfo->tcm_lock);
+
 	iowrite16(value, brcmf_pcie_tcm_addr(devinfo, mem_offset));
 }
 
@@ -722,6 +634,8 @@ brcmf_pcie_write_idx(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
 static u32
 brcmf_pcie_read_tcm32(struct brcmf_pciedev_info *devinfo, u32 mem_offset)
 {
+	guard(spinlock_irqsave)(&devinfo->tcm_lock);
+
 	return ioread32(brcmf_pcie_tcm_addr(devinfo, mem_offset));
 }
 
@@ -730,6 +644,8 @@ static void
 brcmf_pcie_write_tcm32(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
 		       u32 value)
 {
+	guard(spinlock_irqsave)(&devinfo->tcm_lock);
+
 	iowrite32(value, brcmf_pcie_tcm_addr(devinfo, mem_offset));
 }
 
@@ -748,31 +664,36 @@ brcmf_pcie_write_ram32(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
 	brcmf_pcie_write_tcm32(devinfo, devinfo->ci->rambase + mem_offset, value);
 }
 
-
-/* Copy a block to/from device TCM, splitting at BAR1 window boundaries so a
- * transfer that spans more than one window is moved one window at a time.
+/* A copy is done in pieces that neither cross the end of the BAR1 window nor
+ * keep interrupts off for long.
  */
 static void
-brcmf_pcie_copy_mem(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
-		    void *buf, u32 len, bool to_dev)
+brcmf_pcie_copy_to_mem(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
+		       const void *buf, u32 len)
 {
-	void __iomem *address;
-	u32 chunk;
-
 	while (len) {
-		address = brcmf_pcie_tcm_addr(devinfo, mem_offset);
-		chunk = len;
-		if (devinfo->tcm_bar_switch) {
-			u32 avail = devinfo->tcm_size -
-				    (mem_offset & (devinfo->tcm_size - 1));
+		u32 chunk = min_t(u32, len, SZ_4K - mem_offset % SZ_4K);
 
-			if (chunk > avail)
-				chunk = avail;
-		}
-		if (to_dev)
-			memcpy_toio(address, buf, chunk);
-		else
-			memcpy_fromio(buf, address, chunk);
+		scoped_guard(spinlock_irqsave, &devinfo->tcm_lock)
+			memcpy_toio(brcmf_pcie_tcm_addr(devinfo, mem_offset),
+				    buf, chunk);
+		mem_offset += chunk;
+		buf += chunk;
+		len -= chunk;
+	}
+}
+
+static void
+brcmf_pcie_copy_from_mem(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
+			 void *buf, u32 len)
+{
+	while (len) {
+		u32 chunk = min_t(u32, len, SZ_4K - mem_offset % SZ_4K);
+
+		scoped_guard(spinlock_irqsave, &devinfo->tcm_lock)
+			memcpy_fromio(buf,
+				      brcmf_pcie_tcm_addr(devinfo, mem_offset),
+				      chunk);
 		mem_offset += chunk;
 		buf += chunk;
 		len -= chunk;
@@ -784,7 +705,7 @@ static void
 brcmf_pcie_copy_dev_tomem(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
 			  void *dstaddr, u32 len)
 {
-	brcmf_pcie_copy_mem(devinfo, mem_offset, dstaddr, len, false);
+	brcmf_pcie_copy_from_mem(devinfo, mem_offset, dstaddr, len);
 }
 
 
@@ -974,23 +895,6 @@ static int brcmf_pcie_exit_download_state(struct brcmf_pciedev_info *devinfo,
 }
 
 
-/* DBG deep-sleep instrumentation: does the firmware actually request DS during
- * the wedge, and is our mailbox handshake the gate? */
-static u32 brcmf_dbg_dsreq, brcmf_dbg_dsexit, brcmf_dbg_mbwait, brcmf_dbg_d3ack;
-
-/* Fast RX-DMA-stall recovery. Under sustained download the firmware parks its RX
- * DMA (RxCpl write index frozen) while it still holds thousands of host RX
- * buffers -- not starvation, not torn completions, not deep sleep, no trap. It
- * self-heals ~50-80s later via its own RX-DMA-stall health-check ring reinit.
- * rx_recover re-arms the datapath from the host the moment the poll worker sees
- * the stall (re-ring HOSTREADY + the RXPOST WR and RxCpl RD doorbells) so RX
- * resumes in ms instead. The value is the poll-worker stall count (~2ms each) at
- * which to first kick; 0 = off. */
-static int brcmf_rx_recover;
-module_param_named(rx_recover, brcmf_rx_recover, int, 0644);
-MODULE_PARM_DESC(rx_recover, "Fast RX-DMA-stall recovery: poll-worker stall-count trigger (~2ms/count) to re-arm the datapath, 0=off (default)");
-static u32 brcmf_dbg_recover;
-
 static int
 brcmf_pcie_send_mb_data(struct brcmf_pciedev_info *devinfo, u32 htod_mb_data)
 {
@@ -1021,24 +925,14 @@ brcmf_pcie_send_mb_data(struct brcmf_pciedev_info *devinfo, u32 htod_mb_data)
 		brcmf_dbg(PCIE, "MB transaction is already pending 0x%04x\n",
 			  cur_htod_mb_data);
 
-	/* Wait briefly for the firmware to consume any previous mailbox word, then
-	 * write anyway. The old code slept up to 1 second here; that is fatal for
-	 * the deep-sleep NAK. The BCM4390 firmware autonomously requests deep sleep
-	 * (D2H_DEV_DS_ENTER_REQ) and suspends ALL D2H completion submission (both RX
-	 * and TX rings) until the host answers. Riding a 1s busy-wait made every
-	 * such request stall the whole datapath for up to a second while the
-	 * firmware stayed alive -- the sustained-download wedge, which "recovered"
-	 * only when the late NAK finally landed. During active traffic the only
-	 * unconsumed word is a stale DS NAK, so overwriting it with our new word is
-	 * safe; bound the wait to a couple of milliseconds so the NAK is prompt. */
 	i = 0;
 	while (cur_htod_mb_data != 0) {
-		usleep_range(50, 100);
-		if (++i > 20)
-			break;
+		msleep(10);
+		i++;
+		if (i > 100)
+			return -EIO;
 		cur_htod_mb_data = brcmf_pcie_read_tcm32(devinfo, addr);
 	}
-	brcmf_dbg_mbwait += i;
 
 	brcmf_pcie_write_tcm32(devinfo, addr, htod_mb_data);
 	pci_write_config_dword(devinfo->pdev, BRCMF_PCIE_REG_SBMBX, 1);
@@ -1055,25 +949,17 @@ static void brcmf_pcie_handle_mb_data(struct brcmf_pciedev_info *devinfo, u32 da
 {
 	brcmf_dbg(PCIE, "D2H_MB_DATA: 0x%04x\n", data);
 	if (data & BRCMF_D2H_DEV_DS_ENTER_REQ)  {
-		/* Refuse deep sleep. brcmfmac does not implement the vendor
-		 * driver's inband deep-sleep worker (which refcounts host
-		 * activity and only acks when idle), so acking here lets the
-		 * dongle power down its cores mid-traffic. On the BCM4390 that
-		 * races the D11/SAQM DVFS transition against an in-flight TX
-		 * aggregate and traps txq_hw_fill. Nak instead to keep the
-		 * device awake, as the vendor driver does whenever the host is
-		 * active.
+		/* Handing out deep sleep needs the host to track whether it
+		 * still has work for the device, which it doesn't. Refuse it,
+		 * as the BCM4390 traps when its cores lose power with a
+		 * transmission in flight.
 		 */
 		brcmf_dbg(PCIE, "D2H_MB_DATA: DEEP SLEEP REQ\n");
-		brcmf_dbg_dsreq++;
 		brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_DS_NAK);
 	}
-	if (data & BRCMF_D2H_DEV_DS_EXIT_NOTE) {
+	if (data & BRCMF_D2H_DEV_DS_EXIT_NOTE)
 		brcmf_dbg(PCIE, "D2H_MB_DATA: DEEP SLEEP EXIT\n");
-		brcmf_dbg_dsexit++;
-	}
 	if (data & BRCMF_D2H_DEV_D3_ACK) {
-		brcmf_dbg_d3ack++;
 		brcmf_dbg(PCIE, "D2H_MB_DATA: D3 ACK\n");
 		devinfo->mbdata_completed = true;
 		wake_up(&devinfo->mbdata_resp_wait);
@@ -1106,7 +992,6 @@ static void brcmf_pcie_poll_mb_data(struct brcmf_pciedev_info *devinfo)
 
 	brcmf_pcie_handle_mb_data(devinfo, dtoh_mb_data);
 }
-
 
 static void brcmf_pcie_d2h_mb_rx(struct device *dev, u32 data)
 {
@@ -1183,7 +1068,7 @@ static void brcmf_pcie_bus_console_read(struct brcmf_pciedev_info *devinfo,
 				__brcmf_err(bus, __func__, "CONSOLE: %s",
 					    console->log_str);
 			else
-				pr_info("CONSOLE: %s", console->log_str);
+				pr_debug("CONSOLE: %s", console->log_str);
 			console->log_idx = 0;
 		}
 	}
@@ -1192,29 +1077,29 @@ static void brcmf_pcie_bus_console_read(struct brcmf_pciedev_info *devinfo,
 
 static void brcmf_pcie_intr_disable(struct brcmf_pciedev_info *devinfo)
 {
-	brcmf_pcie_write_pcie32(devinfo, devinfo->reginfo->mailboxmask, 0);
-
 	devinfo->irq_ready = false;
+	brcmf_pcie_write_pcie32(devinfo, devinfo->reginfo->mailboxmask, 0);
 }
 
 
 static void brcmf_pcie_intr_enable(struct brcmf_pciedev_info *devinfo)
 {
-	brcmf_pcie_write_pcie32(devinfo, devinfo->reginfo->mailboxmask,
-			       devinfo->reginfo->int_d2h_db |
-			       devinfo->reginfo->int_fn0);
-
+	/* the first interrupt may arrive as soon as the mask is written */
 	devinfo->irq_ready = true;
+	brcmf_pcie_write_pcie32(devinfo, devinfo->reginfo->mailboxmask,
+				devinfo->reginfo->int_d2h_db |
+				devinfo->reginfo->int_fn0);
 }
 
 static void brcmf_pcie_hostready(struct brcmf_pciedev_info *devinfo)
 {
-	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_HOSTRDY_DB1) {
-		if (devinfo->shared.flags & BRCMF_PCIE_SHARED_DAR)
-			brcmf_pcie_write_pcie32(devinfo, BRCMF_PCIE_64_PCIE2REG_H2D_MAILBOX_1, 1);
-		else
-			brcmf_pcie_write_pcie32(devinfo, BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_1, 1);
-	}
+	u32 reg = BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_1;
+
+	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_DAR)
+		reg = BRCMF_PCIE_64_PCIE2REG_H2D_MAILBOX_1;
+
+	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_HOSTRDY_DB1)
+		brcmf_pcie_write_pcie32(devinfo, reg, 1);
 }
 
 static irqreturn_t brcmf_pcie_quick_check_isr(int irq, void *arg)
@@ -1222,7 +1107,9 @@ static irqreturn_t brcmf_pcie_quick_check_isr(int irq, void *arg)
 	struct brcmf_pciedev_info *devinfo = (struct brcmf_pciedev_info *)arg;
 
 	if (brcmf_pcie_read_pcie32(devinfo, devinfo->reginfo->mailboxint)) {
-		brcmf_pcie_intr_disable(devinfo);
+		/* masked until the thread is done, but still ready for it */
+		brcmf_pcie_write_pcie32(devinfo,
+					devinfo->reginfo->mailboxmask, 0);
 		brcmf_dbg(PCIE, "Enter\n");
 		return IRQ_WAKE_THREAD;
 	}
@@ -1235,25 +1122,6 @@ static irqreturn_t brcmf_pcie_quick_check_isr(int irq, void *arg)
 }
 
 
-/* How often the poll worker runs with traffic about and without, and how long
- * after the last of it the link counts as busy.
- */
-#define BRCMF_PCIE_POLL_BUSY_MS		2
-#define BRCMF_PCIE_POLL_IDLE_MS		250
-#define BRCMF_PCIE_POLL_LINGER_MS	100
-
-static void brcmf_pcie_poll_mark_busy(struct brcmf_pciedev_info *devinfo)
-{
-	bool idle = time_after_eq(jiffies, READ_ONCE(devinfo->poll_busy_until));
-
-	WRITE_ONCE(devinfo->poll_busy_until,
-		   jiffies + msecs_to_jiffies(BRCMF_PCIE_POLL_LINGER_MS));
-	/* bring forward a worker that is waiting out the idle period */
-	if (idle && READ_ONCE(devinfo->poll_active))
-		mod_delayed_work(system_dfl_wq, &devinfo->poll_work,
-				 msecs_to_jiffies(BRCMF_PCIE_POLL_BUSY_MS));
-}
-
 static irqreturn_t brcmf_pcie_isr_thread(int irq, void *arg)
 {
 	struct brcmf_pciedev_info *devinfo = (struct brcmf_pciedev_info *)arg;
@@ -1264,28 +1132,18 @@ static irqreturn_t brcmf_pcie_isr_thread(int irq, void *arg)
 	brcmf_dbg(PCIE, "Enter %x\n", status);
 	if (status) {
 		brcmf_pcie_write_pcie32(devinfo, devinfo->reginfo->mailboxint,
-				       status);
-		if (status & devinfo->reginfo->int_fn0) {
-			/* serialize the mailbox read-modify-write against the
-			 * poll-worker safety net (see rx_lock / poll_worker) */
-			mutex_lock(&devinfo->rx_lock);
+					status);
+		if (status & devinfo->reginfo->int_fn0)
 			brcmf_pcie_poll_mb_data(devinfo);
-			mutex_unlock(&devinfo->rx_lock);
-		}
 	}
 	if (devinfo->have_msi || status & devinfo->reginfo->int_d2h_db) {
-		if (devinfo->state == BRCMFMAC_PCIE_STATE_UP && devinfo->irq_ready) {
-			/* rx_lock serializes against the poll-worker safety net so
-			 * the two never advance the same D2H ring read pointer. */
-			mutex_lock(&devinfo->rx_lock);
+		if (devinfo->state == BRCMFMAC_PCIE_STATE_UP &&
+		    devinfo->irq_ready)
 			brcmf_proto_msgbuf_rx_trigger(&devinfo->pdev->dev);
-			mutex_unlock(&devinfo->rx_lock);
-			brcmf_pcie_poll_mark_busy(devinfo);
-		}
 	}
 
 	brcmf_pcie_bus_console_read(devinfo, false);
-	if (devinfo->state == BRCMFMAC_PCIE_STATE_UP)
+	if (devinfo->state == BRCMFMAC_PCIE_STATE_UP && devinfo->irq_ready)
 		brcmf_pcie_intr_enable(devinfo);
 	devinfo->in_irq = false;
 	return IRQ_HANDLED;
@@ -1347,12 +1205,33 @@ static void brcmf_pcie_release_irq(struct brcmf_pciedev_info *devinfo)
 }
 
 
+/* Version 9 firmware takes the ring and its new index from the doorbell. It may
+ * act on the doorbell before the index has reached it by DMA otherwise, and
+ * miss what was just written.
+ */
+static bool brcmf_pcie_db_has_index(struct brcmf_pciedev_info *devinfo)
+{
+	return devinfo->shared.version >= BRCMF_PCIE_SHARED_VERSION_9 &&
+	       devinfo->dma_idx_sz;
+}
+
+static void brcmf_pcie_ring_doorbell(struct brcmf_pciedev_info *devinfo,
+				     u32 value)
+{
+	u32 reg = BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_0;
+
+	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_DAR)
+		reg = BRCMF_PCIE_64_PCIE2REG_H2D_MAILBOX_0;
+
+	/* writel() orders this after the index written to host memory */
+	brcmf_pcie_write_pcie32(devinfo, reg, value);
+}
+
 static int brcmf_pcie_ring_mb_write_rptr(void *ctx)
 {
 	struct brcmf_pcie_ringbuf *ring = (struct brcmf_pcie_ringbuf *)ctx;
 	struct brcmf_pciedev_info *devinfo = ring->devinfo;
 	struct brcmf_commonring *commonring = &ring->commonring;
-	u32 rd_db;
 
 	if (devinfo->state != BRCMFMAC_PCIE_STATE_UP)
 		return -EIO;
@@ -1362,23 +1241,12 @@ static int brcmf_pcie_ring_mb_write_rptr(void *ctx)
 
 	devinfo->write_ptr(devinfo, ring->r_idx_addr, commonring->r_ptr);
 
-	/* Ring the D2H read-pointer doorbell so the firmware learns the host has
-	 * drained these completions and can recycle the associated lbufs -- the
-	 * shared-pool recycling the vendor DHD does via DHD_RDPTR_UPDATE_H2D_DB.
-	 * In DMA-index mode the firmware does not re-read the host read index
-	 * until doorbelled; without this the pool slowly starves under sustained
-	 * RX and the datapath wedges. wmb() so the r_idx store lands before the
-	 * MMIO doorbell that tells the firmware to consume it. */
-	wmb();
-	rd_db = 0xDD000000 | ((u32)ring->id << 16) | (commonring->r_ptr & 0xffff);
-	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_DAR)
-		brcmf_pcie_write_pcie32(devinfo,
-					BRCMF_PCIE_64_PCIE2REG_H2D_MAILBOX_0,
-					rd_db);
-	else
-		brcmf_pcie_write_pcie32(devinfo,
-					BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_0,
-					rd_db);
+	/* let the firmware have the buffers of these completions back */
+	if (brcmf_pcie_db_has_index(devinfo))
+		brcmf_pcie_ring_doorbell(devinfo, BRCMF_H2D_DB_RD_IDX |
+					 FIELD_PREP(BRCMF_H2D_DB_RING, ring->id) |
+					 FIELD_PREP(BRCMF_H2D_DB_IDX,
+						    commonring->r_ptr));
 
 	return 0;
 }
@@ -1406,30 +1274,17 @@ static int brcmf_pcie_ring_mb_ring_bell(void *ctx)
 {
 	struct brcmf_pcie_ringbuf *ring = (struct brcmf_pcie_ringbuf *)ctx;
 	struct brcmf_pciedev_info *devinfo = ring->devinfo;
-	u32 wr_db;
+	u32 db = 1;	/* any value will do for older firmware */
 
 	if (devinfo->state != BRCMFMAC_PCIE_STATE_UP)
 		return -EIO;
 
 	brcmf_dbg(PCIE, "RING !\n");
-	/* Encode the ring index and write pointer in the H2D doorbell, matching
-	 * the vendor DHD_WRPTR_UPDATE_H2D_DB_MAGIC (0xFF | idx<<16 | wr) used on
-	 * the non-IDMA DMA-index path this firmware runs. The write pointer is
-	 * also placed in the host idxbuf by write_wptr, but under sustained RX the
-	 * firmware's read of that idxbuf can lag, so it under-counts the RX buffers
-	 * we posted and drops an incoming MPDU -- the first A-MPDU reorder hole
-	 * that snowballs into the datapath wedge. Passing the write pointer in the
-	 * doorbell itself (fresh via MMIO, no idxbuf coherency race) keeps the
-	 * firmware's ring view exact. A bare doorbell value (the old "just use 1")
-	 * left the firmware to rely solely on the lagging idxbuf. */
-	wr_db = 0xFF000000 | ((u32)ring->id << 16) |
-		(ring->commonring.w_ptr & 0xffff);
-	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_DAR)
-		brcmf_pcie_write_pcie32(devinfo,
-					BRCMF_PCIE_64_PCIE2REG_H2D_MAILBOX_0, wr_db);
-	else
-		brcmf_pcie_write_pcie32(devinfo,
-					BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_0, wr_db);
+	if (brcmf_pcie_db_has_index(devinfo))
+		db = BRCMF_H2D_DB_WR_IDX |
+		     FIELD_PREP(BRCMF_H2D_DB_RING, ring->id) |
+		     FIELD_PREP(BRCMF_H2D_DB_IDX, ring->commonring.w_ptr);
+	brcmf_pcie_ring_doorbell(devinfo, db);
 
 	return 0;
 }
@@ -1493,6 +1348,22 @@ brcmf_pcie_init_dmabuffer_for_device(struct brcmf_pciedev_info *devinfo,
 }
 
 
+/* Firmware that asks for more RX buffers than the rings usually hold runs out of
+ * them in a burst, and then has nothing left to report a completion with.
+ */
+static u32 brcmf_pcie_ring_max_item(struct brcmf_pciedev_info *devinfo,
+				    u32 ring_id)
+{
+	u32 max_item = brcmf_ring_max_item[ring_id];
+
+	if (ring_id == BRCMF_H2D_MSGRING_RXPOST_SUBMIT ||
+	    ring_id == BRCMF_D2H_MSGRING_RX_COMPLETE)
+		return max(max_item,
+			   roundup_pow_of_two(devinfo->shared.max_rxbufpost));
+
+	return max_item;
+}
+
 static struct brcmf_pcie_ringbuf *
 brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
 			      u32 tcm_ring_phys_addr)
@@ -1509,7 +1380,7 @@ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
 	else
 		ring_itemsize_array = brcmf_ring_itemsize;
 
-	size = brcmf_ring_max_item[ring_id] * ring_itemsize_array[ring_id];
+	size = brcmf_pcie_ring_max_item(devinfo, ring_id) * ring_itemsize_array[ring_id];
 	dma_buf = brcmf_pcie_init_dmabuffer_for_device(devinfo, size,
 			tcm_ring_phys_addr + BRCMF_RING_MEM_BASE_ADDR_OFFSET,
 			&dma_handle);
@@ -1517,7 +1388,7 @@ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
 		return NULL;
 
 	addr = tcm_ring_phys_addr + BRCMF_RING_MAX_ITEM_OFFSET;
-	brcmf_pcie_write_tcm16(devinfo, addr, brcmf_ring_max_item[ring_id]);
+	brcmf_pcie_write_tcm16(devinfo, addr, brcmf_pcie_ring_max_item(devinfo, ring_id));
 	addr = tcm_ring_phys_addr + BRCMF_RING_LEN_ITEMS_OFFSET;
 	brcmf_pcie_write_tcm16(devinfo, addr, ring_itemsize_array[ring_id]);
 
@@ -1527,7 +1398,7 @@ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
 				  dma_handle);
 		return NULL;
 	}
-	brcmf_commonring_config(&ring->commonring, brcmf_ring_max_item[ring_id],
+	brcmf_commonring_config(&ring->commonring, brcmf_pcie_ring_max_item(devinfo, ring_id),
 				ring_itemsize_array[ring_id], dma_buf);
 	ring->dma_handle = dma_handle;
 	ring->devinfo = devinfo;
@@ -1600,8 +1471,8 @@ static int brcmf_pcie_init_ringbuffers(struct brcmf_pciedev_info *devinfo)
 	u16 max_submissionrings;
 	u16 max_completionrings;
 
-	brcmf_pcie_copy_mem(devinfo, devinfo->shared.ring_info_addr, &ringinfo,
-			    sizeof(ringinfo), false);
+	brcmf_pcie_copy_from_mem(devinfo, devinfo->shared.ring_info_addr, &ringinfo,
+				 sizeof(ringinfo));
 	if (devinfo->shared.version >= 6) {
 		max_submissionrings = le16_to_cpu(ringinfo.max_submissionrings);
 		max_flowrings = le16_to_cpu(ringinfo.max_flowrings);
@@ -1674,8 +1545,8 @@ static int brcmf_pcie_init_ringbuffers(struct brcmf_pciedev_info *devinfo)
 		ringinfo.d2h_r_idx_hostaddr.high_addr =
 			cpu_to_le32(address >> 32);
 
-		brcmf_pcie_copy_mem(devinfo, devinfo->shared.ring_info_addr,
-				    &ringinfo, sizeof(ringinfo), true);
+		brcmf_pcie_copy_to_mem(devinfo, devinfo->shared.ring_info_addr,
+				       &ringinfo, sizeof(ringinfo));
 		brcmf_dbg(PCIE, "Using host memory indices\n");
 	}
 
@@ -1819,176 +1690,24 @@ static void brcmf_pcie_down(struct device *dev)
 	struct brcmf_pciedev *pcie_bus_dev = bus_if->bus_priv.pcie;
 	struct brcmf_pciedev_info *devinfo = pcie_bus_dev->devinfo;
 
-	if (devinfo->poll_active) {
-		devinfo->poll_active = false;
-		disable_delayed_work_sync(&devinfo->poll_work);
-	}
-
 	brcmf_pcie_fwcon_timer(devinfo, false);
 }
 
-/* Fallback for platforms where no usable interrupt is wired: poll the D2H
- * completion rings so the message-buffer protocol still makes progress.
- * Only armed when MSI is unavailable (see brcmf_pcie_preinit); with MSI the
- * interrupt thread drains the rings and this worker must not run alongside
- * it, or the two contexts race on the ring read pointer.
- *
- * The doorbells it is there to catch get lost under load, so it only runs at
- * full rate while there is traffic. At rest that rate would keep a CPU and the
- * PCIe link from sleeping.
- */
-static void brcmf_pcie_poll_worker(struct work_struct *work)
-{
-	struct brcmf_pciedev_info *devinfo =
-		container_of(to_delayed_work(work),
-			     struct brcmf_pciedev_info, poll_work);
-	struct brcmf_commonring *rx_complete;
-	unsigned int delay;
-	u16 r_ptr;
-
-	if (!devinfo->poll_active || devinfo->state != BRCMFMAC_PCIE_STATE_UP)
-		return;
-
-	/* Serialize against the MSI isr thread (see rx_lock). Poll the H2D/D2H
-	 * mailbox too: the firmware's deep-sleep DS_ENTER_REQ arrives via the fn0
-	 * mailbox interrupt, which can be missed under the same edge-triggered-MSI
-	 * hole as the ring doorbell. If it is missed the host never NAKs it, the
-	 * device powers down mid-traffic, and all DMA (both D2H completion rings)
-	 * freezes until it is forced awake -- the ~16s datapath stall. Draining the
-	 * mailbox here guarantees the NAK goes out within 2ms and the device stays
-	 * awake while the host is active. */
-	rx_complete = &devinfo->shared.commonrings[BRCMF_D2H_MSGRING_RX_COMPLETE]->commonring;
-	mutex_lock(&devinfo->rx_lock);
-	r_ptr = rx_complete->r_ptr;
-	brcmf_pcie_poll_mb_data(devinfo);
-	brcmf_proto_msgbuf_rx_trigger(&devinfo->pdev->dev);
-	if (rx_complete->r_ptr != r_ptr)
-		brcmf_pcie_poll_mark_busy(devinfo);
-
-	/* DBG: detect the silent D2H stall and dump both completion rings'
-	 * dongle-side write index and host-side read index so we can tell a
-	 * "firmware believes ring full (stale read idx)" wedge apart from a
-	 * "firmware stopped submitting on an empty ring (resource starvation)"
-	 * wedge. Only fires after we have recently seen the RX write index move
-	 * (real traffic) so an idle link does not spam. */
-	{
-		static u32 dbg_last_rxw, dbg_stall, dbg_active;
-		struct brcmf_pcie_ringbuf *rxr =
-			devinfo->shared.commonrings[BRCMF_NROF_COMMON_MSGRINGS - 1];
-		struct brcmf_pcie_ringbuf *txr =
-			devinfo->shared.commonrings[BRCMF_NROF_COMMON_MSGRINGS - 2];
-		/* commonrings[1] == H2D RXPOST submit (see brcmf_ring_max_item[]) */
-		struct brcmf_pcie_ringbuf *rxp =
-			devinfo->shared.commonrings[1];
-
-		if (rxr && txr && rxp) {
-			u32 rxw = devinfo->read_ptr(devinfo, rxr->w_idx_addr);
-
-			if (rxw != dbg_last_rxw) {
-				dbg_last_rxw = rxw;
-				dbg_stall = 0;
-				dbg_active = 400;	/* ~0.8s of "was active" */
-			} else if (dbg_active) {
-				dbg_stall++;
-				dbg_active--;
-				if (dbg_stall == 25 || dbg_stall == 500 ||
-				    dbg_stall == 2000) {
-					u32 rxr_r = devinfo->read_ptr(devinfo,
-							rxr->r_idx_addr);
-					u32 txw = devinfo->read_ptr(devinfo,
-							txr->w_idx_addr);
-					u32 txr_r = devinfo->read_ptr(devinfo,
-							txr->r_idx_addr);
-					/* RXPOST: host_w = buffers the host posted,
-					 * fw_r = buffers the firmware consumed.
-					 * avail = buffers currently handed to the
-					 * dongle. host_w==fw_r => firmware starved;
-					 * host_w>>fw_r => firmware stuck WITH buffers
-					 * (reorder / RX-DMA park, not starvation). */
-					u32 rxp_w = devinfo->read_ptr(devinfo,
-							rxp->w_idx_addr);
-					u32 rxp_r = devinfo->read_ptr(devinfo,
-							rxp->r_idx_addr);
-
-					brcmf_dbg(PCIE,
-						  "DBG WEDGE stall=%u: RX fw_w=%u mem_r=%u | RXPOST host_w=%u fw_r=%u avail=%u | TX fw_w=%u mem_r=%u | dsreq=%u dsexit=%u d3ack=%u mbwait=%u\n",
-						dbg_stall, rxw, rxr_r,
-						rxp_w, rxp_r,
-						(rxp_w - rxp_r) & 0xffff,
-						txw, txr_r,
-						brcmf_dbg_dsreq, brcmf_dbg_dsexit,
-						brcmf_dbg_d3ack, brcmf_dbg_mbwait);
-				}
-
-				/* Fast recovery: re-arm the datapath while the
-				 * firmware's RX write index is frozen, so RX
-				 * resumes without the ~50-80s firmware reinit.
-				 * Re-ring HOSTREADY + the RXPOST WR and RxCpl RD
-				 * doorbells (current indices) once at the trigger,
-				 * then every ~100ms while still stalled. */
-				if (brcmf_rx_recover &&
-				    (dbg_stall == brcmf_rx_recover ||
-				     (dbg_stall > brcmf_rx_recover &&
-				      dbg_stall % 50 == 0))) {
-					u32 db;
-
-					brcmf_pcie_hostready(devinfo);
-					db = 0xFF000000 | ((u32)rxp->id << 16) |
-					     (rxp->commonring.w_ptr & 0xffff);
-					if (devinfo->shared.flags &
-					    BRCMF_PCIE_SHARED_DAR)
-						brcmf_pcie_write_pcie32(devinfo,
-							BRCMF_PCIE_64_PCIE2REG_H2D_MAILBOX_0, db);
-					else
-						brcmf_pcie_write_pcie32(devinfo,
-							BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_0, db);
-					db = 0xDD000000 | ((u32)rxr->id << 16) |
-					     (rxr->commonring.r_ptr & 0xffff);
-					if (devinfo->shared.flags &
-					    BRCMF_PCIE_SHARED_DAR)
-						brcmf_pcie_write_pcie32(devinfo,
-							BRCMF_PCIE_64_PCIE2REG_H2D_MAILBOX_0, db);
-					else
-						brcmf_pcie_write_pcie32(devinfo,
-							BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_0, db);
-					brcmf_dbg_recover++;
-					if (dbg_stall == brcmf_rx_recover)
-						dev_err(&devinfo->pdev->dev,
-							"DBG RECOVER kick #%u at stall=%u\n",
-							brcmf_dbg_recover, dbg_stall);
-				}
-			}
-		}
-	}
-	mutex_unlock(&devinfo->rx_lock);
-
-	if (time_before(jiffies, READ_ONCE(devinfo->poll_busy_until)))
-		delay = BRCMF_PCIE_POLL_BUSY_MS;
-	else
-		delay = BRCMF_PCIE_POLL_IDLE_MS;
-	mod_delayed_work(system_dfl_wq, &devinfo->poll_work,
-			 msecs_to_jiffies(delay));
-}
-
-/* Hold every save/restore power domain up, the way the vendor driver does
- * (si_srpwr_request with SRPWR_DMN_ALL). The firmware otherwise
- * power-collapses the SAQM (D11 TX scheduler, domain 6) during a DVFS voltage
- * transition; if txq_hw_fill touches the SAQM mid-collapse it dereferences
- * NULL (dfar 0, r3 0) and traps -- which happens within seconds of any real TX
- * (apk update, a download). The earlier DMN0/DMN1-only request left the
- * MAC/SAQM domains free to collapse.
+/* The BCM4390 firmware turns power domains off while it changes its voltage,
+ * and traps if a transmission needs one of them at that moment. Request all of
+ * them to stay on.
  */
 static void brcmf_pcie_request_power(struct brcmf_pciedev_info *devinfo)
 {
 	u32 val;
 
+	if (devinfo->ci->chip != BRCM_CC_4390_CHIP_ID)
+		return;
+
 	brcmf_pcie_select_core(devinfo, BCMA_CORE_CHIPCOMMON);
 	val = brcmf_pcie_read_reg32(devinfo, BRCMF_CHIPCREG_POWERCONTROL);
 	brcmf_pcie_write_reg32(devinfo, BRCMF_CHIPCREG_POWERCONTROL,
 			       val | BRCMF_SRPWR_REQON_ALL);
-	dev_info(&devinfo->pdev->dev, "DBG SRPWR-all 0x1e8: 0x%08x -> 0x%08x\n",
-		 val, brcmf_pcie_read_reg32(devinfo,
-					    BRCMF_CHIPCREG_POWERCONTROL));
 	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
 }
 
@@ -2004,24 +1723,6 @@ static int brcmf_pcie_preinit(struct device *dev)
 
 	brcmf_pcie_intr_enable(devinfo);
 	brcmf_pcie_hostready(devinfo);
-
-	/* Run the completion-ring poll worker as a safety net alongside MSI.
-	 * MSI is edge-triggered: under sustained high-throughput RX the BCM4390
-	 * firmware can enqueue a D2H completion while the isr thread is mid-drain
-	 * (or a doorbell lands in the brief intr-disabled window) without
-	 * re-signaling, so that completion is never serviced and RX silently
-	 * stalls -- 0 Mbps with no trap -- until the watchdog reset, which does
-	 * not recover the datapath. Reproduced at ~480-595 Mbps within ~10-20s.
-	 * Polling the D2H rings every 2ms catches any missed doorbell; rx_lock
-	 * serializes it against the isr thread so the two never advance the same
-	 * ring read pointer (the reason this used to be gated on !have_msi).
-	 */
-	if (!devinfo->poll_active) {
-		INIT_DELAYED_WORK(&devinfo->poll_work, brcmf_pcie_poll_worker);
-		devinfo->poll_busy_until = jiffies;
-		devinfo->poll_active = true;
-		queue_delayed_work(system_dfl_wq, &devinfo->poll_work, 0);
-	}
 
 	return 0;
 }
@@ -2113,9 +1814,7 @@ static int brcmf_pcie_reset(struct device *dev)
 	int err;
 
 	brcmf_pcie_intr_disable(devinfo);
-	/* intr_disable stops new interrupts but not an in-flight threaded-IRQ RX
-	 * handler; wait for it so brcmf_detach -> brcmf_net_detach can tear down
-	 * per-interface state (e.g. gro_cells) without racing brcmf_netif_rx. */
+	/* wait for a handler that is still delivering frames */
 	synchronize_irq(devinfo->pdev->irq);
 
 	brcmf_pcie_allow_l1(devinfo->pdev, false);
@@ -2181,26 +1880,6 @@ brcmf_pcie_adjust_ramsize(struct brcmf_pciedev_info *devinfo, u8 *data,
 }
 
 
-/* HOSTCAP_AGGR: let the dongle pack many D2H completions per ring slot so it
- * recycles its lbuf/fragpool buffers fast enough to keep the shared packet pool
- * healthy under sustained RX -- the pool whose starvation trips the firmware's
- * txq_hw_fill assert with full A-MSDU enabled. 0=off, 1=probe/log the dongle's
- * advertised caps but do not enable, 2=enable TXCPL|RXCPL completion
- * aggregation. Kept behind a param so a warm reload can instantly fall back. */
-static int brcmf_pcie_aggr_mode = 1;
-module_param_named(aggr, brcmf_pcie_aggr_mode, int, 0644);
-MODULE_PARM_DESC(aggr,
-		 "BCM Wi-Fi aggregated D2H completions: 0=off, 1=probe-only, 2=enable TXCPL|RXCPL");
-
-/* Extra host_cap / host_cap2 bits to OR in at firmware-up (sweep/bisect the
- * vendor capability handshake vs the amsdu txq_hw_fill trap). */
-static int brcmf_pcie_host_cap_or;
-module_param_named(host_cap_or, brcmf_pcie_host_cap_or, int, 0644);
-MODULE_PARM_DESC(host_cap_or, "Extra bits OR'd into host_cap (hex via 0x..)");
-static int brcmf_pcie_host_cap2_or;
-module_param_named(host_cap2_or, brcmf_pcie_host_cap2_or, int, 0644);
-MODULE_PARM_DESC(host_cap2_or, "Extra bits OR'd into host_cap2");
-
 static int
 brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
 			       u32 sharedram_addr)
@@ -2216,7 +1895,7 @@ brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
 	shared->tcm_base_address = sharedram_addr;
 
 	shared->flags = brcmf_pcie_read_tcm32(devinfo, sharedram_addr +
-	                                      BRCMF_SHARED_FLAGS_OFFSET);
+					      BRCMF_SHARED_FLAGS_OFFSET);
 
 	shared->version = (u8)(shared->flags & BRCMF_PCIE_SHARED_VERSION_MASK);
 	brcmf_dbg(PCIE, "PCIe protocol version %d\n", shared->version);
@@ -2249,10 +1928,8 @@ brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
 	addr = sharedram_addr + BRCMF_SHARED_DTOH_MB_DATA_ADDR_OFFSET;
 	shared->dtoh_mb_data_addr = brcmf_pcie_read_tcm32(devinfo, addr);
 
-	/* Some firmwares (e.g. the BCM4390) publish the shared-structure
-	 * address before they have finished populating it, so the ring-info
-	 * pointer can still be zero here. Poll until it points into device RAM
-	 * rather than racing the dongle.
+	/* The address of the structure is published before its contents are
+	 * complete, so wait for the ring info to point into device memory.
 	 */
 	addr = sharedram_addr + BRCMF_SHARED_RING_INFO_ADDR_OFFSET;
 	for (i = 0; i < 100; i++) {
@@ -2275,9 +1952,9 @@ brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
 		return 0;
 
 	shared->flags2 = brcmf_pcie_read_tcm32(devinfo, sharedram_addr +
-	                                       BRCMF_SHARED_FLAGS2_OFFSET);
+					       BRCMF_SHARED_FLAGS2_OFFSET);
 	shared->flags3 = brcmf_pcie_read_tcm32(devinfo, sharedram_addr +
-	                                       BRCMF_SHARED_FLAGS3_OFFSET);
+					       BRCMF_SHARED_FLAGS3_OFFSET);
 
 	/* Check which mailbox mechanism to use */
 	if (!(shared->flags & BRCMF_PCIE_SHARED_USE_MAILBOX))
@@ -2295,36 +1972,12 @@ brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
 
 	/* Disable DS: this is not currently properly supported */
 	host_cap |= BRCMF_HOSTCAP_DS_NO_OOB_DW;
-	/* Advertise UR-no-trap so the firmware handles a transient buffer
-	 * underrun gracefully instead of trapping (matches the vendor driver).
-	 */
+	/* Have the firmware survive running out of buffers */
 	host_cap |= BRCMF_HOSTCAP_UR_FW_NO_TRAP;
 
-	/* Mainline already writes the extended txpost work-item layout
-	 * (msgbuf_tx_msghdr carries the ext_flags/rate/ext_tags tail), but never
-	 * told the firmware to interpret it as extended. When the firmware
-	 * advertises extended txpost support, advertise it back so the SAQM
-	 * txq_hw_fill path reads our items as extended -- host_cap3 stays 0 (no
-	 * optional tags), matching the vendor's STA config.
-	 */
-	/* TEST: do NOT advertise HOSTCAP_TXPOST_EXT. This makes the SAQM
-	 * txq_hw_fill path read our 64-byte work items with the BASIC layout
-	 * (base fields only, tail ignored) instead of the extended layout whose
-	 * ext_flags/rate/cso/aggr fields we leave zero. The item size stays 64,
-	 * so the flowring stride is unchanged. Probing whether the extended
-	 * descriptor build is the source of the deterministic first-MPDU
-	 * consistency assert (txq_hw_fill+0x592).
-	 */
-	if (0 && (shared->flags2 & BRCMF_PCIE_SHARED2_TXPOST_EXT))
-		host_cap |= BRCMF_HOSTCAP_TXPOST_EXT;
-
-	/* Host SCB offload (HSCB): when the firmware advertises it, hand it a
-	 * block of host DMA memory to hold station control blocks. This moves
-	 * the SCB storage out of the dongle's on-chip RAM, leaving more of it
-	 * for the firmware's packet (lbuf) pool -- the pool that otherwise
-	 * drains under sustained TX and trips the txq_hw_fill assert. The
-	 * vendor driver (dhd_alloc_host_scbs) does exactly this. The buffer is
-	 * kept across a warm reset; only the address is re-published each setup.
+	/* Newer firmware can keep its station control blocks in host memory,
+	 * which leaves more of its own for packets. The buffer is kept over a
+	 * firmware reload.
 	 */
 	if (shared->flags2 & BRCMF_PCIE_SHARED2_HSCB) {
 		u32 scb_size;
@@ -2360,99 +2013,15 @@ brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
 		}
 	}
 
-	/* Sweep knobs: OR extra bits into host_cap/host_cap2 at load so the
-	 * vendor's full capability handshake (VALID_PHASE, EXTENDED_TRAP_DATA,
-	 * INBAND_DW, PTM, TRAP_ON_BAD_RECOVERY, ...) can be matched and bisected
-	 * on-device without a rebuild, while chasing the amsdu txq_hw_fill trap. */
-	host_cap |= (u32)brcmf_pcie_host_cap_or;
-	host_cap2 |= (u32)brcmf_pcie_host_cap2_or;
-	dev_info(&devinfo->pdev->dev,
-		 "DBG host_cap=0x%08x host_cap2=0x%08x (or=0x%x/0x%x)\n",
-		 host_cap, host_cap2, brcmf_pcie_host_cap_or,
-		 brcmf_pcie_host_cap2_or);
-
 	brcmf_pcie_write_tcm32(devinfo, sharedram_addr +
 			       BRCMF_SHARED_HOST_CAP_OFFSET, host_cap);
 	brcmf_pcie_write_tcm32(devinfo, sharedram_addr +
 			       BRCMF_SHARED_HOST_CAP2_OFFSET, host_cap2);
 
-	/* host_cap3 advertises which optional txpost extended tags the host
-	 * supplies. Bit 3 (0x8) is Active Radiotap, NOT a generic "enable
-	 * extended txpost" flag as previously assumed: setting it makes the
-	 * firmware run the ART txpost path and expect a radiotap tag in every TX
-	 * work item (which the host never writes -> txq_hw_fill NULL-derefs) and
-	 * stream raw 802.11 frames up to a monitor interface we do not have. The
-	 * vendor driver leaves host_cap3 at 0 for a normal STA (ART is a
-	 * user-enabled sniffer feature, off by default). Advertise no extended
-	 * tags.
-	 */
+	/* None of the optional transmit descriptor tags are supplied */
 	if (shared->version >= 8)
 		brcmf_pcie_write_tcm32(devinfo, sharedram_addr +
 				       BRCMF_SHARED_HOST_CAP3_OFFSET, 0);
-
-	/* DBG: dump the negotiated shared-info / host_cap words so the version,
-	 * host capabilities and extended-TX (host_cap3) handshake are visible.
-	 */
-	dev_info(&devinfo->pdev->dev,
-		 "DBG shared: version=%u flags=0x%08x flags2=0x%08x host_cap=0x%08x host_cap3=0x%08x\n",
-		 shared->version, shared->flags, shared->flags2, host_cap,
-		 brcmf_pcie_read_tcm32(devinfo, sharedram_addr +
-				       BRCMF_SHARED_HOST_CAP3_OFFSET));
-
-	/* HOSTCAP_AGGR: negotiate aggregated D2H completions via pcie_aggr_sh_t.
-	 * The dongle publishes the aggregation classes it supports in the flags
-	 * byte (@132); the host writes back the subset it wants in the hostcap
-	 * byte (@133). Packing many completions per ring slot lets the firmware
-	 * recycle its lbufs far faster, keeping the shared packet pool healthy
-	 * under sustained RX -- the pool whose starvation trips the txq_hw_fill
-	 * assert with full A-MSDU. We request TXCPL|RXCPL (D2H completion
-	 * aggregation); the vendor also aggregates RXPOST, which is a separate
-	 * host-side change left for later. Only on ipc v9+.
-	 */
-	shared->aggr_enab = false;
-	shared->aggr_txcpl_max = 0;
-	shared->aggr_rxcpl_max = 0;
-	if (brcmf_pcie_aggr_mode &&
-	    shared->version >= BRCMF_PCIE_SHARED_VERSION_9) {
-		u32 aggr0 = brcmf_pcie_read_tcm32(devinfo, sharedram_addr +
-						  BRCMF_SHARED_AGGR_FLAGS_OFFSET);
-		u32 aggr1 = brcmf_pcie_read_tcm32(devinfo, sharedram_addr +
-						  BRCMF_SHARED_AGGR_MAX_OFFSET);
-		u8 fw_flags = aggr0 & 0xff;
-		u8 txcpl_max = aggr1 & 0xff;
-		u8 rxcpl_max = (aggr1 >> 8) & 0xff;
-
-		/* Gate on a sane offset: the dongle's advertised flags must be a
-		 * nonzero subset of the four AGGR bits, and the reported per-item
-		 * maxima must be within the head+ext capacity. Any violation
-		 * means we are reading the wrong struct offset -- do not write. */
-		if (fw_flags && !(fw_flags & ~BRCMF_PCIE_AGGR_ALL) &&
-		    txcpl_max && txcpl_max <= BRCMF_PCIE_AGGR_TXCPL_MAX &&
-		    rxcpl_max && rxcpl_max <= BRCMF_PCIE_AGGR_RXCPL_MAX) {
-			u8 want = fw_flags &
-				  (BRCMF_PCIE_AGGR_TXCPL | BRCMF_PCIE_AGGR_RXCPL);
-
-			if (brcmf_pcie_aggr_mode >= 2 && want) {
-				/* set only the hostcap byte (byte 1), preserving
-				 * the dongle flags and the host-filled *_max
-				 * bytes in the same word */
-				aggr0 = (aggr0 & ~0x0000ff00u) |
-					((u32)want << 8);
-				brcmf_pcie_write_tcm32(devinfo, sharedram_addr +
-					BRCMF_SHARED_AGGR_FLAGS_OFFSET, aggr0);
-				shared->aggr_enab = true;
-				shared->aggr_txcpl_max = txcpl_max;
-				shared->aggr_rxcpl_max = rxcpl_max;
-				dev_info(&devinfo->pdev->dev,
-					 "aggr: enabled hostcap=0x%02x (txcpl_max=%u rxcpl_max=%u)\n",
-					 want, txcpl_max, rxcpl_max);
-			}
-		} else {
-			dev_info(&devinfo->pdev->dev,
-				 "aggr: fw_flags 0x%02x / maxes %u,%u fail the offset sanity check -- not enabling\n",
-				 fw_flags, txcpl_max, rxcpl_max);
-		}
-	}
 
 	return 0;
 }
@@ -2462,26 +2031,29 @@ struct brcmf_rtlv_footer {
 	__le32 magic;
 };
 
-/** struct brcmf_fw_memmap_region - start/end of memory regions for chip
+/**
+ * struct brcmf_fw_memmap_region - start and end of a region of device memory
+ * @start: first address
+ * @end: address after the last one
  */
 struct brcmf_fw_memmap_region {
-	u32 start;
-	u32 end;
+	__le32 start;
+	__le32 end;
 };
 
-/** struct brcmf_fw_memmap
- *
- * @reset_vec - Reset vector - read only
- * @int_vec - copied from ram, jumps here on success
- * @rom - bootloader at rom start
- * @mmap - struct/memory map written by host
- * @vstatus - verification status
- * @fw - firmware
- * @sig - firwmare signature
- * @heap - region for heap allocations
- * @stack - region for stack allocations
- * @prng - PRNG data, may be 0 length
- * @nvram - NVRAM data
+/**
+ * struct brcmf_fw_memmap - memory map that is handed to the boot ROM
+ * @reset_vec: Reset vector - read only
+ * @int_vec: copied from ram, jumps here on success
+ * @rom: bootloader at rom start
+ * @mmap: struct/memory map written by host
+ * @vstatus: verification status
+ * @fw: firmware
+ * @sig: firmware signature
+ * @heap: region for heap allocations
+ * @stack: region for stack allocations
+ * @prng: PRNG data, may be 0 length
+ * @nvram: NVRAM data
  */
 struct brcmf_fw_memmap {
 	struct brcmf_fw_memmap_region reset_vec;
@@ -2502,13 +2074,13 @@ struct brcmf_fw_memmap {
 #define BRCMF_RANDOM_SEED_MAGIC		0xfeedc0de
 #define BRCMF_RANDOM_SEED_LENGTH	0x100
 #define BRCMF_FW_SIG_MAGIC		0xfeedfe51
-#define BRCMF_NVRAM_SIG_MAGIC		0xfeedfe52
 #define BRCMF_MEMMAP_MAGIC		0xfeedfe53
 #define BRCMF_VSTATUS_MAGIC		0xfeedfe54
 #define BRCMF_VSTATUS_SIZE		0x28
 #define BRCMF_END_MAGIC			0xfeed0e2d
 
-static int brcmf_alloc_rtlv(struct brcmf_pciedev_info *devinfo, u32 *address, u32 type, u32 length)
+static int brcmf_pcie_alloc_rtlv(struct brcmf_pciedev_info *devinfo,
+				 u32 *address, u32 type, u32 length)
 {
 	struct brcmf_bus *bus = dev_get_drvdata(&devinfo->pdev->dev);
 	u32 fw_top = devinfo->ci->rambase + devinfo->fw_size;
@@ -2516,7 +2088,7 @@ static int brcmf_alloc_rtlv(struct brcmf_pciedev_info *devinfo, u32 *address, u3
 	u32 ram_end = ram_start + BRCMF_BL_HEAP_SIZE;
 	u32 start_addr;
 	struct brcmf_rtlv_footer footer = {
-		.magic = type,
+		.magic = cpu_to_le32(type),
 	};
 
 	length = ALIGN(length, 4);
@@ -2530,12 +2102,12 @@ static int brcmf_alloc_rtlv(struct brcmf_pciedev_info *devinfo, u32 *address, u3
 
 	/* Random seed does not use the length check code */
 	if (type == BRCMF_RANDOM_SEED_MAGIC)
-		footer.length = length;
+		footer.length = cpu_to_le32(length);
 	else
-		footer.length = length | ((length ^ 0xffff) << 16);
+		footer.length = cpu_to_le32(length | ((length ^ 0xffff) << 16));
 
-	brcmf_pcie_copy_mem(devinfo, *address - sizeof(struct brcmf_rtlv_footer),
-			    &footer, sizeof(struct brcmf_rtlv_footer), true);
+	brcmf_pcie_copy_to_mem(devinfo, *address - sizeof(struct brcmf_rtlv_footer),
+			       &footer, sizeof(struct brcmf_rtlv_footer));
 
 	*address = start_addr;
 
@@ -2548,19 +2120,16 @@ brcmf_pcie_add_random_seed(struct brcmf_pciedev_info *devinfo, u32 *address)
 	int err;
 	u8 randbuf[BRCMF_RANDOM_SEED_LENGTH];
 
-	err = brcmf_alloc_rtlv(devinfo, address,
-			       BRCMF_RANDOM_SEED_MAGIC, BRCMF_RANDOM_SEED_LENGTH);
+	err = brcmf_pcie_alloc_rtlv(devinfo, address,
+				    BRCMF_RANDOM_SEED_MAGIC, BRCMF_RANDOM_SEED_LENGTH);
 	if (err)
 		return err;
 
-	/* Some Apple chips/firmwares expect a buffer of random
-	 * data to be present before NVRAM
-	 */
+	/* Some firmware expects random data in front of the NVRAM */
 	brcmf_dbg(PCIE, "Download random seed\n");
 
 	get_random_bytes(randbuf, BRCMF_RANDOM_SEED_LENGTH);
-	brcmf_pcie_copy_mem(devinfo, *address, randbuf, BRCMF_RANDOM_SEED_LENGTH,
-			    true);
+	brcmf_pcie_copy_to_mem(devinfo, *address, randbuf, BRCMF_RANDOM_SEED_LENGTH);
 
 	return 0;
 }
@@ -2568,42 +2137,46 @@ brcmf_pcie_add_random_seed(struct brcmf_pciedev_info *devinfo, u32 *address)
 static int brcmf_pcie_add_signature(struct brcmf_pciedev_info *devinfo,
 				    u32 *address, const struct firmware *fwsig)
 {
+	static const u8 zero[BRCMF_VSTATUS_SIZE];
+	struct brcmf_fw_memmap memmap = {};
+	u32 fw_end, heap, sig, vstatus;
 	int err;
-	struct brcmf_fw_memmap memmap;
 
 	brcmf_dbg(PCIE, "Download firmware signature\n");
 
-	memset(&memmap, 0, sizeof(memmap));
-
-	memmap.sig.end = *address;
-	err = brcmf_alloc_rtlv(devinfo, address, BRCMF_FW_SIG_MAGIC, fwsig->size);
+	memmap.sig.end = cpu_to_le32(*address);
+	err = brcmf_pcie_alloc_rtlv(devinfo, address, BRCMF_FW_SIG_MAGIC, fwsig->size);
 	if (err)
 		return err;
-	memmap.sig.start = *address;
+	sig = *address;
+	memmap.sig.start = cpu_to_le32(sig);
 
-	memmap.vstatus.end = *address;
-	err = brcmf_alloc_rtlv(devinfo, address, BRCMF_VSTATUS_MAGIC, BRCMF_VSTATUS_SIZE);
+	memmap.vstatus.end = cpu_to_le32(*address);
+	err = brcmf_pcie_alloc_rtlv(devinfo, address, BRCMF_VSTATUS_MAGIC, BRCMF_VSTATUS_SIZE);
 	if (err)
 		return err;
-	memmap.vstatus.start = *address;
+	vstatus = *address;
+	memmap.vstatus.start = cpu_to_le32(vstatus);
 
-	err = brcmf_alloc_rtlv(devinfo, address, BRCMF_MEMMAP_MAGIC, sizeof(memmap));
+	err = brcmf_pcie_alloc_rtlv(devinfo, address, BRCMF_MEMMAP_MAGIC, sizeof(memmap));
 	if (err)
 		return err;
 
-	memmap.fw.start = devinfo->ci->rambase;
-	memmap.fw.end = memmap.fw.start + devinfo->fw_size;
-	memmap.heap.start = ALIGN(memmap.fw.end + BRCMF_BL_HEAP_START_GAP, 4);
-	memmap.heap.end = memmap.heap.start + BRCMF_BL_HEAP_SIZE;
-
-	if (memmap.heap.end > *address)
+	fw_end = devinfo->ci->rambase + devinfo->fw_size;
+	heap = ALIGN(fw_end + BRCMF_BL_HEAP_START_GAP, 4);
+	if (heap + BRCMF_BL_HEAP_SIZE > *address)
 		return -ENOMEM;
 
-	memcpy_toio(devinfo->tcm + memmap.sig.start, fwsig->data, fwsig->size);
-	memset_io(devinfo->tcm + memmap.vstatus.start, 0, BRCMF_VSTATUS_SIZE);
-	memcpy_toio(devinfo->tcm + *address, &memmap, sizeof(memmap));
+	memmap.fw.start = cpu_to_le32(devinfo->ci->rambase);
+	memmap.fw.end = cpu_to_le32(fw_end);
+	memmap.heap.start = cpu_to_le32(heap);
+	memmap.heap.end = cpu_to_le32(heap + BRCMF_BL_HEAP_SIZE);
 
-	err = brcmf_alloc_rtlv(devinfo, address, BRCMF_END_MAGIC, 0);
+	brcmf_pcie_copy_to_mem(devinfo, sig, fwsig->data, fwsig->size);
+	brcmf_pcie_copy_to_mem(devinfo, vstatus, zero, sizeof(zero));
+	brcmf_pcie_copy_to_mem(devinfo, *address, &memmap, sizeof(memmap));
+
+	err = brcmf_pcie_alloc_rtlv(devinfo, address, BRCMF_END_MAGIC, 0);
 	if (err)
 		return err;
 
@@ -2617,10 +2190,7 @@ static int brcmf_pcie_populate_footers(struct brcmf_pciedev_info *devinfo,
 {
 	int err;
 
-	/* We only do this for Apple firmwares. If any other
-	 * production firmwares are found to need this, the condition
-	 * needs to be adjusted.
-	 */
+	/* Only the firmware for the Apple and Google devices needs these */
 	if (!devinfo->fwseed)
 		return 0;
 
@@ -2643,9 +2213,7 @@ static void brcmf_pcie_init_tcm_window(struct brcmf_pciedev_info *devinfo)
 	u32 ramend = ramstart + devinfo->ci->ramsize - 1;
 	u32 mask = devinfo->tcm_size - 1;
 
-	/* If the device RAM spans more than one BAR1 window, the TCM accessors
-	 * must slide the window to reach all of it.
-	 */
+	/* The window has to move if it doesn't cover all of the memory */
 	if ((ramstart & ~mask) != (ramend & ~mask)) {
 		devinfo->tcm_bar_switch = true;
 		devinfo->tcm_bar_win = 0;
@@ -2675,8 +2243,8 @@ static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
 		return err;
 
 	brcmf_dbg(PCIE, "Download FW %s\n", devinfo->fw_name);
-	brcmf_pcie_copy_mem(devinfo, devinfo->ci->rambase,
-			    (void *)fw->data, fw->size, true);
+	brcmf_pcie_copy_to_mem(devinfo, devinfo->ci->rambase,
+			       (void *)fw->data, fw->size);
 
 	resetintr = get_unaligned_le32(fw->data);
 	devinfo->fw_size = fw->size;
@@ -2692,7 +2260,7 @@ static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
 	if (nvram) {
 		brcmf_dbg(PCIE, "Download NVRAM %s\n", devinfo->nvram_name);
 		address -= nvram_len;
-		brcmf_pcie_copy_mem(devinfo, address, nvram, nvram_len, true);
+		brcmf_pcie_copy_to_mem(devinfo, address, nvram, nvram_len);
 		brcmf_fw_nvram_free(nvram);
 
 		err = brcmf_pcie_populate_footers(devinfo, &address, fwsig);
@@ -2705,11 +2273,8 @@ static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
 
 	release_firmware(fwsig);
 
-	/* Clear free TCM. This isn't really necessary, but it
-	 * makes debugging memory dumps a lot easier since we
-	 * don't get a bunch of junk filling up the free space.
-	 * Skip it when the BAR1 window slides: the free region can span more
-	 * than one window and a plain memset_io would run off the mapping.
+	/* Clear the free memory to make dumps of it easier to read, unless it
+	 * is out of reach of a single window.
 	 */
 	if (!devinfo->tcm_bar_switch)
 		memset_io(devinfo->tcm + devinfo->ci->rambase + devinfo->fw_size,
@@ -2723,27 +2288,21 @@ static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
 	if (err)
 		return err;
 
-	/* Newer firmwares publish the shared-structure address before they
-	 * have finished writing the structure, and ring a doorbell once they
-	 * are fully booted. Wait for that boot doorbell (the same signal the
-	 * vendor driver waits on as a boot interrupt) so the shared structure
-	 * is complete before it is read.
+	/* Newer firmware rings a doorbell when it has booted. Until then the
+	 * shared structure may be incomplete.
 	 */
 	if (devinfo->reginfo == &brcmf_reginfo_64) {
 		brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
 		for (i = 0; i < BRCMF_PCIE_FW_UP_TIMEOUT / 20; i++) {
 			st = brcmf_pcie_read_reg32(devinfo,
 						   devinfo->reginfo->mailboxint);
-			if (st) {
-				brcmf_pcie_write_reg32(devinfo,
-						devinfo->reginfo->mailboxint,
-						st);
-				brcmf_dbg(PCIE, "FW boot doorbell after %u ms\n",
-					  i * 20);
+			if (st)
 				break;
-			}
 			msleep(20);
 		}
+		brcmf_pcie_write_reg32(devinfo, devinfo->reginfo->mailboxint,
+				       st);
+		brcmf_dbg(PCIE, "FW boot doorbell after %u ms\n", i * 20);
 	}
 
 	brcmf_dbg(PCIE, "Wait for FW init\n");
@@ -2788,20 +2347,14 @@ static int brcmf_pcie_get_resource(struct brcmf_pciedev_info *devinfo)
 
 	pci_set_master(pdev);
 
-	/* Perform a PCIe function level reset before any chip access, mirroring
-	 * the vendor driver's flr_or_pwr_toggle() at attach. The dongle retains
-	 * PCIe-function state (msgring producer/consumer indices, MSI generation
-	 * state, mailbox interrupt masks) across an rmmod/modprobe or a warm
-	 * reboot; downloading firmware into that dirty state makes the dongle
-	 * fail to initialize ("FW failed to initialize") and can leave MSI
-	 * delivery wedged so the data path silently falls back to polling. An
-	 * FLR returns the function to a clean state, letting firmware re-download
-	 * and MSI work again without a cold power cycle. Called *_locked because
-	 * the PCI core already holds the device lock during ->probe.
+	/* The BCM4390 keeps its ring and interrupt state over a reload of the
+	 * driver or a warm reboot, and new firmware doesn't start on top of it.
 	 */
-	err = pci_reset_function_locked(pdev);
-	if (err)
-		brcmf_err(bus, "PCIe FLR failed (err=%d), continuing\n", err);
+	if (pdev->device == BRCM_PCIE_4390_DEVICE_ID) {
+		err = pci_reset_function_locked(pdev);
+		if (err)
+			brcmf_err(bus, "function reset failed (%d)\n", err);
+	}
 
 	/* Bar-0 mapped address */
 	bar0_addr = pci_resource_start(pdev, 0);
@@ -2817,6 +2370,7 @@ static int brcmf_pcie_get_resource(struct brcmf_pciedev_info *devinfo)
 
 	devinfo->regs = ioremap(bar0_addr, BRCMF_PCIE_REG_MAP_SIZE);
 	devinfo->tcm = ioremap(bar1_addr, bar1_size);
+	spin_lock_init(&devinfo->tcm_lock);
 	devinfo->tcm_size = bar1_size;
 	devinfo->tcm_bar_win = 0;
 	devinfo->tcm_bar_switch = false;
@@ -3143,90 +2697,6 @@ static int brcmf_pcie_read_otp(struct brcmf_pciedev_info *devinfo)
 	return ret;
 }
 
-static irqreturn_t brcmf_pcie_oob_isr(int irq, void *arg)
-{
-	/* Out-of-band device-to-host wake.  For now this only acknowledges the
-	 * interrupt so it can be observed in /proc/interrupts; a later change
-	 * will service the D2H completion rings from here and retire the poll
-	 * worker.
-	 */
-	return IRQ_HANDLED;
-}
-
-/* The BCM4390 endpoint has no device tree node of its own, so its out-of-band
- * WL_HOST_WAKE / WL_DEV_WAKE GPIOs are described on the PCIe host-controller
- * node.  Reach that node through the host bridge.
- */
-static struct device_node *
-brcmf_pcie_host_ctrl_node(struct brcmf_pciedev_info *devinfo)
-{
-	struct pci_host_bridge *bridge = pci_find_host_bridge(devinfo->pdev->bus);
-
-	if (bridge && bridge->dev.parent)
-		return bridge->dev.parent->of_node;
-	return NULL;
-}
-
-/* Register the out-of-band WL_HOST_WAKE interrupt.  The dongle raises this
- * line when it has device-to-host work, as it has no usable in-band D2H
- * doorbell.  The handler currently only acknowledges the interrupt; a later
- * change will service the completion rings from here and drop the poll worker.
- */
-static void brcmf_pcie_setup_oob_wake(struct brcmf_pciedev_info *devinfo)
-{
-	struct pci_dev *pdev = devinfo->pdev;
-	struct device_node *np = brcmf_pcie_host_ctrl_node(devinfo);
-	struct gpio_desc *desc;
-	int irq, err;
-
-	devinfo->oob_irq = -1;
-	devinfo->dev_wake_gpio = NULL;
-	if (!np)
-		return;
-
-	/* WL_DEV_WAKE: assert it (drive high) so the dongle stays awake through
-	 * this soft out-of-band request rather than by pinning its power domain
-	 * with the ChipCommon SR power vote.  Leaving the domain for the firmware
-	 * to manage lets its DVFS scale freely, avoiding the txq_hw_fill trap at
-	 * the DVFS voltage transition.
-	 */
-	desc = devm_fwnode_gpiod_get(&pdev->dev, of_fwnode_handle(np),
-				     "device-wake", GPIOD_OUT_HIGH, "wl_dev_wake");
-	if (!IS_ERR(desc)) {
-		devinfo->dev_wake_gpio = desc;
-		dev_info(&pdev->dev, "WL_DEV_WAKE asserted (out-of-band)\n");
-	} else {
-		brcmf_dbg(PCIE, "no WL_DEV_WAKE gpio (%ld)\n", PTR_ERR(desc));
-	}
-
-	desc = devm_fwnode_gpiod_get(&pdev->dev, of_fwnode_handle(np),
-				     "host-wake", GPIOD_IN, "wl_host_wake");
-	if (IS_ERR(desc)) {
-		brcmf_dbg(PCIE, "no WL_HOST_WAKE gpio (%ld)\n", PTR_ERR(desc));
-		return;
-	}
-
-	irq = gpiod_to_irq(desc);
-	if (irq < 0) {
-		dev_warn(&pdev->dev, "WL_HOST_WAKE gpiod_to_irq failed: %d\n",
-			 irq);
-		return;
-	}
-
-	err = devm_request_irq(&pdev->dev, irq, brcmf_pcie_oob_isr,
-			       IRQF_TRIGGER_RISING, "brcmf_wl_host_wake",
-			       devinfo);
-	if (err) {
-		dev_warn(&pdev->dev, "WL_HOST_WAKE irq %d request failed: %d\n",
-			 irq, err);
-		return;
-	}
-
-	devinfo->oob_irq = irq;
-	dev_info(&pdev->dev, "WL_HOST_WAKE out-of-band irq %d registered\n",
-		 irq);
-}
-
 #define BRCMF_PCIE_FW_CODE	0
 #define BRCMF_PCIE_FW_NVRAM	1
 #define BRCMF_PCIE_FW_CLM	2
@@ -3278,15 +2748,12 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 	 */
 	brcmf_pcie_adjust_ramsize(devinfo, (u8 *)fw->data, fw->size);
 
-	/* Newer firmwares will signal firmware boot via MSI, so make sure we
-	 * initialize that upfront.
-	 */
+	/* The firmware may signal that it has booted with an interrupt */
 	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
 	ret = brcmf_pcie_request_irq(devinfo);
 	if (ret)
 		goto fail;
 
-	/* Enable BAR1 window sliding once RAM base/size are known. */
 	brcmf_pcie_init_tcm_window(devinfo);
 
 	ret = brcmf_pcie_download_fw_nvram(devinfo, fw, fwsig, nvram, nvram_len);
@@ -3305,8 +2772,6 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 
 	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
 
-	brcmf_pcie_setup_oob_wake(devinfo);
-
 	/* hook the commonrings in the bus structure. */
 	for (i = 0; i < BRCMF_NROF_COMMON_MSGRINGS; i++)
 		bus->msgbuf->commonrings[i] =
@@ -3323,9 +2788,6 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 	bus->msgbuf->rx_dataoffset = devinfo->shared.rx_dataoffset;
 	bus->msgbuf->max_rxbufpost = devinfo->shared.max_rxbufpost;
 	bus->msgbuf->max_flowrings = devinfo->shared.max_flowrings;
-	bus->msgbuf->aggr_enab = devinfo->shared.aggr_enab;
-	bus->msgbuf->aggr_txcpl_max = devinfo->shared.aggr_txcpl_max;
-	bus->msgbuf->aggr_rxcpl_max = devinfo->shared.aggr_rxcpl_max;
 
 	init_waitqueue_head(&devinfo->mbdata_resp_wait);
 
@@ -3342,10 +2804,6 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 	return;
 
 fail:
-	if (devinfo->poll_active) {
-		devinfo->poll_active = false;
-		disable_delayed_work_sync(&devinfo->poll_work);
-	}
 	brcmf_err(bus, "Dongle setup failed\n");
 	brcmf_pcie_bus_console_read(devinfo, true);
 	brcmf_fw_crashed(dev);
@@ -3499,54 +2957,6 @@ DEFINE_SIMPLE_ATTRIBUTE(brcmf_pcie_console_interval_fops,
 			brcmf_pcie_console_interval_set,
 			"%llu\n");
 
-/* The window below rambase is the dongle's mask ROM. Read it a chunk at a
- * time with *ppos as the backplane address so the whole region streams out
- * under dd/cat. Read-only on purpose: writing the backplane out from under
- * running firmware would be a good way to lose the device.
- */
-#define BRCMF_ROMDUMP_CHUNK	(64 * 1024)
-
-static ssize_t brcmf_pcie_romdump_read(struct file *f, char __user *buf,
-				       size_t count, loff_t *ppos)
-{
-	struct brcmf_pciedev_info *devinfo = f->private_data;
-	u32 romend;
-	void *tmp;
-	int err;
-
-	if (!devinfo || !devinfo->ci)
-		return -ENODEV;
-
-	romend = devinfo->ci->rambase;
-	if (!romend || *ppos < 0 || *ppos >= romend)
-		return 0;
-
-	if (count > romend - (u32)*ppos)
-		count = romend - (u32)*ppos;
-	if (count > BRCMF_ROMDUMP_CHUNK)
-		count = BRCMF_ROMDUMP_CHUNK;
-
-	tmp = vzalloc(count);
-	if (!tmp)
-		return -ENOMEM;
-
-	brcmf_pcie_copy_dev_tomem(devinfo, (u32)*ppos, tmp, count);
-	err = copy_to_user(buf, tmp, count);
-	vfree(tmp);
-	if (err)
-		return -EFAULT;
-
-	*ppos += count;
-	return count;
-}
-
-static const struct file_operations brcmf_pcie_romdump_fops = {
-	.owner		= THIS_MODULE,
-	.open		= simple_open,
-	.read		= brcmf_pcie_romdump_read,
-	.llseek		= default_llseek,
-};
-
 static void brcmf_pcie_debugfs_create(struct device *dev)
 {
 	struct brcmf_bus *bus_if = dev_get_drvdata(dev);
@@ -3562,9 +2972,6 @@ static void brcmf_pcie_debugfs_create(struct device *dev)
 
 	debugfs_create_file("console_interval", 0644, dentry, devinfo,
 			    &brcmf_pcie_console_interval_fops);
-
-	debugfs_create_file("romdump", 0400, dentry, devinfo,
-			    &brcmf_pcie_romdump_fops);
 }
 
 #else
@@ -3631,12 +3038,6 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	brcmf_dbg(PCIE, "Enter %x:%x\n", pdev->vendor, pdev->device);
 
-	/* The device consumes 64-bit DMA addresses -- see
-	 * brcmf_pcie_init_dmabuffer_for_device(), which writes the high half to
-	 * tcm_dma_phys_addr + 4. Without asking for a 64-bit mask the PCI default
-	 * of 32 bits applies, and on a platform whose memory all lives above 4G
-	 * every coherent allocation fails.
-	 */
 	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
 	if (ret)
 		ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(32));
@@ -3651,7 +3052,6 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		return ret;
 
 	devinfo->pdev = pdev;
-	mutex_init(&devinfo->rx_lock);
 	brcmf_pcie_allow_l1(pdev, false);
 	pcie_bus_dev = NULL;
 	devinfo->ci = brcmf_chip_attach(devinfo, pdev->device,
@@ -3662,10 +3062,6 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		goto fail;
 	}
 
-	/* RAM base/size are known now; enable BAR1 window sliding before any
-	 * TCM access (firmware download or a fail-path memory dump) so large
-	 * device RAM is reachable.
-	 */
 	brcmf_pcie_init_tcm_window(devinfo);
 
 	core = brcmf_chip_get_core(devinfo->ci, BCMA_CORE_PCIE2);
@@ -3792,15 +3188,9 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 	brcmf_pcie_fwcon_timer(devinfo, false);
 
 	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
-	if (devinfo->poll_active) {
-		devinfo->poll_active = false;
-		disable_delayed_work_sync(&devinfo->poll_work);
-	}
 	if (devinfo->ci)
 		brcmf_pcie_intr_disable(devinfo);
-	/* Wait for any in-flight threaded-IRQ RX handler before tearing down
-	 * per-interface state (gro_cells) in brcmf_detach -> brcmf_net_detach,
-	 * so brcmf_netif_rx cannot race gro_cells_destroy (use-after-free). */
+	/* wait for a handler that is still delivering frames */
 	synchronize_irq(pdev->irq);
 
 	if (devinfo->irq_allocated)
@@ -3916,7 +3306,6 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 		brcmf_bus_change_state(bus, BRCMF_BUS_UP);
 		brcmf_pcie_intr_enable(devinfo);
 		brcmf_pcie_hostready(devinfo);
-		brcmf_pcie_poll_mark_busy(devinfo);
 		brcmf_pcie_fwcon_timer(devinfo, true);
 		return 0;
 	}
