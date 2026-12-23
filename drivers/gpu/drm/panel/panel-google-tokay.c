@@ -3,15 +3,19 @@
  * Google Pixel 9 (tokay) TK4C MIPI-DSI panel
  *
  * The command sequence and display parameters are derived from Google's
- * downstream panel-gs-tk4c driver.  Only the normal 60/120 Hz modes and DCS
- * brightness are implemented here; LP/HBM and seamless switching remain out
- * of scope for this bring-up driver.
+ * downstream panel-gs-tk4c driver.  Implemented: the normal 60/120 Hz modes,
+ * seamless 60 <-> 120 Hz switching through a refresh bridge for the DSIM,
+ * DCS brightness with high brightness mode (HBM), and an EDID that tells the
+ * display core what the panel can do (primaries, HDR peak, refresh range).
+ * The low-power (AOD) modes remain out of scope.
  */
 
 #include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
+#include <linux/cleanup.h>
 #include <linux/ktime.h>
+#include <linux/mutex.h>
 #include <linux/module.h>
 #include <linux/of.h>
 
@@ -19,7 +23,9 @@
 
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
+#include <drm/drm_bridge.h>
 #include <drm/drm_connector.h>
+#include <drm/drm_edid.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
@@ -35,6 +41,21 @@ static bool handoff = true;
 module_param(handoff, bool, 0444);
 MODULE_PARM_DESC(handoff, "Keep the bootloader's panel state on first enable (default on)");
 
+/*
+ * Whether to tell userspace that the refresh rate is variable. The TK4C is a
+ * fixed 60/120 Hz panel (Google's driver has no variable or idle mode for it),
+ * so this only changes how the display controller counts TE edges. Left off
+ * unless you are testing it.
+ */
+static bool tokay_vrr;
+module_param_named(vrr, tokay_vrr, bool, 0444);
+MODULE_PARM_DESC(vrr, "advertise variable refresh rate (the panel has no hardware support)");
+
+/* High brightness mode above the normal range; HDR highlights use it. */
+static bool tokay_hbm = true;
+module_param_named(hbm, tokay_hbm, bool, 0444);
+MODULE_PARM_DESC(hbm, "use high brightness mode above the normal brightness range");
+
 struct tokay_panel {
 	struct drm_panel panel;
 	struct mipi_dsi_device *dsi;
@@ -47,6 +68,14 @@ struct tokay_panel {
 	bool pixel_off;
 	/* Reset line was already high at probe: panel running at boot. */
 	bool boot_enabled;
+	/* Serialises multi-command DSI sequences (enable, refresh, HBM, brightness). */
+	struct mutex lock;
+	/* Panel is on, for the refresh bridge and backlight to know. */
+	bool enabled;
+	/* High brightness mode is on. */
+	bool hbm;
+	/* Refresh rate the host last asked for (0 = not told yet). */
+	unsigned int hz;
 };
 
 /* Production TK4C PPS configuration (DSC 1.2a, two 540-pixel slices). */
@@ -191,6 +220,51 @@ static const struct drm_display_mode tokay_modes[] = {
 	TOKAY_MODE(120, 0),
 };
 
+/*
+ * A DSI panel has no EDID, and the display core looks there for what a display
+ * can do. This one describes the TK4C: its native 1080x2424 timing, DCI-P3
+ * primaries with a D65 white (replace them with measured values if you have
+ * them -- the display core builds the BT.2020 -> panel matrix from these),
+ * 60 to 120 Hz, and an HDR static metadata block. Peak luminance is the 1800
+ * nits of the vendor's HBM range, the frame average the 1000 nits it reports,
+ * both as the CTA-861 codes 165 and 138. Only SDR and PQ are claimed, and
+ * BT.2020 RGB: the display controller converts those, and does not do HLG.
+ */
+static const u8 tokay_edid[256] = {
+	0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
+	0x1c, 0xec, 0x4b, 0x54, 0x00, 0x00, 0x00, 0x00,
+	0x01, 0x24, 0x01, 0x04, 0xa0, 0x07, 0x0f, 0x78,
+	0x03, 0x0f, 0x91, 0xae, 0x52, 0x43, 0xb0, 0x26,
+	0x0f, 0x50, 0x54, 0x00, 0x00, 0x00, 0x01, 0x01,
+	0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+	0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x76, 0x41,
+	0x38, 0x3c, 0x40, 0x78, 0x1a, 0x90, 0x20, 0x0c,
+	0x82, 0x00, 0x41, 0x92, 0x00, 0x00, 0x00, 0x1e,
+	0x00, 0x00, 0x00, 0xfc, 0x00, 0x50, 0x69, 0x78,
+	0x65, 0x6c, 0x20, 0x39, 0x0a, 0x20, 0x20, 0x20,
+	0x20, 0x20, 0x00, 0x00, 0x00, 0xfd, 0x08, 0x3c,
+	0x78, 0x93, 0x27, 0x22, 0x01, 0x0a, 0x20, 0x20,
+	0x20, 0x20, 0x20, 0x20, 0x00, 0x00, 0x00, 0x10,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xea,
+	0x02, 0x03, 0x0f, 0x00, 0xe3, 0x05, 0x80, 0x00,
+	0xe6, 0x06, 0x05, 0x01, 0xa5, 0x8a, 0x01, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x62,
+};
+
 static int tokay_report_power_mode(struct tokay_panel *ctx, const char *when);
 
 static int tokay_panel_unprepare(struct drm_panel *panel)
@@ -250,6 +324,10 @@ static int __tokay_panel_disable(struct drm_panel *panel)
 {
 	struct tokay_panel *ctx = to_tokay_panel(panel);
 	struct mipi_dsi_device *dsi = ctx->dsi;
+
+	guard(mutex)(&ctx->lock);
+	ctx->enabled = false;
+	ctx->hbm = false;
 
 	tk4c_log_ret(dsi, "set_display_off", mipi_dsi_dcs_set_display_off(dsi));
 	tk4c_msleep(dsi, 120);
@@ -365,6 +443,41 @@ static void tokay_report_ddic_id(struct tokay_panel *ctx)
 	tk4c_cmd(dsi, 0xF0, 0xA5, 0xA5);
 }
 
+/* The vendor's tk4c_change_frequency(): 0x83 selects 60 (0x08) or 120 Hz (0x00). */
+static void tokay_send_frequency(struct tokay_panel *ctx, unsigned int hz)
+{
+	struct mipi_dsi_device *dsi = ctx->dsi;
+
+	TK4C_LOG(&dsi->dev, "frequency select (%u Hz -> 0x83 = 0x%02x)\n",
+		 hz, hz == 60 ? 0x08 : 0x00);
+	tk4c_cmd(dsi, 0xF0, 0x5A, 0x5A);
+	tk4c_cmd(dsi, 0x83, hz == 60 ? 0x08 : 0x00);
+	tk4c_cmd(dsi, 0xF7, 0x2F);
+	tk4c_cmd(dsi, 0xF0, 0xA5, 0xA5);
+}
+
+/*
+ * The vendor's tk4c_set_hbm_mode() with the IRC left on: FGZ is off in both
+ * states, 0xBD selects the HBM configuration. HBM only changes what the
+ * brightness levels above the normal range mean.
+ */
+static void tokay_set_hbm(struct tokay_panel *ctx, bool on)
+{
+	struct mipi_dsi_device *dsi = ctx->dsi;
+
+	TK4C_LOG(&dsi->dev, "hbm %s\n", on ? "on" : "off");
+	tk4c_cmd(dsi, 0xF0, 0x5A, 0x5A);
+	tk4c_cmd(dsi, 0xB0, 0x00, 0x61, 0x68);
+	tk4c_cmd(dsi, 0x68, 0xB0, 0x2C, 0x6A, 0x80, 0x00, 0x00, 0x00, 0x00);
+	tk4c_cmd(dsi, 0xB0, 0x00, 0x01, 0xBD);
+	tk4c_cmd(dsi, 0xBD, on ? 0x80 : 0x81);
+	tk4c_cmd(dsi, 0xB0, 0x00, 0x2E, 0xBD);
+	tk4c_cmd(dsi, 0xBD, 0x00, on ? 0x01 : 0x02);
+	tk4c_cmd(dsi, 0xF7, 0x2F);
+	tk4c_cmd(dsi, 0xF0, 0xA5, 0xA5);
+	ctx->hbm = on;
+}
+
 static int __tokay_panel_enable(struct drm_panel *panel)
 {
 	struct tokay_panel *ctx = to_tokay_panel(panel);
@@ -372,7 +485,10 @@ static int __tokay_panel_enable(struct drm_panel *panel)
 	struct drm_dsc_picture_parameter_set pps;
 	int ret, hz;
 
-	hz = tokay_cur_vrefresh(ctx);
+	guard(mutex)(&ctx->lock);
+
+	/* the refresh bridge hears of the rate first; the connector state is the fallback */
+	hz = ctx->hz ?: tokay_cur_vrefresh(ctx);
 	TK4C_LOG(&dsi->dev, "enable: %d Hz, handoff %d, boot_enabled %d, pixel_off %d\n",
 		 hz, handoff, ctx->boot_enabled, ctx->pixel_off);
 
@@ -387,6 +503,10 @@ static int __tokay_panel_enable(struct drm_panel *panel)
 			tokay_report_ddic_id(ctx);
 			tk4c_cmd(dsi, MIPI_DCS_ENTER_NORMAL_MODE);
 			ctx->pixel_off = false;
+			ctx->hbm = false;
+			/* the bootloader's rate need not be the one asked for */
+			tokay_send_frequency(ctx, hz);
+			ctx->enabled = true;
 			TK4C_LOG(&dsi->dev, "handoff: kept bootloader panel state, skipped reset and init\n");
 			return 0;
 		}
@@ -445,12 +565,8 @@ static int __tokay_panel_enable(struct drm_panel *panel)
 	tk4c_cmd(dsi, 0xFC, 0xA5, 0xA5);
 
 	/* Select 60 or 120 Hz and latch the LTPS update. */
-	TK4C_LOG(&dsi->dev, "enable: step frequency select (%d Hz -> 0x83 = 0x%02x)\n",
-		 hz, hz == 60 ? 0x08 : 0x00);
-	tk4c_cmd(dsi, 0xF0, 0x5A, 0x5A);
-	tk4c_cmd(dsi, 0x83, hz == 60 ? 0x08 : 0x00);
-	tk4c_cmd(dsi, 0xF7, 0x2F);
-	tk4c_cmd(dsi, 0xF0, 0xA5, 0xA5);
+	TK4C_LOG(&dsi->dev, "enable: step frequency select\n");
+	tokay_send_frequency(ctx, hz);
 
 	TK4C_LOG(&dsi->dev, "enable: step DSC (%ux%u, %u slices, bpp %u)\n",
 		 tokay_tk4c_dsc.pic_width, tokay_tk4c_dsc.pic_height,
@@ -471,6 +587,8 @@ static int __tokay_panel_enable(struct drm_panel *panel)
 		return ret;
 
 	tokay_report_power_mode(ctx, "after display-on");
+	ctx->hbm = false;
+	ctx->enabled = true;
 	TK4C_LOG(&dsi->dev, "enable: full init done\n");
 
 	return 0;
@@ -480,9 +598,16 @@ static int tokay_panel_get_modes(struct drm_panel *panel,
 				 struct drm_connector *connector)
 {
 	struct tokay_panel *ctx = to_tokay_panel(panel);
+	const struct drm_edid *drm_edid;
 	unsigned int i;
 
 	ctx->connector = connector;
+
+	drm_edid = drm_edid_alloc(tokay_edid, sizeof(tokay_edid));
+	drm_edid_connector_update(connector, drm_edid);
+	drm_edid_free(drm_edid);
+	/* a no-op unless the DSIM found our refresh bridge and attached the property */
+	drm_connector_set_vrr_capable_property(connector, tokay_vrr);
 
 	for (i = 0; i < ARRAY_SIZE(tokay_modes); i++) {
 		struct drm_display_mode *mode;
@@ -505,9 +630,14 @@ static int tokay_panel_get_modes(struct drm_panel *panel,
 	connector->display_info.width_mm = tokay_modes[0].width_mm;
 	connector->display_info.height_mm = tokay_modes[0].height_mm;
 
-	TK4C_LOG(&ctx->dsi->dev, "get_modes: %zu modes, bpc 8, %ux%u mm, preferred_hz %d\n",
+	TK4C_LOG(&ctx->dsi->dev,
+		 "get_modes: %zu modes, bpc 8, %ux%u mm, preferred_hz %d, edid %s, vrr %d, range %u-%u Hz, hdr peak code %u\n",
 		 ARRAY_SIZE(tokay_modes), connector->display_info.width_mm,
-		 connector->display_info.height_mm, tokay_preferred_hz);
+		 connector->display_info.height_mm, tokay_preferred_hz,
+		 connector->edid_blob_ptr ? "set" : "none", tokay_vrr,
+		 connector->display_info.monitor_range.min_vfreq,
+		 connector->display_info.monitor_range.max_vfreq,
+		 connector->display_info.hdr_sink_metadata.hdmi_type1.max_cll);
 
 	return ARRAY_SIZE(tokay_modes);
 }
@@ -531,6 +661,44 @@ TOKAY_TRACED(tokay_panel_prepare)
 TOKAY_TRACED(tokay_panel_enable)
 TOKAY_TRACED(tokay_panel_disable)
 
+/* For the DSIM to find by our node, and change the refresh rate through. */
+struct tokay_refresh {
+	struct drm_bridge bridge;
+	struct tokay_panel *ctx;
+};
+
+/*
+ * With the panel on, only the refresh rate is new: send it and be done, no
+ * modeset. With it off, remember it for enable() to use.
+ */
+static void tokay_refresh_mode_set(struct drm_bridge *bridge,
+				   const struct drm_display_mode *mode,
+				   const struct drm_display_mode *adjusted)
+{
+	struct tokay_refresh *refresh =
+		container_of(bridge, struct tokay_refresh, bridge);
+	struct tokay_panel *ctx = refresh->ctx;
+	unsigned int hz = drm_mode_vrefresh(adjusted);
+
+	guard(mutex)(&ctx->lock);
+
+	if (hz != 60 && hz != 120) {
+		dev_warn(&ctx->dsi->dev, "tk4c: refresh bridge: ignoring %u Hz\n", hz);
+		return;
+	}
+
+	ctx->hz = hz;
+	TK4C_LOG(&ctx->dsi->dev, "refresh bridge: mode_set %u Hz (panel %s)\n", hz,
+		 ctx->enabled ? "on, switching live" : "off, enable() will apply it");
+
+	if (ctx->enabled)
+		tokay_send_frequency(ctx, hz);
+}
+
+static const struct drm_bridge_funcs tokay_refresh_funcs = {
+	.mode_set = tokay_refresh_mode_set,
+};
+
 static const struct drm_panel_funcs tokay_panel_funcs = {
 	.prepare = tokay_panel_prepare,
 	.unprepare = tokay_panel_unprepare,
@@ -541,11 +709,14 @@ static const struct drm_panel_funcs tokay_panel_funcs = {
 
 #define TOKAY_BRIGHTNESS_MAX		4095
 #define TOKAY_BRIGHTNESS_DEFAULT	1290
+/* Up to here the panel gives 1200 nits; the levels above are its HBM, to 1800. */
+#define TOKAY_BRIGHTNESS_NORMAL_MAX	3427
 
 static int __tokay_bl_update_status(struct backlight_device *bl)
 {
 	struct tokay_panel *ctx = bl_get_data(bl);
 	u16 brightness = backlight_get_brightness(bl);
+	int ret;
 
 	/*
 	 * Blank with ALL_PIXELS_OFF instead of a brightness of zero, as the
@@ -568,14 +739,26 @@ static int __tokay_bl_update_status(struct backlight_device *bl)
 		ctx->pixel_off = false;
 	}
 
-	return tk4c_log_ret(ctx->dsi, "set_display_brightness_large",
-			    mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, brightness));
+	/* HBM on before the levels that need it, off after they are gone */
+	if (tokay_hbm && ctx->enabled && !ctx->hbm &&
+	    brightness > TOKAY_BRIGHTNESS_NORMAL_MAX)
+		tokay_set_hbm(ctx, true);
+
+	ret = tk4c_log_ret(ctx->dsi, "set_display_brightness_large",
+			   mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, brightness));
+
+	if (ctx->enabled && ctx->hbm && brightness <= TOKAY_BRIGHTNESS_NORMAL_MAX)
+		tokay_set_hbm(ctx, false);
+
+	return ret;
 }
 
 static int tokay_bl_update_status(struct backlight_device *bl)
 {
 	struct tokay_panel *ctx = bl_get_data(bl);
 	int ret;
+
+	guard(mutex)(&ctx->lock);
 
 	TK4C_LOG(&ctx->dsi->dev, "backlight: update_status brightness %u pixel_off %d\n",
 		 backlight_get_brightness(bl), ctx->pixel_off);
@@ -596,7 +779,8 @@ static int tokay_panel_backlight_init(struct tokay_panel *ctx)
 	const struct backlight_properties props = {
 		.type = BACKLIGHT_RAW,
 		.brightness = TOKAY_BRIGHTNESS_DEFAULT,
-		.max_brightness = TOKAY_BRIGHTNESS_MAX,
+		.max_brightness = tokay_hbm ? TOKAY_BRIGHTNESS_MAX :
+						TOKAY_BRIGHTNESS_NORMAL_MAX,
 	};
 	struct backlight_device *bl;
 
@@ -616,6 +800,7 @@ static int tokay_panel_backlight_init(struct tokay_panel *ctx)
 static int tokay_panel_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
+	struct tokay_refresh *refresh;
 	struct tokay_panel *ctx;
 	int ret;
 
@@ -657,6 +842,23 @@ static int tokay_panel_probe(struct mipi_dsi_device *dsi)
 		 dsi->dsc ? "set" : "none");
 
 	ctx->panel.prepare_prev_first = true;
+
+	ret = devm_mutex_init(dev, &ctx->lock);
+	if (ret)
+		return ret;
+
+	/* the DSIM looks for this by our node when it attaches us */
+	refresh = devm_drm_bridge_alloc(dev, struct tokay_refresh, bridge,
+					&tokay_refresh_funcs);
+	if (IS_ERR(refresh))
+		return PTR_ERR(refresh);
+
+	refresh->ctx = ctx;
+	refresh->bridge.of_node = dev->of_node;
+	ret = devm_drm_bridge_add(dev, &refresh->bridge);
+	if (ret)
+		return ret;
+	TK4C_LOG(dev, "probe: refresh bridge registered\n");
 
 	ret = tokay_panel_backlight_init(ctx);
 	if (ret)
