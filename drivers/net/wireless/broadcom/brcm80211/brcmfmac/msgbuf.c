@@ -11,8 +11,6 @@
 #include <linux/types.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
-#include <linux/moduleparam.h>
-#include <linux/delay.h>
 
 #include <brcmu_utils.h>
 #include <brcmu_wifi.h>
@@ -26,11 +24,6 @@
 #include "bus.h"
 #include "tracepoint.h"
 
-
-static int brcmf_rxbufpost_max;
-module_param_named(rxbufpost_max, brcmf_rxbufpost_max, int, 0644);
-MODULE_PARM_DESC(rxbufpost_max,
-		 "Cap on posted RX buffers (0=firmware default). Lower frees the dongle lbuf pool under sustained RX.");
 
 #define MSGBUF_IOCTL_RESP_TIMEOUT		msecs_to_jiffies(2000)
 
@@ -54,44 +47,15 @@ MODULE_PARM_DESC(rxbufpost_max,
 #define MSGBUF_TYPE_RX_CMPLT			0x12
 #define MSGBUF_TYPE_LPBK_DMAXFER		0x13
 #define MSGBUF_TYPE_LPBK_DMAXFER_CMPLT		0x14
-#define MSGBUF_TYPE_FLOW_RING_RESUME		0x15
-#define MSGBUF_TYPE_FLOW_RING_RESUME_CMPLT	0x16
-#define MSGBUF_TYPE_FLOW_RING_SUSPEND		0x17
-#define MSGBUF_TYPE_FLOW_RING_SUSPEND_CMPLT	0x18
-#define MSGBUF_TYPE_INFO_BUF_POST		0x19
-#define MSGBUF_TYPE_INFO_BUF_CMPLT		0x1A
-#define MSGBUF_TYPE_H2D_RING_CREATE		0x1B
-#define MSGBUF_TYPE_D2H_RING_CREATE		0x1C
-#define MSGBUF_TYPE_H2D_RING_CREATE_CMPLT	0x1D
-#define MSGBUF_TYPE_D2H_RING_CREATE_CMPLT	0x1E
-#define MSGBUF_TYPE_H2D_RING_CONFIG		0x1F
-#define MSGBUF_TYPE_D2H_RING_CONFIG		0x20
-#define MSGBUF_TYPE_H2D_RING_CONFIG_CMPLT	0x21
-#define MSGBUF_TYPE_D2H_RING_CONFIG_CMPLT	0x22
 #define MSGBUF_TYPE_H2D_MAILBOX_DATA		0x23
 #define MSGBUF_TYPE_D2H_MAILBOX_DATA		0x24
-#define MSGBUF_TYPE_TIMSTAMP_BUFPOST		0x25
-#define MSGBUF_TYPE_HOSTTIMSTAMP		0x26
-#define MSGBUF_TYPE_HOSTTIMSTAMP_CMPLT		0x27
-#define MSGBUF_TYPE_FIRMWARE_TIMESTAMP		0x28
-#define MSGBUF_TYPE_SNAPSHOT_UPLOAD		0x29
-#define MSGBUF_TYPE_SNAPSHOT_CMPLT		0x2A
-#define MSGBUF_TYPE_H2D_RING_DELETE		0x2B
-#define MSGBUF_TYPE_D2H_RING_DELETE		0x2C
-#define MSGBUF_TYPE_H2D_RING_DELETE_CMPLT	0x2D
-#define MSGBUF_TYPE_D2H_RING_DELETE_CMPLT	0x2E
 
 #define NR_TX_PKTIDS				2048
-/* The firmware audits host packet ids against a per-ring map and traps on
- * anything outside it. Control posts (ioctl-response + event, on the control
- * submit ring) are audited against a 1024-id map; rx-data posts (rxpost ring)
- * against a separate, larger 8192-id map. So the control pool must stay <=1024,
- * while rx-data gets its own dedicated pool below. BCM4388 tolerated a shared
- * 2048 pool; BCM4390's per-ring audit traps on a control id >=1024, or when a
- * large rx-data fill overruns the shared pool and the failed alloc hands back
- * id 0. */
+/* The firmware checks packet ids against a map per ring and traps on one that
+ * is out of range. RX data has a map of its own that is larger than the one of
+ * the control ring, so its ids come from a separate pool.
+ */
 #define NR_RX_PKTIDS				1024
-/* Upper bound of the firmware's rx-data host-pktid audit map. */
 #define BRCMF_RXDATA_PKTID_MAP_MAX		8192
 
 #define BRCMF_IOCTL_REQ_PKTID			0xFFFE
@@ -112,7 +76,7 @@ MODULE_PARM_DESC(rxbufpost_max,
 
 #define BRCMF_MSGBUF_DELAY_TXWORKER_THRS	96
 #define BRCMF_MSGBUF_TRICKLE_TXWORKER_THRS	32
-#define BRCMF_MSGBUF_UPDATE_RX_PTR_THRS		8
+#define BRCMF_MSGBUF_UPDATE_RX_PTR_THRS		48
 
 #define BRCMF_MAX_TXSTATUS_WAIT_RETRIES		10
 
@@ -356,9 +320,6 @@ brcmf_msgbuf_init_pktids(u32 nr_array_entries,
 	struct brcmf_msgbuf_pktid *array;
 	struct brcmf_msgbuf_pktids *pktids;
 
-	/* The rx-data pool can hold thousands of entries; use kvcalloc so a large
-	 * pool does not depend on a high-order contiguous allocation. The array is
-	 * host bookkeeping only (never DMA'd), so virtually contiguous is fine. */
 	array = kvcalloc(nr_array_entries, sizeof(*array), GFP_KERNEL);
 	if (!array)
 		return NULL;
@@ -401,13 +362,7 @@ brcmf_msgbuf_alloc_pktid(struct device *dev,
 	do {
 		(*idx)++;
 		if (*idx == pktids->array_size)
-			/* Skip index 0: the dongle reserves packet id 0 as
-			 * an invalid id and traps if it is ever handed back
-			 * one on the wire. This only bites once more than
-			 * array_size buffers have been posted (e.g. the large
-			 * max_rxbufpost advertised by BCM4390 firmware), but
-			 * the id is invalid for every chip.
-			 */
+			/* the firmware takes packet id 0 for an invalid one */
 			*idx = 1;
 		if (array[*idx].allocated.counter == 0)
 			if (atomic_cmpxchg(&array[*idx].allocated, 0, 1) == 0)
@@ -712,12 +667,8 @@ brcmf_msgbuf_flowring_create_worker(struct brcmf_msgbuf *msgbuf,
 	}
 
 	create = (struct msgbuf_tx_flowring_create_req *)ret_ptr;
-	/* The control-submit ring slot is reused across messages, so zero the
-	 * whole work item before filling it. The dongle reads if_flags/tc/
-	 * priority/int_vector from this request to program the flowring's
-	 * hardware TX DMA; leaving them as stale ring bytes makes it
-	 * mis-configure the queue and PSM-assert TXDMA_QMISS on the first
-	 * frame. The vendor bcmdhd driver likewise zeroes these (if_flags=0).
+	/* The slot still holds an old message, and the firmware sets up
+	 * its DMA from fields that are not filled in below.
 	 */
 	memset(create, 0, sizeof(*create));
 	create->msg.msgtype = MSGBUF_TYPE_FLOW_RING_CREATE;
@@ -824,10 +775,7 @@ static void brcmf_msgbuf_txflow(struct brcmf_msgbuf *msgbuf, u16 flowid)
 			break;
 		}
 		skb_orphan(skb);
-		/* The work item carries a single data_buf_addr DMA-mapped with
-		 * dma_map_single() below, which covers only the skb's linear
-		 * part. A non-linear (paged) skb would leave its frags unmapped
-		 * and hand the dongle adjacent garbage. Flatten it first. */
+		/* only the linear part gets mapped below */
 		if (skb_linearize(skb)) {
 			bphy_err(drvr, "skb_linearize failed, dropping tx\n");
 			brcmu_pkt_buf_free_skb(skb);
@@ -851,13 +799,9 @@ static void brcmf_msgbuf_txflow(struct brcmf_msgbuf *msgbuf, u16 flowid)
 
 		tx_msghdr = (struct msgbuf_tx_msghdr *)ret_ptr;
 
-		/* Zero the whole work item first: txflow does not set msg.flags
-		 * (the H2D valid-phase/epoch byte), msg.rsvd0 or the trailing
-		 * rsvd0, so without this they retain stale data from the slot's
-		 * previous TX. At high throughput the ring slots recycle fast; a
-		 * stale valid-phase byte makes the firmware skip the work item as
-		 * not-yet-written -> silent TX stall -> ACKs stop -> RX flatlines
-		 * (the ~480 Mbps datapath wedge, WARN skb->next in txfinalize). */
+		/* The slot still holds an old message. Leftovers in its
+		 * flags make the firmware skip this one.
+		 */
 		memset(tx_msghdr, 0, sizeof(*tx_msghdr));
 		tx_msghdr->msg.msgtype = MSGBUF_TYPE_TX_POST;
 		tx_msghdr->msg.request_id = cpu_to_le32(pktid + 1);
@@ -982,16 +926,12 @@ brcmf_msgbuf_process_ioctl_complete(struct brcmf_msgbuf *msgbuf, void *buf)
 	pktid = le32_to_cpu(ioctl_resp->msg.request_id);
 	trans_id = le16_to_cpu(ioctl_resp->trans_id);
 
-	/* Replenish the consumed ioctl-response buffer regardless. */
 	if (msgbuf->cur_ioctlrespbuf)
 		msgbuf->cur_ioctlrespbuf--;
 	brcmf_msgbuf_rxbuf_ioctlresp_post(msgbuf);
 
-	/* The driver only ever has one ioctl outstanding. A completion whose
-	 * transaction id does not match the request in flight is stale (e.g.
-	 * a late response to a command that already timed out); waking the
-	 * waiter with it would hand back the wrong status. Drop it and free
-	 * its response buffer.
+	/* A response to a command that has timed out must not complete the one
+	 * that is waiting now.
 	 */
 	if (trans_id != (u16)msgbuf->reqid) {
 		struct sk_buff *skb;
@@ -1328,14 +1268,9 @@ brcmf_msgbuf_process_rx_complete(struct brcmf_msgbuf *msgbuf, void *buf)
 		ifp = msgbuf->drvr->mon_if;
 
 		if (!ifp) {
-			/* The firmware hands up a copy of the management
-			 * frames it exchanges while associating, whether or
-			 * not anything asked for them. With no monitor
-			 * interface there is nowhere to put an 802.11 frame,
-			 * so drop it -- but quietly. Measured on a BCM4390:
-			 * 25 of these per association attempt, and an
-			 * unthrottled error per packet in the RX path costs
-			 * far more than the frames are worth.
+			/* The firmware passes up management frames while
+			 * associating, asked for or not. There is no interface to
+			 * deliver them to without a monitor.
 			 */
 			brcmf_dbg(MSGBUF, "802.11 frame with no monitor if\n");
 			brcmu_pkt_buf_free_skb(skb);
@@ -1457,7 +1392,6 @@ static void brcmf_msgbuf_process_d2h_mailbox_data(struct brcmf_msgbuf *msgbuf,
 	brcmf_bus_d2h_mb_rx(drvr->bus_if, le32_to_cpu(d2h_mb_data->data));
 }
 
-
 static void brcmf_msgbuf_process_msgtype(struct brcmf_msgbuf *msgbuf, void *buf)
 {
 	struct brcmf_pub *drvr = msgbuf->drvr;
@@ -1511,114 +1445,6 @@ static void brcmf_msgbuf_process_msgtype(struct brcmf_msgbuf *msgbuf, void *buf)
 }
 
 
-/* D2H completion "DMA-landed" sync -- the per-completion epoch/XORCSUM wait the
- * vendor DHD does on every D2H completion (brcmfmac historically did none). On
- * this coherent-DMA SoC the completion write-index can still be observed before
- * the item payload DMA lands (two unordered device DMA writes), so consuming the
- * item the instant the index moves can read a torn completion (stale pktid/len),
- * free the wrong rx buffer, and diverge host/firmware rx-buffer accounting until
- * the firmware parks its RX DMA -- the sustained-download wedge. */
-static int brcmf_d2h_sync;
-module_param_named(d2h_sync, brcmf_d2h_sync, int, 0644);
-MODULE_PARM_DESC(d2h_sync, "D2H completion DMA-landed wait: 0=off (default), 1=on (wait; drop a never-landing item), 2=diagnostic (wait+count, never drop). Set at module load.");
-
-/* Diagnostic tallies (d2h_sync>=1): completions valid on the first read (clean),
- * valid only after spinning for the item DMA (torn-recovered), or never valid
- * within the retry budget (stuck = a genuinely torn/lost item). */
-static atomic_t brcmf_d2h_clean = ATOMIC_INIT(0);
-static atomic_t brcmf_d2h_torn = ATOMIC_INIT(0);
-static atomic_t brcmf_d2h_stuck = ATOMIC_INIT(0);
-
-/* Retry budget for the D2H completion-sync wait: the torn message normally
- * lands within a few relax cycles; the stepped udelay covers the rare case where
- * another bus master is holding the DDR port (matches the vendor DHD tunables). */
-#define BRCMF_D2H_SYNC_TRIES	512
-#define BRCMF_D2H_SYNC_STEPS	5
-
-static u32 brcmf_msgbuf_xor32(const void *buf, int nwords)
-{
-	const volatile __le32 *w = buf;
-	u32 x = 0;
-
-	while (nwords-- > 0) {
-		__le32 v = *w++;
-
-		x ^= le32_to_cpu(v);
-	}
-	return x;
-}
-
-/* Wait for a D2H completion's item DMA to fully land before it is consumed.
- *
- * The BCM4390 firmware advertises D2H_SYNC_XORCSUM: for every completion it
- * stamps the cmn_msg_hdr epoch byte (offset 3) with seqnum % 253 and sets the
- * item's last word so the 32-bit XOR over the whole item is zero -- but only
- * after the entire message has DMA'd into host memory. The completion
- * write-index update can be observed before that item DMA lands (two separate,
- * unordered device DMA writes -- true even on coherent memory), so consuming the
- * item the instant the index moves reads a torn, half-written completion (wrong
- * msg_type / pktid / length). The vendor DHD (dhd_prot_d2h_sync_xorcsum) always
- * waits for the epoch+XOR to validate; brcmfmac never did. dma_rmb() each spin
- * so the CPU re-observes the dongle's writes in order (the earlier attempt used
- * a bare cpu_relax(), which on this SoC never re-saw the landed item -> it
- * livelocked on VALID completions and dropped them, which is why enabling it
- * made the wedge worse).
- *
- * Returns 0 = clean (valid on the first read), 1 = torn-but-recovered (valid
- * after spinning), -1 = stuck (never valid within the budget). ring->seqnum is
- * advanced exactly once on every path so the per-ring epoch stays lockstep with
- * the dongle.
- */
-static int brcmf_msgbuf_d2h_sync(struct brcmf_commonring *ring, void *msg)
-{
-	u8 want = ring->seqnum % BRCMF_D2H_EPOCH_MODULO;
-	int nwords = ring->item_len / sizeof(u32);
-	const volatile u8 *hdr = msg;
-	u32 step, tries;
-
-	if (brcmf_d2h_sync == 2) {
-		static u32 diag_tick;
-
-		if ((++diag_tick & 0xffff) == 0)
-			pr_info("brcmfmac: D2H diag clean=%d torn=%d stuck=%d\n",
-				atomic_read(&brcmf_d2h_clean),
-				atomic_read(&brcmf_d2h_torn),
-				atomic_read(&brcmf_d2h_stuck));
-	}
-
-	for (step = 1; step <= BRCMF_D2H_SYNC_STEPS; step++) {
-		for (tries = 0; tries < BRCMF_D2H_SYNC_TRIES; tries++) {
-			/* observe the dongle's coherent item DMA in order */
-			dma_rmb();
-			/* epoch lands first; only then is the XOR meaningful */
-			if (hdr[3] == want &&
-			    brcmf_msgbuf_xor32(msg, nwords) == 0) {
-				ring->seqnum++;
-				if (step == 1 && tries == 0) {
-					atomic_inc(&brcmf_d2h_clean);
-					return 0;
-				}
-				atomic_inc(&brcmf_d2h_torn);
-				return 1;
-			}
-			cpu_relax();
-		}
-		udelay(step * 100);
-	}
-	/* Stuck. Dump enough to tell a real torn DMA (garbage msgtype, nonzero
-	 * xor) apart from an epoch/seqnum desync (valid msgtype, epoch off by a
-	 * fixed delta). */
-	atomic_inc(&brcmf_d2h_stuck);
-	pr_err_ratelimited("brcmfmac: D2H sync stuck itemlen=%u want_epoch=%u got_epoch=%u msgtype=0x%02x xor=0x%08x seqnum=%u clean=%d torn=%d stuck=%d\n",
-			   ring->item_len, want, hdr[3], hdr[0],
-			   brcmf_msgbuf_xor32(msg, nwords), ring->seqnum,
-			   atomic_read(&brcmf_d2h_clean),
-			   atomic_read(&brcmf_d2h_torn),
-			   atomic_read(&brcmf_d2h_stuck));
-	ring->seqnum++;
-	return -1;
-}
-
 static void brcmf_msgbuf_process_rx(struct brcmf_msgbuf *msgbuf,
 				    struct brcmf_commonring *commonring)
 {
@@ -1633,21 +1459,8 @@ again:
 
 	processed = 0;
 	while (count) {
-		if (!brcmf_d2h_sync) {
-			/* sync off (default): consume the instant the index moves */
-			brcmf_msgbuf_process_msgtype(msgbuf,
-						     buf + msgbuf->rx_dataoffset);
-		} else {
-			int st = brcmf_msgbuf_d2h_sync(commonring, buf);
-
-			/* d2h_sync=1: a stuck item (st<0) never fully landed --
-			 * drop it so a half-written pktid is never consumed
-			 * (seqnum was already advanced inside the sync).
-			 * d2h_sync=2: diagnostic -- always process, just tally. */
-			if (st >= 0 || brcmf_d2h_sync == 2)
-				brcmf_msgbuf_process_msgtype(msgbuf,
-						     buf + msgbuf->rx_dataoffset);
-		}
+		brcmf_msgbuf_process_msgtype(msgbuf,
+					     buf + msgbuf->rx_dataoffset);
 		buf += brcmf_commonring_len_item(commonring);
 		processed++;
 		if (processed == BRCMF_MSGBUF_UPDATE_RX_PTR_THRS) {
@@ -1692,12 +1505,8 @@ int brcmf_proto_msgbuf_rx_trigger(struct device *dev)
 			brcmf_msgbuf_schedule_txdata(msgbuf, flowid, true);
 	}
 
-	/* Top up the rx buffer ring unconditionally. Reposting is otherwise only
-	 * driven off rx completions; under a high-rate burst the firmware can
-	 * drain the rxpost ring faster than the on-completion repost refills it,
-	 * and once it is empty the firmware has nothing to DMA rx into -> it stops
-	 * posting completions -> the repost never runs again -> rx deadlocks.
-	 * Refilling on every trigger (irq or the poll fallback below) breaks that.
+	/* Buffers are otherwise only posted on RX completions, and there won't
+	 * be any more of those once the firmware has run out of buffers.
 	 */
 	brcmf_msgbuf_rxbuf_data_fill(msgbuf);
 
@@ -1772,37 +1581,32 @@ void brcmf_msgbuf_delete_flowring(struct brcmf_pub *drvr, u16 flowid)
 	}
 }
 
-
 int brcmf_msgbuf_h2d_mb_write(struct brcmf_pub *drvr, u32 data)
 {
-	struct brcmf_msgbuf *msgbuf = (struct brcmf_msgbuf *)drvr->proto->pd;
+	struct brcmf_msgbuf *msgbuf = drvr->proto->pd;
 	struct brcmf_commonring *commonring;
 	struct msgbuf_h2d_mailbox_data *request;
-	void *ret_ptr;
 	int err;
 
 	commonring = msgbuf->commonrings[BRCMF_H2D_MSGRING_CONTROL_SUBMIT];
 	brcmf_commonring_lock(commonring);
-	ret_ptr = brcmf_commonring_reserve_for_write(commonring);
-	if (!ret_ptr) {
+	request = brcmf_commonring_reserve_for_write(commonring);
+	if (!request) {
 		bphy_err(drvr, "Failed to reserve space in commonring\n");
 		brcmf_commonring_unlock(commonring);
 		return -ENOMEM;
 	}
 
-	request = (struct msgbuf_h2d_mailbox_data *)ret_ptr;
+	memset(request, 0, sizeof(*request));
 	request->msg.msgtype = MSGBUF_TYPE_H2D_MAILBOX_DATA;
-	request->msg.ifidx = -1;
-	request->msg.flags = 0;
-	request->msg.request_id = 0;
-	request->data = data;
+	request->msg.ifidx = 0xff;
+	request->data = cpu_to_le32(data);
 
 	err = brcmf_commonring_write_complete(commonring);
 	brcmf_commonring_unlock(commonring);
 
 	return err;
 }
-
 
 #ifdef DEBUG
 static int brcmf_msgbuf_stats_read(struct seq_file *seq, void *data)
@@ -1935,37 +1739,11 @@ int brcmf_proto_msgbuf_attach(struct brcmf_pub *drvr)
 	msgbuf->rx_dataoffset = if_msgbuf->rx_dataoffset;
 	msgbuf->max_rxbufpost = if_msgbuf->max_rxbufpost;
 
-	/* The dongle holds an lbuf from its shared pool for every RX buffer the
-	 * host posts. This firmware advertises ~6783, which pins most of the pool
-	 * and leaves too little for in-flight RX/reorder + TX ACKs under sustained
-	 * download -- the pool starves and the datapath silently wedges. Cap the
-	 * posted count (module param) to hand the pool back; the 2ms poll worker
-	 * reposts fast enough that a smaller ring does not drain empty. */
-	if (brcmf_rxbufpost_max > 0 &&
-	    msgbuf->max_rxbufpost > (u32)brcmf_rxbufpost_max)
-		msgbuf->max_rxbufpost = brcmf_rxbufpost_max;
-
 	msgbuf->max_ioctlrespbuf = BRCMF_MSGBUF_MAX_IOCTLRESPBUF_POST;
 	msgbuf->max_eventbuf = BRCMF_MSGBUF_MAX_EVENTBUF_POST;
 
-	/* rx-data buffers use their own packet-id pool (below), audited by the
-	 * firmware against an 8192-id map; control (event + ioctl-response) uses
-	 * the separate rx_pktids pool audited against a 1024-id map. Bound the
-	 * rx-data fill to its map so a large advertised max_rxbufpost never hands
-	 * the dongle an id outside it. */
-	if (msgbuf->max_rxbufpost > BRCMF_RXDATA_PKTID_MAP_MAX - 1)
-		msgbuf->max_rxbufpost = BRCMF_RXDATA_PKTID_MAP_MAX - 1;
-
-	/* Headroom: a consumed rx buffer still holds its pktid until the host
-	 * drains its rx-completion (get_pktid frees it in process_rx_complete),
-	 * yet the on-completion repost allocates a fresh pktid for the refill
-	 * BEFORE that free runs. So concurrent pktid usage under a sustained rx
-	 * burst is max_rxbufpost + the in-flight-completion depth, not just
-	 * max_rxbufpost. Sizing the pool to max_rxbufpost+1 (zero headroom) then
-	 * fails every refill at the ceiling -> a quarter-second storm of
-	 * "No PKTID available !!" and stalled reposts. Size the pool to the full
-	 * firmware-audited 8192-id map so BCM4390's ~6783 posted buffers leave
-	 * ~1408 ids of headroom for the completion pipeline. */
+	msgbuf->max_rxbufpost = min(msgbuf->max_rxbufpost,
+				    BRCMF_RXDATA_PKTID_MAP_MAX - 1);
 
 	msgbuf->tx_pktids = brcmf_msgbuf_init_pktids(NR_TX_PKTIDS,
 						     DMA_TO_DEVICE);
@@ -1975,8 +1753,14 @@ int brcmf_proto_msgbuf_attach(struct brcmf_pub *drvr)
 						     DMA_BIDIRECTIONAL);
 	if (!msgbuf->rx_pktids)
 		goto fail;
-	msgbuf->rxdata_pktids = brcmf_msgbuf_init_pktids(BRCMF_RXDATA_PKTID_MAP_MAX,
-							 DMA_FROM_DEVICE);
+
+	/* A buffer keeps its id until its completion has been handled, by when
+	 * a new one may have been posted in its place. Leave room for those.
+	 */
+	msgbuf->rxdata_pktids =
+		brcmf_msgbuf_init_pktids(min(2 * msgbuf->max_rxbufpost,
+					     BRCMF_RXDATA_PKTID_MAP_MAX),
+					 DMA_FROM_DEVICE);
 	if (!msgbuf->rxdata_pktids)
 		goto fail;
 
