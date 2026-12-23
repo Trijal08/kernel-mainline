@@ -954,10 +954,11 @@
 			 * control -- with a passive delay of 0 the budget would
 			 * only be recomputed on crossings. The core polls only
 			 * while a passive trip is crossed, so idle stays
-			 * interrupt-driven.
+			 * interrupt-driven. 25 ms is the vendor's period; the
+			 * die can heat by tens of degrees within seconds.
 			 */
 			polling-delay = <0>;
-			polling-delay-passive = <100>;
+			polling-delay-passive = <25>;
 			thermal-sensors = <&tmu_top 0>;
 			sustainable-power = <1200>;
 
@@ -990,6 +991,11 @@
 				 * Holding the die at 70 C as a stand-in for skin is no
 				 * longer needed either: there is a real skin zone now,
 				 * on the thermistor beside the case.
+				 *
+				 * 115 C is a hot trip, as in the vendor device
+				 * tree, and not a critical one: a short burst
+				 * can touch it, and a critical trip powers the
+				 * device off on a single reading.
 				 */
 				big_switch_on: switch-on {
 					temperature = <70000>;
@@ -1003,10 +1009,10 @@
 					type = "passive";
 				};
 
-				big_crit: critical {
+				big_hot: hot {
 					temperature = <115000>;
-					hysteresis = <1000>;
-					type = "critical";
+					hysteresis = <3000>;
+					type = "hot";
 				};
 			};
 
@@ -1021,7 +1027,7 @@
 		mid-thermal {
 			/* Interrupt-driven until switch-on; see big-thermal. */
 			polling-delay = <0>;
-			polling-delay-passive = <100>;
+			polling-delay-passive = <25>;
 			thermal-sensors = <&tmu_top 1>;
 			/*
 			 * Measured ~1500 mW full-tilt (ODPM, all-core load); MID
@@ -1044,10 +1050,10 @@
 					type = "passive";
 				};
 
-				mid_crit: critical {
+				mid_hot: hot {
 					temperature = <115000>;
-					hysteresis = <1000>;
-					type = "critical";
+					hysteresis = <3000>;
+					type = "hot";
 				};
 			};
 
@@ -1062,7 +1068,7 @@
 		little-thermal {
 			/* Interrupt-driven until switch-on; see big-thermal. */
 			polling-delay = <0>;
-			polling-delay-passive = <100>;
+			polling-delay-passive = <25>;
 			thermal-sensors = <&tmu_top 2>;
 			/*
 			 * Measured ~1000 mW full-tilt (ODPM, all-core load -- the
@@ -1086,10 +1092,10 @@
 					type = "passive";
 				};
 
-				little_crit: critical {
+				little_hot: hot {
 					temperature = <115000>;
-					hysteresis = <1000>;
-					type = "critical";
+					hysteresis = <3000>;
+					type = "hot";
 				};
 			};
 
@@ -1102,8 +1108,8 @@
 		};
 
 		/*
-		 * Throttle temps are downstream's (throttle 90 C, and a 115 C
-		 * critical backstop matching the CPU zones).  The sensor reads
+		 * Trip temperatures are downstream's, with the same 115 C hot
+		 * trip as the CPU zones.  The sensor reads
 		 * live at all times because pd_g3d is samsung,always-on, so
 		 * there is no collapsed-domain reading to guard against.
 		 *
@@ -1125,7 +1131,7 @@
 		g3d-thermal {
 			/* Interrupt-driven until switch-on; see big-thermal. */
 			polling-delay = <0>;
-			polling-delay-passive = <100>;
+			polling-delay-passive = <25>;
 			thermal-sensors = <&tmu_sub 0>;
 			sustainable-power = <473>;
 
@@ -1143,10 +1149,10 @@
 					type = "passive";
 				};
 
-				g3d_crit: critical {
+				g3d_hot: hot {
 					temperature = <115000>;
-					hysteresis = <1000>;
-					type = "critical";
+					hysteresis = <3000>;
+					type = "hot";
 				};
 			};
 
