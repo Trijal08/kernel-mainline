@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: ISC
 /*
- * Copyright (c) 2026 Broadcom
+ * Copyright (c) 2026 Trijal Saha
  *
- * Neighbor Awareness Networking (Wi-Fi Aware), exposed through the cfg80211
- * NAN interface. The firmware carries the NAN engine behind the "nan" iovar,
- * which takes a batch of sub-commands; this brings the engine up and down,
- * configures it, and publishes or subscribes to services on it, turning the
- * firmware's NAN events back into cfg80211 ones.
- *
- * Every command here is confirmed accepted by a BCM4390. The discovery match
- * and follow-up events are built to the same ABI but can only be seen with a
- * second Wi-Fi Aware device in range.
+ * Neighbor Awareness Networking (Wi-Fi Aware) on top of the "nan" iovar.
  */
 
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/list.h>
+#include <linux/unaligned.h>
 #include <net/cfg80211.h>
 
 #include "core.h"
@@ -25,12 +18,9 @@
 #include "cfg80211.h"
 #include "feature.h"
 #include "nan.h"
+#include "xtlv.h"
 
-/* The "nan" iovar takes a bcm_iov_batch_buf: a version carrying the batch
- * marker, a count of sub-commands, and the sub-commands themselves. Each
- * sub-command is an id, a length that includes its options word, the options
- * (the firmware wants its inner data 32-bit aligned), and the data.
- */
+/* the "nan" iovar takes a list of sub-commands, marked in the version */
 #define BRCMF_NAN_IOV_BATCH_MASK	0x8000
 #define BRCMF_NAN_IOCTL_VERSION		0x2
 #define BRCMF_NAN_BATCH_VERSION		(BRCMF_NAN_IOV_BATCH_MASK | \
@@ -93,16 +83,6 @@ struct brcmf_nan_subcmd_le {
 	u8 data[];
 };
 
-/* a bare BCM xTLV: id, length, data. This is the carrier for the fields
- * nested inside a sub-command's data (e.g. a publish's service info), where
- * there is no options word -- unlike the outer sub-command above.
- */
-struct brcmf_nan_xtlv_le {
-	__le16 id;
-	__le16 len;
-	u8 data[];
-};
-
 /**
  * struct brcmf_nan_sd_params_le - publish/subscribe parameters
  * @length: length including the optional TLVs
@@ -127,26 +107,21 @@ struct brcmf_nan_sd_params_le {
 	u8 optional[];
 };
 
-/* WL_NAN_CMD_ELECTION_METRICS_CONFIG payload: the firmware wants the whole
- * four-byte structure, in this field order. A short one is the wrong length
- * and the firmware refuses the entire batch it rides in.
- */
+/* data of BRCMF_NAN_CMD_ELECTION_METRICS */
 struct brcmf_nan_election_metric_le {
 	u8 random_factor;
 	u8 master_pref;
 	u8 pad[2];
 };
 
-/* WL_NAN_CMD_SYNC_SOCIAL_CHAN payload: the discovery channels. A zero 5 GHz
- * channel leaves discovery on 2.4 GHz only.
- */
+/* data of BRCMF_NAN_CMD_SYNC_SOCIAL_CHAN, no 5 GHz if @chan_5g is zero */
 struct brcmf_nan_social_chan_le {
 	u8 chan_2g;
 	u8 chan_5g;
 	__le16 pad;
 };
 
-/* a discovery-result event: a subscriber matched a publisher */
+/* data of BRCMF_NAN_EVENT_DISCOVERY_RESULT */
 struct brcmf_nan_ev_disc_result_le {
 	u8 pub_id;
 	u8 sub_id;
@@ -154,7 +129,7 @@ struct brcmf_nan_ev_disc_result_le {
 	u8 opt_tlvs[];
 };
 
-/* a terminated event: a function ended */
+/* data of BRCMF_NAN_EVENT_TERMINATED */
 struct brcmf_nan_ev_terminated_le {
 	u8 instance_id;
 	u8 reason;
@@ -243,18 +218,11 @@ static int brcmf_nan_configure(struct brcmf_if *ifp,
 
 	brcmf_nan_buf_init(&b);
 
-	/* the master preference, with a zero random factor, as one election
-	 * metrics config
-	 */
 	metric.master_pref = conf->master_pref;
 	brcmf_nan_buf_add(&b, BRCMF_NAN_CMD_ELECTION_METRICS, &metric,
 			  sizeof(metric));
 
-	/* Discovery stays on the 2.4 GHz social channel by default, which the
-	 * firmware takes care of; only when a 5/6 GHz band is asked for do we
-	 * add the 5 GHz social channel. (The firmware has no plain band
-	 * selector iovar -- the social-channel set is how the band is chosen.)
-	 */
+	/* the firmware uses only the 2.4 GHz channel by default */
 	if (conf->bands & (BIT(NL80211_BAND_5GHZ) | BIT(NL80211_BAND_6GHZ))) {
 		struct brcmf_nan_social_chan_le chans = {};
 
@@ -315,6 +283,8 @@ void brcmf_nan_stop(struct wiphy *wiphy, struct wireless_dev *wdev)
 	struct brcmf_if *ifp = cfg->nan.vif->ifp;
 	struct brcmf_nan_func *func, *tmp;
 
+	guard(mutex)(&cfg->nan.lock);
+
 	list_for_each_entry_safe(func, tmp, &cfg->nan.funcs, list)
 		brcmf_nan_free_func(func);
 
@@ -329,9 +299,6 @@ int brcmf_nan_change_conf(struct wiphy *wiphy, struct wireless_dev *wdev,
 	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
 	struct brcmf_if *ifp = cfg->nan.vif->ifp;
 
-	/* both the master preference and the bands are carried in the one
-	 * config this builds, so a change to either re-sends it
-	 */
 	if (changes & (CFG80211_NAN_CONF_CHANGED_PREF |
 		       CFG80211_NAN_CONF_CHANGED_BANDS))
 		return brcmf_nan_configure(ifp, conf);
@@ -368,10 +335,11 @@ int brcmf_nan_add_func(struct wiphy *wiphy, struct wireless_dev *wdev,
 	struct brcmf_nan_sd_params_le *p;
 	struct brcmf_nan_func *func;
 	struct brcmf_nan_buf b;
-	u8 params[sizeof(*p) + sizeof(struct brcmf_nan_xtlv_le) + 0xff];
+	u8 params[sizeof(*p) + sizeof(struct brcmf_xtlv) + U8_MAX + 1];
 	u32 flags = 0;
 	u16 cmd, svclen = 0;
 	u8 instance;
+	int err;
 
 	switch (nan_func->type) {
 	case NL80211_NAN_FUNC_PUBLISH:
@@ -390,11 +358,10 @@ int brcmf_nan_add_func(struct wiphy *wiphy, struct wireless_dev *wdev,
 		cmd = BRCMF_NAN_CMD_SD_SUBSCRIBE;
 		break;
 	default:
-		/* a follow-up is a transmit in reply to a match, not a
-		 * standing function; it is not offered here
-		 */
 		return -EOPNOTSUPP;
 	}
+
+	guard(mutex)(&cfg->nan.lock);
 
 	instance = brcmf_nan_alloc_instance(cfg);
 	if (!instance)
@@ -404,9 +371,6 @@ int brcmf_nan_add_func(struct wiphy *wiphy, struct wireless_dev *wdev,
 	if (!func)
 		return -ENOMEM;
 
-	/* the sub-command data is the fixed parameters, and where present the
-	 * service-specific info as one appended TLV
-	 */
 	p = (struct brcmf_nan_sd_params_le *)params;
 	memset(params, 0, sizeof(params));
 	memcpy(p->svc_hash, nan_func->service_id, BRCMF_NAN_SVC_HASH_LEN);
@@ -417,26 +381,25 @@ int brcmf_nan_add_func(struct wiphy *wiphy, struct wireless_dev *wdev,
 			     BRCMF_NAN_TTL_UNTIL_CANCEL);
 
 	if (nan_func->serv_spec_info_len) {
-		struct brcmf_nan_xtlv_le *tlv = (void *)p->optional;
-
-		tlv->id = cpu_to_le16(BRCMF_NAN_XTLV_SD_SVC_INFO);
-		tlv->len = cpu_to_le16(nan_func->serv_spec_info_len);
-		memcpy(tlv->data, nan_func->serv_spec_info,
-		       nan_func->serv_spec_info_len);
-		svclen = round_up(sizeof(*tlv) + nan_func->serv_spec_info_len,
-				  4);
+		brcmf_xtlv_pack_header((struct brcmf_xtlv *)p->optional,
+				       BRCMF_NAN_XTLV_SD_SVC_INFO,
+				       nan_func->serv_spec_info_len,
+				       nan_func->serv_spec_info,
+				       BRCMF_XTLV_OPTION_ALIGN32);
+		svclen = brcmf_xtlv_data_size(nan_func->serv_spec_info_len,
+					      BRCMF_XTLV_OPTION_ALIGN32);
 	}
 
 	p->length = cpu_to_le16(sizeof(*p) + svclen);
 
 	brcmf_nan_buf_init(&b);
 	brcmf_nan_buf_add(&b, cmd, p, sizeof(*p) + svclen);
-	if (brcmf_nan_buf_set(ifp, &b)) {
+	err = brcmf_nan_buf_set(ifp, &b);
+	if (err) {
 		kfree(func);
-		return -EINVAL;
+		return err;
 	}
 
-	/* keep the function; the instance id is the driver's answer */
 	nan_func->instance_id = instance;
 	func->instance_id = instance;
 	func->cfg_func = nan_func;
@@ -452,6 +415,8 @@ void brcmf_nan_del_func(struct wiphy *wiphy, struct wireless_dev *wdev,
 	struct brcmf_nan_func *func;
 	u16 cmd;
 
+	guard(mutex)(&cfg->nan.lock);
+
 	list_for_each_entry(func, &cfg->nan.funcs, list) {
 		if (func->cfg_func->cookie != cookie)
 			continue;
@@ -465,26 +430,45 @@ void brcmf_nan_del_func(struct wiphy *wiphy, struct wireless_dev *wdev,
 	}
 }
 
-/* a discovery result: report the match to userspace */
+static void brcmf_nan_find_svc_info(const u8 *buf, u32 buflen,
+				    struct cfg80211_nan_match_params *match)
+{
+	u16 id, datalen;
+	u32 len;
+
+	while (buflen >= sizeof(struct brcmf_xtlv)) {
+		id = get_unaligned_le16(buf);
+		datalen = get_unaligned_le16(buf + 2);
+		len = sizeof(struct brcmf_xtlv) + datalen;
+		if (len > buflen)
+			return;
+
+		if (id == BRCMF_NAN_XTLV_SD_SVC_INFO) {
+			match->info = buf + sizeof(struct brcmf_xtlv);
+			match->info_len = min(datalen, U8_MAX);
+			return;
+		}
+
+		len = min(round_up(len, 4), buflen);
+		buf += len;
+		buflen -= len;
+	}
+}
+
 static void brcmf_nan_rx_match(struct brcmf_cfg80211_info *cfg,
 			       struct wireless_dev *wdev, void *data, u32 len)
 {
 	struct brcmf_nan_ev_disc_result_le *ev = data;
 	struct cfg80211_nan_match_params match = {};
-	u32 hdr = sizeof(*ev);
 
-	if (len < hdr)
+	if (len < sizeof(*ev))
 		return;
 
 	match.type = NL80211_NAN_FUNC_SUBSCRIBE;
 	match.inst_id = ev->sub_id;
 	match.peer_inst_id = ev->pub_id;
 	match.addr = ev->pub_mac;
-	/* any service-specific info the publisher sent trails the header */
-	if (len > hdr) {
-		match.info = ev->opt_tlvs;
-		match.info_len = len - hdr;
-	}
+	brcmf_nan_find_svc_info(ev->opt_tlvs, len - sizeof(*ev), &match);
 
 	cfg80211_nan_match(wdev, &match, GFP_KERNEL);
 }
@@ -512,6 +496,8 @@ static void brcmf_nan_rx_terminated(struct brcmf_cfg80211_info *cfg,
 
 	if (len < sizeof(*ev))
 		return;
+
+	guard(mutex)(&cfg->nan.lock);
 
 	list_for_each_entry(func, &cfg->nan.funcs, list) {
 		if (func->instance_id != ev->instance_id)
@@ -562,10 +548,7 @@ struct wireless_dev *brcmf_nan_add_vif(struct wiphy *wiphy, const char *name)
 	if (IS_ERR(vif))
 		return (struct wireless_dev *)vif;
 
-	/* NAN has no firmware interface of its own; it runs on the primary
-	 * one, so the management wdev borrows its interface and address. The
-	 * wdev itself is registered by nl80211 once this returns.
-	 */
+	/* the firmware runs NAN on the primary interface */
 	vif->ifp = brcmf_get_ifp(cfg->pub, 0);
 	memcpy(vif->wdev.address, vif->ifp->mac_addr, ETH_ALEN);
 	cfg->nan.vif = vif;
@@ -589,6 +572,7 @@ int brcmf_nan_del_vif(struct wiphy *wiphy, struct wireless_dev *wdev)
 
 void brcmf_nan_init(struct brcmf_cfg80211_info *cfg)
 {
+	mutex_init(&cfg->nan.lock);
 	INIT_LIST_HEAD(&cfg->nan.funcs);
 }
 
@@ -596,18 +580,9 @@ void brcmf_nan_attach(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp)
 {
 	struct wiphy *wiphy = cfg_to_wiphy(cfg);
 
-	/* Bringing the engine up to ask it its version is a configuration the
-	 * firmware only accepts once the device is up, which it is not yet
-	 * here. The firmware capability list, read while the features are
-	 * probed, already says whether NAN is there, so go by that.
-	 */
 	if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_NAN))
 		return;
 
-	/* The NL80211_IFTYPE_NAN interface mode and its slot in the interface
-	 * combination are set up together in brcmf_setup_ifmodes(); here we
-	 * only advertise the bands the NAN engine operates on.
-	 */
 	wiphy->nan_supported_bands = BIT(NL80211_BAND_2GHZ) |
 				     BIT(NL80211_BAND_5GHZ);
 	brcmf_dbg(INFO, "NAN enabled\n");

@@ -1,13 +1,12 @@
 /* SPDX-License-Identifier: ISC */
 /*
- * Copyright (c) 2026 Broadcom
- *
- * Fine Timing Measurement (802.11mc) exposed to userspace as cfg80211 peer
- * measurement (NL80211_PMSR_TYPE_FTM). The wire ABI of the firmware "proxd"
- * iovar it is built on is private to ftm.c.
+ * Copyright (c) 2026 Trijal Saha
  */
+
 #ifndef BRCMFMAC_FTM_H
 #define BRCMFMAC_FTM_H
+
+#include <linux/mutex.h>
 
 struct brcmf_cfg80211_info;
 struct brcmf_if;
@@ -17,14 +16,16 @@ struct wiphy;
 struct wireless_dev;
 
 /**
- * struct brcmf_ftm - in-flight peer measurement state
+ * struct brcmf_ftm - peer measurement state
  *
- * @req: the cfg80211 request currently being measured, NULL when idle
- * @reported: how many peers have reported, the request completes at n_peers
+ * @lock: protects the other members.
+ * @req: the request that is being measured, NULL when idle.
+ * @pending: peers of @req without a final result, by index.
  */
 struct brcmf_ftm {
+	struct mutex lock;
 	struct cfg80211_pmsr_request *req;
-	unsigned int reported;
+	unsigned long pending;
 };
 
 void brcmf_ftm_attach(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp);
