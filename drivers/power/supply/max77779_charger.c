@@ -1118,6 +1118,17 @@ static int max77779_charger_probe(struct platform_device *pdev)
 	if (ret)
 		goto relock;
 
+	/*
+	 * The fast-charge timer counts from when the input is attached and
+	 * turns charging off for good once it expires, full battery or not. A
+	 * phone left on its charger overnight always gets there, so rely on the
+	 * charge profile and the top-off current to end the charge instead.
+	 */
+	ret = regmap_clear_bits(chg->regmap, MAX77779_CHGR_REG_CHG_CNFG_01,
+				MAX77779_CHGR_REG_CHG_CNFG_01_FCHGTIME);
+	if (ret)
+		goto relock;
+
 	ret = unlock_prot_regs(chg, false);
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to relock CHGPROT\n");
