@@ -104,12 +104,12 @@
 		};
 	};
 
-	/* Its focus actuator: on the motor rail and the module's VDIG/VDDA switch */
+	/* Its focus actuator */
 	front_lens: lens@c {
 		compatible = "asahi-kasei,ak7375";
 		reg = <0x0c>;
 		vdd-supply = <&slg51002_gpio2>;
-		vio-supply = <&slg51002_gpio1>;
+		vio-supply = <&s_ldo12_reg>;
 	};
 };
 
