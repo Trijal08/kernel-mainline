@@ -69,7 +69,6 @@
 #define NLDO_POWER_150mA		IQ30(0.000457875457875)
 #define PLDO_POWER_150mA		IQ30(0.000915750915750)
 #define NLDO_POWER_1200mA		IQ30(0.001831501831501)
-#define DVS_NLDO_POWER_800mA_ON		IQ30(0.001221001221001)
 #define DVS_NLDO_POWER_1200mA_ON	IQ30(0.001831501831501)
 
 /*
@@ -79,12 +78,12 @@
  *
  *	mW/LSB = V_rail/LSB * V_shunt/LSB * trim * 10 / shunt_uohms
  *
- * with the vendor's 2.1978021 and 0.7935698 and its 3-bit trim. Every external
- * rail on this board uses a 5 mOhm shunt.
+ * with the vendor's 2.1978021 and 0.7935698 and its 3-bit trim.
  */
 #define EXT_SHUNT_POWER(_uohms)						\
 	IQ30(2.1978021 * 0.7935698 * 8 * 10 / (_uohms))
 #define EXT_SHUNT_POWER_5MOHM		EXT_SHUNT_POWER(5000)
+#define EXT_SHUNT_POWER_10MOHM		EXT_SHUNT_POWER(10000)
 
 struct s2mpg1415_rail {
 	const char *name;
@@ -107,9 +106,11 @@ struct s2mpg1415_chip {
 /*
  * Channel assignment is ours to choose -- nothing else programs MUXSEL in
  * mainline. These follow the zumapro schematic names, which reassign four
- * bucks relative to zuma (S2M/S3M swap, S9M, S11S). The external VSEN rails
- * (modem, WLAN/BT, camera) need shunt-resistance scaling that this driver does
- * not implement, so every channel goes to an internal buck or LDO.
+ * bucks relative to zuma (S2M/S3M swap, S9M, S11S).
+ *
+ * The external sense inputs take precedence over the smaller internal rails:
+ * the parts behind them run straight off the battery rail, so no buck or LDO
+ * reading includes them.
  */
 static const struct s2mpg1415_rail s2mpg14_rails[S2MPG1415_METER_CHANNELS] = {
 	{ "VDD_MIF",		0x1, CMS_BUCK_POWER },
@@ -129,12 +130,12 @@ static const struct s2mpg1415_rail s2mpg14_rails[S2MPG1415_METER_CHANNELS] = {
 	 */
 	{ "VSYS_PWR_DISPLAY",	0x5c, EXT_SHUNT_POWER_5MOHM, BIT(0) },
 	/*
-	 * Two of the clusters' SRAM supplies. LDOs, so whatever they drop is
-	 * heat, and they are the only CPU rails not on a buck. The third,
-	 * VDD_CPUCL2_HS_M, lost its channel to the display above.
+	 * One of the clusters' SRAM supplies. An LDO, so whatever it drops is
+	 * heat. The big cluster's two gave up their channels to the external
+	 * inputs.
 	 */
 	{ "VDD_CPUCL0_M",	0x2c, DVS_NLDO_POWER_1200mA_ON },
-	{ "VDD_CPUCL2_HD_M",	0x31, DVS_NLDO_POWER_800mA_ON },
+	{ "VSYS_PWR_CAMERA",	0x5d, EXT_SHUNT_POWER_5MOHM, BIT(1) },
 };
 
 static const struct s2mpg1415_rail s2mpg15_rails[S2MPG1415_METER_CHANNELS] = {
@@ -142,14 +143,14 @@ static const struct s2mpg1415_rail s2mpg15_rails[S2MPG1415_METER_CHANNELS] = {
 	{ "VDD_G3D",		0x2, CMD_BUCK_POWER },
 	{ "LLDO1_S",		0x3, CMS_BUCK_POWER },
 	{ "VDD2H_MEM",		0x4, CMS_BUCK_POWER },
-	{ "VDDQ_MEM",		0x5, CMS_BUCK_POWER },
+	{ "VSYS_PWR_RFFE",	0x5e, EXT_SHUNT_POWER_10MOHM, BIT(2) },
 	{ "LLDO2_S",		0x6, CMS_BUCK_POWER },
 	{ "MLDO_S",		0x7, VM_POWER },
-	{ "VDD_G3D_L2",		0x8, CMS_BUCK_POWER },
+	{ "VSYS_PWR_MODEM",	0x5c, EXT_SHUNT_POWER_5MOHM, BIT(0) },
 	{ "VDD_AOC",		0x9, CMS_BUCK_POWER },
 	{ "VDD_SLC_M",		0xa, CMS_BUCK_POWER },
 	{ "VDD_INT_M",		0xb, CMS_BUCK_POWER },
-	{ "VDD_AUR",		0xc, CMD_BUCK_POWER },
+	{ "VSYS_PWR_WLAN_BT",	0x5d, EXT_SHUNT_POWER_10MOHM, BIT(1) },
 };
 
 static const struct s2mpg1415_chip s2mpg14_chip = {
