@@ -2115,6 +2115,9 @@
 				 <&acpm_ipc GS101_CLK_ACPM_DVFS_TNR>,
 				 <&cmu_top CLK_GOUT_CMU_GDC_GDC0>;
 			clock-names = "intcam", "tnr", "gdc";
+			interconnects = <&bts ZUMAPRO_BTS_MASTER_BECORE
+					 &bts ZUMAPRO_BTS_SLAVE_MIF>;
+			interconnect-names = "memory";
 			iommus = <&sysmmu_yuvp>, <&sysmmu_rgbp_s0>,
 				 <&sysmmu_rgbp_s1>, <&sysmmu_gdc>, <&sysmmu_mcsc>;
 			/* the VOTF windows it signals through, mapped one-to-one */
