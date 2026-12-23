@@ -365,6 +365,13 @@ static const struct exynos_bts_master_data zumapro_masters[] = {
 		.num_policies = ARRAY_SIZE(zumapro_camera_policies),
 	},
 	{
+		/* Behind the front end, whose floors and policy cover both */
+		.id = ZUMAPRO_BTS_MASTER_BECORE,
+		.name = "becore",
+		.bus_width = 32,
+		.realtime = true,
+	},
+	{
 		.id = ZUMAPRO_BTS_MASTER_MFC,
 		.name = "mfc",
 		.bus_width = 16,
