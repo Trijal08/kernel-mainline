@@ -76,9 +76,7 @@ static u16 d11ac_bw(enum brcmu_chan_bw bw)
 	return 0;
 }
 
-/* The 6G centre channels a three-bit 320 MHz index stands for. Index 3 is not
- * a channel, and the firmware does not use it.
- */
+/* 6 GHz centre channel for each 320 MHz index, index 3 is not used */
 static const u8 d11ac_320_cch[] = { 31, 95, 159, 0, 63, 127, 191 };
 
 static u8 d11ac_320_id2cch(u16 chspec)
@@ -110,10 +108,6 @@ static void brcmu_d11ac_encchspec(struct brcmu_chan *ch)
 		ch->sb = BRCMU_CHAN_SB_L;
 
 	if (ch->bw == BRCMU_CHAN_BW_320) {
-		/* Neither field is where the narrower bandwidths keep it, and
-		 * the index leaves bits 3~6 over, so start from a clean low
-		 * half rather than masking each field in place.
-		 */
 		ch->chspec &= ~(BRCMU_CHSPEC_CH_MASK |
 				BRCMU_CHSPEC_D11AC_320_SB_MASK);
 		brcmu_maskset16(&ch->chspec, BRCMU_CHSPEC_D11AC_320_CH_MASK,
@@ -171,9 +165,7 @@ static void brcmu_d11n_decchspec(struct brcmu_chan *ch)
 		}
 		break;
 	default:
-		WARN_ONCE(1,
-			  "Invalid chanspec - unknown 11n bandwidth 0x%04x\n",
-			  ch->chspec);
+		WARN_ONCE(1, "Invalid chanspec 0x%04x\n", ch->chspec);
 		break;
 	}
 
@@ -185,8 +177,7 @@ static void brcmu_d11n_decchspec(struct brcmu_chan *ch)
 		ch->band = BRCMU_CHAN_BAND_2G;
 		break;
 	default:
-		WARN_ONCE(1, "Invalid chanspec - unknown 11n band 0x%04x\n",
-			  ch->chspec);
+		WARN_ONCE(1, "Invalid chanspec 0x%04x\n", ch->chspec);
 		break;
 	}
 }
@@ -213,9 +204,7 @@ static void brcmu_d11ac_decchspec(struct brcmu_chan *ch)
 			ch->sb = BRCMU_CHAN_SB_U;
 			ch->control_ch_num += CH_10MHZ_APART;
 		} else {
-			WARN_ONCE(1,
-				  "Invalid chanspec - unknown 11ac channel distance 0x%04x\n",
-				  ch->chspec);
+			WARN_ONCE(1, "Invalid chanspec 0x%04x\n", ch->chspec);
 		}
 		break;
 	case BRCMU_CHSPEC_D11AC_BW_80:
@@ -236,9 +225,7 @@ static void brcmu_d11ac_decchspec(struct brcmu_chan *ch)
 			ch->control_ch_num += CH_30MHZ_APART;
 			break;
 		default:
-			WARN_ONCE(1,
-				  "Invalid chanspec - unknown 11ac channel distance 0x%04x\n",
-				  ch->chspec);
+			WARN_ONCE(1, "Invalid chanspec 0x%04x\n", ch->chspec);
 			break;
 		}
 		break;
@@ -272,9 +259,7 @@ static void brcmu_d11ac_decchspec(struct brcmu_chan *ch)
 			ch->control_ch_num += CH_70MHZ_APART;
 			break;
 		default:
-			WARN_ONCE(1,
-				  "Invalid chanspec - unknown 11ac channel distance 0x%04x\n",
-				  ch->chspec);
+			WARN_ONCE(1, "Invalid chanspec 0x%04x\n", ch->chspec);
 			break;
 		}
 		break;
@@ -285,23 +270,17 @@ static void brcmu_d11ac_decchspec(struct brcmu_chan *ch)
 					 BRCMU_CHSPEC_D11AC_320_SB_MASK,
 					 BRCMU_CHSPEC_D11AC_320_SB_SHIFT);
 		if (!ch->chnum) {
-			WARN_ONCE(1,
-				  "Invalid chanspec - unknown 320 MHz centre channel 0x%04x\n",
-				  ch->chspec);
+			WARN_ONCE(1, "Invalid chanspec 0x%04x\n", ch->chspec);
 			ch->control_ch_num = 0;
 			break;
 		}
-		/* Sixteen 20 MHz sub-channels, so the control one sits
-		 * (2 * sb - 15) * 10 MHz away from the centre.
-		 */
-		ch->control_ch_num = ch->chnum +
-				     (2 * (int)ch->sb - 15) * CH_10MHZ_APART;
+		/* the first of the sixteen is 150 MHz below the centre */
+		ch->control_ch_num = ch->chnum - 15 * CH_10MHZ_APART +
+				     ch->sb * CH_20MHZ_APART;
 		break;
 	case BRCMU_CHSPEC_D11AC_BW_8080:
 	default:
-		WARN_ONCE(1,
-			  "Invalid chanspec - unknown 11ac channel bandwidth 0x%04x\n",
-			  ch->chspec);
+		WARN_ONCE(1, "Invalid chanspec 0x%04x\n", ch->chspec);
 		break;
 	}
 
@@ -316,9 +295,7 @@ static void brcmu_d11ac_decchspec(struct brcmu_chan *ch)
 		ch->band = BRCMU_CHAN_BAND_2G;
 		break;
 	default:
-		WARN_ONCE(1,
-			  "Invalid chanspec - unknown 11ac channel band 0x%04x\n",
-			  ch->chspec);
+		WARN_ONCE(1, "Invalid chanspec 0x%04x\n", ch->chspec);
 		break;
 	}
 }
