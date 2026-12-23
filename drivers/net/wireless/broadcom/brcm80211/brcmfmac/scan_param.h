@@ -1,22 +1,37 @@
-// SPDX-License-Identifier: ISC
+/* SPDX-License-Identifier: ISC */
 /*
  * Copyright (c) 2023 Daniel Berlin
  */
 
-#ifndef _BRCMF_SCAN_PARAM_H
-#define _BRCMF_SCAN_PARAM_H
+#ifndef BRCMFMAC_SCAN_PARAM_H
+#define BRCMFMAC_SCAN_PARAM_H
 
+struct brcmf_cfg80211_info;
 struct brcmf_pub;
+struct cfg80211_scan_request;
 
 /**
- * brcmf_scan_param_setup_for_version() - Setup the driver to handle join structures
+ * brcmf_scan_params_set_version() - select the scan parameters to use.
  *
- * There are a number of different structures and interface versions for scanning info
- * This sets up the driver to handle a particular interface version.
+ * @drvr: driver instance.
+ * @version: version of the scan parameters the firmware takes.
  *
- * @drvr Driver structure to setup
- * @ver Interface version
- * Return: %0 if okay, error code otherwise
+ * Return: 0 if the driver knows that version, error code otherwise.
  */
-int brcmf_scan_param_setup_for_version(struct brcmf_pub *, u8 ver);
-#endif /* _BRCMF_SCAN_PARAM_H */
+int brcmf_scan_params_set_version(struct brcmf_pub *drvr, u16 version);
+
+/**
+ * brcmf_scan_params_alloc() - build the scan parameters for a request.
+ *
+ * @cfg: cfg80211 private data.
+ * @request: scan to describe, or NULL to abort the running one.
+ * @headroom: bytes to leave free in front of the parameters.
+ * @size: size of the returned buffer, with the headroom.
+ *
+ * Return: the buffer, which the caller has to free, or NULL.
+ */
+void *brcmf_scan_params_alloc(struct brcmf_cfg80211_info *cfg,
+			      struct cfg80211_scan_request *request,
+			      size_t headroom, size_t *size);
+
+#endif /* BRCMFMAC_SCAN_PARAM_H */
