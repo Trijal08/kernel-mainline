@@ -9,6 +9,7 @@
 #ifndef __S5XXX_H__
 #define __S5XXX_H__
 
+#include <linux/bitmap.h>
 #include <linux/bits.h>
 #include <linux/completion.h>
 #include <linux/mutex.h>
@@ -325,7 +326,7 @@ struct s5xxx_modem {
 	unsigned long online_since;
 	struct completion started;
 	struct completion opened;
-	unsigned long irq_cmds;
+	DECLARE_BITMAP(irq_cmds, S5XXX_MSG_CMD_MASK + 1);
 	atomic_t irq_msgs;
 
 	bool link_ref;
