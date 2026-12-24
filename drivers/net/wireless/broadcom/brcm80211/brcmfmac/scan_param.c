@@ -91,9 +91,13 @@ brcmf_scan_param_tail_size(const struct cfg80211_scan_request *request,
 }
 
 /* the scan type applies to all channels */
-static bool brcmf_scan_param_passive(struct cfg80211_scan_request *request)
+static bool brcmf_scan_param_passive(struct brcmf_cfg80211_info *cfg,
+				     struct cfg80211_scan_request *request)
 {
 	u32 i;
+
+	if (request == cfg->escan_info.passive_request)
+		return true;
 
 	for (i = 0; i < request->n_channels; i++)
 		if (request->channels[i]->flags & IEEE80211_CHAN_NO_IR)
@@ -397,7 +401,7 @@ brcmf_scan_param_get_prepped_struct_v4(struct brcmf_cfg80211_info *cfg,
 		brcmf_dbg(SCAN, "Performing passive scan\n");
 		scan_type = BRCMF_SCANTYPE_PASSIVE;
 	}
-	if (brcmf_scan_param_passive(request))
+	if (brcmf_scan_param_passive(cfg, request))
 		scan_type = BRCMF_SCANTYPE_PASSIVE;
 
 	scan_type |= brcmf_scan_param_scan_flags(request->flags);

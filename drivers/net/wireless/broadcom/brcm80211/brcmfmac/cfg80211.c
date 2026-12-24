@@ -6,6 +6,7 @@
 /* Toplevel file. Relies on dhd_linux.c to send commands to the dongle. */
 
 #include <linux/bitfield.h>
+#include <linux/cleanup.h>
 #include <linux/kernel.h>
 #include <linux/etherdevice.h>
 #include <linux/module.h>
@@ -38,6 +39,7 @@
 #include "xtlv.h"
 #include "ratespec.h"
 #include "interface_create.h"
+#include "scan_param.h"
 
 #define BRCMF_SCAN_IE_LEN_MAX		2048
 
@@ -871,9 +873,8 @@ bool brcmf_is_apmode_operating(struct wiphy *wiphy)
 	return ret;
 }
 
-s32 brcmf_notify_escan_complete(struct brcmf_cfg80211_info *cfg,
-				struct brcmf_if *ifp, bool aborted,
-				bool fw_abort)
+static s32 brcmf_finish_escan(struct brcmf_cfg80211_info *cfg,
+			      struct brcmf_if *ifp, bool aborted, bool fw_abort)
 {
 	struct brcmf_pub *drvr = cfg->pub;
 	struct cfg80211_scan_request *scan_request;
@@ -887,6 +888,9 @@ s32 brcmf_notify_escan_complete(struct brcmf_cfg80211_info *cfg,
 	/* to this functon and might cause a double cfg80211_scan_done      */
 	scan_request = cfg->scan_request;
 	cfg->scan_request = NULL;
+	kfree(cfg->escan_info.passive_request);
+	cfg->escan_info.passive_request = NULL;
+	cfg->escan_info.passive_started = false;
 
 	timer_delete_sync(&cfg->escan_timeout);
 
@@ -948,6 +952,14 @@ scan_done:
 		brcmf_dbg(SCAN, "Scan complete, probably P2P scan\n");
 
 	return err;
+}
+
+s32 brcmf_notify_escan_complete(struct brcmf_cfg80211_info *cfg,
+				struct brcmf_if *ifp, bool aborted,
+				bool fw_abort)
+{
+	guard(mutex)(&cfg->escan_info.lock);
+	return brcmf_finish_escan(cfg, ifp, aborted, fw_abort);
 }
 
 static int brcmf_cfg80211_del_apsta_iface(struct wiphy *wiphy,
@@ -1215,6 +1227,68 @@ brcmf_do_escan(struct brcmf_if *ifp, struct cfg80211_scan_request *request)
 	return err;
 }
 
+static s32 brcmf_start_scan(struct brcmf_if *ifp,
+			    struct cfg80211_scan_request *request)
+{
+	struct brcmf_pub *drvr = ifp->drvr;
+	struct escan_info *escan = &drvr->config->escan_info;
+	struct cfg80211_scan_request *passive;
+	struct cfg80211_scan_request *active;
+	u32 n_passive = 0;
+	u32 i;
+	s32 err;
+
+	if (drvr->scan_param_handler.version < BRCMF_SCAN_PARAMS_VERSION_V4 ||
+	    escan->run != brcmf_run_escan ||
+	    request->wdev->iftype != NL80211_IFTYPE_STATION ||
+	    !request->n_ssids || request->n_6ghz_params)
+		return brcmf_do_escan(ifp, request);
+
+	for (i = 0; i < request->n_channels; i++)
+		if (request->channels[i]->flags & IEEE80211_CHAN_NO_IR)
+			n_passive++;
+
+	if (!n_passive || n_passive == request->n_channels)
+		return brcmf_do_escan(ifp, request);
+
+	active = kmalloc(struct_size(active, channels, request->n_channels),
+			 GFP_KERNEL);
+	if (!active)
+		return -ENOMEM;
+
+	passive = kmalloc(struct_size(passive, channels, request->n_channels),
+			  GFP_KERNEL);
+	if (!passive) {
+		kfree(active);
+		return -ENOMEM;
+	}
+
+	*active = *request;
+	*passive = *request;
+	active->n_channels = 0;
+	passive->n_channels = 0;
+	for (i = 0; i < request->n_channels; i++) {
+		struct ieee80211_channel *chan = request->channels[i];
+
+		if (chan->flags & IEEE80211_CHAN_NO_IR)
+			passive->channels[passive->n_channels++] = chan;
+		else
+			active->channels[active->n_channels++] = chan;
+	}
+
+	brcmf_dbg(SCAN, "split scan: %u active channels, %u passive channels\n",
+		  active->n_channels, passive->n_channels);
+	escan->passive_request = passive;
+	err = brcmf_do_escan(ifp, active);
+	kfree(active);
+	if (err) {
+		kfree(passive);
+		escan->passive_request = NULL;
+	}
+
+	return err;
+}
+
 static unsigned int brcmf_escan_timeout_ms(struct brcmf_cfg80211_info *cfg)
 {
 	unsigned int timeout = BRCMF_ESCAN_TIMER_INTERVAL_MS;
@@ -1233,6 +1307,7 @@ brcmf_cfg80211_scan(struct wiphy *wiphy, struct cfg80211_scan_request *request)
 	struct brcmf_cfg80211_vif *vif;
 	s32 err = 0;
 
+	guard(mutex)(&cfg->escan_info.lock);
 	brcmf_dbg(TRACE, "Enter\n");
 	vif = container_of(request->wdev, struct brcmf_cfg80211_vif, wdev);
 	if (!check_vif_up(vif))
@@ -1277,7 +1352,7 @@ brcmf_cfg80211_scan(struct wiphy *wiphy, struct cfg80211_scan_request *request)
 	if (vif == cfg->p2p.bss_idx[P2PAPI_BSSCFG_DEVICE].vif)
 		vif = cfg->p2p.bss_idx[P2PAPI_BSSCFG_PRIMARY].vif;
 
-	err = brcmf_do_escan(vif->ifp, request);
+	err = brcmf_start_scan(vif->ifp, request);
 	if (err)
 		goto scan_out;
 
@@ -3752,17 +3827,23 @@ update_bss_info_out:
 	return err;
 }
 
-void brcmf_abort_scanning(struct brcmf_cfg80211_info *cfg)
+static void brcmf_abort_escan(struct brcmf_cfg80211_info *cfg)
 {
 	struct escan_info *escan = &cfg->escan_info;
 
 	set_bit(BRCMF_SCAN_STATUS_ABORT, &cfg->scan_status);
 	if (cfg->int_escan_map || cfg->scan_request) {
 		escan->escan_state = WL_ESCAN_STATE_IDLE;
-		brcmf_notify_escan_complete(cfg, escan->ifp, true, true);
+		brcmf_finish_escan(cfg, escan->ifp, true, true);
 	}
 	clear_bit(BRCMF_SCAN_STATUS_BUSY, &cfg->scan_status);
 	clear_bit(BRCMF_SCAN_STATUS_ABORT, &cfg->scan_status);
+}
+
+void brcmf_abort_scanning(struct brcmf_cfg80211_info *cfg)
+{
+	guard(mutex)(&cfg->escan_info.lock);
+	brcmf_abort_escan(cfg);
 }
 
 static void brcmf_cfg80211_escan_timeout_worker(struct work_struct *work)
@@ -3771,8 +3852,13 @@ static void brcmf_cfg80211_escan_timeout_worker(struct work_struct *work)
 			container_of(work, struct brcmf_cfg80211_info,
 				     escan_timeout_work);
 
+	guard(mutex)(&cfg->escan_info.lock);
+	if ((!cfg->scan_request && !cfg->int_escan_map) ||
+	    timer_pending(&cfg->escan_timeout))
+		return;
+
 	brcmf_inform_bss(cfg);
-	brcmf_notify_escan_complete(cfg, cfg->escan_info.ifp, true, true);
+	brcmf_finish_escan(cfg, cfg->escan_info.ifp, true, true);
 }
 
 static void brcmf_escan_timeout(struct timer_list *t)
@@ -3841,7 +3927,10 @@ brcmf_cfg80211_escan_handler(struct brcmf_if *ifp,
 	struct brcmf_scan_results *list;
 	u32 i;
 	bool aborted;
+	struct escan_info *escan = &cfg->escan_info;
+	s32 err;
 
+	guard(mutex)(&escan->lock);
 	status = e->status;
 
 	if (status == BRCMF_E_STATUS_ABORT)
@@ -3933,13 +4022,31 @@ brcmf_cfg80211_escan_handler(struct brcmf_if *ifp,
 		list->buflen += bi_length;
 		list->count++;
 	} else {
+		/* a terminal event can come without a result header */
+		escan_result_le = data;
+		if (escan->passive_request && data &&
+		    e->datalen >= WL_ESCAN_RESULTS_FIXED_SIZE &&
+		    le16_to_cpu(escan_result_le->sync_id) != escan->sync_id)
+			goto exit;
+
+		if (status == BRCMF_E_STATUS_SUCCESS &&
+		    escan->passive_request && !escan->passive_started) {
+			escan->passive_started = true;
+			err = escan->run(cfg, escan->ifp,
+					 escan->passive_request);
+			if (!err)
+				goto exit;
+
+			status = BRCMF_E_STATUS_FAIL;
+		}
+
 		cfg->escan_info.escan_state = WL_ESCAN_STATE_IDLE;
 		if (brcmf_p2p_scan_finding_common_channel(cfg, NULL))
 			goto exit;
 		if (cfg->int_escan_map || cfg->scan_request) {
 			brcmf_inform_bss(cfg);
 			aborted = status != BRCMF_E_STATUS_SUCCESS;
-			brcmf_notify_escan_complete(cfg, ifp, aborted, false);
+			brcmf_finish_escan(cfg, ifp, aborted, false);
 		} else
 			brcmf_dbg(SCAN, "Ignored scan complete result 0x%x\n",
 				  status);
@@ -3950,6 +4057,7 @@ exit:
 
 static void brcmf_init_escan(struct brcmf_cfg80211_info *cfg)
 {
+	mutex_init(&cfg->escan_info.lock);
 	brcmf_fweh_register(cfg->pub, BRCMF_E_ESCAN_RESULT,
 			    brcmf_cfg80211_escan_handler);
 	cfg->escan_info.escan_state = WL_ESCAN_STATE_IDLE;
@@ -4019,12 +4127,13 @@ static int brcmf_start_internal_escan(struct brcmf_if *ifp, u32 fwmap,
 	struct brcmf_cfg80211_info *cfg = ifp->drvr->config;
 	int err;
 
+	guard(mutex)(&cfg->escan_info.lock);
 	if (test_bit(BRCMF_SCAN_STATUS_BUSY, &cfg->scan_status)) {
 		if (cfg->int_escan_map)
 			brcmf_dbg(SCAN, "aborting internal scan: map=%u\n",
 				  cfg->int_escan_map);
 		/* Abort any on-going scan */
-		brcmf_abort_scanning(cfg);
+		brcmf_abort_escan(cfg);
 	}
 
 	brcmf_dbg(SCAN, "start internal scan: map=%u\n", fwmap);
