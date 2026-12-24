@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/samsung/google,s2mpu-v9.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Tensor Stage-2 Memory Protection Unit
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The S2MPU is between a DMA master and the memory, and only allows the accesses
+  that its protection table permits. After a reset, it blocks all of them.
+
+properties:
+  compatible:
+    const: google,s2mpu-v9
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  power-domains:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    s2mpu@1c140000 {
+        compatible = "google,s2mpu-v9";
+        reg = <0x1c140000 0x10000>;
+        interrupts = <GIC_SPI 490 IRQ_TYPE_LEVEL_HIGH 0>;
+        power-domains = <&pd_ispfe>;
+    };
