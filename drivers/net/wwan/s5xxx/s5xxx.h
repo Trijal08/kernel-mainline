@@ -13,6 +13,7 @@
 #include <linux/completion.h>
 #include <linux/mutex.h>
 #include <linux/netdevice.h>
+#include <linux/reset-controller.h>
 #include <linux/sizes.h>
 #include <linux/skbuff.h>
 #include <linux/spinlock.h>
@@ -63,6 +64,8 @@ struct wwan_port;
 #define S5XXX_IPC_HANDOVER_SIZE		161U
 #define S5XXX_IPC_BOOT_IMAGE		0x10000
 #define S5XXX_IPC_SRINFO		0x400000
+#define S5XXX_IPC_GNSS			0x800000
+#define S5XXX_IPC_GNSS_SIZE		0x400000
 
 /* Commands, with S5XXX_MSG_VALID and S5XXX_MSG_CMD */
 #define S5XXX_CMD_INIT_START		0x01	/* from the modem */
@@ -92,6 +95,8 @@ struct wwan_port;
 #define S5XXX_CH_RFS			0x29
 #define S5XXX_CH_OEM0			0x81
 #define S5XXX_CH_PDP0			0xb5
+#define S5XXX_CH_GNSS_LOG		0xef
+#define S5XXX_CH_GNSS_BOOT		0xf0
 #define S5XXX_CH_BOOT			0xf1
 #define S5XXX_CH_SIT0			0xf5
 
@@ -287,6 +292,12 @@ struct s5xxx_link;
  * @ul_pos:		next descriptor to fill
  * @ul_active:		the modem takes packets
  * @ul_end_bit:		the modem wants the last descriptor to be marked
+ * @gnss_lock:		serializes booting the GNSS receiver
+ * @gnss_rcdev:		resets, and thereby boots, the GNSS receiver
+ * @gnss_seq:		sequence number of the last command
+ * @gnss_booted:	the receiver runs
+ * @gnss_reply:		reply received
+ * @gnss_state:		state of the receiver in that reply
  */
 struct s5xxx_modem {
 	struct device *dev;
@@ -340,6 +351,14 @@ struct s5xxx_modem {
 	u32 ul_pos;
 	bool ul_active;
 	bool ul_end_bit;
+
+	/* Serializes booting the receiver */
+	struct mutex gnss_lock;
+	struct reset_controller_dev gnss_rcdev;
+	u8 gnss_seq;
+	bool gnss_booted;
+	struct completion gnss_reply;
+	u8 gnss_state;
 };
 
 static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
@@ -408,5 +427,10 @@ int s5xxx_net_register(struct s5xxx_modem *sm);
 void s5xxx_net_unregister(struct s5xxx_modem *sm);
 int s5xxx_net_init(struct s5xxx_modem *sm);
 void s5xxx_net_exit(struct s5xxx_modem *sm);
+
+/* s5xxx_gnss.c */
+int s5xxx_gnss_init(struct s5xxx_modem *sm);
+void s5xxx_gnss_stop(struct s5xxx_modem *sm);
+void s5xxx_gnss_rx(struct s5xxx_modem *sm, const struct sk_buff *skb);
 
 #endif /* __S5XXX_H__ */

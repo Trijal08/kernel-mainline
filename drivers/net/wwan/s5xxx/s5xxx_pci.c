@@ -175,6 +175,7 @@ static void s5xxx_online(struct s5xxx_modem *sm)
 /* Undo s5xxx_online() and s5xxx_start_boot(), after a change of the state */
 static void s5xxx_stop(struct s5xxx_modem *sm)
 {
+	s5xxx_gnss_stop(sm);
 	s5xxx_pm_stop(sm);
 	s5xxx_stop_boot(sm);
 	s5xxx_net_unregister(sm);
@@ -245,7 +246,7 @@ static int s5xxx_map_memories(struct s5xxx_modem *sm)
 	if (IS_ERR(sm->ipc))
 		return dev_err_probe(dev, PTR_ERR(sm->ipc),
 				     "failed to map memory for messages\n");
-	if (resource_size(&res) < S5XXX_IPC_SRINFO)
+	if (resource_size(&res) < S5XXX_IPC_GNSS + S5XXX_IPC_GNSS_SIZE)
 		return dev_err_probe(dev, -EINVAL,
 				     "memory for messages is too small\n");
 	sm->ipc_phys = res.start;
@@ -362,6 +363,11 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	s5xxx_rings_init(sm);
 	s5xxx_ports_init(sm);
 	pci_set_drvdata(pdev, sm);
+
+	ret = s5xxx_gnss_init(sm);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "failed to register the reset\n");
 
 	ret = s5xxx_get_resources(sm);
 	if (ret)

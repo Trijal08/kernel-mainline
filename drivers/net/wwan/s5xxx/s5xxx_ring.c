@@ -345,6 +345,15 @@ static void s5xxx_ring_deliver(struct s5xxx_ring *ring,
 
 	trace_s5xxx_rx(sm->dev, hdr->ch, cfg, skb->data, skb->len);
 
+	switch (hdr->ch) {
+	case S5XXX_CH_GNSS_BOOT:
+		s5xxx_gnss_rx(sm, skb);
+		fallthrough;
+	case S5XXX_CH_GNSS_LOG:
+		consume_skb(skb);
+		return;
+	}
+
 	port = s5xxx_port_find(sm, hdr->ch);
 	if (port) {
 		s5xxx_port_rx(port, cfg, skb);
