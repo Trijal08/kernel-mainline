@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/samsung/google,gs101-gsa-v1.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google GSA security core
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The GSA is the security core of the Google Tensor SoCs. It verifies the
+  firmware of the other coprocessors. The kernel sends commands to it through a
+  mailbox.
+
+properties:
+  compatible:
+    const: google,gs101-gsa-v1
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - interrupts
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    gsa@16490000 {
+        compatible = "google,gs101-gsa-v1";
+        reg = <0x16490000 0x1000>;
+        interrupts = <GIC_SPI 375 IRQ_TYPE_LEVEL_HIGH 0>;
+    };
