@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config VIDEO_GOOGLE_BIGWAVE
+	tristate "Google BigWave video codec driver"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on VIDEO_DEV
+	depends on V4L_MEM2MEM_DRIVERS
+	select MEDIA_CONTROLLER
+	select VIDEOBUF2_DMA_CONTIG
+	select V4L2_MEM2MEM_DEV
+	help
+	  Support for the AV1 decoder and encoder of Google Zuma and Zuma Pro
+	  SoCs, which is called BigWave.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called google-bigwave.
