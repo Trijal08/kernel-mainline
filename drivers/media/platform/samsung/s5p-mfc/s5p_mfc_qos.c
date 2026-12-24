@@ -34,6 +34,8 @@ static const struct s5p_mfc_qos_step zumapro_enc_steps[] = {
 	{ 2088750, 465000000,  559, ZUMAPRO_BTS_MFC_465 },
 	{ 2625764, 465000000,  479, ZUMAPRO_BTS_MFC_465 },
 	{ 3185240, 664000000,  445, ZUMAPRO_BTS_MFC_664 },
+	/* Encoding UHD at 120 fps or 8K at 30 fps needs the highest rate */
+	{ 3888000, 711000000,  445, ZUMAPRO_BTS_MFC_711_MAX },
 };
 
 static const struct s5p_mfc_qos_rate zumapro_rates[] = {
