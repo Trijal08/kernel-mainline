@@ -1216,35 +1216,12 @@ static int exynos_ufs_setup_clocks(struct ufs_hba *hba, bool on,
 	if (!ufs)
 		return 0;
 
-	if (on && status == PRE_CHANGE) {
-		/*
-		 * Resuming from a link-off suspend that gated the HBA clocks:
-		 * the core only re-enables them between PRE_CHANGE and
-		 * POST_CHANGE, so the HCI register bus is still dead here.  Defer
-		 * the ungate to POST_CHANGE.  Boot and runtime clock-gating exit
-		 * have the clocks on already, so ungate immediately.
-		 */
-		if (ufs->clks_gated_for_link_off)
-			return 0;
+	/* The registers can only be accessed while the clocks are running. */
+	if (on && status == POST_CHANGE) {
 		if (ufs->opts & EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL)
 			exynos_ufs_disable_auto_ctrl_hcc(ufs);
 		exynos_ufs_ungate_clks(ufs);
-	} else if (on && status == POST_CHANGE && ufs->clks_gated_for_link_off) {
-		/* HBA clocks are enabled now; safe to touch HCI clk-stop. */
-		if (ufs->opts & EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL)
-			exynos_ufs_disable_auto_ctrl_hcc(ufs);
-		exynos_ufs_ungate_clks(ufs);
-		ufs->clks_gated_for_link_off = false;
-	} else if (!on && status == PRE_CHANGE && ufshcd_is_link_off(hba)) {
-		/* Link-off suspend disables all HBA clocks before POST_CHANGE. */
-		exynos_ufs_gate_clks(ufs);
-		if (ufs->opts & EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL)
-			exynos_ufs_enable_auto_ctrl_hcc(ufs);
-		ufs->clks_gated_for_link_off = true;
-	} else if (!on && status == POST_CHANGE) {
-		if (ufshcd_is_link_off(hba))
-			return 0;
-
+	} else if (!on && status == PRE_CHANGE) {
 		exynos_ufs_gate_clks(ufs);
 		if (ufs->opts & EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL)
 			exynos_ufs_enable_auto_ctrl_hcc(ufs);
@@ -1264,7 +1241,7 @@ static int exynos_ufs_pre_link(struct ufs_hba *hba)
 	exynos_ufs_config_intr(ufs, DFES_DEF_L4_ERRS, UNIPRO_L4);
 	exynos_ufs_set_unipro_pclk_div(ufs);
 
-	exynos_ufs_setup_clocks(hba, true, PRE_CHANGE);
+	exynos_ufs_setup_clocks(hba, true, POST_CHANGE);
 
 	/* unipro */
 	exynos_ufs_config_unipro(ufs);
