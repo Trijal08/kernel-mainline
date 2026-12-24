@@ -120,8 +120,11 @@ int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 	if (ret)
 		return ret;
 
-	ret = request_partial_firmware_into_buf(&fw, name, sm->dev, buf, size,
-						offset);
+	if (file == S5XXX_FILE_GNSS || file == S5XXX_FILE_GNSS_CONFIG)
+		ret = request_firmware_into_buf(&fw, name, sm->dev, buf, size);
+	else
+		ret = request_partial_firmware_into_buf(&fw, name, sm->dev, buf,
+							size, offset);
 	if (ret) {
 		if (ret != -ENOENT || (file != S5XXX_FILE_REPLAY &&
 				       file != S5XXX_FILE_GNSS_CONFIG))

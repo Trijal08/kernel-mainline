@@ -50,11 +50,13 @@ Normal and protected settings
 Replay region (optional)
   state of the firmware from an earlier boot
 
-GNSS firmware (optional)
-  firmware of the GNSS receiver
+GNSS firmware
+  Required only to start the receiver. The image must fit in the 4 MiB
+  shared memory region reserved for GNSS.
 
 GNSS configuration (optional)
-  configuration of the GNSS receiver, which replaces the one in its firmware
+  This replaces the configuration in the image. Its size must match the
+  original, including the four bytes that hold the size.
 
 RF configuration (5400 only)
   configuration of the RF part
