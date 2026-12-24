@@ -47,6 +47,12 @@
 /* E_PICTURE_PROFILE: HEVC Main 10, and luma and chroma depths minus 8 */
 #define S5P_FIMV_E_PROFILE_HEVC_MAIN_10_V16	3
 #define S5P_FIMV_E_PROFILE_HEVC_MAIN_422_10_V16	4
+
+/* HDR10 static metadata SEI */
+#define S5P_FIMV_E_HEVC_OPTIONS_2_V16		0xfdc4
+#define S5P_FIMV_E_HDR_STATIC_INFO_V16		BIT(0)
+#define S5P_FIMV_E_CONTENT_LIGHT_V16		0xfdf8
+#define S5P_FIMV_E_MASTERING_DISPLAY_V16(i)	(0xfdfc + 4 * (i))
 #define S5P_FIMV_E_BIT_DEPTH_10_V16		((2 << 17) | (2 << 20))
 
 #define S5P_FIMV_ENC_PROFILE_H264_BASELINE_V16	0

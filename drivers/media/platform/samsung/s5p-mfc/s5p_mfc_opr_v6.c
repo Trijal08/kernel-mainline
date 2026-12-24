@@ -2045,6 +2045,47 @@ static int s5p_mfc_set_enc_params_vp9(struct s5p_mfc_ctx *ctx)
 	return 0;
 }
 
+/*
+ * HDR10 static metadata as SEI, when the client has set it. Each primary
+ * and the white point go as x in the upper half and y in the lower.
+ */
+static void s5p_mfc_set_enc_hdr10_v16(struct s5p_mfc_ctx *ctx)
+{
+	const struct v4l2_ctrl_hdr10_mastering_display *m =
+		&ctx->enc_params.hdr10_mastering;
+	const struct v4l2_ctrl_hdr10_cll_info *cll = &ctx->enc_params.hdr10_cll;
+	struct s5p_mfc_dev *dev = ctx->dev;
+	/* HDR10 is 10-bit, and the vendor driver sends it only then */
+	bool on = ctx->is_10bit && (m->max_display_mastering_luminance ||
+				    cll->max_content_light_level);
+	u32 reg;
+	int i;
+
+	reg = mfc_read(dev, S5P_FIMV_E_HEVC_OPTIONS_2_V16);
+	reg &= ~S5P_FIMV_E_HDR_STATIC_INFO_V16;
+	if (on)
+		reg |= S5P_FIMV_E_HDR_STATIC_INFO_V16;
+	mfc_write(dev, reg, S5P_FIMV_E_HEVC_OPTIONS_2_V16);
+	if (!on)
+		return;
+
+	mfc_write(dev,
+		  cll->max_content_light_level << 16 |
+			  cll->max_pic_average_light_level,
+		  S5P_FIMV_E_CONTENT_LIGHT_V16);
+	mfc_write(dev, m->max_display_mastering_luminance,
+		  S5P_FIMV_E_MASTERING_DISPLAY_V16(0));
+	mfc_write(dev, m->min_display_mastering_luminance,
+		  S5P_FIMV_E_MASTERING_DISPLAY_V16(1));
+	mfc_write(dev, m->white_point_x << 16 | m->white_point_y,
+		  S5P_FIMV_E_MASTERING_DISPLAY_V16(2));
+	for (i = 0; i < 3; i++)
+		mfc_write(dev,
+			  m->display_primaries_x[i] << 16 |
+				  m->display_primaries_y[i],
+			  S5P_FIMV_E_MASTERING_DISPLAY_V16(3 + i));
+}
+
 static int s5p_mfc_set_enc_params_hevc(struct s5p_mfc_ctx *ctx)
 {
 	struct s5p_mfc_dev *dev = ctx->dev;
@@ -2197,6 +2238,8 @@ static int s5p_mfc_set_enc_params_hevc(struct s5p_mfc_ctx *ctx)
 		reg |= p_hevc->rc_frame_qp;
 		writel(reg, mfc_regs->e_fixed_picture_qp);
 	}
+	if (IS_MFCV16_PLUS(dev))
+		s5p_mfc_set_enc_hdr10_v16(ctx);
 	mfc_debug_leave();
 
 	return 0;

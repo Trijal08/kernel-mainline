@@ -535,6 +535,8 @@ struct s5p_mfc_hevc_enc_params {
 struct s5p_mfc_enc_params {
 	u16 width;
 	u16 height;
+	struct v4l2_ctrl_hdr10_cll_info hdr10_cll;
+	struct v4l2_ctrl_hdr10_mastering_display hdr10_mastering;
 	u32 mv_h_range;
 	u32 mv_v_range;
 

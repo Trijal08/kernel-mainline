@@ -2237,6 +2237,12 @@ static int s5p_mfc_enc_s_ctrl(struct v4l2_ctrl *ctrl)
 	int ret = 0;
 
 	switch (ctrl->id) {
+	case V4L2_CID_COLORIMETRY_HDR10_CLL_INFO:
+		p->hdr10_cll = *ctrl->p_new.p_hdr10_cll;
+		break;
+	case V4L2_CID_COLORIMETRY_HDR10_MASTERING_DISPLAY:
+		p->hdr10_mastering = *ctrl->p_new.p_hdr10_mastering;
+		break;
 	case V4L2_CID_MPEG_VIDEO_GOP_SIZE:
 		p->gop_size = ctrl->val;
 		break;
@@ -3357,6 +3363,23 @@ int s5p_mfc_enc_ctrls_setup(struct s5p_mfc_ctx *ctx)
 		}
 		if (controls[i].is_volatile && ctx->ctrls[i])
 			ctx->ctrls[i]->flags |= V4L2_CTRL_FLAG_VOLATILE;
+	}
+	/* HDR10 static metadata, sent with HEVC */
+	if (IS_MFCV16_PLUS(ctx->dev)) {
+		v4l2_ctrl_new_std_compound(&ctx->ctrl_handler,
+					   &s5p_mfc_enc_ctrl_ops,
+					   V4L2_CID_COLORIMETRY_HDR10_CLL_INFO,
+					   v4l2_ctrl_ptr_create(NULL),
+					   v4l2_ctrl_ptr_create(NULL),
+					   v4l2_ctrl_ptr_create(NULL));
+		v4l2_ctrl_new_std_compound(&ctx->ctrl_handler,
+					   &s5p_mfc_enc_ctrl_ops,
+					   V4L2_CID_COLORIMETRY_HDR10_MASTERING_DISPLAY,
+					   v4l2_ctrl_ptr_create(NULL),
+					   v4l2_ctrl_ptr_create(NULL),
+					   v4l2_ctrl_ptr_create(NULL));
+		if (ctx->ctrl_handler.error)
+			return ctx->ctrl_handler.error;
 	}
 	v4l2_ctrl_handler_setup(&ctx->ctrl_handler);
 	return 0;
