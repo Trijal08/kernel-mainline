@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/i2c/sony,imx858.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Sony IMX858 Image Sensor
+
+maintainers:
+  - Marcus Ramberg <marcus@means.no>
+
+description:
+  The IMX858 is an image sensor with a MIPI CSI-2 output on a C-PHY.
+
+allOf:
+  - $ref: /schemas/media/video-interface-devices.yaml#
+
+properties:
+  compatible:
+    const: sony,imx858
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+
+  clock-names:
+    const: mclk
+
+  reset-gpios:
+    maxItems: 1
+    description: Is high while the sensor runs.
+
+  sony,optics-vflip:
+    type: boolean
+    description:
+      The optics of the module mirror the image vertically, such as the prism
+      of a folded camera.
+
+  port:
+    $ref: /schemas/graph.yaml#/$defs/port-base
+    additionalProperties: false
+
+    properties:
+      endpoint:
+        $ref: /schemas/media/video-interfaces.yaml#
+        unevaluatedProperties: false
+
+        properties:
+          bus-type:
+            const: 1
+
+          data-lanes:
+            minItems: 2
+            maxItems: 3
+
+        required:
+          - bus-type
+          - data-lanes
+
+patternProperties:
+  "^(pp3200_bb|pp1350|vdig|vana|vddio|af)-supply$": true
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - clock-names
+  - reset-gpios
+  - pp3200_bb-supply
+  - pp1350-supply
+  - vdig-supply
+  - vana-supply
+  - vddio-supply
+  - af-supply
+  - port
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/media/video-interfaces.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        camera@1a {
+            compatible = "sony,imx858";
+            reg = <0x1a>;
+            clocks = <&cam_mclk>;
+            clock-names = "mclk";
+            reset-gpios = <&gpp4 2 GPIO_ACTIVE_HIGH>;
+            pp3200_bb-supply = <&vreg_pp3200_bb>;
+            pp1350-supply = <&vreg_pp1350>;
+            vdig-supply = <&vreg_vdig>;
+            vana-supply = <&vreg_vana>;
+            vddio-supply = <&vreg_vddio>;
+            af-supply = <&vreg_af>;
+
+            port {
+                endpoint {
+                    remote-endpoint = <&csi_in>;
+                    bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+                    data-lanes = <1 2 3>;
+                };
+            };
+        };
+    };
