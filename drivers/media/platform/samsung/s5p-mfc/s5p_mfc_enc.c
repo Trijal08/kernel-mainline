@@ -1200,14 +1200,19 @@ static int enc_post_seq_start(struct s5p_mfc_ctx *ctx)
 	      (ctx->codec_mode == S5P_MFC_CODEC_VP8_ENC ||
 	       ctx->codec_mode == S5P_MFC_CODEC_VP9_ENC ||
 	       ctx->codec_mode == S5P_MFC_CODEC_H263_ENC))) {
-		if (!list_empty(&ctx->dst_queue)) {
+		unsigned int size =
+			s5p_mfc_hw_call(dev->mfc_ops, get_enc_strm_size, dev);
+
+		/*
+		 * Some firmware writes the header before the first frame. An
+		 * empty buffer would mean the end of the stream.
+		 */
+		if (size && !list_empty(&ctx->dst_queue)) {
 			dst_mb = list_entry(ctx->dst_queue.next,
 					struct s5p_mfc_buf, list);
 			list_del(&dst_mb->list);
 			ctx->dst_queue_cnt--;
-			vb2_set_plane_payload(&dst_mb->b->vb2_buf, 0,
-				s5p_mfc_hw_call(dev->mfc_ops, get_enc_strm_size,
-						dev));
+			vb2_set_plane_payload(&dst_mb->b->vb2_buf, 0, size);
 			vb2_buffer_done(&dst_mb->b->vb2_buf,
 					VB2_BUF_STATE_DONE);
 		}
