@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/net/wwan/samsung,s5xxx-modem.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung Exynos Modem 5300/5400
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The Samsung Exynos Modem 5300 and 5400 are cellular modems that are connected
+  over PCIe. They have no storage. The host loads the firmware, and it shares
+  memory with the modem for messages and IP packets. While the modem is idle the
+  PCIe link is down, and a few GPIOs tell when one of the sides needs it.
+
+properties:
+  compatible:
+    items:
+      - enum:
+          - samsung,s5300-modem
+          - samsung,s5400-modem
+      - const: pci144d,a5a5
+
+  reg:
+    maxItems: 1
+
+  memory-region:
+    items:
+      - description: Memory for the firmware and for messages
+      - description: Memory where the modem writes its boot status and its MSIs
+      - description: Memory for IP packets
+
+  memory-region-names:
+    items:
+      - const: ipc
+      - const: msi
+      - const: pktproc
+
+  firmware-name:
+    minItems: 7
+    items:
+      - description: Main image with a table of contents
+      - description:
+          Handover block, which tells the firmware on what device it runs
+      - description: Settings of the device that the firmware can change
+      - description: Settings and calibration from the factory
+      - description: State of the firmware from an earlier boot
+      - description: Firmware of the GNSS receiver
+      - description: Configuration of the GNSS receiver on this board
+      - description: Configuration of the RF part, only for the modem 5400
+
+  resets:
+    maxItems: 1
+    description: Power cycle of the modem
+
+  "#reset-cells":
+    const: 0
+    description:
+      Reset of the GNSS receiver, which also loads its firmware.
+
+  ap2cp-active-gpios:
+    maxItems: 1
+    description: Output that tells the modem that the system is not asleep
+
+  ap2cp-wakeup-gpios:
+    maxItems: 1
+    description: Output that tells the modem that the host needs the PCIe link
+
+  cp2ap-active-gpios:
+    maxItems: 1
+    description: Input that is active while the firmware of the modem runs
+
+  cp2ap-wakeup-gpios:
+    maxItems: 1
+    description: Input that is active while the modem needs the PCIe link
+
+  partial-reset-gpios:
+    maxItems: 1
+    description: Output that makes the firmware of the modem restart
+
+required:
+  - compatible
+  - reg
+  - memory-region
+  - memory-region-names
+  - firmware-name
+  - resets
+  - ap2cp-active-gpios
+  - ap2cp-wakeup-gpios
+  - cp2ap-active-gpios
+  - cp2ap-wakeup-gpios
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: samsung,s5400-modem
+    then:
+      properties:
+        firmware-name:
+          minItems: 8
+    else:
+      properties:
+        firmware-name:
+          maxItems: 7
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    pcie {
+        #address-cells = <3>;
+        #size-cells = <2>;
+
+        modem@0,0 {
+            compatible = "samsung,s5400-modem", "pci144d,a5a5";
+            reg = <0x0 0x0 0x0 0x0 0x0>;
+            memory-region = <&modem_ipc>, <&modem_msi>, <&modem_pktproc>;
+            memory-region-names = "ipc", "msi", "pktproc";
+            firmware-name = "google/s5400/modem.bin",
+                            "google/s5400/handover.bin",
+                            "google/s5400/nv_normal.bin",
+                            "google/s5400/nv_protected.bin",
+                            "google/s5400/replay_region.bin",
+                            "google/s5400/kepler.bin",
+                            "google/s5400/kepler_config.bin",
+                            "google/s5400/rf_cfg.bin";
+            resets = <&modem_power>;
+            ap2cp-active-gpios = <&gpp16 2 GPIO_ACTIVE_HIGH>;
+            ap2cp-wakeup-gpios = <&gpp16 0 GPIO_ACTIVE_HIGH>;
+            cp2ap-active-gpios = <&gpa5 2 GPIO_ACTIVE_HIGH>;
+            cp2ap-wakeup-gpios = <&gpa5 1 GPIO_ACTIVE_HIGH>;
+            partial-reset-gpios = <&gpp21 6 GPIO_ACTIVE_LOW>;
+        };
+    };
