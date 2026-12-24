@@ -1079,6 +1079,10 @@ struct dwc3_glue_ops {
  * @num_usb2_ports: number of USB2 ports
  * @num_usb3_ports: number of USB3 ports
  * @phys_ready: flag to indicate that PHYs are ready
+ * @phys_initialized: flag to indicate that dwc3_phy_init() has run and not yet
+ *			been balanced by dwc3_phy_exit(); used to keep the
+ *			refcounted phy_init()/phy_exit() balanced when the resume
+ *			path initialises the PHY(s) early (phy_init_before_setup)
  * @ulpi: pointer to ulpi interface
  * @ulpi_ready: flag to indicate that ULPI is initialized
  * @u2sel: parameter from Set SEL request.
@@ -1145,6 +1149,9 @@ struct dwc3_glue_ops {
  * @needs_full_reinit: set to indicate the core may lose power and need full
  *			initialization during system pm
  * @skip_phy_init: skip xHCI PHY initialization on host init
+ * @phy_init_before_setup: set if the PHY/link gates access to the DWC3 global
+ *			register block, so the resume path must initialise the
+ *			PHY(s) before dwc3_phy_setup() reads GUSB* registers
  * @disable_scramble_quirk: set if we enable the disable scramble quirk
  * @u2exit_lfps_quirk: set if we enable u2exit lfps quirk
  * @u2ss_inp3_quirk: set if we enable P3 OK for U2/SS Inactive quirk
@@ -1259,6 +1266,7 @@ struct dwc3 {
 	u8			num_usb3_ports;
 
 	bool			phys_ready;
+	bool			phys_initialized;
 
 	struct ulpi		*ulpi;
 	bool			ulpi_ready;
@@ -1449,6 +1457,8 @@ struct dwc3 {
 
 		unsigned		dis_split_quirk:1;
 	);
+
+	unsigned		phy_init_before_setup:1;
 	unsigned		enable_usb2_transceiver_delay:1;
 	unsigned		async_callbacks:1;
 	unsigned		wakeup_masked:1;
