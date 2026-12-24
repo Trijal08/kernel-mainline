@@ -1326,6 +1326,7 @@ static int enc_post_seq_start(struct s5p_mfc_ctx *ctx)
 			list_del(&dst_mb->list);
 			ctx->dst_queue_cnt--;
 			vb2_set_plane_payload(&dst_mb->b->vb2_buf, 0, size);
+			dst_mb->b->field = V4L2_FIELD_NONE;
 			vb2_buffer_done(&dst_mb->b->vb2_buf,
 					VB2_BUF_STATE_DONE);
 		}
@@ -3261,8 +3262,19 @@ static void s5p_mfc_buf_queue(struct vb2_buffer *vb)
 	s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
 }
 
+/* A source left at V4L2_FIELD_ANY is progressive, as the formats say */
+static int s5p_mfc_buf_out_validate(struct vb2_buffer *vb)
+{
+	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
+
+	if (vbuf->field == V4L2_FIELD_ANY)
+		vbuf->field = V4L2_FIELD_NONE;
+	return 0;
+}
+
 static const struct vb2_ops s5p_mfc_enc_qops = {
 	.queue_setup		= s5p_mfc_queue_setup,
+	.buf_out_validate	= s5p_mfc_buf_out_validate,
 	.buf_init		= s5p_mfc_buf_init,
 	.buf_prepare		= s5p_mfc_buf_prepare,
 	.start_streaming	= s5p_mfc_start_streaming,
