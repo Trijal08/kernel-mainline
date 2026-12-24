@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/regulator/samsung,s2mpg14-regulator.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung S2MPG14 Power Management IC regulators
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  This is a part of the S2MPG14 PMIC, see
+  Documentation/devicetree/bindings/mfd/samsung,s2mpg14-pmic.yaml. The PMIC has
+  more regulators than the ones that are described here.
+
+properties:
+  buck7m:
+    type: object
+    $ref: regulator.yaml#
+    unevaluatedProperties: false
+    description: Properties for a single buck regulator.
+
+patternProperties:
+  "^ldo([45]|25)m$":
+    type: object
+    $ref: regulator.yaml#
+    unevaluatedProperties: false
+    description: Properties for a single LDO regulator.
+
+    properties:
+      regulator-ramp-delay: false
+
+additionalProperties: false
