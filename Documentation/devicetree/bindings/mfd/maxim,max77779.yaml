@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/mfd/maxim,max77779.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Maxim Integrated MAX77779 PMIC for USB Type-C applications
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The MAX77779 is a companion PMIC for USB Type-C applications. It has a battery
+  charger, a fuel gauge, a USB Type-C port controller, and a scratchpad memory
+  that keeps its content as long as there is a battery. The fuel gauge and the
+  port controller are separate I2C devices.
+
+properties:
+  compatible:
+    const: maxim,max77779
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  interrupt-controller: true
+
+  "#interrupt-cells":
+    const: 2
+
+  extbst-gpios:
+    maxItems: 1
+    description:
+      Enables an external boost converter that supplies VBUS. Without it, the
+      boost converter of the charger is used.
+
+  charger:
+    $ref: /schemas/power/supply/maxim,max77779-charger.yaml
+
+  nvmem-0:
+    $ref: /schemas/nvmem/nvmem.yaml#
+    unevaluatedProperties: false
+    description: The scratchpad memory.
+
+    properties:
+      compatible:
+        const: maxim,max77779-nvmem
+
+    required:
+      - compatible
+
+  otg-regulator:
+    type: object
+    $ref: /schemas/regulator/regulator.yaml#
+    unevaluatedProperties: false
+    description: Supplies VBUS in USB host mode.
+
+required:
+  - compatible
+  - reg
+  - interrupts
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        pmic@66 {
+            compatible = "maxim,max77779";
+            reg = <0x66>;
+            interrupts-extended = <&gpa8 0 IRQ_TYPE_LEVEL_LOW>;
+            interrupt-controller;
+            #interrupt-cells = <2>;
+            extbst-gpios = <&tcpc 0 GPIO_ACTIVE_HIGH>;
+
+            charger {
+                compatible = "maxim,max77779-charger";
+                monitored-battery = <&battery>;
+            };
+
+            nvmem-0 {
+                compatible = "maxim,max77779-nvmem";
+
+                nvmem-layout {
+                    compatible = "fixed-layout";
+                    #address-cells = <1>;
+                    #size-cells = <1>;
+
+                    reboot-mode@0 {
+                        reg = <0x0 0x4>;
+                    };
+                };
+            };
+
+            otg-regulator {
+                regulator-name = "vbus";
+                regulator-min-microvolt = <5000000>;
+                regulator-max-microvolt = <5000000>;
+            };
+        };
+    };
