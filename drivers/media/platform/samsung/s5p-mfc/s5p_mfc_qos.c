@@ -146,6 +146,8 @@ static u32 s5p_mfc_qos_weight(struct s5p_mfc_ctx *ctx)
 		weight = weight * 100 / 25;
 	else if (raw->num_planes == 3)
 		weight = weight * 100 / 80;
+	else if (ctx->type == MFCINST_ENCODER && ctx->is_422)
+		weight = weight * 100 / 70;
 	else if (ctx->type == MFCINST_DECODER && READ_ONCE(ctx->is_10bit))
 		weight = weight * 100 / 75;
 

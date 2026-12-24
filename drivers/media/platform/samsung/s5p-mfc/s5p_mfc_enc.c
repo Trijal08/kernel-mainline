@@ -160,6 +160,34 @@ static const struct s5p_mfc_fmt formats[] = {
 		.versions	= MFC_V16_BIT,
 	},
 	{
+		.fourcc		= V4L2_PIX_FMT_NV16M,
+		.codec_mode	= S5P_MFC_CODEC_NONE,
+		.type		= MFC_FMT_RAW,
+		.num_planes	= 2,
+		.versions	= MFC_V16_BIT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_NV16,
+		.codec_mode	= S5P_MFC_CODEC_NONE,
+		.type		= MFC_FMT_RAW,
+		.num_planes	= 1,
+		.versions	= MFC_V16_BIT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_NV61M,
+		.codec_mode	= S5P_MFC_CODEC_NONE,
+		.type		= MFC_FMT_RAW,
+		.num_planes	= 2,
+		.versions	= MFC_V16_BIT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_NV61,
+		.codec_mode	= S5P_MFC_CODEC_NONE,
+		.type		= MFC_FMT_RAW,
+		.num_planes	= 1,
+		.versions	= MFC_V16_BIT,
+	},
+	{
 		.fourcc		= V4L2_PIX_FMT_P010,
 		.codec_mode	= S5P_MFC_CODEC_NONE,
 		.type		= MFC_FMT_RAW,
@@ -1472,11 +1500,20 @@ static int vidioc_querycap(struct file *file, void *priv,
 	return 0;
 }
 
-/* 10-bit sources are for the codecs with 10-bit profiles. */
+/* Whether a source has as many chroma rows as luma rows */
+static bool s5p_mfc_fmt_is_422(const struct s5p_mfc_fmt *fmt)
+{
+	const struct v4l2_format_info *info = v4l2_format_info(fmt->fourcc);
+
+	return info && v4l2_is_format_yuv(info) && info->hdiv == 2 &&
+	       info->vdiv == 1;
+}
+
+/* 10-bit and 4:2:2 sources are for the codecs with profiles for them. */
 static bool s5p_mfc_enc_takes(const struct s5p_mfc_ctx *ctx,
 			      const struct s5p_mfc_fmt *fmt)
 {
-	return !fmt->is_10bit || !ctx->dst_fmt ||
+	return (!fmt->is_10bit && !s5p_mfc_fmt_is_422(fmt)) || !ctx->dst_fmt ||
 	       ctx->dst_fmt->codec_mode == S5P_FIMV_CODEC_HEVC_ENC ||
 	       ctx->dst_fmt->codec_mode == S5P_MFC_CODEC_VP9_ENC;
 }
@@ -1862,6 +1899,7 @@ static int vidioc_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 		/* src_fmt is validated by call to vidioc_try_fmt */
 		ctx->src_fmt = find_format(f, MFC_FMT_RAW);
 		ctx->is_10bit = ctx->src_fmt->is_10bit;
+		ctx->is_422 = s5p_mfc_fmt_is_422(ctx->src_fmt);
 		/* The frame asked for is the visible one; TRY_FMT padded the buffer. */
 		s5p_mfc_enc_bound_source(dev, ctx->dst_fmt->codec_mode,
 					 &width, &height);

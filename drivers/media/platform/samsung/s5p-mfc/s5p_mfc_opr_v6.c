@@ -1063,6 +1063,8 @@ static u32 s5p_mfc_enc_pixel_format_v16(const struct s5p_mfc_fmt *fmt)
 	switch (fmt->fourcc) {
 	case V4L2_PIX_FMT_NV21:
 	case V4L2_PIX_FMT_NV21M:
+	case V4L2_PIX_FMT_NV61:
+	case V4L2_PIX_FMT_NV61M:
 		return 1;
 	case V4L2_PIX_FMT_YVU420:
 	case V4L2_PIX_FMT_YVU420M:
@@ -2012,8 +2014,10 @@ static int s5p_mfc_set_enc_params_vp9(struct s5p_mfc_ctx *ctx)
 
 	s5p_mfc_set_enc_params(ctx);
 
-	/* Profile 0 for 8-bit 4:2:0, profile 2 for 10-bit. */
+	/* Profile 0 for 8-bit 4:2:0, 1 for 8-bit 4:2:2, 2 for 10-bit 4:2:0. */
 	reg = vp9->vp9_level << 8;
+	if (ctx->is_422)
+		reg |= 1;
 	if (ctx->is_10bit)
 		reg |= 2 | S5P_FIMV_E_BIT_DEPTH_10_V16;
 	writel(reg, mfc_regs->e_picture_profile);
@@ -2065,9 +2069,11 @@ static int s5p_mfc_set_enc_params_hevc(struct s5p_mfc_ctx *ctx)
 	/* tier & level */
 	reg = 0;
 	/* profile */
-	if (IS_MFCV16_PLUS(dev) &&
-	    (ctx->is_10bit ||
-	     p_hevc->profile == V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10))
+	if (IS_MFCV16_PLUS(dev) && ctx->is_422)
+		reg |= S5P_FIMV_E_PROFILE_HEVC_MAIN_422_10_V16;
+	else if (IS_MFCV16_PLUS(dev) &&
+		 (ctx->is_10bit ||
+		  p_hevc->profile == V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10))
 		reg |= S5P_FIMV_E_PROFILE_HEVC_MAIN_10_V16;
 	else
 		reg |= p_hevc->profile & 0x3;
