@@ -20,6 +20,7 @@
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include <linux/units.h>
 
 #include <ufs/ufshcd.h>
 #include "ufshcd-pltfrm.h"
@@ -1215,8 +1216,25 @@ static void exynos_ufs_fit_aggr_timeout(struct exynos_ufs *ufs)
 		hci_writel(ufs, val, HCI_V2P1_CTRL);
 	}
 
-	val = exynos_ufs_calc_time_cntr(ufs, IATOVAL_NSEC / CNTR_DIV_VAL);
+	if (ufs->opts & EXYNOS_UFS_OPT_TIMER_TICK_USES_MCLK)
+		val = ufs->mclk_rate / HZ_PER_MHZ;
+	else
+		val = exynos_ufs_calc_time_cntr(ufs, IATOVAL_NSEC / CNTR_DIV_VAL);
 	hci_writel(ufs, val & CNT_VAL_1US_MASK, HCI_1US_TO_CNT_VAL);
+}
+
+static void exynos_ufs_early_hci_setup(struct exynos_ufs *ufs)
+{
+	exynos_ufs_fit_aggr_timeout(ufs);
+
+	hci_writel(ufs, PRDT_PREFETCH_EN | ilog2(DATA_UNIT_SIZE),
+		   HCI_TXPRDT_ENTRY_SIZE);
+	hci_writel(ufs, ilog2(DATA_UNIT_SIZE), HCI_RXPRDT_ENTRY_SIZE);
+	hci_writel(ufs, 0xffffffff, HCI_UTRL_NEXUS_TYPE);
+	hci_writel(ufs, 0xffffffff, HCI_UTMRL_NEXUS_TYPE);
+	hci_writel(ufs, 0xa, HCI_DATA_REORDER);
+	hci_writel(ufs, WLU_EN | WLU_BURST_LEN(3),
+		   HCI_AXIDMA_RWDATA_BURST_LEN);
 }
 
 static int exynos_ufs_post_link(struct ufs_hba *hba)
@@ -1776,6 +1794,10 @@ static int exynos_ufs_hce_enable_notify(struct ufs_hba *hba,
 		ret = exynos_ufs_host_reset(hba);
 		if (ret)
 			return ret;
+
+		if (ufs->opts & EXYNOS_UFS_OPT_EARLY_HCI_SETUP)
+			exynos_ufs_early_hci_setup(ufs);
+
 		exynos_ufs_dev_hw_reset(hba);
 		break;
 	case POST_CHANGE:
