@@ -19,7 +19,9 @@
 #define BRCMF_ARP_OL_PEER_AUTO_REPLY	0x00000008
 
 #define BRCMF_BSS_INFO_MIN_VERSION	109
-#define BRCMF_BSS_INFO_MAX_VERSION	112
+#define BRCMF_BSS_INFO_MAX_VERSION	114
+#define BRCMF_BSS_INFO_MIN_LEN		\
+	offsetofend(struct brcmf_bss_info_le, SNR)
 #define BRCMF_BSS_RSSI_ON_CHANNEL	0x0004
 
 #define BRCMF_STA_BRCM			0x00000001	/* Running a Broadcom driver */
@@ -332,28 +334,51 @@ struct brcmf_bss_info_le {
 	__le16 capability;	/* Capability information */
 	u8 SSID_len;
 	u8 SSID[32];
+	u8 bcnflags;		/* flags from the beacon */
 	struct {
 		__le32 count;   /* # rates in this set */
 		u8 rates[16]; /* rates in 500kbps units w/hi bit set if basic */
 	} rateset;		/* supported rates */
 	__le16 chanspec;	/* chanspec for bss */
 	__le16 atim_window;	/* units are Kusec */
-	u8 dtim_period;	/* DTIM period */
+	u8 dtim_period;		/* DTIM period */
+	u8 accessnet;		/* from the Interworking IE */
 	__le16 RSSI;		/* receive signal strength (in dBm) */
 	s8 phy_noise;		/* noise (in dBm) */
 
-	u8 n_cap;		/* BSS is 802.11N Capable */
+	u8 n_cap;		/* BSS is 802.11n capable */
+	u8 he_cap;		/* BSS is HE capable */
+	u8 load;		/* from the QBSS Load IE */
 	/* 802.11N BSS Capabilities (based on HT_CAP_*): */
 	__le32 nbss_cap;
 	u8 ctl_ch;		/* 802.11N BSS control channel number */
-	__le32 reserved32[1];	/* Reserved for expansion of BSS properties */
-	u8 flags;		/* flags */
-	u8 reserved[3];	/* Reserved for expansion of BSS properties */
+	u8 reserved1[3];	/* reserved fields depend on the version */
+	__le16 vht_rxmcsmap;	/* VHT RX MCS map */
+	__le16 vht_txmcsmap;	/* VHT TX MCS map */
+	u8 flags;		/* flags, see BRCMF_BSS_FLAGS_* */
+	u8 vht_cap;		/* BSS is VHT capable */
+	u8 reserved2[2];		/* reserved */
 	u8 basic_mcs[BRCMF_MCSSET_LEN];	/* 802.11N BSS required MCS set */
 
 	__le16 ie_offset;	/* offset at which IEs start, from beginning */
+	u8 reserved3[2];		/* old padding, keeps fields aligned */
 	__le32 ie_length;	/* byte length of Information Elements */
 	__le16 SNR;		/* average SNR of during frame reception */
+	__le16 vht_mcsmap;	/* VHT MCS map in use */
+	__le16 vht_mcsmap_prop;	/* proprietary VHT MCS map */
+	__le16 vht_txmcsmap_prop;	/* proprietary VHT TX MCS map */
+	__le32 he_mcsmap;	/* HE MCS map in use */
+	__le32 he_rxmcsmap;	/* HE RX MCS map */
+	__le32 he_txmcsmap;	/* HE TX MCS map */
+	__le32 timestamp[2];	/* TSF of the frame, low word first */
+
+	/* EHT fields, since version 112 */
+	u8 eht_cap;		/* BSS is EHT capable */
+	u8 reserved4[3];		/* reserved */
+	__le32 eht_mcsmap;	/* EHT MCS map in use */
+	u8 eht_rxmcsmap[6];	/* EHT RX MCS map */
+	u8 eht_txmcsmap[6];	/* EHT TX MCS map */
+
 	/* Add new fields here */
 	/* variable length Information Elements */
 };
@@ -529,6 +554,8 @@ struct brcmf_escan_result_le {
 
 #define WL_ESCAN_RESULTS_FIXED_SIZE (sizeof(struct brcmf_escan_result_le) - \
 	sizeof(struct brcmf_bss_info_le))
+#define BRCMF_ESCAN_RESULT_MIN_LEN \
+	(WL_ESCAN_RESULTS_FIXED_SIZE + BRCMF_BSS_INFO_MIN_LEN)
 
 /* used for association with a specific BSSID and chanspec list */
 struct brcmf_assoc_params_le {
