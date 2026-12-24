@@ -201,6 +201,7 @@ static int s5xxx_init_memory(struct s5xxx_modem *sm)
 	       S5XXX_STATUS_LINK_SLEEP, sm->ipc + S5XXX_IPC_AP2CP_STATUS);
 	writel(0, sm->ipc + S5XXX_IPC_CP2AP_STATUS);
 
+	s5xxx_net_setup_rings(sm);
 	s5xxx_rings_reset(sm, S5XXX_IPC_MAGIC_BOOT);
 
 	return s5xxx_write_handover(sm);
