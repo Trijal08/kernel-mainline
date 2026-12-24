@@ -24868,6 +24868,7 @@ L:	linux-samsung-soc@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/clock/samsung,s5910.yaml
 F:	Documentation/devicetree/bindings/regulator/samsung,s5300-pmu.yaml
+F:	drivers/power/sequencing/pwrseq-samsung-s5300.c
 
 SAMSUNG EXYNOS2200 SoC SUPPORT
 M:	Ivaylo Ivanov <ivo.ivanov.ivanov1@gmail.com>
