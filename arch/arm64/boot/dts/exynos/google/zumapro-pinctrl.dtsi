@@ -7,6 +7,8 @@
  * Copyright 2026 Trijal Saha - <trijalsaha2012@gmail.com>
  */
 
+#include "zumapro-pinctrl.h"
+
 &pinctrl_gpio_alive {
 	gpa0: gpa0-gpio-bank {
 		gpio-controller;
@@ -378,6 +380,12 @@
 		#gpio-cells = <2>;
 		interrupt-controller;
 		#interrupt-cells = <2>;
+	};
+
+	uart0_bus: uart0-bus-pins {
+		samsung,pins = "gpp1-2", "gpp1-3";
+		samsung,pin-function = <ZUMAPRO_PIN_FUNC_2>;
+		samsung,pin-pud = <ZUMAPRO_PIN_PULL_NONE>;
 	};
 };
 

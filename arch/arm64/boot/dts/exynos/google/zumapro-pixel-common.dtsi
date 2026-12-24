@@ -10,9 +10,14 @@
 #include "zumapro.dtsi"
 
 / {
+	aliases {
+		serial0 = &serial_0;
+	};
+
 	chosen {
 		/* Bootloader expects bootargs specified otherwise it crashes */
 		bootargs = "";
+		stdout-path = &serial_0;
 
 		/* Use display framebuffer as setup by bootloader */
 		framebuffer0: framebuffer-0 {
@@ -54,4 +59,13 @@
 
 &ext_24_5m {
 	clock-frequency = <24576000>;
+};
+
+&serial_0 {
+	status = "okay";
+};
+
+&usi_uart {
+	samsung,clkreq-on; /* needed for UART mode */
+	status = "okay";
 };

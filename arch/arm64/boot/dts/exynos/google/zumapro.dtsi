@@ -7,6 +7,7 @@
 
 #include <dt-bindings/clock/google,zumapro.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/soc/samsung,exynos-usi.h>
 
 / {
 	compatible = "google,zumapro";
@@ -328,6 +329,35 @@
 			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_GPIO_PERIC0_PCLK>;
 			clock-names = "pclk";
 			interrupts = <GIC_SPI 634 IRQ_TYPE_LEVEL_HIGH 0>;
+		};
+
+		usi_uart: usi@108700c0 {
+			compatible = "google,zumapro-usi", "samsung,exynos850-usi";
+			reg = <0x108700c0 0x20>;
+			ranges;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_PCLK_0>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_IPCLK_0>;
+			clock-names = "pclk", "ipclk";
+			samsung,sysreg = <&sysreg_peric0 0x1020>;
+			samsung,mode = <USI_MODE_UART>;
+
+			status = "disabled";
+
+			serial_0: serial@10870000 {
+				compatible = "google,zumapro-uart", "google,gs101-uart";
+				reg = <0x10870000 0xc0>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_PCLK_0>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_IPCLK_0>;
+				clock-names = "uart", "clk_uart_baud0";
+				interrupts = <GIC_SPI 641 IRQ_TYPE_LEVEL_HIGH 0>;
+				pinctrl-0 = <&uart0_bus>;
+				pinctrl-names = "default";
+				samsung,uart-fifosize = <256>;
+
+				status = "disabled";
+			};
 		};
 
 		cmu_peric1: clock-controller@10c00000 {
