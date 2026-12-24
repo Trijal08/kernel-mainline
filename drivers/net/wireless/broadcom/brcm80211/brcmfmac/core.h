@@ -150,6 +150,8 @@ struct brcmf_pub {
 	u32 chip_quirks;
 	bool fw_self_configured;	/* firmware configured itself at boot */
 
+	u16 pno_ver;
+
 	struct brcmf_rev_info revinfo;
 #ifdef DEBUG
 	struct dentry *dbgfs_dir;

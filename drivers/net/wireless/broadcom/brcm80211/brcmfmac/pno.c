@@ -6,14 +6,17 @@
 #include <linux/gcd.h>
 #include <net/cfg80211.h>
 
+#include <brcmu_wifi.h>
 #include "core.h"
 #include "debug.h"
+#include "feature.h"
 #include "fwil.h"
 #include "fwil_types.h"
 #include "cfg80211.h"
 #include "pno.h"
 
-#define BRCMF_PNO_VERSION		2
+#define BRCMF_PNO_VERSION_2		2
+#define BRCMF_PNO_VERSION_3		3
 #define BRCMF_PNO_REPEAT		4
 #define BRCMF_PNO_FREQ_EXPO_MAX		3
 #define BRCMF_PNO_IMMEDIATE_SCAN_BIT	3
@@ -103,13 +106,19 @@ static int brcmf_pno_config(struct brcmf_if *ifp, u32 scan_freq,
 			    u32 mscan, u32 bestn)
 {
 	struct brcmf_pub *drvr = ifp->drvr;
-	struct brcmf_pno_param_le pfn_param;
+	struct brcmf_pno_param_v3_le pfn_param;
+	size_t len = sizeof(pfn_param);
 	u16 flags;
 	u32 pfnmem;
 	s32 err;
 
 	memset(&pfn_param, 0, sizeof(pfn_param));
-	pfn_param.version = cpu_to_le32(BRCMF_PNO_VERSION);
+	pfn_param.version = cpu_to_le16(drvr->pno_ver);
+	/* version 2 ends earlier and has a 32-bit version field */
+	if (drvr->pno_ver == BRCMF_PNO_VERSION_2)
+		len = sizeof(struct brcmf_pno_param_le);
+	else
+		pfn_param.length = cpu_to_le16(len);
 
 	/* set extra pno params */
 	flags = BIT(BRCMF_PNO_IMMEDIATE_SCAN_BIT) |
@@ -143,8 +152,7 @@ static int brcmf_pno_config(struct brcmf_if *ifp, u32 scan_freq,
 	}
 
 	pfn_param.flags = cpu_to_le16(flags);
-	err = brcmf_fil_iovar_data_set(ifp, "pfn_set", &pfn_param,
-				       sizeof(pfn_param));
+	err = brcmf_fil_iovar_data_set(ifp, "pfn_set", &pfn_param, len);
 	if (err)
 		bphy_err(drvr, "pfn_set failed, err=%d\n", err);
 
@@ -270,7 +278,8 @@ static int brcmf_pno_clean(struct brcmf_if *ifp)
 	return ret;
 }
 
-static int brcmf_pno_get_bucket_channels(struct cfg80211_sched_scan_request *r,
+static int brcmf_pno_get_bucket_channels(struct brcmf_pub *drvr,
+					 struct cfg80211_sched_scan_request *r,
 					 struct brcmf_pno_config_le *pno_cfg)
 {
 	u32 n_chan = le32_to_cpu(pno_cfg->channel_num);
@@ -282,8 +291,13 @@ static int brcmf_pno_get_bucket_channels(struct cfg80211_sched_scan_request *r,
 			err = -ENOSPC;
 			goto done;
 		}
-		chan = r->channels[i]->hw_value;
-		brcmf_dbg(SCAN, "[%d] Chan : %u\n", n_chan, chan);
+		/* A channel number alone does not name a 6 GHz channel */
+		if (drvr->pno_ver == BRCMF_PNO_VERSION_3)
+			chan = channel_to_chanspec(&drvr->config->d11inf,
+						   r->channels[i]);
+		else
+			chan = r->channels[i]->hw_value;
+		brcmf_dbg(SCAN, "[%d] Chan : 0x%x\n", n_chan, chan);
 		pno_cfg->channel_list[n_chan++] = cpu_to_le16(chan);
 	}
 	/* return number of channels */
@@ -293,7 +307,8 @@ done:
 	return err;
 }
 
-static int brcmf_pno_prep_fwconfig(struct brcmf_pno_info *pi,
+static int brcmf_pno_prep_fwconfig(struct brcmf_pub *drvr,
+				   struct brcmf_pno_info *pi,
 				   struct brcmf_pno_config_le *pno_cfg,
 				   struct brcmf_gscan_bucket_config **buckets,
 				   u32 *scan_freq)
@@ -328,7 +343,7 @@ static int brcmf_pno_prep_fwconfig(struct brcmf_pno_info *pi,
 	memset(pno_cfg, 0, sizeof(*pno_cfg));
 	for (i = 0; i < pi->n_reqs; i++) {
 		sr = pi->reqs[i];
-		chidx = brcmf_pno_get_bucket_channels(sr, pno_cfg);
+		chidx = brcmf_pno_get_bucket_channels(drvr, sr, pno_cfg);
 		if (chidx < 0) {
 			err = chidx;
 			goto fail;
@@ -400,7 +415,7 @@ static int brcmf_pno_config_sched_scans(struct brcmf_if *ifp)
 	int err, n_buckets;
 
 	pi = ifp_to_pno(ifp);
-	n_buckets = brcmf_pno_prep_fwconfig(pi, &pno_cfg, &buckets,
+	n_buckets = brcmf_pno_prep_fwconfig(drvr, pi, &pno_cfg, &buckets,
 					    &scan_freq);
 	if (n_buckets < 0)
 		return n_buckets;
@@ -439,7 +454,8 @@ static int brcmf_pno_config_sched_scans(struct brcmf_if *ifp)
 
 	err = brcmf_fil_iovar_data_set(ifp, "pfn_gscan_cfg", gscan_cfg, gsz);
 
-	if (err < 0)
+	/* There is a single request without gscan, which needs no buckets */
+	if (err < 0 && brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GSCAN))
 		goto clean;
 
 	/* configure random mac */
@@ -562,8 +578,66 @@ u64 brcmf_pno_find_reqid_by_bucket(struct brcmf_pno_info *pi, u32 bucket)
 	return reqid;
 }
 
+int brcmf_pno_get_result(struct brcmf_cfg80211_info *cfg, void *data,
+			 u32 datalen, u32 idx, struct brcmf_pno_result *result)
+{
+	struct brcmf_pno_scanresults_le *hdr = data;
+	struct brcmf_pno_net_info_v3_le *info_v3;
+	struct brcmf_pno_net_info_le *info;
+	struct brcmu_chan ch;
+	size_t info_len;
+	size_t hdr_len;
+	bool v3 = false;
+
+	switch (lower_16_bits(le32_to_cpu(hdr->version))) {
+	case 1:
+		hdr_len = sizeof(struct brcmf_pno_scanresults_le);
+		info_len = sizeof(*info);
+		break;
+	case 2:
+	case 4:
+		hdr_len = sizeof(struct brcmf_pno_scanresults_v2_le);
+		info_len = sizeof(*info);
+		break;
+	case 3:
+	case 5:
+		hdr_len = sizeof(struct brcmf_pno_scanresults_v2_le);
+		info_len = sizeof(*info_v3);
+		v3 = true;
+		break;
+	default:
+		return -EOPNOTSUPP;
+	}
+
+	if (datalen < hdr_len || (datalen - hdr_len) / info_len <= idx)
+		return -EINVAL;
+
+	data += hdr_len + idx * info_len;
+	if (v3) {
+		info_v3 = data;
+		ch.chspec = le16_to_cpu(info_v3->chanspec);
+		cfg->d11inf.decchspec(&ch);
+		result->channel = ch.control_ch_num;
+		result->band = brcmf_chan_band_to_nl80211(ch.band);
+		result->bssid = info_v3->bssid;
+		result->ssid = info_v3->SSID;
+		result->ssid_len = info_v3->SSID_len;
+	} else {
+		info = data;
+		result->channel = info->channel;
+		result->band = info->channel <= CH_MAX_2G_CHANNEL ?
+			       NL80211_BAND_2GHZ : NL80211_BAND_5GHZ;
+		result->bssid = info->bssid;
+		result->ssid = info->SSID;
+		result->ssid_len = info->SSID_len;
+	}
+	result->ssid_len = min(result->ssid_len, IEEE80211_MAX_SSID_LEN);
+
+	return 0;
+}
+
 u32 brcmf_pno_get_bucket_map(struct brcmf_pno_info *pi,
-			     struct brcmf_pno_net_info_le *ni)
+			     const struct brcmf_pno_result *result)
 {
 	struct cfg80211_sched_scan_request *req;
 	struct cfg80211_match_set *ms;
@@ -578,13 +652,14 @@ u32 brcmf_pno_get_bucket_map(struct brcmf_pno_info *pi,
 			continue;
 		for (j = 0; j < req->n_match_sets; j++) {
 			ms = &req->match_sets[j];
-			if (ms->ssid.ssid_len == ni->SSID_len &&
-			    !memcmp(ms->ssid.ssid, ni->SSID, ni->SSID_len)) {
+			if (ms->ssid.ssid_len == result->ssid_len &&
+			    !memcmp(ms->ssid.ssid, result->ssid,
+				    result->ssid_len)) {
 				bucket_map |= BIT(i);
 				break;
 			}
 			if (is_valid_ether_addr(ms->bssid) &&
-			    !memcmp(ms->bssid, ni->bssid, ETH_ALEN)) {
+			    !memcmp(ms->bssid, result->bssid, ETH_ALEN)) {
 				bucket_map |= BIT(i);
 				break;
 			}
@@ -592,4 +667,16 @@ u32 brcmf_pno_get_bucket_map(struct brcmf_pno_info *pi,
 	}
 	mutex_unlock(&pi->req_lock);
 	return bucket_map;
+}
+
+void brcmf_pno_set_version(struct brcmf_if *ifp)
+{
+	struct brcmf_pno_param_v3_le params = {};
+	s32 err;
+
+	ifp->drvr->pno_ver = BRCMF_PNO_VERSION_2;
+
+	err = brcmf_fil_iovar_data_get(ifp, "pfn_set", &params, sizeof(params));
+	if (!err && le16_to_cpu(params.version) == BRCMF_PNO_VERSION_3)
+		ifp->drvr->pno_ver = BRCMF_PNO_VERSION_3;
 }

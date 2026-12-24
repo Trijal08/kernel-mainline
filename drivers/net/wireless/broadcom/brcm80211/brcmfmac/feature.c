@@ -17,6 +17,7 @@
 #include "fwvid.h"
 #include "feature.h"
 #include "common.h"
+#include "pno.h"
 #include "scan_param.h"
 
 
@@ -461,6 +462,7 @@ void brcmf_feat_attach(struct brcmf_pub *drvr)
 	brcmf_feat_iovar_int_get(ifp, BRCMF_FEAT_FWSUP, "sup_wpa");
 	brcmf_feat_scan_params(ifp);
 	brcmf_feat_event_msgs_ext(ifp);
+	brcmf_pno_set_version(ifp);
 
 	brcmf_feat_wlc_version_overrides(drvr);
 	brcmf_feat_join_params(ifp);
