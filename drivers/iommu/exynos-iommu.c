@@ -188,6 +188,15 @@ static u32 lv2ent_offset(sysmmu_iova_t iova)
 #define REG_V9_CONTEXT0_CFG_FLPT_BASE_VM	0x8404
 #define REG_V9_CONTEXT0_CFG_ATTRIBUTE_VM	0x8408
 
+/*
+ * A v9 System MMU has several VMs, which are used as PASIDs. VM0 is the
+ * default. Each one has its registers at this stride.
+ */
+#define REG_V9_NUM_CONTEXT			0x0100
+#define V9_NUM_CONTEXT(reg)			((reg) & 0x1f)
+#define SYSMMU_V9_VM_STRIDE			0x1000
+#define SYSMMU_V9_MAX_VMS			8
+
 #define CFG_QOS_OVERRIDE			BIT(11)
 #define CFG_PT_CACHEABLE_SHIFT			16
 #define CFG_PT_CACHEABLE_MASK			GENMASK(19, CFG_PT_CACHEABLE_SHIFT)
@@ -216,6 +225,7 @@ struct sysmmu_fault {
 	const char *name;	/* human readable fault name */
 	unsigned int type;	/* fault type for report_iommu_fault() */
 	u32 info;		/* raw transaction info (v7+ only) */
+	unsigned int vid;	/* VM that took the fault (v9 only) */
 };
 
 struct sysmmu_v1_fault_info {
@@ -276,6 +286,8 @@ struct exynos_iommu_domain {
 	spinlock_t lock;	/* lock for modifying list of clients */
 	spinlock_t pgtablelock;	/* lock for modifying page table @ pgtable */
 	struct iommu_domain domain; /* generic domain data structure */
+	struct sysmmu_drvdata *vm_data; /* SYSMMU serving this as a PASID */
+	unsigned int vid;	/* ... and the VM it occupies there */
 };
 
 struct sysmmu_drvdata;
@@ -330,9 +342,16 @@ struct sysmmu_drvdata {
 	/* v7 fields */
 	bool has_vcr;			/* virtual machine control register */
 	bool no_block;			/* BLOCK mode not implemented */
+
+	/* v9 fields */
+	unsigned int num_vm;		/* VMs implemented, VM0 included */
+	/* domains attached as PASIDs, by VM; protected by @lock */
+	struct exynos_iommu_domain *vm_domain[SYSMMU_V9_MAX_VMS];
 };
 
 #define SYSMMU_REG(data, reg) ((data)->sfrbase + (data)->variant->reg)
+#define SYSMMU_VM_REG(data, reg, vid) \
+	(SYSMMU_REG(data, reg) + (vid) * SYSMMU_V9_VM_STRIDE)
 
 static int exynos_sysmmu_v1_get_fault_info(struct sysmmu_drvdata *data,
 					   unsigned int itype,
@@ -403,8 +422,8 @@ static int exynos_sysmmu_v9_get_fault_info(struct sysmmu_drvdata *data,
 	if (itype >= ARRAY_SIZE(sysmmu_v9_fault_names))
 		return -ENXIO;
 
-	info = readl(SYSMMU_REG(data, fault_info));
-	fault->addr = readl(SYSMMU_REG(data, fault_va));
+	info = readl(SYSMMU_VM_REG(data, fault_info, fault->vid));
+	fault->addr = readl(SYSMMU_VM_REG(data, fault_va, fault->vid));
 	fault->name = sysmmu_v9_fault_names[itype];
 	fault->type = (info & BIT(20)) ? IOMMU_FAULT_WRITE : IOMMU_FAULT_READ;
 
@@ -518,13 +537,15 @@ static bool sysmmu_block(struct sysmmu_drvdata *data)
 	return true;
 }
 
-static void __sysmmu_tlb_invalidate(struct sysmmu_drvdata *data)
+static void __sysmmu_tlb_invalidate(struct sysmmu_drvdata *data,
+				    unsigned int vid)
 {
-	writel(0x1, SYSMMU_REG(data, flush_all));
+	writel(0x1, SYSMMU_VM_REG(data, flush_all, vid));
 }
 
 static void __sysmmu_tlb_invalidate_entry(struct sysmmu_drvdata *data,
-				sysmmu_iova_t iova, unsigned int num_inv)
+				unsigned int vid, sysmmu_iova_t iova,
+				unsigned int num_inv)
 {
 	sysmmu_iova_t end;
 	unsigned int i;
@@ -534,9 +555,10 @@ static void __sysmmu_tlb_invalidate_entry(struct sysmmu_drvdata *data,
 		 * v9 uses the range for a single page too. The address has
 		 * units of 16 bytes, and bit 0 of the end starts it.
 		 */
-		writel((iova & SPAGE_MASK) >> 4, SYSMMU_REG(data, flush_start));
+		writel((iova & SPAGE_MASK) >> 4,
+		       SYSMMU_VM_REG(data, flush_start, vid));
 		end = (iova & SPAGE_MASK) + (num_inv - 1) * SPAGE_SIZE;
-		writel((end >> 4) | 1, SYSMMU_REG(data, flush_range));
+		writel((end >> 4) | 1, SYSMMU_VM_REG(data, flush_range, vid));
 		return;
 	}
 
@@ -565,7 +587,7 @@ static void __sysmmu_set_ptbase(struct sysmmu_drvdata *data, phys_addr_t pgd)
 		pt_base = pgd >> SPAGE_ORDER;
 
 	writel(pt_base, SYSMMU_REG(data, pt_base));
-	__sysmmu_tlb_invalidate(data);
+	__sysmmu_tlb_invalidate(data, 0);
 }
 
 static void __sysmmu_enable_clocks(struct sysmmu_drvdata *data)
@@ -631,6 +653,9 @@ static void __sysmmu_get_version(struct sysmmu_drvdata *data)
 		data->variant = &sysmmu_v9_variant;
 		/* v9 has no block mode, which CAPA1 does not tell */
 		data->no_block = true;
+		data->num_vm = clamp(V9_NUM_CONTEXT(readl(data->sfrbase +
+							  REG_V9_NUM_CONTEXT)),
+				     1, SYSMMU_V9_MAX_VMS);
 	}
 
 	__sysmmu_disable_clocks(data);
@@ -663,6 +688,7 @@ static void show_fault_information(struct sysmmu_drvdata *data,
 static irqreturn_t exynos_sysmmu_irq(int irq, void *dev_id)
 {
 	struct sysmmu_drvdata *data = dev_id;
+	struct exynos_iommu_domain *domain;
 	unsigned int itype;
 	struct sysmmu_fault fault;
 	int ret = -ENOSYS;
@@ -672,7 +698,12 @@ static irqreturn_t exynos_sysmmu_irq(int irq, void *dev_id)
 	spin_lock(&data->lock);
 	clk_enable(data->clk_master);
 
-	itype = __ffs(readl(SYSMMU_REG(data, int_status)));
+	/* The first VM with a fault pending; VM0 on older versions */
+	for (fault.vid = 0; fault.vid < data->num_vm - 1; fault.vid++)
+		if (readl(SYSMMU_VM_REG(data, int_status, fault.vid)))
+			break;
+
+	itype = __ffs(readl(SYSMMU_VM_REG(data, int_status, fault.vid)));
 	ret = data->variant->get_fault_info(data, itype, &fault);
 	if (ret) {
 		dev_err(data->sysmmu, "Unhandled interrupt bit %u\n", itype);
@@ -680,10 +711,10 @@ static irqreturn_t exynos_sysmmu_irq(int irq, void *dev_id)
 	}
 	show_fault_information(data, &fault);
 
-	if (data->domain) {
-		ret = report_iommu_fault(&data->domain->domain, data->master,
+	domain = fault.vid ? data->vm_domain[fault.vid] : data->domain;
+	if (domain)
+		ret = report_iommu_fault(&domain->domain, data->master,
 					 fault.addr, fault.type);
-	}
 	if (ret) {
 		/*
 		 * The access was blocked, so report the fault and let the
@@ -694,7 +725,7 @@ static irqreturn_t exynos_sysmmu_irq(int irq, void *dev_id)
 	}
 
 out:
-	writel(1 << itype, SYSMMU_REG(data, int_clear));
+	writel(1 << itype, SYSMMU_VM_REG(data, int_clear, fault.vid));
 
 	/* SysMMU is in blocked state when interrupt occurred */
 	sysmmu_unblock(data);
@@ -702,6 +733,34 @@ out:
 	spin_unlock(&data->lock);
 
 	return IRQ_HANDLED;
+}
+
+static void __sysmmu_v9_init_vm_config(struct sysmmu_drvdata *data,
+				       unsigned int vid);
+
+/* Called with @data->lock held and the master clock on */
+static void __sysmmu_v9_enable_vm(struct sysmmu_drvdata *data,
+				  unsigned int vid)
+{
+	phys_addr_t pgd = virt_to_phys(data->vm_domain[vid]->pgtable);
+	void __iomem *vm = data->sfrbase + vid * SYSMMU_V9_VM_STRIDE;
+
+	__sysmmu_v9_init_vm_config(data, vid);
+	writel(pgd >> SPAGE_ORDER, vm + REG_V9_CONTEXT0_CFG_FLPT_BASE_VM);
+	writel(readl(vm + REG_V9_CTRL_VM) | CTRL_VM_ENABLE,
+	       vm + REG_V9_CTRL_VM);
+	__sysmmu_tlb_invalidate(data, vid);
+}
+
+/* Called with @data->lock held and the master clock on */
+static void __sysmmu_v9_disable_vm(struct sysmmu_drvdata *data,
+				   unsigned int vid)
+{
+	void __iomem *vm = data->sfrbase + vid * SYSMMU_V9_VM_STRIDE;
+
+	writel(0, vm + REG_V9_CTRL_VM);
+	writel(0, vm + REG_V9_CONTEXT0_CFG_FLPT_BASE_VM);
+	__sysmmu_tlb_invalidate(data, vid);
 }
 
 static void __sysmmu_disable(struct sysmmu_drvdata *data)
@@ -712,9 +771,10 @@ static void __sysmmu_disable(struct sysmmu_drvdata *data)
 
 	spin_lock_irqsave(&data->lock, flags);
 	if (MMU_MAJ_VER(data->version) == 9) {
-		writel(0, data->sfrbase + REG_V9_CTRL_VM);
-		writel(0, data->sfrbase + REG_V9_CONTEXT0_CFG_FLPT_BASE_VM);
-		__sysmmu_tlb_invalidate(data);
+		unsigned int vid;
+
+		for (vid = 0; vid < data->num_vm; vid++)
+			__sysmmu_v9_disable_vm(data, vid);
 	} else {
 		writel(CTRL_DISABLE, data->sfrbase + REG_MMU_CTRL);
 		writel(0, data->sfrbase + REG_MMU_CFG);
@@ -725,18 +785,27 @@ static void __sysmmu_disable(struct sysmmu_drvdata *data)
 	__sysmmu_disable_clocks(data);
 }
 
+static void __sysmmu_v9_init_vm_config(struct sysmmu_drvdata *data,
+				       unsigned int vid)
+{
+	void __iomem *reg = data->sfrbase + REG_V9_CONTEXT0_CFG_ATTRIBUTE_VM +
+			    vid * SYSMMU_V9_VM_STRIDE;
+	u32 cfg = readl(reg);
+
+	cfg &= ~CFG_PT_CACHEABLE_MASK;
+	cfg |= CFG_PT_CACHEABLE_NORMAL_NC;
+	cfg |= CFG_EAP;
+	cfg &= ~CFG_QOS(0xF);
+	cfg |= CFG_QOS_OVERRIDE | CFG_QOS(15);
+	writel(cfg, reg);
+}
+
 static void __sysmmu_init_config(struct sysmmu_drvdata *data)
 {
 	unsigned int cfg;
 
 	if (MMU_MAJ_VER(data->version) == 9) {
-		cfg = readl(data->sfrbase + REG_V9_CONTEXT0_CFG_ATTRIBUTE_VM);
-		cfg &= ~CFG_PT_CACHEABLE_MASK;
-		cfg |= CFG_PT_CACHEABLE_NORMAL_NC;
-		cfg |= CFG_EAP;
-		cfg &= ~CFG_QOS(0xF);
-		cfg |= CFG_QOS_OVERRIDE | CFG_QOS(15);
-		writel(cfg, data->sfrbase + REG_V9_CONTEXT0_CFG_ATTRIBUTE_VM);
+		__sysmmu_v9_init_vm_config(data, 0);
 		return;
 	}
 
@@ -787,8 +856,15 @@ static void __sysmmu_enable(struct sysmmu_drvdata *data)
 	__sysmmu_init_config(data);
 	__sysmmu_set_ptbase(data, data->pgtable);
 	__sysmmu_enable_vid(data);
-	if (!(MMU_MAJ_VER(data->version) == 9))
+	if (MMU_MAJ_VER(data->version) == 9) {
+		unsigned int vid;
+
+		for (vid = 1; vid < data->num_vm; vid++)
+			if (data->vm_domain[vid])
+				__sysmmu_v9_enable_vm(data, vid);
+	} else {
 		writel(CTRL_ENABLE, data->sfrbase + REG_MMU_CTRL);
+	}
 	data->active = true;
 	spin_unlock_irqrestore(&data->lock, flags);
 
@@ -802,6 +878,7 @@ static void __sysmmu_enable(struct sysmmu_drvdata *data)
 }
 
 static void sysmmu_tlb_invalidate_flpdcache(struct sysmmu_drvdata *data,
+					    unsigned int vid,
 					    sysmmu_iova_t iova)
 {
 	unsigned long flags;
@@ -815,12 +892,13 @@ static void sysmmu_tlb_invalidate_flpdcache(struct sysmmu_drvdata *data,
 		 * FLPD cache.
 		 */
 		if (data->no_block) {
-			__sysmmu_tlb_invalidate(data);
+			__sysmmu_tlb_invalidate(data, vid);
 		} else if (sysmmu_block(data)) {
 			if (data->version >= MAKE_MMU_VER(5, 0))
-				__sysmmu_tlb_invalidate(data);
+				__sysmmu_tlb_invalidate(data, vid);
 			else
-				__sysmmu_tlb_invalidate_entry(data, iova, 1);
+				__sysmmu_tlb_invalidate_entry(data, vid, iova,
+							      1);
 			sysmmu_unblock(data);
 		}
 		clk_disable(data->clk_master);
@@ -829,7 +907,8 @@ static void sysmmu_tlb_invalidate_flpdcache(struct sysmmu_drvdata *data,
 }
 
 static void sysmmu_tlb_invalidate_entry(struct sysmmu_drvdata *data,
-					sysmmu_iova_t iova, size_t size)
+					unsigned int vid, sysmmu_iova_t iova,
+					size_t size)
 {
 	unsigned long flags;
 
@@ -853,9 +932,9 @@ static void sysmmu_tlb_invalidate_entry(struct sysmmu_drvdata *data,
 			num_inv = min_t(unsigned int, size / SPAGE_SIZE, 64);
 
 		if (data->no_block) {
-			__sysmmu_tlb_invalidate_entry(data, iova, num_inv);
+			__sysmmu_tlb_invalidate_entry(data, vid, iova, num_inv);
 		} else if (sysmmu_block(data)) {
-			__sysmmu_tlb_invalidate_entry(data, iova, num_inv);
+			__sysmmu_tlb_invalidate_entry(data, vid, iova, num_inv);
 			sysmmu_unblock(data);
 		}
 		clk_disable(data->clk_master);
@@ -916,6 +995,7 @@ static int exynos_sysmmu_probe(struct platform_device *pdev)
 		return PTR_ERR(data->clk_master);
 
 	data->sysmmu = dev;
+	data->num_vm = 1;
 	spin_lock_init(&data->lock);
 	platform_set_drvdata(pdev, data);
 
@@ -943,6 +1023,9 @@ static int exynos_sysmmu_probe(struct platform_device *pdev)
 				    MMU_MIN_VER(data->version));
 		goto err_pm_disable;
 	}
+
+	/* VMs other than VM0 are reached as PASIDs */
+	data->iommu.max_pasids = data->num_vm > 1 ? data->num_vm : 0;
 
 	ret = iommu_device_sysfs_add(&data->iommu, &pdev->dev, NULL,
 				     dev_name(data->sysmmu));
@@ -1215,6 +1298,10 @@ static int exynos_iommu_attach_device(struct iommu_domain *iommu_domain,
 	unsigned long flags;
 	int err;
 
+	/* Already some master's PASID context; see set_dev_pasid */
+	if (domain->vm_data)
+		return -EBUSY;
+
 	err = exynos_iommu_identity_attach(&exynos_identity_domain, dev, old);
 	if (err)
 		return err;
@@ -1246,6 +1333,116 @@ static int exynos_iommu_attach_device(struct iommu_domain *iommu_domain,
 
 	return 0;
 }
+
+static int exynos_iommu_set_dev_pasid(struct iommu_domain *iommu_domain,
+				      struct device *dev, ioasid_t pasid,
+				      struct iommu_domain *old)
+{
+	struct exynos_iommu_domain *domain = to_exynos_domain(iommu_domain);
+	struct exynos_iommu_owner *owner = dev_iommu_priv_get(dev);
+	struct exynos_iommu_domain *prev = NULL;
+	struct sysmmu_drvdata *data;
+	unsigned long flags;
+	int ret = 0;
+
+	/* A VM belongs to one System MMU, so the master must have just one */
+	if (!list_is_singular(&owner->controllers))
+		return -EINVAL;
+	data = list_first_entry(&owner->controllers, struct sysmmu_drvdata,
+				owner_node);
+	if (pasid >= data->num_vm)
+		return -EINVAL;
+
+	mutex_lock(&owner->rpm_lock);
+	spin_lock_irqsave(&domain->lock, flags);
+	/* One page table, one context: its TLB entries are tagged by VM */
+	if (domain->vm_data || !list_empty(&domain->clients)) {
+		ret = -EBUSY;
+		goto out;
+	}
+
+	spin_lock(&data->lock);
+	prev = data->vm_domain[pasid];
+	data->vm_domain[pasid] = domain;
+	domain->vm_data = data;
+	domain->vid = pasid;
+	if (data->active) {
+		clk_enable(data->clk_master);
+		__sysmmu_v9_enable_vm(data, pasid);
+		clk_disable(data->clk_master);
+	}
+	spin_unlock(&data->lock);
+out:
+	spin_unlock_irqrestore(&domain->lock, flags);
+
+	if (prev) {
+		spin_lock_irqsave(&prev->lock, flags);
+		prev->vm_data = NULL;
+		spin_unlock_irqrestore(&prev->lock, flags);
+	}
+	mutex_unlock(&owner->rpm_lock);
+
+	return ret;
+}
+
+static int exynos_iommu_blocked_set_dev_pasid(struct iommu_domain *blocked,
+					      struct device *dev,
+					      ioasid_t pasid,
+					      struct iommu_domain *old)
+{
+	struct exynos_iommu_owner *owner = dev_iommu_priv_get(dev);
+	struct exynos_iommu_domain *domain = to_exynos_domain(old);
+	struct sysmmu_drvdata *data;
+	unsigned long flags;
+
+	mutex_lock(&owner->rpm_lock);
+	spin_lock_irqsave(&domain->lock, flags);
+	data = domain->vm_data;
+	if (data) {
+		spin_lock(&data->lock);
+		if (data->active) {
+			clk_enable(data->clk_master);
+			__sysmmu_v9_disable_vm(data, domain->vid);
+			clk_disable(data->clk_master);
+		}
+		data->vm_domain[domain->vid] = NULL;
+		spin_unlock(&data->lock);
+		domain->vm_data = NULL;
+	}
+	spin_unlock_irqrestore(&domain->lock, flags);
+	mutex_unlock(&owner->rpm_lock);
+
+	return 0;
+}
+
+/*
+ * A disabled System MMU lets all accesses through, so use an empty table to
+ * block them
+ */
+static int exynos_iommu_blocked_attach(struct iommu_domain *blocked,
+				       struct device *dev,
+				       struct iommu_domain *old)
+{
+	static DEFINE_MUTEX(lock);
+	static struct iommu_domain *empty;
+
+	scoped_guard(mutex, &lock) {
+		if (!empty)
+			empty = exynos_iommu_domain_alloc_paging(dev);
+		if (!empty)
+			return -ENOMEM;
+	}
+
+	return exynos_iommu_attach_device(empty, dev, old);
+}
+
+static struct iommu_domain exynos_blocked_domain = {
+	.type = IOMMU_DOMAIN_BLOCKED,
+	.ops = &(const struct iommu_domain_ops) {
+		.attach_dev	= exynos_iommu_blocked_attach,
+		.set_dev_pasid	= exynos_iommu_blocked_set_dev_pasid,
+	},
+};
 
 static sysmmu_pte_t *alloc_lv2entry(struct exynos_iommu_domain *domain,
 		sysmmu_pte_t *sent, sysmmu_iova_t iova, short *pgcounter)
@@ -1297,7 +1494,11 @@ static sysmmu_pte_t *alloc_lv2entry(struct exynos_iommu_domain *domain,
 
 			spin_lock(&domain->lock);
 			list_for_each_entry(data, &domain->clients, domain_node)
-				sysmmu_tlb_invalidate_flpdcache(data, iova);
+				sysmmu_tlb_invalidate_flpdcache(data, 0, iova);
+			if (domain->vm_data)
+				sysmmu_tlb_invalidate_flpdcache(domain->vm_data,
+								domain->vid,
+								iova);
 			spin_unlock(&domain->lock);
 		}
 	}
@@ -1338,7 +1539,10 @@ static int lv1set_section(struct exynos_iommu_domain *domain,
 		 * entry by speculative prefetch of SLPD which has no mapping.
 		 */
 		list_for_each_entry(data, &domain->clients, domain_node)
-			sysmmu_tlb_invalidate_flpdcache(data, iova);
+			sysmmu_tlb_invalidate_flpdcache(data, 0, iova);
+		if (domain->vm_data)
+			sysmmu_tlb_invalidate_flpdcache(domain->vm_data,
+							domain->vid, iova);
 	}
 	spin_unlock(&domain->lock);
 
@@ -1458,7 +1662,10 @@ static void exynos_iommu_tlb_invalidate_entry(struct exynos_iommu_domain *domain
 	spin_lock_irqsave(&domain->lock, flags);
 
 	list_for_each_entry(data, &domain->clients, domain_node)
-		sysmmu_tlb_invalidate_entry(data, iova, size);
+		sysmmu_tlb_invalidate_entry(data, 0, iova, size);
+	if (domain->vm_data)
+		sysmmu_tlb_invalidate_entry(domain->vm_data, domain->vid, iova,
+					    size);
 
 	spin_unlock_irqrestore(&domain->lock, flags);
 }
@@ -1644,6 +1851,7 @@ static int exynos_iommu_of_xlate(struct device *dev,
 
 static const struct iommu_ops exynos_iommu_ops = {
 	.identity_domain = &exynos_identity_domain,
+	.blocked_domain = &exynos_blocked_domain,
 	.release_domain = &exynos_identity_domain,
 	.domain_alloc_paging = exynos_iommu_domain_alloc_paging,
 	.device_group = generic_device_group,
@@ -1653,6 +1861,7 @@ static const struct iommu_ops exynos_iommu_ops = {
 	.of_xlate = exynos_iommu_of_xlate,
 	.default_domain_ops = &(const struct iommu_domain_ops) {
 		.attach_dev	= exynos_iommu_attach_device,
+		.set_dev_pasid	= exynos_iommu_set_dev_pasid,
 		.map_pages	= exynos_iommu_map,
 		.unmap_pages	= exynos_iommu_unmap,
 		.iova_to_phys	= exynos_iommu_iova_to_phys,
