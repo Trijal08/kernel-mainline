@@ -758,6 +758,7 @@ const char *dw_pcie_ltssm_status_string(enum dw_pcie_ltssm ltssm)
 
 	return str + strlen("DW_PCIE_LTSSM_");
 }
+EXPORT_SYMBOL_GPL(dw_pcie_ltssm_status_string);
 
 /**
  * dw_pcie_wait_for_link - Wait for the PCIe link to be up

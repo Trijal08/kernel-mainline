@@ -3338,6 +3338,20 @@ DECLARE_PCI_FIXUP_CLASS_FINAL(PCI_VENDOR_ID_AMAZON_ANNAPURNA_LABS, 0x0031,
 			      PCI_CLASS_BRIDGE_PCI, 8, quirk_al_msi_disable);
 #endif /* CONFIG_PCI_MSI */
 
+/* Root port BARs 0 and 1 have no function and are not forwarded */
+static void quirk_samsung_exynos_root_port_bars(struct pci_dev *dev)
+{
+	int i;
+
+	if (pci_pcie_type(dev) != PCI_EXP_TYPE_ROOT_PORT)
+		return;
+
+	for (i = 0; i < 2; i++)
+		memset(pci_resource_n(dev, i), 0, sizeof(struct resource));
+}
+DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SAMSUNG, 0xa5a5,
+			 quirk_samsung_exynos_root_port_bars);
+
 /*
  * Allow manual resource allocation for PCI hotplug bridges via
  * pci=hpmemsize=nnM and pci=hpiosize=nnM parameters. For some PCI-PCI
