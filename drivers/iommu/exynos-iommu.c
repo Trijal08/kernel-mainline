@@ -119,6 +119,12 @@ static u32 lv2ent_offset(sysmmu_iova_t iova)
 }
 
 #define LV1TABLE_SIZE (NUM_LV1ENTRIES * sizeof(sysmmu_pte_t))
+/*
+ * The first-level table of v9 has 64K entries and is aligned to its size, even
+ * if only the first 4 GiB are used
+ */
+#define V9_LV1TABLE_SIZE SZ_256K
+static size_t lv1table_alloc = LV1TABLE_SIZE;
 #define LV2TABLE_SIZE (NUM_LV2ENTRIES * sizeof(sysmmu_pte_t))
 
 #define SPAGES_PER_LPAGE (LPAGE_SIZE / SPAGE_SIZE)
@@ -656,6 +662,9 @@ static void __sysmmu_get_version(struct sysmmu_drvdata *data)
 		data->num_vm = clamp(V9_NUM_CONTEXT(readl(data->sfrbase +
 							  REG_V9_NUM_CONTEXT)),
 				     1, SYSMMU_V9_MAX_VMS);
+		dev_dbg(data->sysmmu, "%u VMs\n", data->num_vm);
+		/* Every domain must fit the largest walker in the system */
+		lv1table_alloc = V9_LV1TABLE_SIZE;
 	}
 
 	__sysmmu_disable_clocks(data);
@@ -664,20 +673,28 @@ static void __sysmmu_get_version(struct sysmmu_drvdata *data)
 static void show_fault_information(struct sysmmu_drvdata *data,
 				   const struct sysmmu_fault *fault)
 {
+	phys_addr_t pgtable = data->pgtable;
 	sysmmu_pte_t *ent;
 
-	dev_err(data->sysmmu, "%s: [%s] %s FAULT occurred at %#x\n",
+	dev_err(data->sysmmu, "%s: [%s] %s FAULT occurred at %#x in VM %u\n",
 		dev_name(data->master),
 		fault->type == IOMMU_FAULT_READ ? "READ" : "WRITE",
-		fault->name, fault->addr);
+		fault->name, fault->addr, fault->vid);
 	/* AxID identifies the issuing port inside the master */
 	if (data->variant->fault_info)
 		dev_err(data->sysmmu, "transaction info %#010x: AxID %#lx, AxLEN %lu\n",
 			fault->info,
 			FIELD_GET(FAULT_INFO_AXID, fault->info),
 			FIELD_GET(FAULT_INFO_AXLEN, fault->info));
-	dev_dbg(data->sysmmu, "Page table base: %pa\n", &data->pgtable);
-	ent = section_entry(phys_to_virt(data->pgtable), fault->addr);
+	if (fault->vid && data->vm_domain[fault->vid])
+		pgtable = virt_to_phys(data->vm_domain[fault->vid]->pgtable);
+	else if (fault->vid)
+		return;
+	dev_dbg(data->sysmmu, "Page table base: %pa (programmed %#x)\n",
+		&pgtable,
+		readl(data->sfrbase + REG_V9_CONTEXT0_CFG_FLPT_BASE_VM +
+		      fault->vid * SYSMMU_V9_VM_STRIDE));
+	ent = section_entry(phys_to_virt(pgtable), fault->addr);
 	dev_dbg(data->sysmmu, "\tLv1 entry: %#x\n", *ent);
 	if (lv1ent_page(ent)) {
 		ent = page_entry(ent, fault->addr);
@@ -758,7 +775,9 @@ static void __sysmmu_v9_disable_vm(struct sysmmu_drvdata *data,
 {
 	void __iomem *vm = data->sfrbase + vid * SYSMMU_V9_VM_STRIDE;
 
-	writel(0, vm + REG_V9_CTRL_VM);
+	/* Only the enable bit: the others are the VM's, and survive */
+	writel(readl(vm + REG_V9_CTRL_VM) & ~CTRL_VM_ENABLE,
+	       vm + REG_V9_CTRL_VM);
 	writel(0, vm + REG_V9_CONTEXT0_CFG_FLPT_BASE_VM);
 	__sysmmu_tlb_invalidate(data, vid);
 }
@@ -930,6 +949,9 @@ static void sysmmu_tlb_invalidate_entry(struct sysmmu_drvdata *data,
 		 */
 		if (MMU_MAJ_VER(data->version) == 2)
 			num_inv = min_t(unsigned int, size / SPAGE_SIZE, 64);
+		/* v9 invalidates a range of any length in one go */
+		else if (MMU_MAJ_VER(data->version) == 9)
+			num_inv = DIV_ROUND_UP(size, SPAGE_SIZE);
 
 		if (data->no_block) {
 			__sysmmu_tlb_invalidate_entry(data, vid, iova, num_inv);
@@ -1155,7 +1177,7 @@ static struct iommu_domain *exynos_iommu_domain_alloc_paging(struct device *dev)
 	if (!domain)
 		return NULL;
 
-	domain->pgtable = iommu_alloc_pages_sz(GFP_KERNEL, SZ_16K);
+	domain->pgtable = iommu_alloc_pages_sz(GFP_KERNEL, lv1table_alloc);
 	if (!domain->pgtable)
 		goto err_pgtable;
 
@@ -1164,10 +1186,10 @@ static struct iommu_domain *exynos_iommu_domain_alloc_paging(struct device *dev)
 		goto err_counter;
 
 	/* Workaround for System MMU v3.3 to prevent caching 1MiB mapping */
-	for (i = 0; i < NUM_LV1ENTRIES; i++)
+	for (i = 0; i < lv1table_alloc / sizeof(sysmmu_pte_t); i++)
 		domain->pgtable[i] = ZERO_LV2LINK;
 
-	handle = dma_map_single(dma_dev, domain->pgtable, LV1TABLE_SIZE,
+	handle = dma_map_single(dma_dev, domain->pgtable, lv1table_alloc,
 				DMA_TO_DEVICE);
 	/* For mapping page table entries we rely on dma == phys */
 	BUG_ON(handle != virt_to_phys(domain->pgtable));
@@ -1217,7 +1239,7 @@ static void exynos_iommu_domain_free(struct iommu_domain *iommu_domain)
 
 	spin_unlock_irqrestore(&domain->lock, flags);
 
-	dma_unmap_single(dma_dev, virt_to_phys(domain->pgtable), LV1TABLE_SIZE,
+	dma_unmap_single(dma_dev, virt_to_phys(domain->pgtable), lv1table_alloc,
 			 DMA_TO_DEVICE);
 
 	for (i = 0; i < NUM_LV1ENTRIES; i++)
@@ -1670,6 +1692,21 @@ static void exynos_iommu_tlb_invalidate_entry(struct exynos_iommu_domain *domain
 	spin_unlock_irqrestore(&domain->lock, flags);
 }
 
+static void exynos_iommu_flush_iotlb_all(struct iommu_domain *iommu_domain)
+{
+	struct exynos_iommu_domain *domain = to_exynos_domain(iommu_domain);
+	struct sysmmu_drvdata *data;
+	unsigned long flags;
+
+	spin_lock_irqsave(&domain->lock, flags);
+	list_for_each_entry(data, &domain->clients, domain_node)
+		sysmmu_tlb_invalidate_flpdcache(data, 0, 0);
+	if (domain->vm_data)
+		sysmmu_tlb_invalidate_flpdcache(domain->vm_data, domain->vid,
+						0);
+	spin_unlock_irqrestore(&domain->lock, flags);
+}
+
 static size_t exynos_iommu_unmap(struct iommu_domain *iommu_domain,
 				 unsigned long l_iova, size_t size, size_t count,
 				 struct iommu_iotlb_gather *gather)
@@ -1864,6 +1901,7 @@ static const struct iommu_ops exynos_iommu_ops = {
 		.set_dev_pasid	= exynos_iommu_set_dev_pasid,
 		.map_pages	= exynos_iommu_map,
 		.unmap_pages	= exynos_iommu_unmap,
+		.flush_iotlb_all = exynos_iommu_flush_iotlb_all,
 		.iova_to_phys	= exynos_iommu_iova_to_phys,
 		.free		= exynos_iommu_domain_free,
 	}
