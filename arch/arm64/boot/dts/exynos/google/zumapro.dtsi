@@ -234,6 +234,14 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 
+		efuse@10000000 {
+			compatible = "google,zumapro-otp";
+			reg = <0x10000000 0xf084>;
+			clocks = <&cmu_misc CLK_GOUT_MISC_OTP_CON_TOP_PCLK>;
+			clock-names = "pclk";
+			interrupts = <GIC_SPI 752 IRQ_TYPE_LEVEL_HIGH 0>;
+		};
+
 		cmu_misc: clock-controller@10010000 {
 			compatible = "google,zumapro-cmu-misc";
 			reg = <0x10010000 0x10000>;
@@ -248,6 +256,30 @@
 			compatible = "google,zumapro-misc-sysreg", "syscon";
 			reg = <0x10030000 0x10000>;
 			clocks = <&cmu_misc CLK_GOUT_MISC_SYSREG_MISC_PCLK>;
+		};
+
+		watchdog_cl0: watchdog@10060000 {
+			compatible = "google,zumapro-wdt";
+			reg = <0x10060000 0x100>;
+			clocks = <&cmu_misc CLK_GOUT_MISC_WDT_CLUSTER0_PCLK>,
+				 <&ext_24_5m>;
+			clock-names = "watchdog", "watchdog_src";
+			interrupts = <GIC_SPI 767 IRQ_TYPE_LEVEL_HIGH 0>;
+			samsung,syscon-phandle = <&pmu_system_controller>;
+			samsung,cluster-index = <0>;
+			timeout-sec = <30>;
+		};
+
+		watchdog_cl1: watchdog@10070000 {
+			compatible = "google,zumapro-wdt";
+			reg = <0x10070000 0x100>;
+			clocks = <&cmu_misc CLK_GOUT_MISC_WDT_CLUSTER1_PCLK>,
+				 <&ext_24_5m>;
+			clock-names = "watchdog", "watchdog_src";
+			interrupts = <GIC_SPI 768 IRQ_TYPE_LEVEL_HIGH 0>;
+			samsung,syscon-phandle = <&pmu_system_controller>;
+			samsung,cluster-index = <1>;
+			timeout-sec = <30>;
 		};
 
 		gic: interrupt-controller@10400000 {
@@ -383,6 +415,25 @@
 		sysreg_apm: syscon@15420000 {
 			compatible = "google,zumapro-apm-sysreg", "syscon";
 			reg = <0x15420000 0x10000>;
+		};
+
+		pmu_system_controller: system-controller@15460000 {
+			compatible = "google,zumapro-pmu";
+			reg = <0x15460000 0x10000>;
+
+			reboot-mode {
+				compatible = "syscon-reboot-mode";
+				offset = <0x0810>;
+				mode-bootloader = <0xfc>;
+				mode-charge = <0x0a>;
+				mode-dm-verity-device-corrupted = <0x50>;
+				mode-fastboot = <0xfa>;
+				mode-reboot-ab-update = <0x52>;
+				mode-recovery = <0xff>;
+				mode-rescue = <0xf9>;
+				mode-shutdown-thermal = <0x51>;
+				mode-shutdown-thermal-battery = <0x51>;
+			};
 		};
 
 		pinctrl_gpio_alive: pinctrl@154d0000 {
