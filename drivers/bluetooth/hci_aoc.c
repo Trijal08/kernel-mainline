@@ -158,6 +158,10 @@ static bool lpm = true;
 module_param(lpm, bool, 0644);
 MODULE_PARM_DESC(lpm, "Let the controller sleep between transmissions (default on)");
 
+static bool scandup;
+module_param(scandup, bool, 0644);
+MODULE_PARM_DESC(scandup, "Let the host turn on the duplicate filter of an LE scan (default off, the AOC dies of it)");
+
 static const u8 aoc_bt_power_off[] = {
 	0x27, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x08, 0x00, 0x0c, 0x00,
 	0x07, 0x00, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
@@ -627,18 +631,44 @@ static bool aoc_bt_wakeup(struct hci_dev *hdev)
 	return bt->host_wake && device_may_wakeup(bt->dev);
 }
 
+/*
+ * With the command flag set, an extended scan enabled with the duplicate
+ * filter on was twice the last command the AOC answered, its BT side gone
+ * until a reboot, where the same discovery runs with the filter off.  A plain
+ * discovery and the passive scan of the core both ask for the filter, so it
+ * is taken out of the command on its way to the AOC and the host gets every
+ * report.  The copy is because the skb shares its data with the one the core
+ * keeps.
+ */
+static bool aoc_bt_is_ext_scan_enable(struct sk_buff *skb)
+{
+	return skb->len == HCI_COMMAND_HDR_SIZE +
+			   sizeof(struct hci_cp_le_set_ext_scan_enable) &&
+	       get_unaligned_le16(skb->data) == HCI_OP_LE_SET_EXT_SCAN_ENABLE;
+}
+
 static int aoc_bt_send_frame(struct hci_dev *hdev, struct sk_buff *skb)
 {
 	struct aoc_bt *bt = hci_get_drvdata(hdev);
 	u8 pre[6] = { AOC_BT_ID_HCI, 0, 0, 0, 0, hci_skb_pkt_type(skb) };
+	u8 scan[HCI_COMMAND_HDR_SIZE +
+		sizeof(struct hci_cp_le_set_ext_scan_enable)];
+	const void *data = skb->data;
 	int ret;
 
-	if (hci_skb_pkt_type(skb) == HCI_COMMAND_PKT)
+	if (hci_skb_pkt_type(skb) == HCI_COMMAND_PKT) {
 		pre[4] = AOC_BT_HCI_FLAG_CMD;
+		if (!scandup && aoc_bt_is_ext_scan_enable(skb)) {
+			memcpy(scan, skb->data, sizeof(scan));
+			scan[HCI_COMMAND_HDR_SIZE +
+			     offsetof(struct hci_cp_le_set_ext_scan_enable,
+				      filter_dup)] = LE_SCAN_FILTER_DUP_DISABLE;
+			data = scan;
+		}
+	}
 
 	aoc_bt_tx_wake(bt);
-	ret = aoc_bt_tx(bt, AOC_BT_MSG_DATA, pre, sizeof(pre), skb->data,
-			skb->len);
+	ret = aoc_bt_tx(bt, AOC_BT_MSG_DATA, pre, sizeof(pre), data, skb->len);
 	if (ret) {
 		hdev->stat.err_tx++;
 		return ret;
