@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/google,komodo.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MIPI DSI panels of the Google Pixel 9 Pro and Pixel 9 Pro XL
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The panels are OLED panels in command mode, with four MIPI DSI lanes and
+  Display Stream Compression. The one of the Pixel 9 Pro has 1280x2856
+  pixels, and the one of the Pixel 9 Pro XL has 1344x2992.
+
+allOf:
+  - $ref: panel-common.yaml#
+
+properties:
+  compatible:
+    enum:
+      - google,caiman-panel
+      - google,komodo-panel
+
+  reg:
+    maxItems: 1
+    description: DSI virtual channel
+
+  reset-gpios:
+    maxItems: 1
+    description:
+      DDIC reset line, used for a cold power-on. Not required on a board that
+      only ever adopts a bootloader-lit panel (boot handover).
+
+  port: true
+
+required:
+  - compatible
+  - reg
+  - port
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        panel@0 {
+            compatible = "google,komodo-panel";
+            reg = <0>;
+
+            port {
+                panel_in: endpoint {
+                    remote-endpoint = <&dsim0_out>;
+                };
+            };
+        };
+    };
