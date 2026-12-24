@@ -58,6 +58,15 @@ config EXYNOS_GSA
 	  opens the AP<->GSA mailbox so the AP can issue commands to it, such as
 	  authenticating and loading coprocessor firmware (e.g. for the AOC).
 
+config EXYNOS_GSA_HWMGR
+	tristate "Google GSA hardware manager"
+	depends on EXYNOS_GSA && TRUSTY
+	help
+	  The GSA hardware manager is a Trusty application that starts and
+	  stops the coprocessors whose firmware the GSA authenticated, such
+	  as the EdgeTPU and the AOC. Drivers for those coprocessors use this
+	  to reach it.
+
 config SAMSUNG_PM_CHECK
 	bool "S3C2410 PM Suspend Memory CRC"
 	depends on PM && (ARCH_S3C64XX || ARCH_S5PV210)
