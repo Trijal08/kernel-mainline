@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/iio/google,aoc-usf.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Sensors of the Google always-on coprocessor
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The motion, light, proximity and pressure sensors of the Google Pixel 9 phones
+  are connected to the always-on coprocessor, whose firmware lists them.
+
+properties:
+  compatible:
+    const: google,aoc-usf
+
+  google,aoc:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The always-on coprocessor.
+
+required:
+  - compatible
+  - google,aoc
+
+additionalProperties: false
+
+examples:
+  - |
+    sensors {
+        compatible = "google,aoc-usf";
+        google,aoc = <&aoc>;
+    };
