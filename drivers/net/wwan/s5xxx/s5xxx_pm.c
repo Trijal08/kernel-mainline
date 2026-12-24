@@ -396,6 +396,22 @@ static int s5xxx_pm_suspend(struct device *dev)
 	return 0;
 }
 
+/*
+ * The work has been frozen since before s5xxx_pm_prepare(). If the modem has
+ * asked for the link since s5xxx_pm_suspend(), the interrupt now waits for it
+ * to let go of the link again, and the request would only be seen after the
+ * sleep. From here on a request is a wakeup event.
+ */
+static int s5xxx_pm_suspend_noirq(struct device *dev)
+{
+	struct s5xxx_modem *sm = dev_get_drvdata(dev);
+
+	if (s5xxx_is_ready(sm) && gpiod_get_value(sm->cp2ap_wakeup))
+		return -EBUSY;
+
+	return 0;
+}
+
 /* The PCI core could not reach the modem, which needs @ap2cp_wakeup for that */
 static int s5xxx_pm_resume(struct device *dev)
 {
@@ -490,5 +506,6 @@ const struct dev_pm_ops s5xxx_pm_ops = {
 	.prepare = pm_sleep_ptr(s5xxx_pm_prepare),
 	.complete = pm_sleep_ptr(s5xxx_pm_complete),
 	SYSTEM_SLEEP_PM_OPS(s5xxx_pm_suspend, s5xxx_pm_resume)
+	.suspend_noirq = pm_sleep_ptr(s5xxx_pm_suspend_noirq),
 	RUNTIME_PM_OPS(s5xxx_pm_runtime_suspend, s5xxx_pm_runtime_resume, NULL)
 };
