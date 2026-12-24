@@ -1702,9 +1702,16 @@ static void s5p_mfc_enc_update_controls(struct s5p_mfc_ctx *ctx)
 
 	s5p_mfc_enc_adjust_framerate(ctx);
 	for (i = 0; i < ARRAY_SIZE(qp_ids); i++) {
+		int def = i == 1 ? max : i == 0 ? 0 : 10;
+
 		ctrl = v4l2_ctrl_find(&ctx->ctrl_handler, qp_ids[i]);
-		v4l2_ctrl_modify_range(ctrl, 0, max, 1,
-				       i == 1 ? max : i == 0 ? 0 : 10);
+		if (ctrl->maximum == max)
+			continue;
+		/*
+		 * The range of the QP depends on the codec, so use the defaults
+		 */
+		v4l2_ctrl_modify_range(ctrl, 0, max, 1, def);
+		v4l2_ctrl_s_ctrl(ctrl, def);
 	}
 	ctrl = v4l2_ctrl_find(&ctx->ctrl_handler, V4L2_CID_MPEG_VIDEO_B_FRAMES);
 	v4l2_ctrl_modify_range(ctrl, 0, bframes ? 2 : 0, 1, 0);
