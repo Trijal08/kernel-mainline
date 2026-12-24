@@ -25227,6 +25227,13 @@ L:	linux-samsung-soc@vger.kernel.org
 S:	Supported
 F:	drivers/interconnect/samsung/
 
+SAMSUNG KEPLER GNSS RECEIVER DRIVER
+M:	Trijal Saha <trijalsaha2012@gmail.com>
+M:	Luka Gejak <luka.gejak@linux.dev>
+L:	linux-samsung-soc@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/gnss/samsung,kepler.yaml
+
 SAMSUNG LAPTOP DRIVER
 M:	Corentin Chary <corentin.chary@gmail.com>
 L:	platform-driver-x86@vger.kernel.org
