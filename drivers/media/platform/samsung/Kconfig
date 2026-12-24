@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
 comment "Samsung media platform drivers"
+source "drivers/media/platform/samsung/exynos-becore/Kconfig"
 
 source "drivers/media/platform/samsung/exynos-gsc/Kconfig"
 source "drivers/media/platform/samsung/exynos4-is/Kconfig"

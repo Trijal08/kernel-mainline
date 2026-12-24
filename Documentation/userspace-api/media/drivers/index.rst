@@ -32,6 +32,7 @@ For more details see the file COPYING in the source distribution of Linux.
 	cx2341x-uapi
 	dcmipp
 	dw100
+	exynos-gdc
 	imx-uapi
 	mali-c55
 	max2175
