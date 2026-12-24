@@ -353,6 +353,18 @@ static const struct {
 		.devsuf = "mipc",
 	},
 	/* WWAN_PORT_NMEA is exported via the GNSS subsystem */
+	[WWAN_PORT_SIT] = {
+		.name = "SIT",
+		.devsuf = "sit",
+	},
+	[WWAN_PORT_RFS] = {
+		.name = "RFS",
+		.devsuf = "rfs",
+	},
+	[WWAN_PORT_OEM_IPC] = {
+		.name = "OEM-IPC",
+		.devsuf = "oemipc",
+	},
 };
 
 static ssize_t type_show(struct device *dev, struct device_attribute *attr,
