@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/phy/google,zuma-pcie-phy.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Tensor SoC PCIe PHY
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  PCIe PHY (Synopsys, Gen3) found on the Google Tensor SoCs (zuma/zumapro).
+
+properties:
+  compatible:
+    const: google,zuma-pcie-phy
+
+  reg:
+    items:
+      - description: PMA (PHY) registers.
+      - description: PCS registers.
+      - description: SoC control registers (PHY input-clock select).
+      - description: micro-debug (external PLL) registers.
+
+  reg-names:
+    items:
+      - const: phy
+      - const: pcs
+      - const: soc
+      - const: udbg
+
+  clocks:
+    minItems: 2
+    items:
+      - description: APB clock of the micro-debug registers
+      - description: APB clock of the PCS registers
+      - description: APB clock of the PHY's test wrapper
+
+  "#phy-cells":
+    const: 0
+
+  samsung,pmu-syscon:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      Phandle to the PMU system controller that holds the PHY isolation bit.
+
+  samsung,pmu-offset:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Offset of the PHY isolation control register within the PMU.
+
+  num-lanes:
+    enum: [1, 2]
+    default: 1
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - clocks
+  - "#phy-cells"
+  - samsung,pmu-syscon
+  - samsung,pmu-offset
+
+additionalProperties: false
+
+examples:
+  - |
+    phy@13160000 {
+        compatible = "google,zuma-pcie-phy";
+        reg = <0x13160000 0x3000>,
+              <0x13140000 0x5000>,
+              <0x13130000 0x5000>,
+              <0x13150000 0xd000>;
+        reg-names = "phy", "pcs", "soc", "udbg";
+        clocks = <&cmu_hsi2 27>, <&cmu_hsi2 28>, <&cmu_hsi2 29>;
+        samsung,pmu-syscon = <&pmu_system_controller>;
+        samsung,pmu-offset = <0x3ec8>;
+        num-lanes = <1>;
+        #phy-cells = <0>;
+    };
+...
