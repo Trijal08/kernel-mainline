@@ -36,6 +36,21 @@ config POWER_SEQUENCING_RENESAS_PWRRDY
 	  Power Ready signals. This driver handles the power ready signals
 	  required to power on the various IP's on RZ/G3L platform.
 
+config POWER_SEQUENCING_SAMSUNG_S5400
+	tristate "Samsung Exynos Modem 5400 power sequencing driver"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on OF
+	depends on SPMI
+	select REGMAP_SPMI
+	select RESET_CONTROLLER
+	help
+	  Say Y here to enable the power sequencing driver for the Samsung
+	  Exynos Modem 5400, as found in the Google Pixel 9 phones.
+
+	  The modem is a PCIe endpoint that has its own PMIC and clock buffer.
+	  This driver turns it on before its PCIe link is brought up, and lets
+	  the driver of the modem power cycle it.
+
 config POWER_SEQUENCING_TH1520_GPU
 	tristate "T-HEAD TH1520 GPU power sequencing driver"
 	depends on ARCH_THEAD || COMPILE_TEST
