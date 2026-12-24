@@ -604,12 +604,13 @@ static void s5p_mfc_enc_calc_src_size_v6(struct s5p_mfc_dev *dev,
 		unsigned int i, size[3] = {};
 
 		/*
-		 * The firmware's own single-buffer layout: planes of
-		 * ALIGN(height, 16) rows, subsampled as the format is, no pad
-		 * bytes between or after them.
+		 * Planes of the visible rows, subsampled as the format is, no
+		 * pad bytes between or after them: the firmware is told each
+		 * plane's address and the visible height, and fills up the last
+		 * macroblock row by itself.
 		 */
 		l->buf_width = ALIGN(width, S5P_FIMV_NV12M_HALIGN_V6);
-		l->buf_height = ALIGN(height, 16);
+		l->buf_height = height;
 		for (i = 0; i < info->comp_planes; i++) {
 			unsigned int div = i ? info->hdiv : 1;
 
