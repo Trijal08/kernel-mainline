@@ -599,6 +599,8 @@ struct exynos5_usbdrd_phy_config {
 	u32 id;
 	void (*phy_isol)(struct phy_usb_instance *inst, bool isolate);
 	int (*phy_init)(struct exynos5_usbdrd_phy *phy_drd);
+	/* Quiesce what phy_init() started, before the block is isolated. */
+	void (*phy_deinit)(struct exynos5_usbdrd_phy *phy_drd);
 	unsigned int (*set_refclk)(struct phy_usb_instance *inst);
 };
 
@@ -1683,6 +1685,12 @@ static int exynos2200_usbdrd_phy_exit(struct phy *phy)
 					      phy_drd->clks);
 		if (ret)
 			return ret;
+	}
+
+	/* The mode switch uses the same registers */
+	scoped_guard(mutex, &phy_drd->phy_mutex) {
+		if (inst->phy_cfg->phy_deinit)
+			inst->phy_cfg->phy_deinit(phy_drd);
 	}
 
 	reg = readl(regs_base + EXYNOS2200_DRD_UTMI);
@@ -3815,6 +3823,30 @@ static int zuma_usbdrd_pipe3_init(struct exynos5_usbdrd_phy *phy_drd)
 }
 
 /*
+ * The PHY has to be off before it is isolated, or the Type-C aggregator hangs
+ * later
+ */
+static void zuma_usbdrd_pipe3_exit(struct exynos5_usbdrd_phy *phy_drd)
+{
+	void __iomem *base = phy_drd->reg_pma;
+	u32 reg;
+
+	if (!base || !phy_drd->reg_tca)
+		return;
+
+	zuma_ss_lane0_reset(phy_drd, 1);
+	zuma_ss_phy_reset(phy_drd, 1);
+
+	reg = readl(base + ZUMA_USBDP_PHY_CONFIG2);
+	reg |= ZUMA_USBDP_PHY_CONFIG2_TEST_POWERDOWN;
+	writel(reg, base + ZUMA_USBDP_PHY_CONFIG2);
+
+	reg = readl(base + EXYNOSAUTOV920_USB31DRD_PHY_CONFIG0);
+	reg &= ~PHY_CONFIG0_PHY0_ANA_PWR_EN;
+	writel(reg, base + EXYNOSAUTOV920_USB31DRD_PHY_CONFIG0);
+}
+
+/*
  * DisplayPort alt mode on the combo PHY.
  *
  * The DP transmitter at 0x110f0000 drives the link layer, but the lanes it
@@ -4242,6 +4274,7 @@ static const struct exynos5_usbdrd_phy_config phy_cfg_zuma[] = {
 		.id		= EXYNOS5_DRDPHY_PIPE3,
 		.phy_isol	= exynos5_usbdrd_phy_isol,
 		.phy_init	= zuma_usbdrd_pipe3_init,
+		.phy_deinit	= zuma_usbdrd_pipe3_exit,
 	},
 };
 
