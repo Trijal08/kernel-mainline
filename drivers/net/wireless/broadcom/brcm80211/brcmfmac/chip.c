@@ -2,6 +2,7 @@
 /*
  * Copyright (c) 2014 Broadcom Corporation
  */
+#include <linux/bitfield.h>
 #include <linux/kernel.h>
 #include <linux/delay.h>
 #include <linux/list.h>
@@ -22,42 +23,36 @@
 #define SOCI_AI		1
 #define SOCI_NCI	6
 
-/* NCI ("BOOKER" non-coherent interconnect) EROM enumeration.
- * The chipcommon EROM pointer (offset 0xfc) points at the EROM2 region; the
- * OOBR and EROM1 regions (which hold each core's CoreInfo/InterfaceConfig) are
- * derived from it by masking.
+/* EROM of the NCI (non-coherent interconnect) backplane. The EROM pointer of
+ * the chipcommon core has the address of the EROM2 region, and the OOBR and
+ * EROM1 regions with the core information are at fixed offsets to it.
  */
-#define NCI_NODEPTR_MASK		0xfffffff8
-#define NCI_OOBR_BASE_MASK		0x00001fff
-#define NCI_EROM1_BASE_MASK		0x00000fff
+#define NCI_NODEPTR_MASK		GENMASK(31, 3)
+#define NCI_OOBR_BASE_MASK		GENMASK(12, 0)
+#define NCI_EROM1_BASE_MASK		GENMASK(11, 0)
 
 /* interface descriptor word 1 */
-#define NCI_ID_COREINFOPTR_MASK		0x00001fff
-#define NCI_ID_CORETYPE_MASK		0x08000000	/* 0: OOBR, 1: EROM1 */
-#define NCI_ID_MI_MASK			0x04000000	/* master interface */
-#define NCI_ID_NADDR_MASK		0x03000000
-#define NCI_ID_NADDR_SHIFT		24
-#define NCI_ID_BPID_MASK		0x00f00000
-#define NCI_ID_BPID_SHIFT		20
-#define NCI_ID_WORDOFFSET_MASK		0xf0000000
-#define NCI_ID_WORDOFFSET_SHIFT		28
+#define NCI_ID_COREINFOPTR_MASK		GENMASK(12, 0)
+#define NCI_ID_CORETYPE_MASK		BIT(27)	/* 0: OOBR, 1: EROM1 */
+#define NCI_ID_MI_MASK			BIT(26)	/* master interface */
+#define NCI_ID_NADDR_MASK		GENMASK(25, 24)
+#define NCI_ID_BPID_MASK		GENMASK(23, 20)
+#define NCI_ID_WORDOFFSET_MASK		GENMASK(31, 28)
 #define NCI_ID_ENDMARKER		0xffffffff
 
 /* CoreInfo word */
-#define NCI_COREINFO_ID_MASK		0x00000fff
-#define NCI_COREINFO_REV_MASK		0x000ff000
-#define NCI_COREINFO_REV_SHIFT		12
-#define NCI_COREINFO_ISBP_MASK		0x08000000	/* core is a backplane */
+#define NCI_COREINFO_ID_MASK		GENMASK(11, 0)
+#define NCI_COREINFO_REV_MASK		GENMASK(19, 12)
+#define NCI_COREINFO_ISBP_MASK		BIT(27)	/* core is a backplane */
 #define NCI_EROM_VENDOR_BRCM		0x800
 
 /* InterfaceConfig word */
-#define NCI_IC_IFACECNT_MASK		0x0000f000
-#define NCI_IC_IFACECNT_SHIFT		12
+#define NCI_IC_IFACECNT_MASK		GENMASK(15, 12)
 
 /* slave-port address descriptor */
-#define NCI_SP_BASE_ADDR_MASK		0xffffff00
-#define NCI_SP_BOUND_ADDR_MASK		0x00000040
-#define NCI_SP_64BIT_ADDR_MASK		0x00000020
+#define NCI_SP_BASE_ADDR_MASK		GENMASK(31, 8)
+#define NCI_SP_BOUND_ADDR_MASK		BIT(6)
+#define NCI_SP_64BIT_ADDR_MASK		BIT(5)
 
 /* backplane ids (non-4397/4384 chips) */
 #define NCI_BP_BOOKER			0
@@ -213,14 +208,11 @@ struct sbconfig {
 #define	SRCI_SRBSZ_SHIFT	0
 #define SR_BSZ_BASE		14
 
-#define SYSMEM_SRCI_ROMNB_MASK		0x3e0
-#define SYSMEM_SRCI_ROMNB_SHIFT		5
-#define SYSMEM_SRCI_SRNB_MASK		0x1f
-#define SYSMEM_SRCI_SRNB_SHIFT		0
-#define SYSMEM_SRCI_NEW_ROMNB_MASK	0xff000000
-#define SYSMEM_SRCI_NEW_ROMNB_SHIFT	24
-#define SYSMEM_SRCI_NEW_SRNB_MASK	0xff0000
-#define SYSMEM_SRCI_NEW_SRNB_SHIFT	16
+#define SYSMEM_SRCI_ROMNB_MASK		GENMASK(9, 5)
+#define SYSMEM_SRCI_SRNB_MASK		GENMASK(4, 0)
+/* since core revision 12 */
+#define SYSMEM_SRCI_NEW_ROMNB_MASK	GENMASK(31, 24)
+#define SYSMEM_SRCI_NEW_SRNB_MASK	GENMASK(23, 16)
 
 struct sbsocramregs {
 	u32 coreinfo;
@@ -694,11 +686,11 @@ static u32 brcmf_chip_sysmem_ramsize(struct brcmf_core_priv *sysmem)
 
 	coreinfo = brcmf_chip_core_read32(sysmem, SYSMEMREGOFFS(coreinfo));
 	if (sysmem->pub.rev >= 12) {
-		nrb = (coreinfo & SYSMEM_SRCI_NEW_ROMNB_MASK) >> SYSMEM_SRCI_NEW_ROMNB_SHIFT;
-		nb = (coreinfo & SYSMEM_SRCI_NEW_SRNB_MASK) >> SYSMEM_SRCI_NEW_SRNB_SHIFT;
+		nrb = FIELD_GET(SYSMEM_SRCI_NEW_ROMNB_MASK, coreinfo);
+		nb = FIELD_GET(SYSMEM_SRCI_NEW_SRNB_MASK, coreinfo);
 	} else {
-		nrb = (coreinfo & SYSMEM_SRCI_ROMNB_MASK) >> SYSMEM_SRCI_ROMNB_SHIFT;
-		nb = (coreinfo & SYSMEM_SRCI_SRNB_MASK) >> SYSMEM_SRCI_SRNB_SHIFT;
+		nrb = FIELD_GET(SYSMEM_SRCI_ROMNB_MASK, coreinfo);
+		nb = FIELD_GET(SYSMEM_SRCI_SRNB_MASK, coreinfo);
 	}
 
 	for (idx = 0; idx < nb; idx++) {
@@ -816,9 +808,7 @@ int brcmf_chip_get_raminfo(struct brcmf_chip *pub)
 				brcmf_err("RAM base not provided with ARM CA7 core\n");
 				return -EINVAL;
 			}
-			/* The sysmem bank readout under-reports RAM on the
-			 * BCM4390; use the known device RAM size instead.
-			 */
+			/* the banks don't add up to all of the memory */
 			if (ci->pub.chip == BRCM_CC_4390_CHIP_ID)
 				ci->pub.ramsize = 0x320000;
 		} else {
@@ -1018,10 +1008,7 @@ static bool brcmf_chip_nci_iscoreup(struct brcmf_core_priv *core)
 	return (regdata & NCI_IDM_RESET_ENTRY) == 0;
 }
 
-/* Read-modify-write the core's DMP control register, which carries the SICF
- * clock-enable/force-gated-clock bits and the core-specific control flags
- * (e.g. the ARM CPU-halt bit).
- */
+/* change the clock and core specific bits of the core's DMP control register */
 static void brcmf_chip_nci_cflags(struct brcmf_core_priv *core, u32 mask,
 				  u32 val)
 {
@@ -1092,10 +1079,9 @@ static void brcmf_chip_nci_resetcore(struct brcmf_core_priv *core, u32 prereset,
 	brcmf_chip_nci_cflags(core, SICF_FGC, 0);
 }
 
-/* Enumerate the cores on an NCI ("BOOKER") backplane. Unlike the AI EROM, the
- * NCI EROM2 stream holds only interface and address descriptors; each core's
- * id/rev and interface count live in a separate CoreInfo word in the OOBR or
- * EROM1 region, referenced by the first interface descriptor.
+/* The EROM2 region of NCI has only interface and address descriptors. The id,
+ * revision and number of interfaces of a core are in the OOBR or EROM1 region,
+ * at the offset in its first interface descriptor.
  */
 static int brcmf_chip_nci_scan(struct brcmf_chip_priv *ci)
 {
@@ -1128,8 +1114,7 @@ static int brcmf_chip_nci_scan(struct brcmf_chip_priv *ci)
 		coreid = coreinfo & NCI_COREINFO_ID_MASK;
 		if (coreid < 0xff)
 			coreid |= NCI_EROM_VENDOR_BRCM;
-		ifacecnt = (ifacecfg & NCI_IC_IFACECNT_MASK) >>
-			   NCI_IC_IFACECNT_SHIFT;
+		ifacecnt = FIELD_GET(NCI_IC_IFACECNT_MASK, ifacecfg);
 
 		for (i = 0; i < ifacecnt; i++) {
 			u32 d0, d1, node_ptr;
@@ -1142,10 +1127,9 @@ static int brcmf_chip_nci_scan(struct brcmf_chip_priv *ci)
 			erom2ptr += 4;
 
 			master = !!(d1 & NCI_ID_MI_MASK);
-			naddr = (d1 & NCI_ID_NADDR_MASK) >> NCI_ID_NADDR_SHIFT;
-			wordoffset = (d1 & NCI_ID_WORDOFFSET_MASK) >>
-				     NCI_ID_WORDOFFSET_SHIFT;
-			bpid = (d1 & NCI_ID_BPID_MASK) >> NCI_ID_BPID_SHIFT;
+			naddr = FIELD_GET(NCI_ID_NADDR_MASK, d1);
+			wordoffset = FIELD_GET(NCI_ID_WORDOFFSET_MASK, d1);
+			bpid = FIELD_GET(NCI_ID_BPID_MASK, d1);
 			node_ptr = d0 & NCI_NODEPTR_MASK;
 			is_pmni = !master && bpid >= NCI_BP_WL_PMNI &&
 				  bpid <= NCI_BP_SAQM_PMNI;
@@ -1156,8 +1140,8 @@ static int brcmf_chip_nci_scan(struct brcmf_chip_priv *ci)
 				wrap_set = true;
 			}
 
-			/* a slave's NumAddressRegion is one short of the real
-			 * count (see the vendor nci_save_iface1_reg fixups)
+			/* the count is one short for slaves, unless this is the
+			 * last descriptor
 			 */
 			if (!master) {
 				if (wordoffset > 1)
@@ -1191,8 +1175,7 @@ static int brcmf_chip_nci_scan(struct brcmf_chip_priv *ci)
 		core = brcmf_chip_add_core(ci, coreid, base, wrap);
 		if (IS_ERR(core))
 			return PTR_ERR(core);
-		core->rev = (coreinfo & NCI_COREINFO_REV_MASK) >>
-			    NCI_COREINFO_REV_SHIFT;
+		core->rev = FIELD_GET(NCI_COREINFO_REV_MASK, coreinfo);
 		/* DMP control register (carries the SICF clock/halt flags) */
 		container_of(core, struct brcmf_core_priv, pub)->dmp_ctrl =
 			coreptr + NCI_DMP_DMPCTRL_OFFSET;
