@@ -21887,6 +21887,14 @@ S:	Maintained
 F:	include/linux/delayacct.h
 F:	kernel/delayacct.c
 
+SAMSUNG ELECTRO-MECHANICS SEM1215SA LENS DRIVER
+M:	Trijal Saha <trijalsaha2012@gmail.com>
+L:	linux-media@vger.kernel.org
+S:	Maintained
+T:	git git://linuxtv.org/media.git
+F:	Documentation/devicetree/bindings/media/i2c/samsung,sem1215sa.yaml
+F:	drivers/media/i2c/sem1215.c
+
 TASK DELAY MONITORING TOOLS
 M:	Andrew Morton <akpm@linux-foundation.org>
 M:	Wang Yaxin <wang.yaxin@zte.com.cn>
