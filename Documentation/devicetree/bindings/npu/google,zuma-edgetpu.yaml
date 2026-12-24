@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/npu/google,zuma-edgetpu.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google EdgeTPU neural network accelerator
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The EdgeTPU accelerates neural network inference on Google Tensor SoCs. A
+  microcontroller in it runs firmware that the GSA security core authenticates
+  in a carveout and starts; the host talks to the firmware through a mailbox
+  in the TPU block.
+
+properties:
+  compatible:
+    const: google,zuma-edgetpu
+
+  reg:
+    minItems: 1
+    items:
+      - description: TPU block, with its mailboxes and power management
+      - description: first SSMT, which tags the TPU's memory streams
+      - description: second SSMT
+
+  reg-names:
+    minItems: 1
+    items:
+      - const: tpu
+      - const: ssmt0
+      - const: ssmt1
+
+  interrupts:
+    items:
+      - description: Doorbell of the kernel control mailbox
+      - description: Doorbell of the mailbox carrying clients' commands
+
+  interrupt-names:
+    items:
+      - const: kci
+      - const: vii
+
+  iommus:
+    maxItems: 1
+
+  clocks:
+    items:
+      - description: The interconnect the TPU's traffic runs on. The firmware
+          asks for the rate the work it runs needs.
+
+  clock-names:
+    items:
+      - const: int
+
+  devfreq:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      The memory bus. The firmware asks for the memory rate the work it runs
+      needs, which the driver votes for on this bus.
+
+  dma-coherent: true
+
+  pasid-num-bits:
+    description:
+      Width of the client IDs the TPU tags transactions with; each client
+      translates through an IOMMU context of its own.
+    maximum: 3
+
+  power-domains:
+    maxItems: 1
+
+  memory-region:
+    description: Carveout the firmware runs from and shares memory in
+    maxItems: 1
+
+  samsung,sysreg:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    description: The TPU's system register block, and the offset of the
+      shareability registers of its two memory ports in it
+    items:
+      - items:
+          - description: phandle to the SYSREG
+          - description: offset of the shareability registers
+
+  google,gsa:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The GSA security core, which loads and starts the firmware
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - interrupt-names
+  - power-domains
+  - memory-region
+  - samsung,sysreg
+  - google,gsa
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    npu@1a000000 {
+        compatible = "google,zuma-edgetpu";
+        reg = <0x1a000000 0x300000>,
+              <0x1a3e0000 0x10000>,
+              <0x1a3f0000 0x10000>;
+        reg-names = "tpu", "ssmt0", "ssmt1";
+        interrupts = <GIC_SPI 711 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 712 IRQ_TYPE_LEVEL_HIGH>;
+        interrupt-names = "kci", "vii";
+        iommus = <&sysmmu_tpu>;
+        pasid-num-bits = <3>;
+        power-domains = <&pd_tpu>;
+        memory-region = <&tpu_fw_reserved>;
+        samsung,sysreg = <&sysreg_tpu 0x700>;
+        google,gsa = <&gsa>;
+    };
