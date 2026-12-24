@@ -66,7 +66,6 @@ static const struct mfd_cell s2mpg14_devs[] = {
 	MFD_CELL_OF("s2mpg14-meter", NULL, NULL, 0, 0, "samsung,s2mpg14-meter"),
 	MFD_CELL_NAME("s2mpg14-regulator"),
 	MFD_CELL_RES("s2mpg10-rtc", s2mpg14_rtc_resources),
-	MFD_CELL_OF("s2mpg10-clk", NULL, NULL, 0, 0, "samsung,s2mpg10-clk"),
 	MFD_CELL_OF("s2mpg14-gpio", NULL, NULL, 0, 0, "samsung,s2mpg14-gpio"),
 };
 
