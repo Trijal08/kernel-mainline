@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 obj-y += exynos-becore/
 obj-y += exynos-gsc/
+obj-y += exynos-ispfe/
 obj-y += exynos4-is/
 obj-y += s3c-camif/
 obj-y += s5p-g2d/
