@@ -320,10 +320,20 @@ void s5xxx_pm_stop(struct s5xxx_modem *sm)
 {
 	disable_irq(sm->wakeup_irq);
 	cancel_delayed_work_sync(&sm->pm_work);
+}
 
+/*
+ * Called before the modem boots, with the link up. A message that could not be
+ * sent to the modem that ran before must not keep this one from getting any.
+ */
+void s5xxx_pm_reset(struct s5xxx_modem *sm)
+{
+	spin_lock_bh(&sm->db_lock);
 	sm->link_up = true;
 	sm->link_armed = false;
 	sm->db_pending = false;
+	spin_unlock_bh(&sm->db_lock);
+
 	sm->relink_errors = 0;
 }
 
@@ -452,7 +462,6 @@ int s5xxx_pm_init(struct s5xxx_modem *sm)
 
 	spin_lock_init(&sm->db_lock);
 	INIT_DELAYED_WORK(&sm->pm_work, s5xxx_pm_work);
-	sm->link_up = true;
 	/* From the PCI core, for the probe */
 	sm->link_ref = true;
 
