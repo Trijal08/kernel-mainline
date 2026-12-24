@@ -816,6 +816,16 @@ brcmf_pcie_select_core(struct brcmf_pciedev_info *devinfo, u16 coreid)
 }
 
 
+/* The BCM4390 leaves L1 with the help of its firmware. An access to a link that
+ * went to L1 without it never completes and hangs the host, so L1 may only be
+ * on while the firmware runs.
+ */
+static void brcmf_pcie_allow_l1(struct pci_dev *pdev, bool allow)
+{
+	if (pdev->device == BRCM_PCIE_4390_DEVICE_ID)
+		pci_enable_link_state(pdev, allow ? PCIE_LINK_STATE_L1 : 0);
+}
+
 static void brcmf_pcie_reset_device(struct brcmf_pciedev_info *devinfo)
 {
 	struct brcmf_core *core;
@@ -1897,6 +1907,7 @@ static int brcmf_pcie_reset(struct device *dev)
 	 * per-interface state (e.g. gro_cells) without racing brcmf_netif_rx. */
 	synchronize_irq(devinfo->pdev->irq);
 
+	brcmf_pcie_allow_l1(devinfo->pdev, false);
 	brcmf_pcie_bus_console_read(devinfo, true);
 
 	brcmf_detach(dev);
@@ -3115,6 +3126,8 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 	if (ret)
 		goto fail;
 
+	brcmf_pcie_allow_l1(devinfo->pdev, true);
+
 	brcmf_pcie_bus_console_read(devinfo, false);
 
 	brcmf_pcie_fwcon_timer(devinfo, true);
@@ -3432,6 +3445,7 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	devinfo->pdev = pdev;
 	mutex_init(&devinfo->rx_lock);
+	brcmf_pcie_allow_l1(pdev, false);
 	pcie_bus_dev = NULL;
 	devinfo->ci = brcmf_chip_attach(devinfo, pdev->device,
 					&brcmf_pcie_buscore_ops);
@@ -3566,6 +3580,7 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 
 	devinfo = bus->bus_priv.pcie->devinfo;
 
+	brcmf_pcie_allow_l1(pdev, false);
 	brcmf_pcie_bus_console_read(devinfo, false);
 	brcmf_pcie_fwcon_timer(devinfo, false);
 
