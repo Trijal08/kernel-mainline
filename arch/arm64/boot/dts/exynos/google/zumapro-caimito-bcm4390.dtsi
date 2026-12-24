@@ -16,30 +16,32 @@
 &pcie_1 {
 	pinctrl-0 = <&pcie1_clkreq &pcie1_perst>;
 	pinctrl-names = "default";
-	reset-gpios = <&gph3 0 GPIO_ACTIVE_HIGH>;	/* PERST */
-	wlan-reg-on-gpios = <&gph3 4 GPIO_ACTIVE_HIGH>;	/* WLAN_EN */
-	/* Out-of-band wake lines for the BCM4390 endpoint: WL_HOST_WAKE is the
-	 * device-to-host interrupt (the dongle has no usable in-band D2H
-	 * doorbell), WL_DEV_WAKE lets the host wake the dongle from deep sleep.
-	 */
-	host-wake-gpios = <&gpa5 3 GPIO_ACTIVE_HIGH>;	/* WL_HOST_WAKE */
-	device-wake-gpios = <&gph3 5 GPIO_ACTIVE_HIGH>;	/* WL_DEV_WAKE */
+	reset-gpios = <&gph3 0 GPIO_ACTIVE_LOW>;
+	supports-clkreq;
 	status = "okay";
 
 	pcie@0 {
+		compatible = "pciclass,0604";
 		device_type = "pci";
 		reg = <0x0 0x0 0x0 0x0 0x0>;
 		bus-range = <0x01 0xff>;
 		#address-cells = <3>;
 		#size-cells = <2>;
 		ranges;
-
-		/* the reference clock doesn't come back from the L1 substates */
-		aspm-no-l1ss;
+		vpcie3v3-supply = <&wlan_reg_on>;
 	};
 };
 
 / {
+	wlan_reg_on: regulator-wlan-reg-on {
+		compatible = "regulator-fixed";
+		regulator-name = "wlan-reg-on";
+		gpio = <&gph3 4 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <200000>;
+		off-on-delay-us = <100000>;
+	};
+
 	/*
 	 * Bluetooth half of the same BCM4390.  Unlike Wi-Fi (PCIe, AP-direct)
 	 * the BT controller's HCI UART lands on the AOC, not the AP: the AOC
