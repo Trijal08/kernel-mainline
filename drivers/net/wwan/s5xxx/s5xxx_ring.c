@@ -352,6 +352,10 @@ static void s5xxx_ring_deliver(struct s5xxx_ring *ring,
 		return;
 	}
 
+	/* Some packets come this way and not through the packet queues */
+	if (!s5xxx_net_rx(sm, NULL, hdr->ch, skb))
+		return;
+
 	dev_dbg_ratelimited(sm->dev, "%u bytes on unused channel %#x\n",
 			    skb->len, hdr->ch);
 	kfree_skb(skb);

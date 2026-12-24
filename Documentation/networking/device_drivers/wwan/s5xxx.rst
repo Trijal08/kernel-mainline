@@ -68,6 +68,14 @@ The modem asks for its configuration only once, through ``rfs0``. The driver
 waits up to two seconds for an application to open that port before it lets the
 modem continue to boot.
 
+Network interfaces
+==================
+There can be up to 30 network interfaces with raw IP packets. The link ID is the
+number of the PDP context minus one. The interface with link ID 0 always exists.
+Others can be created with the ip tool::
+
+  ip link add dev wwan0.1 parentdev wwan0 type wwan linkid 1
+
 Tracing
 =======
 The trace events ``s5xxx:s5xxx_tx`` and ``s5xxx:s5xxx_rx`` have the messages of all
