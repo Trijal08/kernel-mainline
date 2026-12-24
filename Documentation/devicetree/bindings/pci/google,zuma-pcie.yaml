@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/pci/google,zuma-pcie.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Tensor SoC PCIe Host Controller
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  PCIe host controller found on the Google Tensor SoCs (zuma/zumapro). It is
+  based on the Synopsys DesignWare PCIe IP and thus inherits all the common
+  properties defined in snps,dw-pcie.yaml.
+
+allOf:
+  - $ref: /schemas/pci/snps,dw-pcie.yaml#
+
+properties:
+  compatible:
+    const: google,zuma-pcie
+
+  reg:
+    items:
+      - description: External Local Bus Interface (ELBI) registers.
+      - description: Data Bus Interface (DBI) registers.
+      - description: PCIe configuration space region.
+
+  reg-names:
+    items:
+      - const: elbi
+      - const: dbi
+      - const: config
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    items:
+      - description: DBI clock
+      - description: AXI master clock
+      - description: AXI slave clock
+      - description: APB clock of the ELBI registers
+      - description: PHY reference clock
+
+  num-lanes:
+    enum: [1, 2]
+
+  phys:
+    maxItems: 1
+
+  phy-names:
+    const: pcie-phy
+
+  memory-region:
+    maxItems: 1
+    description:
+      Memory that MSIs are addressed to, for an endpoint that also writes
+      other data relative to its MSI address. The controller takes the MSIs
+      out of the traffic to this address, they are not written to the memory.
+
+  power-domains:
+    maxItems: 1
+
+  access-controllers:
+    maxItems: 1
+
+  reset-gpios:
+    maxItems: 1
+    description: PERST# reset GPIO driven to the endpoint.
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - clocks
+  - num-lanes
+  - phys
+  - phy-names
+  - reset-gpios
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/irq.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/gpio/gpio.h>
+
+    pcie@13120000 {
+        compatible = "google,zuma-pcie";
+        reg = <0x13120000 0x2000>,
+              <0x13400000 0x381000>,
+              <0x60ffe000 0x2000>;
+        reg-names = "elbi", "dbi", "config";
+        interrupts = <GIC_SPI 439 IRQ_TYPE_LEVEL_HIGH 0>;
+        #address-cells = <3>;
+        #size-cells = <2>;
+        device_type = "pci";
+        ranges = <0x82000000 0 0x60000000 0x60000000 0 0x00ff0000>;
+        bus-range = <0x00 0xff>;
+        num-lanes = <1>;
+        max-link-speed = <3>;
+        clocks = <&cmu_hsi2 19>, <&cmu_hsi2 20>, <&cmu_hsi2 21>,
+                 <&cmu_hsi2 22>, <&cmu_hsi2 5>;
+        phys = <&pcie_1_phy>;
+        phy-names = "pcie-phy";
+        reset-gpios = <&gph3 0 GPIO_ACTIVE_LOW>;
+    };
+...
