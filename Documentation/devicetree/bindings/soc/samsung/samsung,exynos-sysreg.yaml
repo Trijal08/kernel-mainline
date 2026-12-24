@@ -24,6 +24,7 @@ properties:
               - google,zuma-apm-sysreg
               - google,zumapro-dpu-sysreg
               - google,zumapro-hsi0-sysreg
+              - google,zuma-hsi1-sysreg
               - google,zuma-hsi2-sysreg
               - google,zuma-misc-sysreg
               - google,zuma-peric0-sysreg
@@ -60,6 +61,10 @@ properties:
       - items:
           - const: google,zumapro-apm-sysreg
           - const: google,zuma-apm-sysreg
+          - const: syscon
+      - items:
+          - const: google,zumapro-hsi1-sysreg
+          - const: google,zuma-hsi1-sysreg
           - const: syscon
       - items:
           - const: google,zumapro-hsi2-sysreg
@@ -133,6 +138,7 @@ allOf:
               - google,gs101-peric1-sysreg
               - google,zumapro-dpu-sysreg
               - google,zumapro-hsi0-sysreg
+              - google,zuma-hsi1-sysreg
               - google,zuma-hsi2-sysreg
               - google,zuma-misc-sysreg
               - google,zuma-peric0-sysreg

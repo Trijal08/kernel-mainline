@@ -25,6 +25,7 @@ properties:
           - google,zuma-cmu-apm
           - google,zumapro-cmu-dpu
           - google,zumapro-cmu-hsi0
+          - google,zuma-cmu-hsi1
           - google,zuma-cmu-hsi2
           - google,zuma-cmu-misc
           - google,zuma-cmu-peric0
@@ -35,6 +36,9 @@ properties:
       - items:
           - const: google,zumapro-cmu-apm
           - const: google,zuma-cmu-apm
+      - items:
+          - const: google,zumapro-cmu-hsi1
+          - const: google,zuma-cmu-hsi1
       - items:
           - const: google,zumapro-cmu-hsi2
           - const: google,zuma-cmu-hsi2
@@ -143,6 +147,26 @@ allOf:
             - const: usbdpdbg
             - const: dposc
             - const: peri
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: google,zuma-cmu-hsi1
+
+    then:
+      properties:
+        clocks:
+          items:
+            - description: External reference clock (24.576 MHz)
+            - description: High Speed Interface bus clock (from CMU_TOP)
+            - description: High Speed Interface pcie clock (from CMU_TOP)
+
+        clock-names:
+          items:
+            - const: oscclk
+            - const: bus
+            - const: pcie
 
   - if:
       properties:
