@@ -8,6 +8,10 @@
 #ifdef CONFIG_BRCMFMAC_PROTO_MSGBUF
 
 #define BRCMF_H2D_MSGRING_CONTROL_SUBMIT_MAX_ITEM	64
+/* The D2H completion rings must match the sizes the firmware wraps at (the
+ * BCM4390 firmware reports a fixed 1024-item TX-completion ring); oversizing
+ * them makes the host read stale ring slots past the firmware's wrap point.
+ */
 #define BRCMF_H2D_MSGRING_RXPOST_SUBMIT_MAX_ITEM	2048
 #define BRCMF_D2H_MSGRING_CONTROL_COMPLETE_MAX_ITEM	64
 #define BRCMF_D2H_MSGRING_TX_COMPLETE_MAX_ITEM		1024
