@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/input/google,aoc-gesture-wake.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Wake gestures of the Google always-on coprocessor
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  While the display is off, the always-on coprocessor detects a tap on the
+  touchscreen, and that the phone is picked up.
+
+properties:
+  compatible:
+    const: google,aoc-gesture-wake
+
+  google,aoc:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The always-on coprocessor.
+
+  panel:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The panel whose state decides if the gestures are detected.
+
+required:
+  - compatible
+  - google,aoc
+  - panel
+
+additionalProperties: false
+
+examples:
+  - |
+    gestures {
+        compatible = "google,aoc-gesture-wake";
+        google,aoc = <&aoc>;
+        panel = <&panel>;
+    };
