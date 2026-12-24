@@ -598,6 +598,8 @@ static int snps_eusb2_hsphy_probe(struct platform_device *pdev)
 
 	dev_set_drvdata(dev, phy);
 	phy_set_drvdata(generic_phy, phy);
+	/* Needed for the device of the PHY */
+	phy->phy = generic_phy;
 
 	phy_provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
 	if (IS_ERR(phy_provider))
