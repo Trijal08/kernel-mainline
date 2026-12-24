@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/i2c/samsung,sem1215sa.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung Electro-Mechanics SEM1215SA OIS and autofocus controller
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The SEM1215SA is an optical image stabilisation and autofocus controller
+  for folded camera modules, running firmware of its own and controlled
+  over I2C. It drives the module's lens actuators from its hall sensors.
+
+properties:
+  compatible:
+    const: samsung,sem1215sa
+
+  reg:
+    maxItems: 1
+
+  reset-gpios:
+    maxItems: 1
+    description: Reset input; the controller is held in reset while asserted.
+
+  vio-supply:
+    description: I/O supply
+
+  vdd-supply:
+    description: Analogue supply
+
+  vm-supply:
+    description: Actuator driver supply
+
+required:
+  - compatible
+  - reg
+  - reset-gpios
+  - vio-supply
+  - vdd-supply
+  - vm-supply
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        camera-lens@61 {
+            compatible = "samsung,sem1215sa";
+            reg = <0x61>;
+            reset-gpios = <&gpio 2 GPIO_ACTIVE_LOW>;
+            vio-supply = <&vreg_io>;
+            vdd-supply = <&vreg_ois_vana>;
+            vm-supply = <&vreg_af>;
+        };
+    };
+
+...
