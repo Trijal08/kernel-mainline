@@ -16,6 +16,7 @@
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
+#include <drm/drm_connector.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_file.h>
 #include <drm/drm_fourcc.h>
@@ -24,6 +25,7 @@
 #include <drm/drm_vblank.h>
 #include <drm/exynos_drm.h>
 
+#include "exynos_drm_dp.h"
 #include "exynos_drm_drv.h"
 #include "exynos_drm_fb.h"
 #include "exynos_drm_fbdev.h"
@@ -103,9 +105,16 @@ static const struct drm_ioctl_desc exynos_ioctls[] = {
 
 DEFINE_DRM_GEM_FOPS(exynos_drm_driver_fops);
 
-static const struct drm_driver exynos_drm_driver = {
+/*
+ * Not const: exynos_drm_bind() clears DRIVER_RENDER here when nothing would
+ * answer on a render node. There is one of these devices per system, and the
+ * minor is created inside drm_dev_alloc(), so the feature cannot be dropped
+ * from the device afterwards -- it has to be gone before.
+ */
+static struct drm_driver exynos_drm_driver = {
 	.driver_features	= DRIVER_MODESET | DRIVER_GEM
-				  | DRIVER_ATOMIC | DRIVER_RENDER,
+				  | DRIVER_ATOMIC | DRIVER_RENDER
+				  | DRIVER_SYNCOBJ,
 	.open			= exynos_drm_open,
 	.postclose		= exynos_drm_postclose,
 	.dumb_create		= exynos_drm_gem_dumb_create,
@@ -150,6 +159,7 @@ struct exynos_drm_driver_info {
 #define DRM_COMPONENT_DRIVER	BIT(0)	/* supports component framework */
 #define DRM_VIRTUAL_DEVICE	BIT(1)	/* create virtual platform device */
 #define DRM_FIMC_DEVICE		BIT(2)	/* devices shared with V4L2 subsystem */
+#define DRM_RENDER_DEVICE	BIT(3)	/* answers render-node ioctls */
 
 #define DRV_PTR(drv, cond) (IS_ENABLED(cond) ? &drv : NULL)
 
@@ -159,6 +169,15 @@ struct exynos_drm_driver_info {
  */
 static struct exynos_drm_driver_info exynos_drm_drivers[] = {
 	{
+		DRV_PTR(dpp_driver, CONFIG_DRM_EXYNOS9_DECON),
+		DRM_COMPONENT_DRIVER
+	}, {
+		DRV_PTR(dpu_dma_driver, CONFIG_DRM_EXYNOS9_DECON),
+		DRM_COMPONENT_DRIVER
+	}, {
+		DRV_PTR(decon_driver, CONFIG_DRM_EXYNOS9_DECON),
+		DRM_COMPONENT_DRIVER
+	}, {
 		DRV_PTR(fimd_driver, CONFIG_DRM_EXYNOS_FIMD),
 		DRM_COMPONENT_DRIVER
 	}, {
@@ -168,10 +187,16 @@ static struct exynos_drm_driver_info exynos_drm_drivers[] = {
 		DRV_PTR(decon_driver, CONFIG_DRM_EXYNOS7_DECON),
 		DRM_COMPONENT_DRIVER
 	}, {
+		DRV_PTR(zuma_dsim_driver, CONFIG_DRM_EXYNOS9_DECON),
+		DRM_COMPONENT_DRIVER
+	}, {
+		DRV_PTR(zuma_writeback_driver, CONFIG_DRM_EXYNOS9_DECON),
+		DRM_COMPONENT_DRIVER
+	}, {
 		DRV_PTR(mixer_driver, CONFIG_DRM_EXYNOS_MIXER),
 		DRM_COMPONENT_DRIVER
 	}, {
-		DRV_PTR(dp_driver, CONFIG_DRM_EXYNOS_DP),
+		DRV_PTR(dp_driver, CONFIG_DRM_EXYNOS9_DP),
 		DRM_COMPONENT_DRIVER
 	}, {
 		DRV_PTR(dsi_driver, CONFIG_DRM_EXYNOS_DSI),
@@ -187,24 +212,56 @@ static struct exynos_drm_driver_info exynos_drm_drivers[] = {
 		DRM_COMPONENT_DRIVER | DRM_VIRTUAL_DEVICE
 	}, {
 		DRV_PTR(g2d_driver, CONFIG_DRM_EXYNOS_G2D),
-		DRM_COMPONENT_DRIVER
+		DRM_COMPONENT_DRIVER | DRM_RENDER_DEVICE
 	}, {
 		DRV_PTR(fimc_driver, CONFIG_DRM_EXYNOS_FIMC),
-		DRM_COMPONENT_DRIVER | DRM_FIMC_DEVICE,
+		DRM_COMPONENT_DRIVER | DRM_FIMC_DEVICE | DRM_RENDER_DEVICE,
 	}, {
 		DRV_PTR(rotator_driver, CONFIG_DRM_EXYNOS_ROTATOR),
-		DRM_COMPONENT_DRIVER
+		DRM_COMPONENT_DRIVER | DRM_RENDER_DEVICE
 	}, {
 		DRV_PTR(scaler_driver, CONFIG_DRM_EXYNOS_SCALER),
-		DRM_COMPONENT_DRIVER
+		DRM_COMPONENT_DRIVER | DRM_RENDER_DEVICE
 	}, {
 		DRV_PTR(gsc_driver, CONFIG_DRM_EXYNOS_GSC),
-		DRM_COMPONENT_DRIVER
+		DRM_COMPONENT_DRIVER | DRM_RENDER_DEVICE
 	}, {
 		&exynos_drm_platform_driver,
 		DRM_VIRTUAL_DEVICE
 	}
 };
+
+/*
+ * Whether anything behind a render node would answer. The G2D and IPP ioctls
+ * are the only render-allowed ones this driver has, and the devices that serve
+ * them do not exist on every SoC it covers - on the newer ones none of them do.
+ *
+ * A render node with nothing behind it is not merely useless, it is a decoy:
+ * userspace enumerates it, opens it looking for somewhere to allocate from,
+ * and then fails. Mesa hands it a scanout buffer request, gets -EACCES for the
+ * dumb-buffer ioctl because no render node may serve one, allocates on the GPU
+ * instead and finally cannot export the handle through this device at all.
+ */
+static bool exynos_drm_has_render_device(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(exynos_drm_drivers); ++i) {
+		const struct exynos_drm_driver_info *info = &exynos_drm_drivers[i];
+		struct device *d;
+
+		if (!info->driver || !(info->flags & DRM_RENDER_DEVICE))
+			continue;
+
+		d = platform_find_device_by_driver(NULL, &info->driver->driver);
+		if (d) {
+			put_device(d);
+			return true;
+		}
+	}
+
+	return false;
+}
 
 static struct component_match *exynos_drm_match_add(struct device *dev)
 {
@@ -232,6 +289,38 @@ static struct component_match *exynos_drm_match_add(struct device *dev)
 	return match ?: ERR_PTR(-ENODEV);
 }
 
+static int exynos_drm_init_dp_bpc(struct drm_device *drm)
+{
+	struct drm_connector_list_iter iter;
+	struct drm_connector *connector;
+	int ret = 0;
+
+	if (!exynos_dp_use_uncompressed_policy())
+		return 0;
+
+	drm_connector_list_iter_begin(drm, &iter);
+	drm_for_each_connector_iter(connector, &iter) {
+		if (connector->connector_type != DRM_MODE_CONNECTOR_DisplayPort)
+			continue;
+		if (!connector->state) {
+			ret = -ENOMEM;
+			break;
+		}
+
+		ret = drm_connector_attach_max_bpc_property(connector,
+							    EXYNOS_DP_OUTPUT_BPC,
+							    10);
+		if (ret)
+			break;
+
+		connector->state->max_requested_bpc = EXYNOS_DP_OUTPUT_BPC;
+		connector->state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
+	}
+	drm_connector_list_iter_end(&iter);
+
+	return ret;
+}
+
 static int exynos_drm_bind(struct device *dev)
 {
 	struct exynos_drm_private *private;
@@ -239,6 +328,9 @@ static int exynos_drm_bind(struct device *dev)
 	struct drm_device *drm;
 	unsigned int clone_mask;
 	int ret;
+
+	if (!exynos_drm_has_render_device())
+		exynos_drm_driver.driver_features &= ~DRIVER_RENDER;
 
 	drm = drm_dev_alloc(&exynos_drm_driver, dev);
 	if (IS_ERR(drm))
@@ -278,6 +370,10 @@ static int exynos_drm_bind(struct device *dev)
 		goto err_unbind_all;
 
 	ret = drm_mode_config_create_initial_state(drm);
+	if (ret)
+		goto err_unbind_all;
+
+	ret = exynos_drm_init_dp_bpc(drm);
 	if (ret)
 		goto err_unbind_all;
 
@@ -451,6 +547,15 @@ static int exynos_drm_init(void)
 
 	if (drm_firmware_drivers_only())
 		return -ENODEV;
+
+	/*
+	 * Before any DPU driver is registered. The "iommus" link on dpu_dma
+	 * makes the DPU SysMMU a supplier, so really_probe() enables
+	 * translation via pm_runtime_get_suppliers() before dpu_dma_probe() is
+	 * entered -- and doing that under the bootloader's still-running DECON
+	 * resets the SoC.
+	 */
+	dpu_dma_quiesce_boot_decon();
 
 	ret = exynos_drm_register_devices();
 	if (ret)

@@ -47,6 +47,19 @@ static void exynos_drm_crtc_atomic_disable(struct drm_crtc *crtc,
 	spin_unlock_irq(&crtc->dev->event_lock);
 }
 
+/* Whether all that changes is how often the panel is refreshed. */
+static bool exynos_crtc_refresh_only(const struct exynos_drm_crtc *crtc,
+				     const struct drm_crtc_state *old,
+				     const struct drm_crtc_state *new)
+{
+	return crtc->set_refresh && old->active && new->active &&
+	       new->mode_changed && !new->active_changed &&
+	       !new->connectors_changed &&
+	       drm_mode_match(&old->mode, &new->mode,
+			      DRM_MODE_MATCH_TIMINGS | DRM_MODE_MATCH_FLAGS |
+			      DRM_MODE_MATCH_3D_FLAGS);
+}
+
 static int exynos_crtc_atomic_check(struct drm_crtc *crtc,
 				     struct drm_atomic_commit *state)
 {
@@ -56,6 +69,11 @@ static int exynos_crtc_atomic_check(struct drm_crtc *crtc,
 
 	if (!crtc_state->enable)
 		return 0;
+
+	if (exynos_crtc_refresh_only(exynos_crtc,
+				     drm_atomic_get_old_crtc_state(state, crtc),
+				     crtc_state))
+		crtc_state->mode_changed = false;
 
 	if (exynos_crtc->ops->atomic_check)
 		return exynos_crtc->ops->atomic_check(exynos_crtc, crtc_state);
@@ -159,6 +177,16 @@ static void exynos_drm_crtc_disable_vblank(struct drm_crtc *crtc)
 		exynos_crtc->ops->disable_vblank(exynos_crtc);
 }
 
+static int exynos_drm_crtc_late_register(struct drm_crtc *crtc)
+{
+	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
+
+	if (exynos_crtc->ops->debugfs_init)
+		exynos_crtc->ops->debugfs_init(exynos_crtc, crtc->debugfs_entry);
+
+	return 0;
+}
+
 static const struct drm_crtc_funcs exynos_crtc_funcs = {
 	.set_config	= drm_atomic_helper_set_config,
 	.page_flip	= drm_atomic_helper_page_flip,
@@ -168,6 +196,7 @@ static const struct drm_crtc_funcs exynos_crtc_funcs = {
 	.atomic_destroy_state = drm_atomic_helper_crtc_destroy_state,
 	.enable_vblank = exynos_drm_crtc_enable_vblank,
 	.disable_vblank = exynos_drm_crtc_disable_vblank,
+	.late_register = exynos_drm_crtc_late_register,
 };
 
 struct exynos_drm_crtc *exynos_drm_crtc_create(struct drm_device *drm_dev,

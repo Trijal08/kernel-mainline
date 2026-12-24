@@ -13,6 +13,7 @@
 
 #include <linux/module.h>
 
+#include <drm/display/drm_dsc.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_device.h>
 #include <drm/drm_plane.h>
@@ -99,19 +100,41 @@ struct exynos_drm_plane {
  * Exynos DRM plane configuration structure.
  *
  * @zpos: initial z-position of the plane.
+ * @max_zpos: the highest z-position it can take, if not MAX_PLANE - 1.
  * @type: type of the plane (primary, cursor or overlay).
  * @pixel_formats: supported pixel formats.
  * @num_pixel_formats: number of elements in 'pixel_formats'.
  * @capabilities: supported features (see EXYNOS_DRM_PLANE_CAP_*)
+ *
+ * The rest is for hardware that does its own checking, and may be left out:
+ *
+ * @modifiers: supported format modifiers, ending in DRM_FORMAT_MOD_INVALID.
+ * @rotations: supported DRM_MODE_ROTATE_* and DRM_MODE_REFLECT_* bits.
+ * @color_encodings: supported YCbCr encodings, one bit each.
+ * @format_mod_supported: whether a format goes with a modifier.
+ * @atomic_check: validates a plane state and fills in its crtc rectangle, in
+ *	place of the common checks.
+ * @init_color: adds a colour pipeline to the plane.
+ * @priv: for the functions above.
  */
 
 struct exynos_drm_plane_config {
 	unsigned int zpos;
+	unsigned int max_zpos;
 	enum drm_plane_type type;
 	const uint32_t *pixel_formats;
 	unsigned int num_pixel_formats;
 	unsigned int capabilities;
 	const uint64_t *modifiers;
+	unsigned int rotations;
+	unsigned int color_encodings;
+	bool (*format_mod_supported)(struct exynos_drm_plane *plane,
+				     u32 format, u64 modifier);
+	int (*atomic_check)(struct exynos_drm_plane *plane,
+			    struct exynos_drm_plane_state *state,
+			    struct drm_crtc_state *crtc_state);
+	int (*init_color)(struct exynos_drm_plane *plane);
+	void *priv;
 };
 
 /*
@@ -150,6 +173,11 @@ struct exynos_drm_crtc_ops {
 			      struct exynos_drm_plane *plane);
 	void (*atomic_flush)(struct exynos_drm_crtc *crtc);
 	void (*te_handler)(struct exynos_drm_crtc *crtc);
+	/* write the next frame to memory as well; returns the depth it has */
+	unsigned int (*request_writeback)(struct exynos_drm_crtc *crtc);
+	/* it was written, or is not going to be; may be called from an interrupt */
+	void (*writeback_done)(struct exynos_drm_crtc *crtc);
+	void (*debugfs_init)(struct exynos_drm_crtc *crtc, struct dentry *root);
 };
 
 struct exynos_drm_clk {
@@ -171,7 +199,17 @@ struct exynos_drm_crtc {
 	const struct exynos_drm_crtc_ops	*ops;
 	void				*ctx;
 	struct exynos_drm_clk		*pipe_clk;
+	/* the attached panel's DSC config, NULL when the link is uncompressed */
+	const struct drm_dsc_config	*dsc;
 	bool				i80_mode : 1;
+	/*
+	 * Changes the refresh rate and nothing else, with the output on, or
+	 * has the panel wait for frames. Returns whether it does.
+	 */
+	bool				(*set_refresh)(struct exynos_drm_crtc *crtc,
+						       const struct drm_display_mode *mode,
+						       bool vrr);
+	struct drm_encoder		*refresh_encoder;
 };
 
 static inline void exynos_drm_pipe_clk_enable(struct exynos_drm_crtc *crtc,
@@ -198,6 +236,7 @@ struct drm_exynos_file_private {
 struct exynos_drm_private {
 	struct device *g2d_dev;
 	struct device *vidi_dev;
+	struct device *dma_dev;
 	void *mapping;
 
 	/* for atomic commit */
@@ -246,11 +285,17 @@ static inline int exynos_drm_check_fimc_device(struct device *dev)
 }
 #endif
 
+extern struct platform_driver dpp_driver;
+extern struct platform_driver dpu_dma_driver;
+/* Stops the bootloader's DECON0; must run before dpu_dma is registered. */
+void dpu_dma_quiesce_boot_decon(void);
 extern struct platform_driver fimd_driver;
 extern struct platform_driver exynos5433_decon_driver;
 extern struct platform_driver decon_driver;
 extern struct platform_driver dp_driver;
 extern struct platform_driver dsi_driver;
+extern struct platform_driver zuma_dsim_driver;
+extern struct platform_driver zuma_writeback_driver;
 extern struct platform_driver mixer_driver;
 extern struct platform_driver hdmi_driver;
 extern struct platform_driver vidi_driver;

@@ -11,6 +11,7 @@
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_crtc.h>
+#include <drm/drm_damage_helper.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_gem_framebuffer_helper.h>
@@ -54,6 +55,7 @@ static int check_fb_gem_memory_type(struct drm_device *drm_dev,
 static const struct drm_framebuffer_funcs exynos_drm_fb_funcs = {
 	.destroy	= drm_gem_fb_destroy,
 	.create_handle	= drm_gem_fb_create_handle,
+	.dirty		= drm_atomic_helper_dirtyfb,
 };
 
 static struct drm_framebuffer *
@@ -63,13 +65,18 @@ exynos_drm_framebuffer_init(struct drm_device *dev,
 			    struct exynos_drm_gem **exynos_gem,
 			    int count)
 {
+	struct drm_afbc_framebuffer *afbc_fb;
 	struct drm_framebuffer *fb;
 	int i;
 	int ret;
 
-	fb = kzalloc_obj(*fb);
-	if (!fb)
+	/* drm_gem_fb_destroy() frees the base, so it has to come first */
+	BUILD_BUG_ON(offsetof(struct drm_afbc_framebuffer, base));
+
+	afbc_fb = kzalloc_obj(*afbc_fb);
+	if (!afbc_fb)
 		return ERR_PTR(-ENOMEM);
+	fb = &afbc_fb->base;
 
 	for (i = 0; i < count; i++) {
 		ret = check_fb_gem_memory_type(dev, exynos_gem[i]);
@@ -81,6 +88,12 @@ exynos_drm_framebuffer_init(struct drm_device *dev,
 
 	drm_helper_mode_fill_fb_struct(dev, fb, info, mode_cmd);
 
+	if (drm_is_afbc(mode_cmd->modifier[0])) {
+		ret = drm_gem_fb_afbc_init(dev, info, mode_cmd, afbc_fb);
+		if (ret)
+			goto err;
+	}
+
 	ret = drm_framebuffer_init(dev, fb, &exynos_drm_fb_funcs);
 	if (ret < 0) {
 		DRM_DEV_ERROR(dev->dev,
@@ -91,7 +104,7 @@ exynos_drm_framebuffer_init(struct drm_device *dev,
 	return fb;
 
 err:
-	kfree(fb);
+	kfree(afbc_fb);
 	return ERR_PTR(ret);
 }
 
