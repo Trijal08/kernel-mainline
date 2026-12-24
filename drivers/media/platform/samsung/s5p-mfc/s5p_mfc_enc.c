@@ -1923,7 +1923,6 @@ static int vidioc_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 		ctx->ycbcr_enc = pix_fmt_mp->ycbcr_enc;
 		ctx->quantization = pix_fmt_mp->quantization;
 
-		ctx->src_bufs_cnt = 0;
 		ctx->output_state = QUEUE_FREE;
 	} else {
 		mfc_err("invalid buf type\n");
@@ -1972,7 +1971,6 @@ static int vidioc_reqbufs(struct file *file, void *priv,
 			ctx->output_state = QUEUE_FREE;
 			return ret;
 		}
-		ctx->src_bufs_cnt = 0;
 
 		if (IS_MFCV6_PLUS(dev) && (!IS_MFCV12(dev))) {
 			/* Check for min encoder buffers */
@@ -3026,7 +3024,6 @@ static int s5p_mfc_buf_init(struct vb2_buffer *vb)
 					&ctx->src_bufs[i].cookie.raw.luma,
 					&ctx->src_bufs[i].cookie.raw.chroma,
 					&ctx->src_bufs[i].cookie.raw.chroma_1);
-		ctx->src_bufs_cnt++;
 	} else {
 		mfc_err("invalid queue type: %d\n", vq->type);
 		return -EINVAL;

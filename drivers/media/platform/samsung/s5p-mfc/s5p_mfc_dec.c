@@ -698,7 +698,6 @@ static int reqbufs_output(struct s5p_mfc_dev *dev, struct s5p_mfc_ctx *ctx,
 		ret = vb2_reqbufs(&ctx->vq_src, reqbufs);
 		if (ret)
 			goto out;
-		ctx->src_bufs_cnt = 0;
 		ctx->output_state = QUEUE_FREE;
 		goto out;
 	}
@@ -706,7 +705,6 @@ static int reqbufs_output(struct s5p_mfc_dev *dev, struct s5p_mfc_ctx *ctx,
 	mfc_debug(2, "Allocating %d buffers for OUTPUT queue\n",
 			reqbufs->count);
 	/* vb2 frees an earlier set itself; count its replacement afresh. */
-	ctx->src_bufs_cnt = 0;
 	ret = vb2_reqbufs(&ctx->vq_src, reqbufs);
 	if (ret)
 		goto out;
@@ -722,7 +720,6 @@ static int reqbufs_output(struct s5p_mfc_dev *dev, struct s5p_mfc_ctx *ctx,
 		if (ret) {
 			reqbufs->count = 0;
 			vb2_reqbufs(&ctx->vq_src, reqbufs);
-			ctx->src_bufs_cnt = 0;
 			goto out;
 		}
 	}
@@ -1294,7 +1291,6 @@ static int s5p_mfc_buf_init(struct vb2_buffer *vb)
 		ctx->src_bufs[i].b = vbuf;
 		ctx->src_bufs[i].cookie.stream =
 					vb2_dma_contig_plane_dma_addr(vb, 0);
-		ctx->src_bufs_cnt++;
 	} else {
 		mfc_err("s5p_mfc_buf_init: unknown queue type\n");
 		return -EINVAL;
