@@ -21,7 +21,6 @@
 #define	BRCMF_BSS_INFO_MIN_VERSION	109 /* min ver of brcmf_bss_info_le struct */
 #define	BRCMF_BSS_INFO_MAX_VERSION	114 /* max ver of brcmf_bss_info_le struct */
 #define	BRCMF_BSS_INFO_VERSION	109 /* curr ver of brcmf_bss_info_le struct */
-#define	BRCMF_BSS_INFO_VERSION_V114	114 /* BCM4390/4398 firmware */
 #define BRCMF_BSS_RSSI_ON_CHANNEL	0x0004
 
 #define BRCMF_STA_BRCM			0x00000001	/* Running a Broadcom driver */
@@ -50,6 +49,7 @@
 #define BRCMF_STA_DWDS			0x02000000	/* DWDS active */
 
 /* version of brcmf_scan_params structure */
+#define BRCMF_SCAN_PARAMS_VERSION_V1	1
 #define BRCMF_SCAN_PARAMS_VERSION_V2	2
 #define BRCMF_SCAN_PARAMS_VERSION_V3	3
 #define BRCMF_SCAN_PARAMS_VERSION_V4	4
@@ -64,13 +64,13 @@
 #define BRCMF_SCANTYPE_PASSIVE		1
 
 /* Additional scanning flags */
-#define BRCMF_SCANFLAGS_LOW_PRIO 	0x2
+#define BRCMF_SCANFLAGS_LOW_PRIO	0x2
 #define BRCMF_SCANFLAGS_LOW_POWER	0x1000
 #define BRCMF_SCANFLAGS_HIGH_ACCURACY	0x2000
 #define BRCMF_SCANFLAGS_LOW_SPAN	0x4000
 
 /* scan ssid_type flags */
-#define BRCMF_SCANSSID_INC_RNR		0x02 /* Include RNR channels*/
+#define BRCMF_SCANSSID_INC_RNR		0x02	/* include channels from RNR */
 
 #define BRCMF_WSEC_MAX_PSK_LEN		32
 #define	BRCMF_WSEC_PASSPHRASE		BIT(0)
@@ -81,8 +81,6 @@
 #define BRCMF_PRIMARY_KEY		(1 << 1)
 #define DOT11_BSSTYPE_ANY		2
 #define BRCMF_ESCAN_REQ_VERSION		1
-#define BRCMF_ESCAN_REQ_VERSION_V2	2
-#define BRCMF_ESCAN_REQ_VERSION_V3	3
 
 #define BRCMF_MAXRATES_IN_SET		16	/* max # of rates in rateset */
 
@@ -375,26 +373,19 @@ struct brcmf_bss_info_le {
 	u8 reserved3[2];	/* Reserved for expansion of BSS properties */
 	__le32 ie_length;	/* byte length of Information Elements */
 	__le16 SNR;		/* average SNR of during frame reception */
-	__le16		vht_mcsmap;		/**< STA's Associated vhtmcsmap */
-	__le16		vht_mcsmap_prop;	/**< STA's Associated prop vhtmcsmap */
-	__le16		vht_txmcsmap_prop;	/**< prop VHT tx mcs prop */
-	__le32		he_mcsmap;	/**< STA's Associated hemcsmap */
-	__le32		he_rxmcsmap;	/**< HE rx mcs map (802.11ax IE, HE_CAP_MCS_MAP_*) */
-	__le32		he_txmcsmap;	/**< HE tx mcs map (802.11ax IE, HE_CAP_MCS_MAP_*) */
-	__le32		timestamp[2];  /* Beacon Timestamp for FAKEAP req */
-	/* V112 fields follow */
-	u8		eht_cap;		/* BSS is EHT capable */
-	u8		reserved4[3];	/* Reserved for expansion of BSS properties */
-	/* by the spec. it is maximum 16 streams hence all mcs code for all nss may not fit
-	 * in a 32 bit mcs nss map but since this field only reflects the common mcs nss map
-	 * between that of the peer and our device so it's probably ok to make it 32 bit and
-	 * allow only a limited number of nss e.g. upto 8 of them in the map given the fact
-	 * that our device probably won't exceed 4 streams anyway...
-	 */
-	__le32		eht_mcsmap;		/* STA's associated EHT mcs code map */
-	/* FIXME: change the following mcs code map to uint32 if all mcs+nss can fit in */
-	u8		eht_rxmcsmap[6];	/* EHT rx mcs code map */
-	u8		eht_txmcsmap[6];	/* EHT tx mcs code map */
+	__le16 vht_mcsmap;	/* VHT mcs map in use */
+	__le16 vht_mcsmap_prop;	/* proprietary VHT mcs map in use */
+	__le16 vht_txmcsmap_prop;	/* proprietary VHT tx mcs map */
+	__le32 he_mcsmap;	/* HE mcs map in use */
+	__le32 he_rxmcsmap;	/* HE_CAP_MCS_MAP_* of 802.11ax */
+	__le32 he_txmcsmap;	/* HE_CAP_MCS_MAP_* of 802.11ax */
+	__le32 timestamp[2];	/* TSF of the frame, low word first */
+	/* since version 112 */
+	u8 eht_cap;		/* BSS is EHT capable */
+	u8 reserved4[3];	/* Reserved for expansion of BSS properties */
+	__le32 eht_mcsmap;	/* EHT mcs map in use */
+	u8 eht_rxmcsmap[6];	/* EHT rx mcs code map */
+	u8 eht_txmcsmap[6];	/* EHT tx mcs code map */
 	/* Add new fields here */
 	/* variable length Information Elements */
 };
@@ -418,23 +409,23 @@ struct brcmf_ssid8_le {
 };
 
 struct brcmf_scan_params_le {
-	struct brcmf_ssid_le ssid_le; /* default: {0, ""} */
-	u8 bssid[ETH_ALEN]; 	/* default: bcast */
-	s8 bss_type; 		/* default: any,
+	struct brcmf_ssid_le ssid_le;	/* default: {0, ""} */
+	u8 bssid[ETH_ALEN];	/* default: bcast */
+	s8 bss_type;		/* default: any,
 				 * DOT11_BSSTYPE_ANY/INFRASTRUCTURE/INDEPENDENT
 				 */
-	u8 scan_type; 		/* flags, 0 use default */
-	__le32 nprobes; 	/* -1 use default, number of probes per channel */
-	__le32 active_time; 	/* -1 use default, dwell time per channel for
+	u8 scan_type;	/* flags, 0 use default */
+	__le32 nprobes;	  /* -1 use default, number of probes per channel */
+	__le32 active_time;	/* -1 use default, dwell time per channel for
 				 * active scanning
 				 */
-	__le32 passive_time; 	/* -1 use default, dwell time per channel
+	__le32 passive_time;	/* -1 use default, dwell time per channel
 				 * for passive scanning
 				 */
 	__le32 home_time;	/* -1 use default, dwell time for the
 				 * home channel between channel scans
 				 */
-	__le32 channel_num; 	/* count of channels and ssids that follow
+	__le32 channel_num;	/* count of channels and ssids that follow
 				 *
 				 * low half is count of channels in
 				 * channel_list, 0 means default (use all
@@ -450,125 +441,87 @@ struct brcmf_scan_params_le {
 				 * fixed parameter portion is assumed, otherwise
 				 * ssid in the fixed portion is ignored
 				 */
-	__le16 channel_list[]; /* chanspecs */
+	__le16 channel_list[];	/* chanspecs */
 };
 
+/* used by versions 2 and 3 */
 struct brcmf_scan_params_v2_le {
-	__le16 version; /* structure version */
-	__le16 length; /* structure length */
-	struct brcmf_ssid_le ssid_le;  /* default: {0, ""} */
-	u8 bssid[ETH_ALEN];	       /* default: bcast */
-	s8 bss_type; 		       /* default: any,
-					* DOT11_BSSTYPE_ANY/INFRASTRUCTURE/INDEPENDENT
-					*/
-	u8 PAD;
-	__le32 scan_type; 	       /* flags, 0 use default */
-	__le32 nprobes; 	       /* -1 use default, number of probes per channel */
-	__le32 active_time; 	       /* -1 use default, dwell time per channel for
-					* active scanning
-					*/
-	__le32 passive_time;	       /* -1 use default, dwell time per channel
-					* for passive scanning
-					*/
-	__le32 home_time;	       /* -1 use default, dwell time for the
-					* home channel between channel scans
-					*/
-	__le32 channel_num;	       /* count of channels and ssids that follow
-					*
-					* low half is count of channels in
-					* channel_list, 0 means default (use all
-					* available channels)
-					*
-					* high half is entries in struct brcmf_ssid
-					* array that follows channel_list, aligned for
-					* s32 (4 bytes) meaning an odd channel count
-					* implies a 2-byte pad between end of
-					* channel_list and first ssid
-					*
-					* if ssid count is zero, single ssid in the
-					* fixed parameter portion is assumed, otherwise
-					* ssid in the fixed portion is ignored
-					*/
-	__le16 channel_list[]; 		/* chanspecs */
-};
-
-struct brcmf_scan_params_v3_le {
-	__le16 version; 	       /* structure version */
-	__le16 length; 		       /* structure length */
-	struct brcmf_ssid_le ssid_le;  /* default: {0, ""} */
-	u8 bssid[ETH_ALEN]; 	       /* default: bcast */
-	s8 bss_type; 		       /* default: any,
-					* DOT11_BSSTYPE_ANY/INFRASTRUCTURE/INDEPENDENT
-					*/
-	u8 ssid_type;		       /* short vs regular SSID */
-	__le32 scan_type; 	       /* flags, 0 use default */
-	__le32 nprobes;		       /* -1 use default, number of probes per channel */
-	__le32 active_time; 	       /* -1 use default, dwell time per channel for
-					* active scanning
-					*/
-	__le32 passive_time;	       /* -1 use default, dwell time per channel
-					* for passive scanning
-					*/
-	__le32 home_time; 	       /* -1 use default, dwell time for the
-					* home channel between channel scans
-					*/
-	__le32 channel_num; 	       /* count of channels and ssids that follow
-					*
-					* low half is count of channels in
-					* channel_list, 0 means default (use all
-					* available channels)
-					*
-					* high half is entries in struct brcmf_ssid
-					* array that follows channel_list, aligned for
-					* s32 (4 bytes) meaning an odd channel count
-					* implies a 2-byte pad between end of
-					* channel_list and first ssid
-					*
-					* if ssid count is zero, single ssid in the
-					* fixed parameter portion is assumed, otherwise
-					* ssid in the fixed portion is ignored
-					*/
-	__le16 channel_list[]; 		/* chanspecs */
+	__le16 version;		/* structure version */
+	__le16 length;		/* structure length */
+	struct brcmf_ssid_le ssid_le;	/* default: {0, ""} */
+	u8 bssid[ETH_ALEN];	/* default: bcast */
+	s8 bss_type;		/* default: any,
+				 * DOT11_BSSTYPE_ANY/INFRASTRUCTURE/INDEPENDENT
+				 */
+	u8 ssid_type;		/* BRCMF_SCANSSID_*, reserved in version 2 */
+	__le32 scan_type;	/* flags, 0 use default */
+	__le32 nprobes;		/* -1 use default, number of probes per channel */
+	__le32 active_time;	/* -1 use default, dwell time per channel for
+				 * active scanning
+				 */
+	__le32 passive_time;	/* -1 use default, dwell time per channel
+				 * for passive scanning
+				 */
+	__le32 home_time;	/* -1 use default, dwell time for the
+				 * home channel between channel scans
+				 */
+	__le32 channel_num;	/* count of channels and ssids that follow
+				 *
+				 * low half is count of channels in
+				 * channel_list, 0 means default (use all
+				 * available channels)
+				 *
+				 * high half is entries in struct brcmf_ssid
+				 * array that follows channel_list, aligned for
+				 * s32 (4 bytes) meaning an odd channel count
+				 * implies a 2-byte pad between end of
+				 * channel_list and first ssid
+				 *
+				 * if ssid count is zero, single ssid in the
+				 * fixed parameter portion is assumed, otherwise
+				 * ssid in the fixed portion is ignored
+				 */
+	__le16 channel_list[];	/* chanspecs */
 };
 
 struct brcmf_scan_params_v4_le {
-	__le16 version; 	       /* structure version */
-	__le16 length; 		       /* structure length */
-	struct brcmf_ssid_le ssid_le;  /* default: {0, ""} */
-	u8 bssid[ETH_ALEN]; 	       /* default: bcast */
-	s8 bss_type;		       /* default: any,
-					* DOT11_BSSTYPE_ANY/INFRASTRUCTURE/INDEPENDENT
-					*/
-	u8 ssid_type; 		       /* short vs regular SSID */
-	__le32 scan_type;	       /* flags, 0 use default */
-	__le32 scan_type_ext;	       /* ext flags, 0 use default */
-	__le32 nprobes; 	       /* -1 use default, number of probes per channel */
-	__le32 active_time;	       /* -1 use default, dwell time per channel for
-					* active scanning
-					*/
-	__le32 passive_time; 	       /* -1 use default, dwell time per channel
-					* for passive scanning
-					*/
-	__le32 home_time; 	       /* -1 use default, dwell time for the
-					* home channel between channel scans
-					*/
-	__le32 channel_num;	       /* count of channels and ssids that follow
-					*
-					* low half is count of channels in
-					* channel_list, 0 means default (use all
-					* available channels)
-					*
-					* high half is entries in struct brcmf_ssid
-					* array that follows channel_list, aligned for
-					* s32 (4 bytes) meaning an odd channel count
-					* implies a 2-byte pad between end of
-					* channel_list and first ssid
-					*
-					* if ssid count is zero, single ssid in the
-					* fixed parameter portion is assumed, otherwise
-					* ssid in the fixed portion is ignored
-					*/
-	__le16 channel_list[]; 	       /* chanspecs */
+	__le16 version;		/* structure version */
+	__le16 length;		/* structure length */
+	struct brcmf_ssid_le ssid_le;	/* default: {0, ""} */
+	u8 bssid[ETH_ALEN];	/* default: bcast */
+	s8 bss_type;		/* default: any,
+				 * DOT11_BSSTYPE_ANY/INFRASTRUCTURE/INDEPENDENT
+				 */
+	u8 ssid_type;		/* BRCMF_SCANSSID_* */
+	__le32 scan_type;	/* flags, 0 use default */
+	__le32 scan_type_ext;	/* extended flags, 0 use default */
+	__le32 nprobes;		/* -1 use default, number of probes per channel */
+	__le32 active_time;	/* -1 use default, dwell time per channel for
+				 * active scanning
+				 */
+	__le32 passive_time;	/* -1 use default, dwell time per channel
+				 * for passive scanning
+				 */
+	__le32 home_time;	/* -1 use default, dwell time for the
+				 * home channel between channel scans
+				 */
+	__le32 channel_num;	/* count of channels and ssids that follow
+				 *
+				 * low half is count of channels in
+				 * channel_list, 0 means default (use all
+				 * available channels)
+				 *
+				 * high half is entries in struct brcmf_ssid
+				 * array that follows channel_list, aligned for
+				 * s32 (4 bytes) meaning an odd channel count
+				 * implies a 2-byte pad between end of
+				 * channel_list and first ssid
+				 *
+				 * if ssid count is zero, single ssid in the
+				 * fixed parameter portion is assumed, otherwise
+				 * ssid in the fixed portion is ignored
+				 */
+	__le16 channel_list[];	/* chanspecs */
 };
 
 struct brcmf_scan_results {
@@ -585,7 +538,6 @@ struct brcmf_escan_params_le {
 	union {
 		struct brcmf_scan_params_le params_le;
 		struct brcmf_scan_params_v2_le params_v2_le;
-		struct brcmf_scan_params_v3_le params_v3_le;
 		struct brcmf_scan_params_v4_le params_v4_le;
 	};
 };
@@ -622,49 +574,21 @@ struct brcmf_assoc_params_le {
 struct brcmf_assoc_params_v1_le {
 	__le16 version;
 	__le16 flags;
-	/* 00:00:00:00:00:00: broadcast scan */
 	u8 bssid[ETH_ALEN];
-	/* 0: use chanspec_num, and the single bssid,
-	 * otherwise count of chanspecs in chanspec_list
-	 * AND paired bssids following chanspec_list
-	 * also, chanspec_num has to be set to zero
-	 * for bssid list to be used
-	 */
 	__le16 bssid_cnt;
-	/* 0: all available channels, otherwise count of chanspecs in
-	 * chanspec_list */
 	__le32 chanspec_num;
-	/* list of chanspecs */
 	__le16 chanspec_list[];
 };
 
-/* ML assoc and scan params */
-struct brcmf_ml_assoc_scan_params_v1_le {
-	/* whether to follow strictly ordered assoc ? */
-	u8 ml_assoc_mode;
-	/* to identify whether ml scan needs to be triggered */
-	u8 ml_scan_mode;
-	u8 pad[2];
-};
-
-struct brcmf_assoc_params_v2_le {
+/* adds the MLD address of the peer */
+struct brcmf_assoc_params_v3_le {
 	__le16 version;
 	__le16 flags;
-	/* 00:00:00:00:00:00: broadcast scan */
 	u8 bssid[ETH_ALEN];
-	/* 0: use chanspec_num, and the single bssid,
-	 * otherwise count of chanspecs in chanspec_list
-	 * AND paired bssids following chanspec_list
-	 * also, chanspec_num has to be set to zero
-	 * for bssid list to be used
-	 */
 	__le16 bssid_cnt;
-	/* Multilink association and scan params */
-	struct brcmf_ml_assoc_scan_params_v1_le ml_assoc_scan_params;
-	/* 0: all available channels, otherwise count of chanspecs in
-	 * chanspec_list */
+	u8 mld_addr[ETH_ALEN];
+	u8 pad[2];
 	__le32 chanspec_num;
-	/* list of chanspecs */
 	__le16 chanspec_list[];
 };
 
@@ -690,19 +614,10 @@ struct brcmf_join_params {
 	struct brcmf_assoc_params_le params_le;
 };
 
-struct brcmf_join_params_v1 {
-	struct brcmf_ssid_le ssid_le;
-	struct brcmf_assoc_params_v1_le params_le;
-};
-struct brcmf_join_params_v2 {
-	struct brcmf_ssid_le ssid_le;
-	struct brcmf_assoc_params_v2_le params_le;
-};
-
 /* scan params for extended join */
 struct brcmf_join_scan_params_le {
 	u8 scan_type;		/* 0 use default, active or passive scan */
-	u8 PAD[3];
+	u8 pad[3];
 	__le32 nprobes;		/* -1 use default, nr of probes per channel */
 	__le32 active_time;	/* -1 use default, dwell time per channel for
 				 * active scanning
@@ -715,23 +630,6 @@ struct brcmf_join_scan_params_le {
 				 */
 };
 
-/* scan params for extended join */
-struct brcmf_join_scan_params_v1_le {
-	u8 scan_type; /* 0 use default, active or passive scan */
-	u8 ml_scan_mode; /* 0 scan ML channels in RNR, 1 scan only provided channels */
-	u8 PAD[2];
-	__le32 nprobes; /* -1 use default, nr of probes per channel */
-	__le32 active_time; /* -1 use default, dwell time per channel for
-				 * active scanning
-				 */
-	__le32 passive_time; /* -1 use default, dwell time per channel
-				 * for passive scanning
-				 */
-	__le32 home_time; /* -1 use default, dwell time for the home
-				 * channel between channel scans
-				 */
-};
-
 /* extended join params */
 struct brcmf_ext_join_params_le {
 	struct brcmf_ssid_le ssid_le;	/* {0, ""}: wildcard scan */
@@ -739,47 +637,13 @@ struct brcmf_ext_join_params_le {
 	struct brcmf_assoc_params_le assoc_le;
 };
 
-/* extended join params */
+/* extended join params since version 1, up to where assoc_le starts */
 struct brcmf_ext_join_params_v1_le {
 	__le16 version;
-	u16 pad;
+	__le16 pad;
 	struct brcmf_ssid_le ssid_le;	/* {0, ""}: wildcard scan */
 	struct brcmf_join_scan_params_le scan_le;
 	struct brcmf_assoc_params_v1_le assoc_le;
-};
-
-/* extended join params v2 */
-struct brcmf_ext_join_params_v2_le {
-	__le16 version;
-	u16 pad;
-	struct brcmf_ssid_le ssid_le;	/* {0, ""}: wildcard scan */
-	struct brcmf_join_scan_params_v1_le scan_le;
-	struct brcmf_assoc_params_v2_le assoc_le;
-};
-
-/* join version 3: v2 layout plus a peer MLD address (multi-link) */
-struct brcmf_assoc_params_v3_le {
-	__le16 version;
-	__le16 flags;
-	u8 bssid[ETH_ALEN];
-	__le16 bssid_cnt;
-	u8 mld_addr[ETH_ALEN];
-	u8 pad[2];
-	__le32 chanspec_num;
-	__le16 chanspec_list[];
-};
-
-struct brcmf_ext_join_params_v3_le {
-	__le16 version;
-	u16 pad;
-	struct brcmf_ssid_le ssid_le;	/* {0, ""}: wildcard scan */
-	struct brcmf_join_scan_params_le scan_le;
-	struct brcmf_assoc_params_v3_le assoc_le;
-};
-
-struct brcmf_join_params_v3 {
-	struct brcmf_ssid_le ssid_le;
-	struct brcmf_assoc_params_v3_le params_le;
 };
 
 struct brcmf_wsec_key {
@@ -866,15 +730,16 @@ struct brcmf_channel_info_le {
 
 #define BRCMF_MAX_ASSOC_OUI_NUM 6
 #define BRCMF_ASSOC_OUI_LEN 3
+
 struct brcmf_sta_info_le {
 	__le16 ver;		/* version of this struct */
 	__le16 len;		/* length in bytes of this structure */
 	__le16 cap;		/* sta's advertised capabilities */
-	u16 PAD;
+	__le16 pad1;
 	__le32 flags;		/* flags defined below */
 	__le32 idle;		/* time since data pkt rx'd from sta */
 	u8 ea[ETH_ALEN];		/* Station address */
-	u16 PAD2;
+	__le16 pad2;
 	__le32 count;			/* # rates in this set */
 	u8 rates[BRCMF_MAXRATES_IN_SET];	/* rates in 500kbps units */
 						/* w/hi bit set if basic */
@@ -906,7 +771,7 @@ struct brcmf_sta_info_le {
 	__le16 aid;                    /* association ID */
 	__le16 ht_capabilities;        /* advertised ht caps */
 	__le16 vht_flags;              /* converted vht flags */
-	u16 PAD3;
+	__le16 pad3;
 	__le32 tx_pkts_retry_cnt;      /* # of frames where a retry was
 					 * exhausted.
 					 */
@@ -960,7 +825,7 @@ struct brcmf_sta_info_le {
 			__le32 rx_rspec;	/* Rate of last successful rx frame */
 			__le32 wnm_cap;		/* wnm capabilities */
 			__le16 he_flags;	/* converted he flags */
-			u16 PAD;
+			__le16 pad;
 			struct {
 				u8 count;
 				u8 oui[BRCMF_MAX_ASSOC_OUI_NUM][BRCMF_ASSOC_OUI_LEN];
@@ -1099,28 +964,32 @@ struct brcmf_wlc_version_le {
 };
 
 /**
- * struct brcmf_join_version_le - join interface version
+ * struct brcmf_join_version_le - version of the join parameters.
+ *
+ * @version: version of this structure.
+ * @length: length of this structure.
+ * @join_ver_major: version of the join parameters.
+ * @pad: padding.
  */
 struct brcmf_join_version_le {
-	__le16	version;		/**< version of the structure */
-	__le16	length;			/**< length of the entire structure */
-
-	/* join interface version numbers */
-	__le16	join_ver_major;		/**< join interface major version number */
-	u8	pad[2];
+	__le16 version;
+	__le16 length;
+	__le16 join_ver_major;
+	u8 pad[2];
 };
-#define BRCMF_JOIN_VERSION_VERSION 1
 
 /**
- * struct brcmf_scan_version_le - scan interface version
+ * struct brcmf_scan_version_le - version of the scan parameters.
+ *
+ * @version: version of this structure.
+ * @length: length of this structure.
+ * @scan_ver_major: version of the scan parameters.
  */
 struct brcmf_scan_version_le {
-        __le16  version;
-        __le16  length;
-        __le16  scan_ver_major;
+	__le16 version;
+	__le16 length;
+	__le16 scan_ver_major;
 };
-
-#define BRCMF_SCAN_VERSION_VERSION 1
 
 /**
  * struct brcmf_assoclist_le - request assoc list.
@@ -1299,7 +1168,7 @@ struct brcmf_pno_param_le {
 };
 
 /**
- * struct brcmf_pno_param_le - PNO scan configuration parameters
+ * struct brcmf_pno_param_v3_le - PNO scan configuration parameters
  *
  * @version: PNO parameters version.
  * @length: Length of PNO structure
@@ -1397,18 +1266,19 @@ struct brcmf_pno_net_info_le {
  * @bssid: BSS network identifier.
  * @chanspec: channel spec.
  * @SSID_len: length of ssid.
+ * @pad: padding.
+ * @flags: flags.
  * @SSID: ssid characters.
- * @flags: flags
  * @RSSI: receive signal strength (in dBm).
  * @timestamp: age in seconds.
  */
 struct brcmf_pno_net_info_v3_le {
-	u8 bssid[6];
-	u16 chanspec;
+	u8 bssid[ETH_ALEN];
+	__le16 chanspec;
 	u8 SSID_len;
-	u8 padding;
-	u16 flags;
-	u8 SSID[32];
+	u8 pad;
+	__le16 flags;
+	u8 SSID[IEEE80211_MAX_SSID_LEN];
 	__le16 RSSI;
 	__le16 timestamp;
 };
@@ -1416,8 +1286,10 @@ struct brcmf_pno_net_info_v3_le {
 /**
  * struct brcmf_pno_scanresults_le - result returned in PNO NET FOUND event.
  *
- * @version: PNO version identifier.
- * @status: indicates completion status of PNO scan.
+ * @version: PNO version identifier. The upper half has the length of the
+ *	results from version 5.
+ * @status: indicates completion status of PNO scan. The upper half has flags
+ *	from version 4.
  * @count: amount of brcmf_pno_net_info_le entries appended.
  */
 struct brcmf_pno_scanresults_le {
@@ -1426,15 +1298,8 @@ struct brcmf_pno_scanresults_le {
 	__le32 count;
 };
 
+/* used from version 2 */
 struct brcmf_pno_scanresults_v2_le {
-	__le32 version;
-	__le32 status;
-	__le32 count;
-	__le32 scan_ch_bucket;
-};
-
-/* V2 and V3 structs are the same */
-struct brcmf_pno_scanresults_v3_le {
 	__le32 version;
 	__le32 status;
 	__le32 count;
@@ -1622,22 +1487,21 @@ struct brcmf_eventmsgs_ext_le {
 	u8	mask[];
 };
 
-/* version of the brcmf_wl_wsec_info structure */
-#define BRCMF_WSEC_INFO_VER 1
+#define BRCMF_WSEC_INFO_VER		1
+#define BRCMF_WSEC_INFO_BSS_ALGOS	0x0106
 
-/* tlv used to return wl_wsec_info properties */
-struct brcmf_wsec_info_tlv {
-	u16 type;
-	u16 len; /* data length */
-	u8 data[1]; /* data follows */
+/* algorithms of a BSS, by CRYPTO_ALGO_* */
+struct brcmf_wsec_info_algos_le {
+	__le32 algos;
+	__le32 mask;
 };
 
 /* input/output data type for wsec_info iovar */
 struct brcmf_wsec_info {
-	u8 version; /* structure version */
+	u8 version;
 	u8 pad[2];
 	u8 num_tlvs;
-	struct brcmf_wsec_info_tlv tlvs[1]; /* tlv data follows */
+	u8 tlvs[];	/* struct brcmf_xtlv */
 };
 
 /* HE top level command IDs */
@@ -1674,10 +1538,7 @@ enum {
 	BRCMF_EHT_CMD_TESTBED_MODE = 7,
 };
 
-/* Sub-features taken and reported by BRCMF_EHT_CMD_FEATURES. The firmware
- * holds on to these across connections, so what is asked for here is still
- * in force for the connection after this one.
- */
+/* BRCMF_EHT_CMD_FEATURES, stays set over connections */
 #define BRCMF_EHT_FEATURE_STA_DISABLE	BIT(2)
 
 /* MLO top level command IDs */
@@ -1692,12 +1553,8 @@ enum {
 	BRCMF_MLO_CMD_MULTILINK_ACTIVE = 7,
 };
 
-/* Only version 2 of the status carries the peer addresses, and those are the
- * AP side of each link -- which is the half cfg80211 needs. Version 1 reports
- * the local addresses alone and cannot be reported as an MLO association.
- */
+/* first version with the addresses of the peer */
 #define BRCMF_MLO_STATUS_VER_2		2
-
 
 #define BRCMF_MLO_CONFIG_VER_1		1
 

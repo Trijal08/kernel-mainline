@@ -22,18 +22,6 @@
 
 #define BRCMF_FW_UNSUPPORTED	23
 
-/* MIN branch version supporting join iovar versioning */
-#define MIN_JOINEXT_V1_FW_MAJOR 17u
-/* Branch/es supporting join iovar versioning prior to
- * MIN_JOINEXT_V1_FW_MAJOR
- */
-#define MIN_JOINEXT_V1_BR2_FW_MAJOR      16
-#define MIN_JOINEXT_V1_BR2_FW_MINOR      1
-
-#define MIN_JOINEXT_V1_BR1_FW_MAJOR      14
-#define MIN_JOINEXT_V1_BR1_FW_MINOR_2    2
-#define MIN_JOINEXT_V1_BR1_FW_MINOR_4    4
-
 /*
  * expand feature list to array of feature strings.
  */
@@ -155,7 +143,7 @@ struct brcmf_feat_wlcfeat {
 
 static const struct brcmf_feat_wlcfeat brcmf_feat_wlcfeat_map[] = {
 	{ 12, 0, BIT(BRCMF_FEAT_PMKID_V2) },
-	{ 13, 0, BIT(BRCMF_FEAT_PMKID_V3) }
+	{ 13, 0, BIT(BRCMF_FEAT_PMKID_V3) },
 };
 
 static void brcmf_feat_wlc_version_overrides(struct brcmf_pub *drv)
@@ -305,28 +293,54 @@ static int brcmf_feat_fwcap_debugfs_read(struct seq_file *seq, void *data)
 	return 0;
 }
 
+static u16 brcmf_feat_join_version(struct brcmf_if *ifp)
+{
+	struct brcmf_join_version_le join_ver;
+	struct brcmf_wlc_version_le wlc_ver;
+	u16 major, minor;
+
+	if (!brcmf_fil_iovar_data_get(ifp, "join_ver", &join_ver,
+				      sizeof(join_ver)))
+		return le16_to_cpu(join_ver.join_ver_major);
+
+	if (brcmf_fil_iovar_data_get(ifp, "wlc_ver", &wlc_ver, sizeof(wlc_ver)))
+		return 0;
+
+	/* these take version 1 but don't have the iovar to tell */
+	major = le16_to_cpu(wlc_ver.wlc_ver_major);
+	minor = le16_to_cpu(wlc_ver.wlc_ver_minor);
+	if (major >= 17 || (major == 16 && minor >= 1) ||
+	    (major == 14 && (minor == 2 || minor == 4)))
+		return 1;
+
+	return 0;
+}
+
+static u16 brcmf_feat_scan_version(struct brcmf_if *ifp)
+{
+	struct brcmf_scan_version_le scan_ver;
+
+	if (brcmf_fil_iovar_data_get(ifp, "scan_ver", &scan_ver,
+				     sizeof(scan_ver)))
+		return BRCMF_SCAN_PARAMS_VERSION_V1;
+
+	return le16_to_cpu(scan_ver.scan_ver_major);
+}
+
 int brcmf_feat_attach(struct brcmf_pub *drvr)
 {
 	struct brcmf_if *ifp = brcmf_get_ifp(drvr, 0);
-	struct brcmf_join_version_le join_ver;
-	struct brcmf_scan_version_le scan_ver;
-	struct brcmf_pno_param_v3_le pno_params;
 	struct brcmf_pno_macaddr_le pfn_mac;
 	struct brcmf_gscan_config gscan_cfg;
 	u32 wowl_cap;
 	u32 monitor;
+	u16 version;
 	s32 err;
 
 	brcmf_feat_firmware_capabilities(ifp);
 
-	/* Monitor packets reach the host either already turned into radiotap
-	 * or in the shape the hardware received them, and reading them the
-	 * wrong way round makes a capture of nothing. A firmware that has
-	 * monitor mode answers for it: the command reports a bit set when
-	 * the host is the one that has to do the conversion, and clear when
-	 * the frames arrive converted. Ask it, unless the capability list
-	 * has already said which, so a firmware named in the overrides below
-	 * keeps the answer it is known to need.
+	/* Newer firmware doesn't list the monitor format as a capability, but
+	 * tells it when asked.
 	 */
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MONITOR) &&
 	    !brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MONITOR_FMT_RADIOTAP) &&
@@ -382,70 +396,27 @@ int brcmf_feat_attach(struct brcmf_pub *drvr)
 
 	brcmf_feat_iovar_int_get(ifp, BRCMF_FEAT_FWSUP, "sup_wpa");
 
-	err = brcmf_fil_iovar_data_get(ifp, "join_ver", &join_ver, sizeof(join_ver));
-	if (!err) {
-		u16 ver = le16_to_cpu(join_ver.join_ver_major);
-		err = brcmf_join_param_setup_for_version(drvr, ver);
-	} else {
-		/* Default to version 0, unless it is one of the firmware branches
-		 * that doesn't have a join_ver iovar but are still version 1 */
-		u8 version = 0;
-		struct brcmf_wlc_version_le ver;
-		err = brcmf_fil_iovar_data_get(ifp, "wlc_ver", &ver,
-					       sizeof(ver));
-		if (!err) {
-			u16 major = le16_to_cpu(ver.wlc_ver_major);
-			u16 minor = le16_to_cpu(ver.wlc_ver_minor);
-			if (((major == MIN_JOINEXT_V1_BR1_FW_MAJOR) &&
-			     ((minor == MIN_JOINEXT_V1_BR1_FW_MINOR_2) ||
-			      (minor == MIN_JOINEXT_V1_BR1_FW_MINOR_4))) ||
-			    ((major == MIN_JOINEXT_V1_BR2_FW_MAJOR) &&
-			     (minor >= MIN_JOINEXT_V1_BR2_FW_MINOR)) ||
-			    (major >= MIN_JOINEXT_V1_FW_MAJOR)) {
-				version = 1;
-			}
-		}
-		err = brcmf_join_param_setup_for_version(drvr, version);
-	}
+	version = brcmf_feat_join_version(ifp);
+	err = brcmf_join_params_set_version(drvr, version);
 	if (err) {
-		bphy_err(drvr, "Error setting up join structure handler: %d\n",
-			 err);
+		bphy_err(drvr, "join version %u not supported\n", version);
 		return err;
 	}
-	err = brcmf_fil_iovar_data_get(ifp, "scan_ver", &scan_ver,
-				       sizeof(scan_ver));
-	if (!err) {
-		u16 ver = le16_to_cpu(scan_ver.scan_ver_major);
-		err = brcmf_scan_param_setup_for_version(drvr, ver);
-	} else {
-		/* Default to version 1. */
-		err = brcmf_scan_param_setup_for_version(drvr, 1);
-	}
+
+	version = brcmf_feat_scan_version(ifp);
+	err = brcmf_scan_params_set_version(drvr, version);
 	if (err) {
-		bphy_err(drvr, "Error setting up scan structure handler: %d\n",
-			 err);
+		bphy_err(drvr, "scan version %u not supported\n", version);
 		return err;
 	}
-	/* See what version of PFN scan is supported*/
-	err = brcmf_fil_iovar_data_get(ifp, "pno_set", &pno_params,
-				       sizeof(pno_params));
-	if (!err) {
-		err = brcmf_pno_setup_for_version(
-			drvr, le16_to_cpu(pno_params.version));
-	} else {
-		/* Default to version 2, supported by all chips we support. */
-		err = brcmf_pno_setup_for_version(drvr, 2);
-	}
-	if (err) {
-		bphy_err(drvr, "Error setting up escan structure handler: %d\n",
-			 err);
-		return err;
-	}
+
+	brcmf_pno_set_version(ifp);
 
 	brcmf_feat_wlc_version_overrides(drvr);
 	brcmf_feat_firmware_overrides(drvr);
 
 	brcmf_fwvid_feat_attach(ifp);
+
 	if (drvr->settings->feature_disable) {
 		brcmf_dbg(INFO, "Features: 0x%02x, disable: 0x%02x\n",
 			  ifp->drvr->feat_flags,
@@ -465,6 +436,7 @@ int brcmf_feat_attach(struct brcmf_pub *drvr)
 		/* no quirks */
 		break;
 	}
+
 	return 0;
 }
 
