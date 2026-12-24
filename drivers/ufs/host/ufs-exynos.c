@@ -1690,12 +1690,12 @@ static void exynos_ufs_post_hibern8(struct ufs_hba *hba, enum uic_cmd_dme cmd)
 	};
 
 	if (cmd == UIC_CMD_DME_HIBER_ENTER) {
+		phy_notify_state(ufs->phy, phystate);
+
 		ufs->entry_hibern8_t = ktime_get();
 		exynos_ufs_gate_clks(ufs);
 		if (ufs->opts & EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL)
 			exynos_ufs_enable_auto_ctrl_hcc(ufs);
-
-		phy_notify_state(ufs->phy, phystate);
 	}
 }
 
