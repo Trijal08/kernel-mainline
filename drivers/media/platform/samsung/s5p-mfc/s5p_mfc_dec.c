@@ -901,12 +901,14 @@ static int vidioc_decoder_cmd(struct file *file, void *priv,
 	struct s5p_mfc_dev *dev = ctx->dev;
 	struct s5p_mfc_buf *buf;
 	unsigned long flags;
+	int ret;
+
+	ret = vidioc_try_decoder_cmd(file, priv, cmd);
+	if (ret)
+		return ret;
 
 	switch (cmd->cmd) {
 	case V4L2_DEC_CMD_STOP:
-		if (cmd->flags != 0)
-			return -EINVAL;
-
 		if (!vb2_is_streaming(&ctx->vq_src))
 			return 0;
 
@@ -930,9 +932,6 @@ static int vidioc_decoder_cmd(struct file *file, void *priv,
 		}
 		break;
 	case V4L2_DEC_CMD_START:
-		if (cmd->flags != 0)
-			return -EINVAL;
-
 		if (!vb2_is_streaming(&ctx->vq_dst))
 			return 0;
 
