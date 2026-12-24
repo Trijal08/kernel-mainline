@@ -140,6 +140,7 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 	reinit_completion(&sm->opened);
 	sm->irq_cmds = 0;
 	atomic_set(&sm->irq_msgs, 0);
+	s5xxx_pm_reset(sm);
 	enable_irq(pci_irq_vector(sm->pdev, 0));
 
 	ret = s5xxx_boot(sm);
