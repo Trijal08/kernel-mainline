@@ -63,6 +63,10 @@ static irqreturn_t s5xxx_irq(int irq, void *data)
 	if (READ_ONCE(sm->state) == S5XXX_STATE_OFF)
 		return IRQ_NONE;
 
+	/* Packets don't always come with a message */
+	if (READ_ONCE(sm->state) == S5XXX_STATE_ONLINE)
+		napi_schedule(&sm->napi);
+
 	msg = readl(sm->ipc + S5XXX_IPC_CP2AP_MSG);
 	if (!(msg & S5XXX_MSG_VALID))
 		return IRQ_HANDLED;
@@ -77,6 +81,7 @@ static irqreturn_t s5xxx_irq(int irq, void *data)
 
 static void s5xxx_handle_init_start(struct s5xxx_modem *sm)
 {
+	s5xxx_net_publish_rings(sm);
 	/* The modem doesn't use the rings without S5XXX_CAP_UL_PKTPROC */
 	writel(S5XXX_CAP_UL_PKTPROC | S5XXX_CAP_EXT_CHANNELS,
 	       sm->ipc + S5XXX_IPC_CAP);
@@ -90,6 +95,7 @@ static void s5xxx_handle_phone_start(struct s5xxx_modem *sm)
 		s5xxx_send_msg(sm, S5XXX_MSG_VALID | S5XXX_MSG_CMD |
 			       S5XXX_CMD_INIT_END);
 	} else if (READ_ONCE(sm->state) == S5XXX_STATE_BOOT) {
+		s5xxx_net_start(sm);
 		s5xxx_rings_reset(sm, S5XXX_IPC_MAGIC_RUN);
 		WRITE_ONCE(sm->state, S5XXX_STATE_READY);
 		complete(&sm->started);
@@ -122,6 +128,7 @@ static void s5xxx_stop_boot(struct s5xxx_modem *sm)
 {
 	disable_irq(pci_irq_vector(sm->pdev, 0));
 	s5xxx_rings_stop(sm);
+	s5xxx_net_stop(sm);
 }
 
 /* Boot the modem, but don't let it run yet */
@@ -146,6 +153,7 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 static void s5xxx_online(struct s5xxx_modem *sm)
 {
 	s5xxx_ports_register(sm);
+	s5xxx_net_register(sm);
 	s5xxx_pm_start(sm);
 
 	/*
@@ -169,6 +177,7 @@ static void s5xxx_stop(struct s5xxx_modem *sm)
 {
 	s5xxx_pm_stop(sm);
 	s5xxx_stop_boot(sm);
+	s5xxx_net_unregister(sm);
 	s5xxx_ports_unregister(sm);
 }
 
@@ -245,6 +254,14 @@ static int s5xxx_map_memories(struct s5xxx_modem *sm)
 	if (IS_ERR(sm->boot))
 		return dev_err_probe(dev, PTR_ERR(sm->boot),
 				     "failed to map memory for boot status\n");
+
+	sm->pktproc = s5xxx_map_memory(sm, "pktproc", &res);
+	if (IS_ERR(sm->pktproc))
+		return dev_err_probe(dev, PTR_ERR(sm->pktproc),
+				     "failed to map memory for packets\n");
+	if (resource_size(&res) < S5XXX_PKTPROC_SIZE)
+		return dev_err_probe(dev, -EINVAL,
+				     "memory for packets is too small\n");
 
 	return 0;
 }
@@ -363,20 +380,26 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		return dev_err_probe(dev, PTR_ERR(sm->doorbell),
 				     "failed to map doorbell\n");
 
-	ret = s5xxx_pm_init(sm);
+	ret = s5xxx_net_init(sm);
 	if (ret)
 		return ret;
 
+	ret = s5xxx_pm_init(sm);
+	if (ret)
+		goto err_net_exit;
+
 	ret = s5xxx_request_irqs(sm);
 	if (ret)
-		return ret;
+		goto err_net_exit;
 
 	/* For after a reset, the boot ROM answers as soon as the link is up */
 	pdev->d3cold_delay = 0;
 	pci_save_state(pdev);
 	sm->pdev_cfg = pci_store_saved_state(pdev);
-	if (!sm->pdev_cfg)
-		return -ENOMEM;
+	if (!sm->pdev_cfg) {
+		ret = -ENOMEM;
+		goto err_net_exit;
+	}
 
 	pm_runtime_allow(dev);
 
@@ -384,6 +407,11 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	queue_work(system_long_wq, &sm->boot_work);
 
 	return 0;
+
+err_net_exit:
+	s5xxx_net_exit(sm);
+
+	return ret;
 }
 
 static void s5xxx_shutdown(struct pci_dev *pdev)
@@ -409,6 +437,7 @@ static void s5xxx_remove(struct pci_dev *pdev)
 		pm_runtime_get_noresume(sm->dev);
 
 	kfree(sm->pdev_cfg);
+	s5xxx_net_exit(sm);
 }
 
 static const struct pci_device_id s5xxx_pci_ids[] = {
