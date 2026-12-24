@@ -24,6 +24,7 @@
 #define CLKS_NR_HSI0	(CLK_GOUT_HSI0_USI4 + 1)
 #define CLKS_NR_HSI1	(CLK_GOUT_HSI1_PCIE_GEN3_0_PIPE_PAL_APB_PCLK + 1)
 #define CLKS_NR_HSI2	(CLK_GOUT_HSI2_SR_HCI_SW_RST_PULSE_CLK + 1)
+#define CLKS_NR_MFC	(CLK_GOUT_MFC_SYSMMU_S0_CLK + 1)
 #define CLKS_NR_MISC	(CLK_GOUT_MISC_XIU_D0_MISC_ACLK + 1)
 #define CLKS_NR_PERIC0	(CLK_GOUT_PERIC0_SYSREG_PERIC0_PCLK + 1)
 #define CLKS_NR_PERIC1	(CLK_GOUT_PERIC1_SYSREG_PERIC1_PCLK + 1)
@@ -3658,6 +3659,95 @@ static const struct samsung_cmu_info hsi2_cmu_info __initconst = {
 	.memclk_offset		= ZUMA_MEMCLK_OFFSET,
 };
 
+/* Register offset definitions for CMU_MFC (0x1a400000) */
+#define PLL_CON0_MUX_CLKCMU_MFC_MFC_USER	0x0600
+#define MFC_CMU_MFC_CONTROLLER_OPTION		0x0800
+#define CLK_CON_DIV_DIV_CLK_MFC_NOCP		0x1800
+#define CLK_CON_GAT_GOUT_MFC_ACLK		0x2030
+#define CLK_CON_GAT_GOUT_MFC_SYSREG_PCLK	0x206c
+#define CLK_CON_GAT_CLK_MFC_SYSMMU_S0		0x2014
+
+static const unsigned long mfc_clk_regs[] __initconst = {
+	CLK_CON_DIV_DIV_CLK_MFC_NOCP,
+	PLL_CON0_MUX_CLKCMU_MFC_MFC_USER,
+	CLK_CON_GAT_GOUT_MFC_ACLK,
+	CLK_CON_GAT_GOUT_MFC_SYSREG_PCLK,
+	CLK_CON_GAT_CLK_MFC_SYSMMU_S0,
+	/* Q-channel state, lost whenever the MFC power domain turns off. */
+	0x300c,		/* D_TZPC */
+	0x3010,		/* GPC */
+	0x3014,		/* LH_AXI_SI_D0 */
+	0x3018,		/* LH_AXI_SI_D1 */
+	0x301c,		/* CMU */
+	0x3020,		/* MFC */
+	0x3024,		/* PPMU_D0 */
+	0x3028,		/* PPMU_D1 */
+	0x302c,		/* RSTNSYNC_NOCD_SW_RESET */
+	0x3034,		/* SLH_AXI_MI_P */
+	0x3038,		/* SSMT_D0 */
+	0x303c,		/* SSMT_D1 */
+	0x3040,		/* SYSMMU_S0 */
+	0x3044,		/* SYSMMU_PMMU0 */
+	0x3048,		/* SYSMMU_PMMU1 */
+	0x304c,		/* SYSREG */
+	MFC_CMU_MFC_CONTROLLER_OPTION,
+};
+
+static const struct samsung_clk_reg_dump mfc_suspend_regs[] = {
+	/*
+	 * Let the CMU reset while the power domain is off. The saved value is
+	 * restored on power-up.
+	 */
+	{ MFC_CMU_MFC_CONTROLLER_OPTION, 0xf0000000 },
+};
+
+PNAME(mout_mfc_mfc_user_p) = { "oscclk", "dout_cmu_mfc_mfc" };
+
+static const struct samsung_mux_clock mfc_mux_clks[] __initconst = {
+	MUX(CLK_MOUT_MFC_MFC_USER, "mout_mfc_mfc_user", mout_mfc_mfc_user_p,
+	    PLL_CON0_MUX_CLKCMU_MFC_MFC_USER, 4, 1),
+};
+
+static const struct samsung_div_clock mfc_div_clks[] __initconst = {
+	DIV(CLK_DOUT_MFC_NOCP, "dout_mfc_nocp", "mout_mfc_mfc_user",
+	    CLK_CON_DIV_DIV_CLK_MFC_NOCP, 0, 3),
+};
+
+static const struct samsung_gate_clock mfc_gate_clks[] __initconst = {
+	GATE(CLK_GOUT_MFC_MFC_ACLK, "gout_mfc_mfc_aclk", "mout_mfc_mfc_user",
+	     CLK_CON_GAT_GOUT_MFC_ACLK, 21, 0, 0),
+	GATE(CLK_GOUT_MFC_SYSREG_PCLK, "gout_mfc_sysreg_pclk", "dout_mfc_nocp",
+	     CLK_CON_GAT_GOUT_MFC_SYSREG_PCLK, 21, 0, 0),
+	/*
+	 * The SysMMU needs this clock because its power domain does not order
+	 * the devices
+	 */
+	GATE(CLK_GOUT_MFC_SYSMMU_S0_CLK, "gout_mfc_sysmmu_s0_clk",
+	     "mout_mfc_mfc_user", CLK_CON_GAT_CLK_MFC_SYSMMU_S0, 21, 0, 0),
+};
+
+static const struct samsung_cmu_info mfc_cmu_info __initconst = {
+	.mux_clks		= mfc_mux_clks,
+	.nr_mux_clks		= ARRAY_SIZE(mfc_mux_clks),
+	.div_clks		= mfc_div_clks,
+	.nr_div_clks		= ARRAY_SIZE(mfc_div_clks),
+	.gate_clks		= mfc_gate_clks,
+	.nr_gate_clks		= ARRAY_SIZE(mfc_gate_clks),
+	.nr_clk_ids		= CLKS_NR_MFC,
+	.clk_regs		= mfc_clk_regs,
+	.nr_clk_regs		= ARRAY_SIZE(mfc_clk_regs),
+	.sysreg_clk_regs	= drcg_memclk_sysreg,
+	.nr_sysreg_clk_regs	= ARRAY_SIZE(drcg_memclk_sysreg),
+	.suspend_regs		= mfc_suspend_regs,
+	.nr_suspend_regs	= ARRAY_SIZE(mfc_suspend_regs),
+	.clk_name		= "bus",
+	.auto_clock_gate	= true,
+	.gate_dbg_offset	= ZUMA_GATE_DBG_OFFSET,
+	.option_offset		= MFC_CMU_MFC_CONTROLLER_OPTION,
+	.drcg_offset		= ZUMA_DRCG_EN_OFFSET,
+	.memclk_offset		= ZUMA_MEMCLK_OFFSET,
+};
+
 /* Register offset definitions for CMU_MISC (0x10010000) */
 #define PLL_CON0_MUX_CLKCMU_MISC_NOC_USER				0x0600
 #define PLL_CON0_MUX_CLKCMU_MISC_SC_USER				0x0610
@@ -5131,6 +5221,9 @@ static const struct of_device_id zuma_cmu_of_match[] = {
 	}, {
 		.compatible = "google,zuma-cmu-hsi2",
 		.data = &hsi2_cmu_info,
+	}, {
+		.compatible = "google,zumapro-cmu-mfc",
+		.data = &mfc_cmu_info,
 	}, {
 		.compatible = "google,zuma-cmu-peric0",
 		.data = &peric0_cmu_info,
