@@ -5518,6 +5518,67 @@ brcmf_parse_configure_security(struct brcmf_if *ifp,
 	return err;
 }
 
+#define BRCMF_BSS_ROLE_AP	2
+#define BRCMF_BSS_ROLE_STA	3
+
+static int brcmf_set_bss_role(struct brcmf_if *ifp, u32 role)
+{
+	struct brcmf_fil_bss_role_le bss_role = {
+		.bsscfgidx = cpu_to_le32(ifp->bsscfgidx),
+		.role = cpu_to_le32(role),
+	};
+
+	return brcmf_fil_iovar_data_set(ifp, "bss", &bss_role,
+					sizeof(bss_role));
+}
+
+static int brcmf_enable_bss(struct brcmf_if *ifp, bool enable)
+{
+	struct brcmf_fil_bss_enable_le bss_enable = {
+		.bsscfgidx = cpu_to_le32(ifp->bsscfgidx),
+		.enable = cpu_to_le32(enable),
+	};
+
+	return brcmf_fil_iovar_data_set(ifp, "bss", &bss_enable,
+					sizeof(bss_enable));
+}
+
+/* old firmware accepts the role without using it, so read the mode back */
+static bool brcmf_set_ap_role(struct brcmf_if *ifp)
+{
+	u32 ap = 0;
+
+	if (brcmf_set_bss_role(ifp, BRCMF_BSS_ROLE_AP))
+		return false;
+
+	return !brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_AP, &ap) && ap;
+}
+
+static int brcmf_stop_fw_ap(struct brcmf_if *ifp)
+{
+	struct brcmf_pub *drvr = ifp->drvr;
+	int err;
+
+	err = brcmf_enable_bss(ifp, false);
+	if (err)
+		bphy_err(drvr, "bss disable error (%d)\n", err);
+
+	brcmf_fil_iovar_int_set(ifp, "closednet", 0);
+	brcmf_fil_bsscfg_int_set(ifp, "wsec", 0);
+	brcmf_fil_bsscfg_int_set(ifp, "auth", 0);
+	brcmf_fil_bsscfg_int_set(ifp, "wpa_auth", 0);
+	brcmf_vif_clear_mgmt_ies(ifp->vif);
+
+	if (!ifp->bsscfgidx) {
+		err = brcmf_set_bss_role(ifp, BRCMF_BSS_ROLE_STA);
+		if (err)
+			bphy_err(drvr, "station role error (%d)\n", err);
+	}
+	ifp->vif->fw_ap_role = false;
+
+	return err;
+}
+
 static s32
 brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 			struct cfg80211_ap_settings *settings)
@@ -5534,6 +5595,7 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 	s32 err = -EPERM;
 	struct brcmf_join_params join_params;
 	enum nl80211_iftype dev_role;
+	size_t join_params_size;
 	struct brcmf_fil_bss_enable_le bss_enable;
 	u16 chanspec = chandef_to_chanspec(&cfg->d11inf, &settings->chandef);
 	bool mbss;
@@ -5581,6 +5643,9 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		ssid_le.SSID_len = cpu_to_le32((u32)settings->ssid_len);
 	}
 
+	ifp->vif->fw_ap_role = dev_role == NL80211_IFTYPE_AP &&
+			       brcmf_set_ap_role(ifp);
+
 	if (!mbss) {
 		brcmf_set_mpc(ifp, 0);
 		brcmf_configure_arp_nd_offload(ifp, false);
@@ -5617,6 +5682,7 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		}
 
 		if ((dev_role == NL80211_IFTYPE_AP) &&
+		    !ifp->vif->fw_ap_role &&
 		    ((ifp->ifidx == 0) ||
 		     (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_RSDB) &&
 		      !brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MCHAN)))) {
@@ -5642,14 +5708,17 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 
 	/* Interface specific setup */
 	if (dev_role == NL80211_IFTYPE_AP) {
-		if ((brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MBSS)) && (!mbss))
-			brcmf_fil_iovar_int_set(ifp, "mbss", 1);
+		if (!ifp->vif->fw_ap_role) {
+			if (!mbss &&
+			    brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MBSS))
+				brcmf_fil_iovar_int_set(ifp, "mbss", 1);
 
-		err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_AP, 1);
-		if (err < 0) {
-			bphy_err(drvr, "setting AP mode failed %d\n",
-				 err);
-			goto exit;
+			err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_AP, 1);
+			if (err < 0) {
+				bphy_err(drvr, "setting AP mode failed %d\n",
+					 err);
+				goto exit;
+			}
 		}
 		if (!mbss) {
 			/* Firmware 10.x requires setting channel after enabling
@@ -5666,6 +5735,12 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		if (err < 0) {
 			bphy_err(drvr, "BRCMF_C_UP error (%d)\n", err);
 			goto exit;
+		}
+
+		if (ifp->vif->fw_ap_role) {
+			err = brcmf_c_set_cur_etheraddr(ifp, ifp->mac_addr);
+			if (err < 0)
+				goto exit;
 		}
 
 		if (crypto->psk) {
@@ -5701,12 +5776,24 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		memset(&join_params, 0, sizeof(join_params));
 		/* join parameters starts with ssid */
 		memcpy(&join_params.ssid_le, &ssid_le, sizeof(ssid_le));
+		/* the layout behind the ssid depends on the firmware */
+		join_params_size = ifp->vif->fw_ap_role ?
+				   sizeof(join_params.ssid_le) :
+				   sizeof(join_params);
 		/* create softap */
 		err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_SSID,
-					     &join_params, sizeof(join_params));
+					     &join_params, join_params_size);
 		if (err < 0) {
 			bphy_err(drvr, "SET SSID error (%d)\n", err);
 			goto exit;
+		}
+
+		if (ifp->vif->fw_ap_role && ifp->bsscfgidx) {
+			err = brcmf_enable_bss(ifp, true);
+			if (err < 0) {
+				bphy_err(drvr, "bss enable error (%d)\n", err);
+				goto exit;
+			}
 		}
 
 		closednet =
@@ -5760,6 +5847,8 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 	brcmf_net_setcarrier(ifp, true);
 
 exit:
+	if (err && ifp->vif->fw_ap_role)
+		brcmf_stop_fw_ap(ifp);
 	if ((err) && (!mbss)) {
 		brcmf_set_mpc(ifp, 1);
 		brcmf_configure_arp_nd_offload(ifp, true);
@@ -5793,6 +5882,11 @@ static int brcmf_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
 			if (profile->use_fwauth & BIT(BRCMF_PROFILE_FWAUTH_SAE))
 				brcmf_fwvid_set_sae_password(ifp, &crypto);
 			profile->use_fwauth = BIT(BRCMF_PROFILE_FWAUTH_NONE);
+		}
+
+		if (ifp->vif->fw_ap_role) {
+			err = brcmf_stop_fw_ap(ifp);
+			goto done;
 		}
 
 		if (ifp->vif->mbss) {
@@ -5833,6 +5927,8 @@ static int brcmf_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
 		if (err < 0)
 			bphy_err(drvr, "bss_enable config failed %d\n", err);
 	}
+
+done:
 	brcmf_set_mpc(ifp, 1);
 	clear_bit(BRCMF_VIF_STATUS_AP_CREATED, &ifp->vif->sme_state);
 	brcmf_configure_arp_nd_offload(ifp, true);

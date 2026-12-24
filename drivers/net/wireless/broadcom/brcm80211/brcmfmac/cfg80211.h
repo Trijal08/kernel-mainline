@@ -258,6 +258,7 @@ struct brcmf_cfg80211_vif {
 	u32 mgmt_tx_id;
 	u16 mgmt_rx_reg;
 	bool mbss;
+	bool fw_ap_role;
 	int is_11d;
 	s32 cqm_rssi_low;
 	s32 cqm_rssi_high;

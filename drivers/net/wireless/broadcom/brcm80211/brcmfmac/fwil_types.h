@@ -259,6 +259,13 @@ struct brcmf_fil_bss_enable_le {
 	__le32 enable;
 };
 
+struct brcmf_fil_bss_role_le {
+	__le32 bsscfgidx;
+	__le32 role;
+	u8 ea[ETH_ALEN];
+	u8 pad[2];
+};
+
 struct brcmf_fil_bwcap_le {
 	__le32 band;
 	__le32 bw_cap;
