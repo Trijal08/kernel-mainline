@@ -367,10 +367,13 @@ int tensor_sec_reg_write(void *context, unsigned int reg, unsigned int val)
 	arm_smccc_smc(TENSOR_SMC_PMU_SEC_REG, pmu_base + reg,
 		      TENSOR_PMUREG_WRITE, val, 0, 0, 0, 0, &res);
 
-	/* returns -EINVAL if access isn't allowed or 0 */
+	/*
+	 * The firmware does not allow all registers. Print this only once
+	 * because some are written on each suspend.
+	 */
 	if (res.a0)
-		pr_warn("%s(): reg 0x%x val 0x%x SMC failed: %d\n", __func__,
-			reg, val, (int)res.a0);
+		pr_warn_once("%s(): reg 0x%x val 0x%x SMC failed: %d\n",
+			     __func__, reg, val, (int)res.a0);
 
 	return (int)res.a0;
 }
