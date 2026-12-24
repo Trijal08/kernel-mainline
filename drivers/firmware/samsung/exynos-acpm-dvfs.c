@@ -36,6 +36,15 @@ int acpm_dvfs_set_rate(struct acpm_handle *handle,
 {
 	struct acpm_xfer xfer = {0};
 	u32 cmd[4];
+	int ret;
+
+	/*
+	 * Some domains also take a request through shared memory, which is
+	 * faster than a message. The firmware returns -ENODEV for the others.
+	 */
+	ret = acpm_dvfs_async_set(handle, clk_id, rate / HZ_PER_KHZ);
+	if (ret != -ENODEV)
+		return ret;
 
 	acpm_dvfs_init_set_rate_cmd(cmd, clk_id, rate);
 	acpm_set_xfer(&xfer, cmd, ARRAY_SIZE(cmd), acpm_chan_id, false);
@@ -55,7 +64,15 @@ unsigned long acpm_dvfs_get_rate(struct acpm_handle *handle,
 {
 	struct acpm_xfer xfer;
 	unsigned int cmd[4] = {0};
+	u32 khz;
 	int ret;
+
+	/*
+	 * Read the rate from the shared memory. It is not valid before the
+	 * first request.
+	 */
+	if (!acpm_dvfs_async_get(handle, clk_id, &khz))
+		return khz * HZ_PER_KHZ;
 
 	acpm_dvfs_init_get_rate_cmd(cmd, clk_id);
 	acpm_set_xfer(&xfer, cmd, ARRAY_SIZE(cmd), acpm_chan_id, true);
