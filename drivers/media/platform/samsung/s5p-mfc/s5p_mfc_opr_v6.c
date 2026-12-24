@@ -1213,6 +1213,58 @@ static void s5p_mfc_enc_h273(const struct s5p_mfc_ctx *ctx, u32 *primaries,
 }
 
 /* Write the colorimetry to the stream. It is also used to convert RGB. */
+/*
+ * Use the time between frames for the rate control because clients often leave
+ * the frame rate at its default
+ */
+static void s5p_mfc_enc_set_ts_rc_v16(struct s5p_mfc_ctx *ctx)
+{
+	struct s5p_mfc_enc_params *p = &ctx->enc_params;
+	const struct s5p_mfc_regs *mfc_regs;
+	struct s5p_mfc_dev *dev = ctx->dev;
+	u32 delta;
+
+	mfc_regs = dev->mfc_regs;
+
+	ctx->enc_ts_delta = 0;
+	ctx->enc_last_ts = 0;
+	/* H.263 takes a frame rate of its own resolution */
+	if (!p->rc_frame || !p->rc_framerate_num ||
+	    ctx->codec_mode == S5P_MFC_CODEC_H263_ENC)
+		return;
+
+	delta = clamp_t(u64,
+			DIV_ROUND_CLOSEST_ULL((u64)S5P_FIMV_E_TS_DELTA_RES_V16 *
+						      p->rc_framerate_denom,
+					      p->rc_framerate_num),
+			1, 0xffff);
+	writel((S5P_FIMV_E_TS_DELTA_RES_V16 << 16) | delta,
+	       mfc_regs->e_rc_frame_rate);
+	writel(readl(mfc_regs->e_rc_config) | S5P_FIMV_E_RC_TS_DELTA_V16,
+	       mfc_regs->e_rc_config);
+	ctx->enc_ts_delta = delta;
+}
+
+/* The time since the last frame, for rate control by timestamp */
+static void s5p_mfc_enc_set_ts_delta_v16(struct s5p_mfc_ctx *ctx, u64 timestamp)
+{
+	u32 delta = ctx->enc_ts_delta, reg;
+
+	if (!delta)
+		return;
+	if (ctx->enc_last_ts && timestamp > ctx->enc_last_ts &&
+	    timestamp - ctx->enc_last_ts <= NSEC_PER_SEC)
+		delta = clamp_t(u64,
+				div_u64(timestamp - ctx->enc_last_ts,
+					NSEC_PER_SEC /
+						S5P_FIMV_E_TS_DELTA_RES_V16),
+				1, 0xffff);
+	ctx->enc_last_ts = timestamp;
+	reg = mfc_read(ctx->dev, S5P_FIMV_E_TIME_STAMP_DELTA_V16) &
+	      ~GENMASK(15, 0);
+	mfc_write(ctx->dev, reg | delta, S5P_FIMV_E_TIME_STAMP_DELTA_V16);
+}
+
 static void s5p_mfc_enc_set_colour_v16(struct s5p_mfc_ctx *ctx)
 {
 	u32 primaries, transfer, matrix, reg;
@@ -2460,8 +2512,10 @@ static int s5p_mfc_init_encode_v6(struct s5p_mfc_ctx *ctx)
 	if (cq)
 		s5p_mfc_enc_cq(ctx, &save, true);
 
-	if (IS_MFCV16_PLUS(dev))
+	if (IS_MFCV16_PLUS(dev)) {
 		s5p_mfc_enc_set_colour_v16(ctx);
+		s5p_mfc_enc_set_ts_rc_v16(ctx);
+	}
 
 	/* Set stride lengths for v7 & above */
 	if (IS_MFCV7_PLUS(dev)) {
@@ -2606,6 +2660,10 @@ static inline int s5p_mfc_run_enc_frame(struct s5p_mfc_ctx *ctx)
 			mfc_debug(2, "enc src c addr: 0x%08lx\n", src_c_addr);
 
 			s5p_mfc_set_enc_frame_buffer_v6(ctx, src_y_addr, src_c_addr, src_c_1_addr);
+			if (IS_MFCV16_PLUS(dev))
+				s5p_mfc_enc_set_ts_delta_v16(ctx,
+							     src_mb->b->vb2_buf
+								     .timestamp);
 			if (src_mb->flags & MFC_BUF_FLAG_EOS)
 				ctx->state = MFCINST_FINISHING;
 		}
