@@ -201,6 +201,8 @@ static inline bool ac_bitmap_tst(u8 bitmap, int prec)
 #define CRYPTO_ALGO_AES_RESERVED1	5
 #define CRYPTO_ALGO_AES_RESERVED2	6
 #define CRYPTO_ALGO_NALG		7
+#define CRYPTO_ALGO_AES_GCM256		16
+#define CRYPTO_ALGO_BIP_GMAC256		19
 
 /* wireless security bitvec */
 

@@ -1426,6 +1426,23 @@ struct brcmf_eventmsgs_ext_le {
 	u8 mask[] __counted_by(len);
 };
 
+#define BRCMF_WSEC_INFO_VER		1
+#define BRCMF_WSEC_INFO_BSS_ALGOS	0x0106
+
+/* algorithms of a BSS, by CRYPTO_ALGO_* */
+struct brcmf_wsec_info_algos_le {
+	__le32 algos;
+	__le32 mask;
+};
+
+/* input/output data type for wsec_info iovar */
+struct brcmf_wsec_info {
+	u8 version;
+	u8 pad[2];
+	u8 num_tlvs;
+	u8 tlvs[];	/* struct brcmf_xtlv */
+};
+
 #define BRCMF_HE_CMD_ENABLE		0
 
 #endif /* FWIL_TYPES_H_ */

@@ -35,6 +35,7 @@
 #include "bus.h"
 #include "common.h"
 #include "fwvid.h"
+#include "xtlv.h"
 
 #define BRCMF_SCAN_IE_LEN_MAX		2048
 
@@ -274,16 +275,22 @@ static const struct ieee80211_regdomain brcmf_regdom = {
 /* Note: brcmf_cipher_suites is an array of int defining which cipher suites
  * are supported. A pointer to this array and the number of entries is passed
  * on to upper layers. AES_CMAC defines whether or not the driver supports MFP.
- * So the cipher suite AES_CMAC has to be the last one in the array, and when
- * device does not support MFP then the number of suites will be decreased by 1
+ * So the cipher suites for MFP have to be the last ones in the array, and when
+ * device does not support MFP then the number of suites will be decreased by 4
  */
 static const u32 brcmf_cipher_suites[] = {
 	WLAN_CIPHER_SUITE_WEP40,
 	WLAN_CIPHER_SUITE_WEP104,
 	WLAN_CIPHER_SUITE_TKIP,
 	WLAN_CIPHER_SUITE_CCMP,
-	/* Keep as last entry: */
-	WLAN_CIPHER_SUITE_AES_CMAC
+	WLAN_CIPHER_SUITE_CCMP_256,
+	WLAN_CIPHER_SUITE_GCMP,
+	WLAN_CIPHER_SUITE_GCMP_256,
+	/* Keep as last 4 entries: */
+	WLAN_CIPHER_SUITE_AES_CMAC,
+	WLAN_CIPHER_SUITE_BIP_CMAC_256,
+	WLAN_CIPHER_SUITE_BIP_GMAC_128,
+	WLAN_CIPHER_SUITE_BIP_GMAC_256
 };
 
 /* Vendor specific ie. id = 221, oui and type defines exact ie */
@@ -2053,6 +2060,37 @@ static s32 brcmf_set_auth_type(struct net_device *ndev,
 	return err;
 }
 
+static s32 brcmf_set_wsec_info_algos(struct brcmf_if *ifp, u32 algos, u32 mask)
+{
+	struct brcmf_wsec_info_algos_le algos_le = {
+		.algos = cpu_to_le32(algos),
+		.mask = cpu_to_le32(mask),
+	};
+	struct brcmf_wsec_info *info;
+	size_t len;
+	s32 err;
+
+	len = struct_size(info, tlvs,
+			  brcmf_xtlv_data_size(sizeof(algos_le), 0));
+	info = kzalloc(len, GFP_KERNEL);
+	if (!info)
+		return -ENOMEM;
+
+	info->version = BRCMF_WSEC_INFO_VER;
+	info->num_tlvs = 1;
+	brcmf_xtlv_pack_header((struct brcmf_xtlv *)info->tlvs,
+			       BRCMF_WSEC_INFO_BSS_ALGOS, sizeof(algos_le),
+			       (u8 *)&algos_le, 0);
+
+	brcmf_dbg(CONN, "algos (0x%x) mask (0x%x)\n", algos, mask);
+	err = brcmf_fil_bsscfg_data_set(ifp, "wsec_info", info, len);
+	if (err)
+		bphy_err(ifp->drvr, "set wsec_info error (%d)\n", err);
+
+	kfree(info);
+	return err;
+}
+
 static s32
 brcmf_set_wsec_mode(struct net_device *ndev,
 		    struct cfg80211_connect_params *sme)
@@ -2065,6 +2103,8 @@ brcmf_set_wsec_mode(struct net_device *ndev,
 	s32 gval = 0;
 	s32 wsec;
 	s32 err = 0;
+	u32 algos = 0;
+	u32 mask = 0;
 
 	if (sme->crypto.n_ciphers_pairwise) {
 		switch (sme->crypto.ciphers_pairwise[0]) {
@@ -2080,6 +2120,15 @@ brcmf_set_wsec_mode(struct net_device *ndev,
 			break;
 		case WLAN_CIPHER_SUITE_AES_CMAC:
 			pval = AES_ENABLED;
+			break;
+		case WLAN_CIPHER_SUITE_GCMP_256:
+			if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
+				bphy_err(drvr, "GCMP not supported\n");
+				return -EOPNOTSUPP;
+			}
+			pval = AES_ENABLED;
+			algos = BIT(CRYPTO_ALGO_AES_GCM256);
+			mask = algos | BIT(CRYPTO_ALGO_AES_CCM);
 			break;
 		default:
 			bphy_err(drvr, "invalid cipher pairwise (%d)\n",
@@ -2102,6 +2151,15 @@ brcmf_set_wsec_mode(struct net_device *ndev,
 		case WLAN_CIPHER_SUITE_AES_CMAC:
 			gval = AES_ENABLED;
 			break;
+		case WLAN_CIPHER_SUITE_GCMP_256:
+			if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
+				bphy_err(drvr, "GCMP not supported\n");
+				return -EOPNOTSUPP;
+			}
+			gval = AES_ENABLED;
+			algos = BIT(CRYPTO_ALGO_AES_GCM256);
+			mask = algos | BIT(CRYPTO_ALGO_AES_CCM);
+			break;
 		default:
 			bphy_err(drvr, "invalid cipher group (%d)\n",
 				 sme->crypto.cipher_group);
@@ -2121,6 +2179,11 @@ brcmf_set_wsec_mode(struct net_device *ndev,
 	if (err) {
 		bphy_err(drvr, "error (%d)\n", err);
 		return err;
+	}
+	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
+		err = brcmf_set_wsec_info_algos(ifp, algos, mask);
+		if (err)
+			return err;
 	}
 
 	sec = &profile->sec;
@@ -2931,6 +2994,8 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct wireless_dev *wdev,
 	s32 val;
 	s32 wsec;
 	s32 err;
+	u32 algos = 0;
+	u32 mask = 0;
 	u8 keybuf[8];
 	bool ext_key;
 
@@ -3014,6 +3079,30 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct wireless_dev *wdev,
 		val = AES_ENABLED;
 		brcmf_dbg(CONN, "WLAN_CIPHER_SUITE_CCMP\n");
 		break;
+	case WLAN_CIPHER_SUITE_GCMP_256:
+		if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
+			bphy_err(drvr, "GCMP not supported\n");
+			err = -EOPNOTSUPP;
+			goto done;
+		}
+		key->algo = CRYPTO_ALGO_AES_GCM256;
+		val = AES_ENABLED;
+		brcmf_dbg(CONN, "WLAN_CIPHER_SUITE_GCMP_256\n");
+		algos = BIT(CRYPTO_ALGO_AES_GCM256);
+		mask = algos | BIT(CRYPTO_ALGO_AES_CCM);
+		break;
+	case WLAN_CIPHER_SUITE_BIP_GMAC_256:
+		if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP)) {
+			bphy_err(drvr, "GCMP not supported\n");
+			err = -EOPNOTSUPP;
+			goto done;
+		}
+		key->algo = CRYPTO_ALGO_BIP_GMAC256;
+		val = AES_ENABLED;
+		algos = BIT(CRYPTO_ALGO_BIP_GMAC256);
+		mask = algos | BIT(CRYPTO_ALGO_AES_CCM);
+		brcmf_dbg(CONN, "WLAN_CIPHER_SUITE_BIP_GMAC_256\n");
+		break;
 	default:
 		bphy_err(drvr, "Invalid cipher (0x%x)\n", params->cipher);
 		err = -EINVAL;
@@ -3035,6 +3124,8 @@ brcmf_cfg80211_add_key(struct wiphy *wiphy, struct wireless_dev *wdev,
 		bphy_err(drvr, "set wsec error (%d)\n", err);
 		goto done;
 	}
+	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_GCMP))
+		err = brcmf_set_wsec_info_algos(ifp, algos, mask);
 
 done:
 	brcmf_dbg(TRACE, "Exit\n");
