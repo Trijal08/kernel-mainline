@@ -30,9 +30,6 @@
 #include "pcie.h"
 #include "common.h"
 
-/* RX GRO toggle (module param 'gro', defined in common.c) */
-extern int brcmf_gro;
-
 #define MAX_WAIT_FOR_8021X_TX			msecs_to_jiffies(950)
 
 #define BRCMF_BSSIDX_INVALID			-1
@@ -431,14 +428,10 @@ void brcmf_netif_rx(struct brcmf_if *ifp, struct sk_buff *skb)
 	ifp->ndev->stats.rx_packets++;
 
 	brcmf_dbg(DATA, "rx proto=0x%X\n", ntohs(skb->protocol));
-	/* Coalesce via GRO when available (see struct brcmf_if::gcells): fewer,
-	 * larger segments up the stack -> far fewer TCP ACKs on TX, which keeps
-	 * the dongle's TX A-MSDU/alfrag pool from starving (txq_hw_fill trap). */
-	/* gro_cells_receive() needs BH disabled: its per-CPU queue is lockless,
-	 * and we are on the threaded PCIe ISR. Preempted here, the cell fills to
-	 * max_backlog and drops every RX frame forever. The gcells_ok test sits
-	 * inside the same section so that brcmf_net_detach()'s synchronize_net()
-	 * also waits out a frame that has already decided to use the cells. */
+	/* The per-CPU queues of the GRO cells are lockless. Testing gcells_ok
+	 * with BH off lets synchronize_net() wait for this in
+	 * brcmf_net_detach().
+	 */
 	local_bh_disable();
 	if (READ_ONCE(ifp->gcells_ok))
 		gro_cells_receive(&ifp->gcells, skb);
@@ -692,11 +685,10 @@ int brcmf_net_attach(struct brcmf_if *ifp, bool locked)
 
 	netif_carrier_off(ndev);
 
-	/* Enable GRO coalescing for this interface's RX (see brcmf_netif_rx).
-	 * Non-fatal on failure: RX falls back to plain netif_rx(). */
-	if (brcmf_gro && gro_cells_init(&ifp->gcells, ndev) == 0)
+	/* RX works without GRO as well, only slower */
+	if (gro_cells_init(&ifp->gcells, ndev) == 0)
 		ifp->gcells_ok = true;
-	else if (brcmf_gro)
+	else
 		bphy_err(drvr, "gro_cells_init failed; RX GRO disabled\n");
 
 	ndev->priv_destructor = brcmf_cfg80211_free_vif;
@@ -714,12 +706,7 @@ void brcmf_net_detach(struct net_device *ndev, bool locked)
 	bool registered = (ndev->reg_state == NETREG_REGISTERED);
 	struct brcmf_if *ifp = netdev_priv(ndev);
 
-	/* Tear the GRO cells down before unregistering. The netdev has
-	 * needs_free_netdev set, so unregister frees it -- and with it the
-	 * cells' NAPI instances, still enabled, which warned in
-	 * __netif_napi_del_locked() and left gro_cells_destroy() to run on
-	 * freed memory afterwards. Stop new RX from using them, wait out any
-	 * brcmf_netif_rx() already inside them, then destroy. */
+	/* Unregistering frees the netdev, so the cells have to go first */
 	if (ifp->gcells_ok) {
 		WRITE_ONCE(ifp->gcells_ok, false);
 		synchronize_net();
@@ -747,11 +734,7 @@ static int brcmf_net_mon_open(struct net_device *ndev)
 
 	brcmf_dbg(TRACE, "Enter\n");
 
-	/* The firmware will not be put into monitor mode while it has an
-	 * association to keep, and refuses the command without saying why,
-	 * which reaches whoever brought the interface up as an error with no
-	 * information in it. Say what the matter is instead.
-	 */
+	/* The firmware refuses this while associated, without a reason */
 	if (sta_ifp && sta_ifp->vif &&
 	    test_bit(BRCMF_VIF_STATUS_CONNECTED, &sta_ifp->vif->sme_state)) {
 		bphy_err(drvr, "monitor mode needs the station disconnected\n");
