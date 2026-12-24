@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/dsp/google,zuma-gxp.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google GXP DSP
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The GXP of Google Tensor SoCs is three DSP cores and a microcontroller (MCU)
+  that runs them. The GSA security core authenticates the MCU's firmware and
+  the cores' in carveouts and starts the MCU; the host talks to the MCU
+  through mailbox blocks outside the DSP.
+
+properties:
+  compatible:
+    const: google,zuma-gxp
+
+  reg:
+    items:
+      - description: DSP block, with its power management and timers
+      - description: mailbox of the kernel control interface
+      - description: mailbox of clients' commands
+      - description: the block's clock controller
+      - description: the stream mapper of the cores' DMA
+      - description: the stream mapper of the cores' instructions and data
+
+  reg-names:
+    items:
+      - const: aur
+      - const: kci
+      - const: uci
+      - const: cmu
+      - const: ssmt0
+      - const: ssmt1
+
+  interrupts:
+    items:
+      - description: the MCU's interrupt on the kernel control mailbox
+      - description: the MCU's interrupt on the clients' mailbox
+
+  interrupt-names:
+    items:
+      - const: kci
+      - const: uci
+
+  clocks:
+    items:
+      - description: The DSP's clock, set through the power management firmware
+      - description: The interconnect the DSP's traffic runs on. The MCU asks
+          for the rate the work it runs needs.
+
+  clock-names:
+    items:
+      - const: aur
+      - const: int
+
+  devfreq:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      The memory bus. The MCU asks for the memory rate the work it runs needs,
+      which the driver votes for on this bus.
+
+  iommus:
+    maxItems: 1
+
+  pasid-num-bits:
+    description:
+      Width of the client IDs the DSP tags transactions with; each client
+      translates through an IOMMU context of its own.
+    maximum: 3
+
+  power-domains:
+    maxItems: 1
+
+  memory-region:
+    items:
+      - description: Carveout the MCU's firmware runs from and shares memory in
+      - description: Carveout the DSP cores' firmware runs from
+
+  memory-region-names:
+    items:
+      - const: mcu
+      - const: cores
+
+  samsung,sysreg:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    description: The DSP's system register block, and the offset of the
+      shareability registers of its two memory ports in it
+    items:
+      - items:
+          - description: phandle to the SYSREG
+          - description: offset of the shareability registers
+
+  google,gsa:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The GSA security core, which loads the firmware and starts the MCU
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - interrupt-names
+  - clocks
+  - clock-names
+  - power-domains
+  - memory-region
+  - memory-region-names
+  - samsung,sysreg
+  - google,gsa
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    dsp@20c00000 {
+        compatible = "google,zuma-gxp";
+        reg = <0x20c00000 0x1400000>,
+              <0x15280000 0x1000>,
+              <0x152a0000 0x1000>,
+              <0x20a00000 0x1000>,
+              <0x20ad0000 0x10000>,
+              <0x20ae0000 0x10000>;
+        reg-names = "aur", "kci", "uci", "cmu", "ssmt0", "ssmt1";
+        interrupts = <GIC_SPI 84 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 85 IRQ_TYPE_LEVEL_HIGH>;
+        interrupt-names = "kci", "uci";
+        clocks = <&acpm_ipc 19>, <&acpm_ipc 1>;
+        clock-names = "aur", "int";
+        devfreq = <&bus_mif>;
+        iommus = <&sysmmu_aur>;
+        pasid-num-bits = <3>;
+        power-domains = <&pd_aur>;
+        memory-region = <&gxp_mcu_fw_reserved>, <&gxp_fw_reserved>;
+        memory-region-names = "mcu", "cores";
+        samsung,sysreg = <&sysreg_aur 0x700>;
+        google,gsa = <&gsa>;
+    };
