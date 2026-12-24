@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pixel 9a (Tegu) Device Tree
+ *
+ * Copyright 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ */
+
+/dts-v1/;
+
+#include "zumapro-pixel-common.dtsi"
+
+/ {
+	model = "Pixel 9a";
+	compatible = "google,zumapro-tegu", "google,zumapro";
+};
+
+&cont_splash_mem {
+	reg = <0x0 0xfac00000 (1080 * 2424 * 4)>;
+};
+
+&framebuffer0 {
+	width = <1080>;
+	height = <2424>;
+	stride = <(1080 * 4)>;
+};
