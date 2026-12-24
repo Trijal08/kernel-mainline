@@ -1750,6 +1750,7 @@ static void brcmf_pcie_poll_worker(struct work_struct *work)
 	mutex_lock(&devinfo->rx_lock);
 	brcmf_pcie_poll_mb_data(devinfo);
 	brcmf_proto_msgbuf_rx_trigger(&devinfo->pdev->dev);
+
 	mutex_unlock(&devinfo->rx_lock);
 
 	schedule_delayed_work(&devinfo->poll_work, msecs_to_jiffies(2));
