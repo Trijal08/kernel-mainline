@@ -3342,11 +3342,21 @@ int s5p_mfc_enc_ctrls_setup(struct s5p_mfc_ctx *ctx)
 				if (IS_MFCV6_PLUS(ctx->dev) &&
 				    controls[i].id == V4L2_CID_MPEG_VIDEO_H264_PROFILE)
 					skip &= ~BIT_ULL(V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_BASELINE);
+				int def = controls[i].default_value;
+
+				/*
+				 * A header in its own buffer would take the
+				 * timestamp of the first frame, so put them
+				 * together by default
+				 */
+				if (IS_MFCV16_PLUS(ctx->dev) &&
+				    controls[i].id ==
+					    V4L2_CID_MPEG_VIDEO_HEADER_MODE)
+					def = V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME;
 				ctx->ctrls[i] = v4l2_ctrl_new_std_menu(
 					&ctx->ctrl_handler,
 					&s5p_mfc_enc_ctrl_ops, controls[i].id,
-					maximum, skip,
-					controls[i].default_value);
+					maximum, skip, def);
 			} else {
 				int min = controls[i].minimum;
 				int max = controls[i].maximum;
