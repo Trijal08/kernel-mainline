@@ -145,6 +145,10 @@ static int max_contaminant_read_resistance_kohm(struct max_tcpci_chip *chip,
 		return mv;
 	}
 
+	/* The measurement would disturb a console on the SBU pins */
+	if (max_tcpci_conf_sbu)
+		return CONTAMINANT_THRESHOLD_SBU_K;
+
 	ret = regmap_update_bits(regmap, TCPC_VENDOR_CC_CTRL2, SBUOVPDIS, SBUOVPDIS);
 	if (ret < 0)
 		return ret;

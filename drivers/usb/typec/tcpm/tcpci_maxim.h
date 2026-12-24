@@ -64,9 +64,14 @@
 #define TCPC_VENDOR_SBUSW_CTRL                  0x94
 #define SBUSW_OFF                               0x0
 #define SBUSW_PATH_1                            0x9
+/* Routes the SBU pair to the SoC's debug UART instead of to DP AUX. */
+#define SBUSW_SERIAL_UART                       0x12
 
 /* What DP AUX wants on the SBU pull-up rail while the switch is closed. */
 #define SBU_PULLUP_UV                           3300000
+
+/* Keep the SBU pins on the debug UART */
+extern bool max_tcpci_conf_sbu;
 
 enum contamiant_state {
 	NOT_DETECTED,
