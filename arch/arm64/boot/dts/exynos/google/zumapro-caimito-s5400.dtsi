@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Device tree for the boards that carry the Samsung Exynos S5400 Modem/GNSS combo chip:
+ * caiman, komodo, tokay and comet (tegu uses a different part).
+ *
+ * Copyright 2025 Trijal Saha - <trijalsaha2012@gmail.com>
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/spmi/spmi.h>
+
+/ {
+	/*
+	 * CP PMIC bit-banged SPMI bus (SCLK gpa3-2, SDATA gpa3-3): the CP PMIC
+	 * at SID 0 and the S5910 DCXO clock buffer at SID 5.
+	 */
+	spmi {
+		compatible = "google,bitbang-spmi-controller";
+		#address-cells = <2>;
+		#size-cells = <0>;
+		sclk-gpios = <&gpa3 2 GPIO_ACTIVE_HIGH>;
+		sdata-gpios = <&gpa3 3 GPIO_ACTIVE_HIGH>;
+		delay-us = <10>;
+
+		pmic@0 {
+			compatible = "google,cp-pmic-spmi";
+			reg = <0 SPMI_USID>;
+		};
+
+		cp_s5910: s5910@5 {
+			compatible = "google,s5910-spmi";
+			reg = <5 SPMI_USID>;
+		};
+	};
+
+	/* The modem runs from the battery, like its PMIC and clock buffer. */
+	s5400_vsys: regulator-s5400-vsys {
+		compatible = "regulator-fixed";
+		regulator-name = "s5400-vsys";
+		regulator-always-on;
+	};
+
+	s5400_pmu: s5400-pmu {
+		compatible = "samsung,s5400-pmu";
+		#reset-cells = <0>;
+		vsys-supply = <&s5400_vsys>;
+		enable-gpios = <&gpp12 2 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpp12 3 GPIO_ACTIVE_LOW>;
+		warm-reset-gpios = <&gpp16 3 GPIO_ACTIVE_LOW>;
+		pmic-reset-gpios = <&gpp8 3 GPIO_ACTIVE_HIGH>;
+		dump-gpios = <&gpp16 1 GPIO_ACTIVE_HIGH>;
+		samsung,clock-buffer = <&cp_s5910>;
+		pinctrl-0 = <&modem_pmic_reset &modem_power &modem_warm_reset>;
+		pinctrl-names = "default";
+
+		port {
+			s5400_pmu_ep: endpoint {
+				remote-endpoint = <&pcie_0_port_ep>;
+			};
+		};
+	};
+};
+
+&pcie_0_phy {
+	status = "okay";
+};
+
+&pcie_0 {
+	status = "okay";
+	pinctrl-0 = <&pcie0_clkreq &pcie0_perst>;
+	pinctrl-names = "default";
+	reset-gpios = <&gph0 0 GPIO_ACTIVE_LOW>;
+	/* The modem reports its boot progress next to where it sends MSIs. */
+	memory-region = <&cp_msi_rmem_reserved>;
+
+	pcie@0,0 {
+		compatible = "pciclass,0604";
+		reg = <0x0 0x0 0x0 0x0 0x0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		device_type = "pci";
+		ranges;
+
+		/* The modem takes the link down instead when it is idle. */
+		aspm-no-l1;
+
+		port {
+			pcie_0_port_ep: endpoint {
+				remote-endpoint = <&s5400_pmu_ep>;
+			};
+		};
+
+		modem: modem@0,0 {
+			compatible = "samsung,s5400-modem", "pci144d,a5a5";
+			reg = <0x0 0x0 0x0 0x0 0x0>;
+
+			memory-region = <&cp_rmem_reserved>,
+					<&cp_msi_rmem_reserved>,
+					<&cp_pktproc_rmem_reserved>;
+			memory-region-names = "ipc", "msi", "pktproc";
+
+			firmware-name = "google/s5400/modem/images/default/modem.bin",
+					"google/s5400/handover.bin",
+					"google/s5400/efs/nv_normal.bin",
+					"google/s5400/efs/nv_protected.bin",
+					"google/s5400/replay_region.bin",
+					"google/s5400/kepler.bin",
+					"google/s5400/kepler_config.bin",
+					"google/s5400/rf_cfg.bin";
+
+			pinctrl-0 = <&modem_wakeup_in &modem_active_in
+				     &modem_wakeup_out>;
+			pinctrl-names = "default";
+
+			resets = <&s5400_pmu>;
+			#reset-cells = <0>;
+
+			ap2cp-active-gpios = <&gpp16 2 GPIO_ACTIVE_HIGH>;
+			ap2cp-wakeup-gpios = <&gpp16 0 GPIO_ACTIVE_HIGH>;
+			cp2ap-wakeup-gpios = <&gpa5 1 GPIO_ACTIVE_HIGH>;
+			cp2ap-active-gpios = <&gpa5 2 GPIO_ACTIVE_HIGH>;
+			partial-reset-gpios = <&gpp21 6 GPIO_ACTIVE_LOW>;
+		};
+	};
+};
+
+/ {
+	reserved-memory {
+		cp_rmem_reserved: cp-rmem@ea400000 {
+			reg = <0x0 0xea400000 0xc00000>;
+			no-map;
+		};
+
+		cp_msi_rmem_reserved: cp-msi-rmem@f6200000 {
+			reg = <0x0 0xf6200000 0x1000>;
+			no-map;
+		};
+
+		cp_pktproc_rmem_reserved: cp-pktproc-rmem@e8000000 {
+			reg = <0x0 0xe8000000 0x2000000>;
+			no-map;
+		};
+	};
+};
+
+/*
+ * KEPLER GNSS receiver on spi_21 (USI3_HSI0), per ../fdt.dts (gnssif + the
+ * spi@111E0000 gnss@0 child). The receiver is a companion of the CP: its
+ * firmware is staged into CP shared memory and booted by the modem, and this
+ * SPI bus is only the runtime host link.
+ *
+ * The bus pins are dedicated HSI0 signals - there is no HSI0 pin controller,
+ * so only the two handshake lines need muxing. The vendor tags both GPIOs
+ * GPIO_ACTIVE_LOW but drives and samples them with the legacy raw GPIO API,
+ * which ignores polarity; the lines are asserted high in hardware, so they are
+ * described active-high here.
+ */
+&spi_21 {
+	num-cs = <1>;
+
+	gnss: gnss@0 {
+		compatible = "samsung,kepler";
+		reg = <0>;
+		spi-max-frequency = <3125000>;
+
+		/*
+		 * The receiver's own rails (L9S/L10S/L11S).  Consumed here so
+		 * the driver can raise them only while /dev/gnss0 is open;
+		 * nothing else on the board switches them.
+		 */
+		core-supply = <&s_ldo9_reg>;
+		rf-supply = <&s_ldo10_reg>;
+		aux-supply = <&s_ldo11_reg>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&gnss_spi_irq &gnss_spi_int>;
+		/* GNSS2AP_SPI_INT on gpa5-4, the data-ready/ready interrupt */
+		gnss2ap-gpios = <&gpa5 4 GPIO_ACTIVE_HIGH>;
+		/* AP2GNSS_SPI_INT on gpp2-3, the host-ready line */
+		ap2gnss-gpios = <&gpp2 3 GPIO_ACTIVE_HIGH>;
+		resets = <&modem>;
+
+		controller-data {
+			samsung,spi-feedback-delay = <0>;
+			/*
+			 * Native manual chip select. The controller's automatic
+			 * mode never clears CS_SIG_INACT, so the chip select is
+			 * held inactive and the receiver never sees the bus: it
+			 * answers the handshake on its GPIOs but is deaf on SPI.
+			 */
+			samsung,spi-chip-select-mode = <0>;
+		};
+	};
+};
+
+&pinctrl_far_alive {
+	modem_wakeup_in: modem-wakeup-in-pins {
+		samsung,pins = "gpa5-1";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_DOWN>;
+	};
+
+	modem_active_in: modem-active-in-pins {
+		samsung,pins = "gpa5-2";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+
+	gnss_spi_irq: gnss-spi-irq-pins {
+		samsung,pins = "gpa5-4";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_DOWN>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+};
+
+/* The GPIO consumers choose the function of the outputs */
+&pinctrl_peric0 {
+	modem_pmic_reset: modem-pmic-reset-pins {
+		samsung,pins = "gpp8-3";
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+
+	modem_power: modem-power-pins {
+		samsung,pins = "gpp12-2", "gpp12-3";
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+
+	modem_wakeup_out: modem-wakeup-out-pins {
+		samsung,pins = "gpp16-0", "gpp16-2";
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+
+	modem_warm_reset: modem-warm-reset-pins {
+		samsung,pins = "gpp16-1", "gpp16-3";
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+
+	gnss_spi_int: gnss-spi-int-pins {
+		samsung,pins = "gpp2-3";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+};
