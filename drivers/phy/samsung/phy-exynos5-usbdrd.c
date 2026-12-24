@@ -1673,6 +1673,10 @@ static int exynos2200_usbdrd_phy_exit(struct phy *phy)
 	u32 reg;
 	int ret;
 
+	/* Balance the phy_init() in exynos2200_usbdrd_utmi_init() */
+	if (inst->phy_cfg->id == EXYNOS5_DRDPHY_UTMI)
+		phy_exit(phy_drd->hs_phy);
+
 	/* With pipe3_clk_always_on, the clocks are still on from init */
 	if (!phy_drd->drv_data->pipe3_clk_always_on) {
 		ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks,
