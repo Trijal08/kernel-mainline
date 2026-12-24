@@ -1,0 +1,370 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * Samsung Exynos Modem 5300/5400 PCIe driver
+ *
+ * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
+ * Copyright (c) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ */
+
+#ifndef __S5XXX_H__
+#define __S5XXX_H__
+
+#include <linux/bits.h>
+#include <linux/completion.h>
+#include <linux/mutex.h>
+#include <linux/sizes.h>
+#include <linux/skbuff.h>
+#include <linux/spinlock.h>
+#include <linux/types.h>
+#include <linux/wait.h>
+#include <linux/workqueue.h>
+
+struct device;
+struct gpio_desc;
+struct pci_dev;
+struct pci_saved_state;
+struct reset_control;
+struct wwan_port;
+
+/* The shared memory for messages. All of it is written little endian. */
+#define S5XXX_IPC_MAGIC			0x000
+#define  S5XXX_IPC_MAGIC_BOOT		0xbdbd
+#define  S5XXX_IPC_MAGIC_RUN		0xaa
+#define S5XXX_IPC_ACCESS		0x004
+#define S5XXX_IPC_RING_PTRS		0x008
+#define S5XXX_IPC_RING_PTRS_SIZE	0x020
+#define S5XXX_IPC_SRINFO_OFFSET		0x064
+#define S5XXX_IPC_CAP_OFFSET		0x070
+#define S5XXX_IPC_CAP			0x0a0	/* AP and modem words, twice */
+#define S5XXX_IPC_CAP_SIZE		0x010
+#define  S5XXX_CAP_UL_PKTPROC		BIT(0)
+#define  S5XXX_CAP_EXT_CHANNELS		BIT(1)
+#define S5XXX_IPC_AP2CP_MSG		0x800
+#define S5XXX_IPC_CP2AP_MSG		0x804
+#define  S5XXX_MSG_VALID		BIT(7)
+#define  S5XXX_MSG_CMD			BIT(6)
+#define  S5XXX_MSG_CMD_MASK		GENMASK(5, 0)
+#define  S5XXX_MSG_SEND_RAW		BIT(0)
+#define  S5XXX_MSG_SEND_FMT		BIT(1)
+#define  S5XXX_MSG_RES_ACK_RAW		BIT(2)
+#define  S5XXX_MSG_RES_ACK_FMT		BIT(3)
+#define  S5XXX_MSG_REQ_ACK_RAW		BIT(4)
+#define  S5XXX_MSG_REQ_ACK_FMT		BIT(5)
+#define S5XXX_IPC_AP2CP_STATUS		0x808
+#define  S5XXX_STATUS_AP_ONLINE		BIT(1)
+#define  S5XXX_STATUS_AP_ACTIVE		BIT(5)
+#define  S5XXX_STATUS_LINK_SLEEP	BIT(14)
+#define S5XXX_IPC_CP2AP_STATUS		0x80c
+#define S5XXX_IPC_AP2CP_TIME		0x824
+#define  S5XXX_TIME_SEC			GENMASK(31, 20)
+#define  S5XXX_TIME_USEC		GENMASK(19, 0)
+#define S5XXX_IPC_HANDOVER		0x82c
+#define S5XXX_IPC_HANDOVER_SIZE		161U
+#define S5XXX_IPC_BOOT_IMAGE		0x10000
+#define S5XXX_IPC_SRINFO		0x400000
+
+/* Commands, with S5XXX_MSG_VALID and S5XXX_MSG_CMD */
+#define S5XXX_CMD_INIT_START		0x01	/* from the modem */
+#define S5XXX_CMD_INIT_END		0x02
+#define S5XXX_CMD_CRASH_RESET		0x07	/* from the modem */
+#define S5XXX_CMD_PHONE_START		0x08	/* from the modem */
+#define S5XXX_CMD_CRASH_EXIT		0x09	/* from the modem */
+#define S5XXX_CMD_PIF_INIT_DONE		0x0d
+
+/* The boot status, which the modem writes next to its MSI address */
+#define S5XXX_BOOT_ERR_REPORT		0x08
+#define S5XXX_BOOT_STAGE		0x10
+#define  S5XXX_BOOT_STAGE_BL1_DONE	0x3fff
+#define  S5XXX_BOOT_STAGE_DONE		0xffff
+#define S5XXX_BOOT_IMG_ADDR_LO		0x14
+#define S5XXX_BOOT_IMG_ADDR_HI		0x18
+#define S5XXX_BOOT_IMG_SIZE		0x1c
+#define S5XXX_BOOT_STATUS_START		0x20
+#define S5XXX_BOOT_STATUS_END		0x44
+
+/* Doorbell register in BAR 0 */
+#define S5XXX_DB_MSG			(BIT(16) | 0x0)
+#define S5XXX_DB_LINK_ACK		(BIT(16) | 0xe)
+
+/* Channels */
+#define S5XXX_CH_AT			0x15
+#define S5XXX_CH_RFS			0x29
+#define S5XXX_CH_OEM0			0x81
+#define S5XXX_CH_PDP0			0xb5
+#define S5XXX_CH_BOOT			0xf1
+#define S5XXX_CH_SIT0			0xf5
+
+#define S5XXX_NUM_PORTS			8
+
+/**
+ * struct s5xxx_frame_hdr - header of each frame in the message rings
+ * @sync:	S5XXX_FRAME_SYNC
+ * @seq:	frame counter of the ring
+ * @cfg:	whether this is a whole message or a fragment of one
+ * @len:	length of the frame, with this header
+ * @ch:		channel
+ * @ch_seq:	frame counter of the channel
+ * @reserved:	zero
+ *
+ * Frames are padded to a multiple of S5XXX_FRAME_ALIGN bytes.
+ */
+struct s5xxx_frame_hdr {
+	__le16 sync;
+	__le16 seq;
+	__le16 cfg;
+	__le16 len;
+	u8 ch;
+	u8 ch_seq;
+	__le16 reserved;
+} __packed;
+
+#define S5XXX_FRAME_SYNC		0xabcd
+#define S5XXX_FRAME_FIRST		BIT(15)
+#define S5XXX_FRAME_LAST		BIT(14)
+#define S5XXX_FRAME_SINGLE		(S5XXX_FRAME_FIRST | S5XXX_FRAME_LAST)
+#define S5XXX_FRAME_ID			GENMASK(13, 8)
+#define S5XXX_FRAME_LEFT		GENMASK(7, 0)
+#define S5XXX_FRAME_ALIGN		8
+
+/* Payload of a frame that is a fragment, and fragments in a message */
+#define S5XXX_FRAG_SIZE			(2048 - sizeof(struct s5xxx_frame_hdr))
+#define S5XXX_FRAGS_MAX			256
+#define S5XXX_FRAG_IDS			64
+
+enum s5xxx_state {
+	S5XXX_STATE_OFF,	/* did not boot, or crashed for good */
+	S5XXX_STATE_BOOT,
+	S5XXX_STATE_READY,	/* waits for INIT_END, the rings are in use */
+	S5XXX_STATE_ONLINE,
+	S5XXX_STATE_CRASHED,	/* about to be booted again */
+};
+
+struct s5xxx_modem;
+
+/* Index of the files in the property firmware-name */
+enum s5xxx_file {
+	S5XXX_FILE_MODEM,
+	S5XXX_FILE_HANDOVER,
+	S5XXX_FILE_NV_NORMAL,
+	S5XXX_FILE_NV_PROTECTED,
+	S5XXX_FILE_REPLAY,
+	S5XXX_FILE_GNSS,
+	S5XXX_FILE_GNSS_CONFIG,
+	S5XXX_FILE_RF_CONFIG,
+};
+
+/**
+ * struct s5xxx_section - firmware image that the bootloader loads
+ * @name:	name in the table of contents, NULL for the table itself
+ * @file:	file with the image, by default it is in the main one
+ * @verify:	the bootloader wants to be told the checksum
+ * @optional:	send zeros if there is no file, or for the rest of a short one
+ */
+struct s5xxx_section {
+	const char *name;
+	enum s5xxx_file file;
+	bool verify;
+	bool optional;
+};
+
+/**
+ * struct s5xxx_variant - differences between the modems
+ * @sections:		firmware images in the order of loading
+ * @num_sections:	number of @sections
+ * @bl1_size:		size of the first of the two images that the boot ROM
+ *			loads, or 0 if it loads only one
+ */
+struct s5xxx_variant {
+	const struct s5xxx_section *sections;
+	unsigned int num_sections;
+	size_t bl1_size;
+};
+
+enum s5xxx_ring_id {
+	S5XXX_RING_FMT,
+	S5XXX_RING_RAW,
+	S5XXX_NUM_RINGS,
+};
+
+struct s5xxx_ring_conf;
+
+/**
+ * struct s5xxx_ring - pair of byte rings that carry messages
+ * @sm:		modem
+ * @conf:	where the ring is in the shared memory
+ * @tx_lock:	protects the producer side
+ * @seq:	frame counter
+ * @txq:	messages that wait for space in the ring
+ * @tx_work:	moves messages from @txq to the ring
+ * @tx_wait:	woken when the modem may have made space
+ */
+struct s5xxx_ring {
+	struct s5xxx_modem *sm;
+	const struct s5xxx_ring_conf *conf;
+	/* Protects writing to the ring */
+	struct mutex tx_lock;
+	u16 seq;
+	struct sk_buff_head txq;
+	struct work_struct tx_work;
+	wait_queue_head_t tx_wait;
+};
+
+struct s5xxx_port_conf;
+
+/**
+ * struct s5xxx_port - channel with a WWAN port
+ * @sm:		modem
+ * @conf:	channel and properties of the port
+ * @wwan:	WWAN port, NULL if it could not be created
+ * @seq:	frame counter
+ * @frag_id:	id of the last message sent in fragments
+ * @tx_queued:	number of messages in the queue of the ring
+ * @opened:	whether user space has the port open
+ * @backlog:	messages received while the port was not open
+ * @rx_frags:	messages of which the last fragment is missing, by id
+ */
+struct s5xxx_port {
+	struct s5xxx_modem *sm;
+	const struct s5xxx_port_conf *conf;
+	struct wwan_port *wwan;
+	u8 seq;
+	u8 frag_id;
+	atomic_t tx_queued;
+	bool opened;
+	unsigned int backlog;
+	struct sk_buff *rx_frags[S5XXX_FRAG_IDS];
+};
+
+/**
+ * struct s5xxx_modem - driver data
+ * @dev:		device
+ * @pdev:		PCI device
+ * @variant:		properties of the modem
+ * @modem_reset:	power cycles the modem
+ * @ap2cp_active:	tells the modem that the system is not asleep
+ * @ap2cp_wakeup:	tells the modem to keep the link
+ * @cp2ap_active:	whether the modem runs
+ * @cp2ap_wakeup:	whether the modem wants the link
+ * @wakeup_irq:		interrupt of @cp2ap_wakeup
+ * @doorbell:		doorbell register
+ * @ipc:		shared memory for messages
+ * @ipc_phys:		its address
+ * @boot:		shared memory with the boot status
+ * @pdev_cfg:		config space of the modem, which it loses with the link
+ * @state:		see enum s5xxx_state
+ * @boot_work:		boots the modem, also after a crash
+ * @boot_seq:		counter of the frames to the bootloader
+ * @online_since:	when the modem came online, in jiffies
+ * @started:		the modem has sent PHONE_START
+ * @opened:		user space has opened the port for files
+ * @irq_cmds:		commands for the interrupt thread
+ * @irq_msgs:		other messages for the interrupt thread
+ * @link_ref:		holds a runtime PM reference, for the boot or the modem
+ * @db_lock:		protects the doorbell and the members below
+ * @link_up:		the link can be used
+ * @db_pending:		the doorbell has to be rung when the link is up
+ * @link_armed:		the modem has had the link down since it booted
+ * @relink_errors:	failed attempts to get the link back
+ * @busy_until:		keep the link until then, in jiffies
+ * @pm_work:		gets or puts @link_ref as the modem asks
+ * @rings:		message rings
+ * @ports:		channels with a WWAN port
+ */
+struct s5xxx_modem {
+	struct device *dev;
+	struct pci_dev *pdev;
+	const struct s5xxx_variant *variant;
+
+	struct reset_control *modem_reset;
+	struct gpio_desc *ap2cp_active;
+	struct gpio_desc *ap2cp_wakeup;
+	struct gpio_desc *cp2ap_active;
+	struct gpio_desc *cp2ap_wakeup;
+	int wakeup_irq;
+
+	void __iomem *doorbell;
+	void __iomem *ipc;
+	phys_addr_t ipc_phys;
+	void __iomem *boot;
+
+	struct pci_saved_state *pdev_cfg;
+
+	enum s5xxx_state state;
+	struct work_struct boot_work;
+	u8 boot_seq;
+	unsigned long online_since;
+	struct completion started;
+	struct completion opened;
+	unsigned long irq_cmds;
+	atomic_t irq_msgs;
+
+	bool link_ref;
+	/* Protects the doorbell and the state of the link */
+	spinlock_t db_lock;
+	bool link_up;
+	bool db_pending;
+	bool link_armed;
+	unsigned int relink_errors;
+	unsigned long busy_until;
+	struct delayed_work pm_work;
+
+	struct s5xxx_ring rings[S5XXX_NUM_RINGS];
+	struct s5xxx_port ports[S5XXX_NUM_PORTS];
+};
+
+static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
+{
+	enum s5xxx_state state = READ_ONCE(sm->state);
+
+	return state == S5XXX_STATE_READY || state == S5XXX_STATE_ONLINE;
+}
+
+/* s5xxx_pci.c */
+void s5xxx_crashed(struct s5xxx_modem *sm);
+
+/* s5xxx_boot.c */
+extern const struct s5xxx_variant s5300_variant;
+extern const struct s5xxx_variant s5400_variant;
+
+int s5xxx_boot(struct s5xxx_modem *sm);
+int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
+		    size_t size, size_t offset);
+
+/* s5xxx_pm.c */
+extern const struct dev_pm_ops s5xxx_pm_ops;
+
+int s5xxx_link_reset(struct s5xxx_modem *sm);
+void s5xxx_off(struct s5xxx_modem *sm);
+int s5xxx_reset(struct s5xxx_modem *sm);
+int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val);
+void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg);
+void s5xxx_mark_busy(struct s5xxx_modem *sm);
+int s5xxx_pm_init(struct s5xxx_modem *sm);
+void s5xxx_pm_start(struct s5xxx_modem *sm);
+void s5xxx_pm_stop(struct s5xxx_modem *sm);
+
+/* s5xxx_ring.c */
+u32 s5xxx_ring_space(u32 size, u32 head, u32 tail);
+int s5xxx_ring_send(struct s5xxx_ring *ring, u8 ch, u8 *seq, u16 cfg,
+		    const void *data, u32 len);
+int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
+			 u32 len, bool doorbell);
+int s5xxx_ring_queue(struct s5xxx_ring *ring, struct s5xxx_port *port,
+		     struct sk_buff *skb);
+bool s5xxx_ring_pending(struct s5xxx_ring *ring);
+void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs);
+void s5xxx_rings_reset(struct s5xxx_modem *sm, u32 magic);
+void s5xxx_rings_stop(struct s5xxx_modem *sm);
+void s5xxx_rings_init(struct s5xxx_modem *sm);
+
+/* s5xxx_port.c */
+struct s5xxx_port *s5xxx_port_find(struct s5xxx_modem *sm, u8 ch);
+u32 s5xxx_port_frame_size(struct s5xxx_port *port);
+u8 s5xxx_port_channel(struct s5xxx_port *port);
+void s5xxx_port_rx(struct s5xxx_port *port, u16 cfg, struct sk_buff *skb);
+void s5xxx_port_tx_done(struct s5xxx_port *port);
+void s5xxx_ports_init(struct s5xxx_modem *sm);
+void s5xxx_ports_register(struct s5xxx_modem *sm);
+void s5xxx_ports_unregister(struct s5xxx_modem *sm);
+
+#endif /* __S5XXX_H__ */
