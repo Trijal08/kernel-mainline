@@ -359,6 +359,12 @@ static struct snd_soc_pcm_runtime *soc_new_pcm_runtime(
 	 */
 	rtd->num_components = 0;
 
+	/*
+	 * devm_kzalloc_flex() sets num_components to the allocated size, and
+	 * snd_soc_rtd_add_component() counts from zero.
+	 */
+	rtd->num_components = 0;
+
 	rtd->dev = dev;
 	INIT_LIST_HEAD(&rtd->rtd_list);
 	for_each_pcm_streams(stream) {
