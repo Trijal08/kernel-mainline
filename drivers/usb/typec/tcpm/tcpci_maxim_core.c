@@ -6,8 +6,10 @@
  */
 
 #include <linux/bitfield.h>
+#include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/i2c.h>
+#include <linux/jiffies.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/regmap.h>
@@ -225,6 +227,11 @@ static int get_vbus_regulator_handle(struct max_tcpci_chip *chip)
 	return 0;
 }
 
+/* tVBUSON: maximum time for VBUS to reach vSafe5V */
+#define MAX_TCPCI_VBUS_ON_TIMEOUT_MS	275
+#define MAX_TCPCI_VBUS_ON_POLL_MS	5
+#define MAX_TCPCI_VSAFE5V_MIN_MV	4750
+
 static void max_tcpci_put_vbus_regulator(void *data)
 {
 	struct max_tcpci_chip *chip = data;
@@ -237,7 +244,40 @@ static void max_tcpci_sourcing_vbus_work(struct work_struct *work)
 {
 	struct max_tcpci_chip *chip = container_of(work, struct max_tcpci_chip,
 						   sourcing_vbus_work);
+	unsigned long timeout;
+	int mv = 0;
+	int ret;
+	u16 raw;
 
+	/* The TCPM uses VBUS right after this, so wait until it is stable */
+	timeout = jiffies + msecs_to_jiffies(MAX_TCPCI_VBUS_ON_TIMEOUT_MS);
+	for (;;) {
+		ret = max_tcpci_read16(chip, TCPC_VBUS_VOLTAGE, &raw);
+		if (ret < 0) {
+			dev_warn(chip->dev,
+				 "sourcing VBUS: cannot measure: %d\n", ret);
+			break;
+		}
+
+		mv = (raw & TCPC_VBUS_VOLTAGE_MASK) * TCPC_VBUS_VOLTAGE_LSB_MV;
+		if (mv >= MAX_TCPCI_VSAFE5V_MIN_MV)
+			break;
+
+		if (!time_before(jiffies, timeout)) {
+			dev_warn(chip->dev,
+				 "sourcing VBUS: only %d mV after %d ms\n",
+				 mv, MAX_TCPCI_VBUS_ON_TIMEOUT_MS);
+			break;
+		}
+
+		/* The TCPM needs an answer as long as it waits for VBUS */
+		if (!READ_ONCE(chip->vbus_enabled))
+			return;
+
+		msleep(MAX_TCPCI_VBUS_ON_POLL_MS);
+	}
+
+	/* Report this even without VBUS, so that the failure is visible */
 	tcpm_sourcing_vbus(chip->port);
 }
 
@@ -270,22 +310,32 @@ static int max_tcpci_set_vbus(struct tcpci *tcpci, struct tcpci_data *tdata, boo
 		return ret;
 	}
 
+	/*
+	 * is_enabled() returns the state of the hardware, which can differ from
+	 * the use count
+	 */
 	if (source) {
-		if (!regulator_is_enabled(chip->vbus_reg))
+		if (!chip->vbus_enabled) {
 			ret = regulator_enable(chip->vbus_reg);
-		if (ret >= 0)
-			/*
-			 * The TCPC does not report the external boost. This is
-			 * a work item because tcpm_sourcing_vbus() takes the
-			 * lock that the caller holds.
-			 */
-			schedule_work(&chip->sourcing_vbus_work);
-	} else {
-		if (regulator_is_enabled(chip->vbus_reg))
-			ret = regulator_disable(chip->vbus_reg);
+			if (ret < 0)
+				return ret;
+			WRITE_ONCE(chip->vbus_enabled, true);
+		}
+
+		/*
+		 * The TCPC does not report the external boost. This is a work
+		 * item because tcpm_sourcing_vbus() takes the lock that the
+		 * caller holds.
+		 */
+		schedule_work(&chip->sourcing_vbus_work);
+	} else if (chip->vbus_enabled) {
+		WRITE_ONCE(chip->vbus_enabled, false);
+		ret = regulator_disable(chip->vbus_reg);
+		if (ret < 0)
+			return ret;
 	}
 
-	return ret < 0 ? ret : 1;
+	return 1;
 }
 
 static void process_power_status(struct max_tcpci_chip *chip)
