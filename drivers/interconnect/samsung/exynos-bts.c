@@ -19,6 +19,7 @@
 #include <linux/pm.h>
 #include <linux/pm_qos.h>
 #include <linux/slab.h>
+#include <linux/workqueue.h>
 
 #include <dt-bindings/interconnect/google,zumapro.h>
 
@@ -115,6 +116,8 @@ struct exynos_bts {
 	struct mutex lock;
 	/* MIF is owned by its devfreq; the floor is a PM QoS vote on it. */
 	struct dev_pm_qos_request mif_qos;
+	struct work_struct mif_work;
+	u32 mif_floor;
 	struct clk *int_clk;
 	unsigned long saved_int_rate;
 	unsigned long target_int_rate;
@@ -583,6 +586,27 @@ static int exynos_bts_set_rate(struct clk *clk, unsigned long rate)
 				 clk) ? -EIO : 0;
 }
 
+static void exynos_bts_mif_work(struct work_struct *work)
+{
+	struct exynos_bts *bts = container_of(work, struct exynos_bts, mif_work);
+	int ret;
+
+	ret = dev_pm_qos_update_request(&bts->mif_qos, READ_ONCE(bts->mif_floor));
+	if (ret < 0)
+		dev_err_ratelimited(bts->dev, "cannot set the MIF floor: %d\n", ret);
+}
+
+/*
+ * A master can be a devfreq device itself. Its bandwidth then changes with its
+ * own PM QoS limits, below a notifier that runs with the lock all device PM QoS
+ * requests share, so this one cannot be updated from here.
+ */
+static void exynos_bts_set_mif_floor(struct exynos_bts *bts, u32 mif_floor)
+{
+	WRITE_ONCE(bts->mif_floor, mif_floor);
+	queue_work(system_highpri_wq, &bts->mif_work);
+}
+
 static int exynos_bts_set_active(struct exynos_bts *bts, u32 total_bw,
 				 u32 rt_bw, u32 peak_freq,
 				 u32 mif_floor, u32 int_floor)
@@ -606,9 +630,7 @@ static int exynos_bts_set_active(struct exynos_bts *bts, u32 total_bw,
 	ret = exynos_bts_set_rate(bts->int_clk, int_rate);
 	if (ret)
 		return ret;
-	ret = dev_pm_qos_update_request(&bts->mif_qos, mif_floor);
-	if (ret < 0)
-		return ret;
+	exynos_bts_set_mif_floor(bts, mif_floor);
 	bts->target_int_rate = int_rate;
 	bts->active = true;
 	dev_dbg(bts->dev, "%u KB/s, peak %u kHz -> MIF >= %u kHz, INT %lu Hz\n",
@@ -626,8 +648,7 @@ static int exynos_bts_set_idle(struct exynos_bts *bts)
 		if (ret)
 			return ret;
 	}
-	dev_pm_qos_update_request(&bts->mif_qos,
-				  PM_QOS_MIN_FREQUENCY_DEFAULT_VALUE);
+	exynos_bts_set_mif_floor(bts, PM_QOS_MIN_FREQUENCY_DEFAULT_VALUE);
 
 	for (i = 0; i < bts->num_masters; i++)
 		bts->masters[i].active = false;
@@ -749,6 +770,7 @@ static void exynos_bts_unregister(void *data)
 		bts->masters[i].active = false;
 	exynos_bts_program_profiles(bts);
 	mutex_unlock(&bts->lock);
+	flush_work(&bts->mif_work);
 	icc_nodes_remove(&bts->provider);
 }
 
@@ -860,6 +882,7 @@ static int exynos_bts_probe(struct platform_device *pdev)
 		bts->masters[i].data = &zumapro_masters[i];
 
 	mutex_init(&bts->lock);
+	INIT_WORK(&bts->mif_work, exynos_bts_mif_work);
 	platform_set_drvdata(pdev, bts);
 
 	for (i = 0; i < bts->num_blocks; i++) {
