@@ -160,6 +160,7 @@ description: |
 properties:
   compatible:
     enum:
+      - google,zuma-acpm-bus
       - samsung,exynos-bus
 
   clocks:
