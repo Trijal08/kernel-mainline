@@ -749,7 +749,7 @@ brcmf_pcie_select_core(struct brcmf_pciedev_info *devinfo, u16 coreid)
 static void brcmf_pcie_allow_l1(struct pci_dev *pdev, bool allow)
 {
 	if (pdev->device == BRCM_PCIE_4390_DEVICE_ID)
-		pci_enable_link_state(pdev, allow ? PCIE_LINK_STATE_L1 : 0);
+		pci_enable_link_state(pdev, allow ? PCIE_LINK_STATE_ALL : 0);
 }
 
 static void brcmf_pcie_reset_device(struct brcmf_pciedev_info *devinfo)
