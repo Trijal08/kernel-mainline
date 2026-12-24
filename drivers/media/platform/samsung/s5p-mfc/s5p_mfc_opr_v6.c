@@ -1653,6 +1653,7 @@ static int s5p_mfc_set_enc_params_vp8(struct s5p_mfc_ctx *ctx)
 	}
 
 	/* frame QP */
+	reg = readl(mfc_regs->e_rc_config);
 	reg &= ~(0x7F);
 	reg |= p_vp8->rc_frame_qp & 0x7F;
 	writel(reg, mfc_regs->e_rc_config);
