@@ -14,6 +14,15 @@ config DRM_EXYNOS
 	  Choose this option if you have a Samsung SoC Exynos chipset.
 	  If M is selected the module will be called exynosdrm.
 
+config DRM_EXYNOS9_DECON
+	bool "DECON on Exynos9"
+	default DRM_EXYNOS
+	select EXYNOS_IOMMU
+	select DRM_DISPLAY_HELPER
+	select DRM_DISPLAY_DSC_HELPER
+	help
+	  Choose this option if you want to use Exynos DECON for DRM.
+
 if DRM_EXYNOS
 
 comment "CRTCs"

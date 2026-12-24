@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include <linux/bits.h>
+#include <linux/clk.h>
+#include <linux/component.h>
+#include <linux/io.h>
+#include <linux/iopoll.h>
+#include <linux/of.h>
+#include <linux/of_address.h>
+#include <linux/of_reserved_mem.h>
+#include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
+
+#include <drm/drm_fourcc.h>
+#include <drm/drm_framebuffer.h>
+
+#include "exynos_drm_fb.h"
+#include <linux/pm_domain.h>
+
+#include "exynos_dpu_dma.h"
+
+/*
+ * 1.1 - IDMA Register
+ *
+ * One 0x1000 window per channel from the start of the block, so channel n is
+ * at n * 0x1000 -- channel 0 included, there is no common region in front of
+ * it.
+ */
+
+#define IDMA_ENABLE 0x0000
+#define IDMA_ASSIGNED_MO(_v) ((_v) << 24)
+#define IDMA_ASSIGNED_MO_MASK (0xffU << 24)
+#define IDMA_IRQ 0x0004
+#define IDMA_AFBC_CONFLICT_IRQ BIT(25)
+#define IDMA_VR_CONFLICT_IRQ BIT(24)
+#define IDMA_AFBC_TIMEOUT_IRQ BIT(23)
+#define IDMA_RECOVERY_START_IRQ BIT(22)
+#define IDMA_CONFIG_ERROR BIT(21)
+#define IDMA_LOCAL_HW_RESET_DONE BIT(20)
+#define IDMA_READ_SLAVE_ERROR BIT(19)
+#define IDMA_STATUS_DEADLOCK_IRQ BIT(17)
+#define IDMA_STATUS_FRAMEDONE_IRQ BIT(16)
+
+#define IDMA_ALL_IRQ                                                           \
+	(IDMA_AFBC_CONFLICT_IRQ | IDMA_VR_CONFLICT_IRQ |                       \
+	 IDMA_AFBC_TIMEOUT_IRQ | IDMA_RECOVERY_START_IRQ | IDMA_CONFIG_ERROR | \
+	 IDMA_LOCAL_HW_RESET_DONE | IDMA_READ_SLAVE_ERROR |                    \
+	 IDMA_STATUS_DEADLOCK_IRQ | IDMA_STATUS_FRAMEDONE_IRQ)
+
+#define IDMA_IRQ_FRAMEDONE_MASK BIT(1)
+#define IDMA_ALL_IRQ_MASK (0x3FB << 1)
+#define IDMA_IRQ_ENABLE BIT(0)
+
+#define IDMA_IN_CON 0x0008
+#define IDMA_ALPHA(_v) ((_v) << 24)
+#define IDMA_ALPHA_MASK (0xffU << 24)
+#define IDMA_IC_MAX(_v) ((_v) << 16)
+#define IDMA_IC_MAX_MASK (0xff << 16)
+#define IDMA_IMG_FORMAT(_v) ((_v) << 8)
+#define IDMA_IMG_FORMAT_MASK (0x3f << 8)
+
+#define IDMA_QOS_LUT_LOW 0x0130
+#define IDMA_QOS_LUT_HIGH 0x0134
+#define IDMA_DYNAMIC_GATING_EN 0x0140
+#define IDMA_SRAM_CG_EN BIT(31)
+#define IDMA_DG_EN_ALL (0x7fffffff << 0)
+
+/*
+ * The width, the height, the offset and the image size are separate registers
+ */
+#define IDMA_SRC_WIDTH 0x0010
+#define IDMA_SRC_WIDTH_F(_v) ((_v) << 0)
+
+#define IDMA_SRC_HEIGHT 0x0014
+#define IDMA_SRC_HEIGHT_F(_v) ((_v) << 0)
+
+#define IDMA_SRC_OFFSET 0x0018
+#define IDMA_SRC_OFFSET_Y(_v) ((_v) << 16)
+#define IDMA_SRC_OFFSET_X(_v) ((_v) << 0)
+
+#define IDMA_IMG_SIZE 0x001C
+#define IDMA_IMG_HEIGHT(_v) ((_v) << 16)
+#define IDMA_IMG_WIDTH(_v) ((_v) << 0)
+
+#define IDMA_IN_BASE_ADDR_Y 0x0040
+#define IDMA_IN_BASE_ADDR_C 0x0044
+
+/* zuma moved the status and reports more causes in it */
+#define ZUMA_IDMA_CFG_ERR_STATE 0x0740
+
+/*
+ * The first block has the channels 0 to 6 and the second one 7 to 13. @regs_hi
+ * is NULL without the second block.
+ */
+#define DPU_DMA_CH_PER_BLOCK	7
+
+static inline void __iomem *dma_base(struct exynos_dpu_dma_context *ctx,
+				     u32 idx)
+{
+	if (idx < DPU_DMA_CH_PER_BLOCK)
+		return ctx->regs + 0x1000 * idx;
+
+	return ctx->regs_hi + 0x1000 * (idx - DPU_DMA_CH_PER_BLOCK);
+}
+
+static inline u32 dma_read(struct exynos_dpu_dma_context *ctx, u32 idx,
+				u32 offset)
+{
+	return readl(dma_base(ctx, idx) + offset);
+}
+
+static inline u32 dma_read_mask(struct exynos_dpu_dma_context *ctx,
+				u32 idx, u32 offset, u32 mask)
+{
+	u32 val = readl(dma_base(ctx, idx) + offset);
+
+	return val & mask;
+}
+
+static inline void dma_write(struct exynos_dpu_dma_context *ctx, u32 idx,
+			     u32 offset, u32 val)
+{
+	writel(val, dma_base(ctx, idx) + offset);
+}
+
+static inline void dma_write_mask(struct exynos_dpu_dma_context *ctx, u32 idx,
+				  u32 offset, u32 val, u32 mask)
+{
+	u32 old = dma_read(ctx, idx, offset);
+
+	val = (val & mask) | (old & ~mask);
+	dma_write(ctx, idx, offset, val);
+}
+
+static void dma_reg_clear_irq(struct exynos_dpu_dma_context *ctx, u32 id,
+			      u32 irq)
+{
+	dma_write_mask(ctx, id, IDMA_IRQ, ~0, irq);
+}
+
+static u32 idma_reg_get_irq_and_clear(struct exynos_dpu_dma_context *ctx,
+				      u32 id)
+{
+	u32 val, cfg_err;
+
+	val = dma_read_mask(ctx, id, IDMA_IRQ, IDMA_ALL_IRQ);
+	if (!val)
+		return 0;
+
+	if (val & IDMA_AFBC_CONFLICT_IRQ)
+		dev_err_ratelimited(ctx->dev, "ch%u: AFBC conflict\n", id);
+
+	if (val & IDMA_VR_CONFLICT_IRQ)
+		dev_err_ratelimited(ctx->dev, "ch%u: VR conflict\n", id);
+
+	if (val & IDMA_RECOVERY_START_IRQ)
+		dev_err_ratelimited(ctx->dev, "ch%u: recovery started\n", id);
+
+	if (val & IDMA_CONFIG_ERROR) {
+		cfg_err = dma_read(ctx, id, ctx->data->cfg_err_state);
+		dev_err_ratelimited(ctx->dev, "ch%u: config error (%#x)\n",
+				    id, cfg_err);
+	}
+
+	if (val & IDMA_LOCAL_HW_RESET_DONE)
+		dev_err_ratelimited(ctx->dev, "ch%u: local hw reset done\n",
+				    id);
+
+	if (val & IDMA_READ_SLAVE_ERROR)
+		dev_err_ratelimited(ctx->dev, "ch%u: read slave error\n", id);
+
+	if (val & IDMA_STATUS_DEADLOCK_IRQ)
+		dev_err_ratelimited(ctx->dev, "ch%u: status deadlock\n", id);
+
+	if (val & IDMA_STATUS_FRAMEDONE_IRQ)
+		dev_dbg(ctx->dev, "ch%u: frame done\n", id);
+
+	dma_reg_clear_irq(ctx, id, val);
+
+	return val;
+}
+
+/*
+ * Per-channel IDMA bring-up, ported from the vendor dpp_reg_init() (cal_9865).
+ */
+static void dma_reg_init(struct exynos_dpu_dma_context *ctx, u32 id,
+			 const unsigned long attr)
+{
+	/*
+	 * Only enable the error interrupts. The DECON reports the end of a
+	 * frame.
+	 */
+	dma_write_mask(ctx, id, IDMA_IRQ, IDMA_IRQ_FRAMEDONE_MASK,
+		       IDMA_ALL_IRQ_MASK);
+	dma_write_mask(ctx, id, IDMA_IRQ, ~0, IDMA_IRQ_ENABLE);
+
+	/* QoS look-up tables */
+	dma_write(ctx, id, IDMA_QOS_LUT_LOW, 0x44444444);
+	dma_write(ctx, id, IDMA_QOS_LUT_HIGH, 0x44444444);
+
+	/* leave SRAM + dynamic clock gating off for bring-up */
+	dma_write_mask(ctx, id, IDMA_DYNAMIC_GATING_EN, 0,
+		       IDMA_SRAM_CG_EN | IDMA_DG_EN_ALL);
+
+	/* opaque frame alpha + internal-cache max */
+	dma_write_mask(ctx, id, IDMA_IN_CON, IDMA_ALPHA(0xff), IDMA_ALPHA_MASK);
+	dma_write_mask(ctx, id, IDMA_IN_CON, IDMA_IC_MAX(0x40),
+		       IDMA_IC_MAX_MASK);
+
+	/*
+	 * Without a limit for outstanding requests, the DMA does not read at
+	 * all
+	 */
+	dma_write_mask(ctx, id, IDMA_ENABLE, IDMA_ASSIGNED_MO(0x40),
+		       IDMA_ASSIGNED_MO_MASK);
+}
+
+static irqreturn_t dma_irq_handler(int irq, void *priv)
+{
+	struct exynos_dpu_dma_context *ctx;
+	struct dpu_dma_channel *ch = priv;
+	u32 val;
+
+	ctx = ch->ctx;
+
+	/* The registers fault if their power domain is already off. */
+	if (pm_runtime_get_if_active(ctx->dev) <= 0)
+		return IRQ_NONE;
+
+	val = idma_reg_get_irq_and_clear(ctx, ch->id);
+
+	pm_runtime_put_autosuspend(ctx->dev);
+
+	return val ? IRQ_HANDLED : IRQ_NONE;
+}
+
+/* the low bits of IN_CON */
+#define ZUMA_IDMA_MIRROR_V		BIT(4)
+#define ZUMA_IDMA_MIRROR_H		BIT(5)
+#define ZUMA_IDMA_TURN			BIT(6)
+#define ZUMA_IDMA_AFBC_EN		BIT(3)
+#define ZUMA_IDMA_MODE_MASK		GENMASK(6, 0)
+
+#define ZUMA_IDMA_AFBC_PARAM		0x0070
+#define ZUMA_IDMA_AFBC_BLK_16X16	0
+
+#define ZUMA_IDMA_RECOVERY_CTRL		0x0080
+#define ZUMA_IDMA_RECOVERY_NUM_MAX	GENMASK(31, 1)
+#define ZUMA_IDMA_RECOVERY_EN		BIT(0)
+
+void dpu_dma_configure(struct exynos_dpu_dma_context *ctx, unsigned int ch,
+		       const struct dpu_dma_config *cfg)
+{
+	u32 mode = 0;
+
+	dma_reg_init(ctx, ch, 0);
+
+	dma_write(ctx, ch, IDMA_IN_BASE_ADDR_Y, cfg->addr[0]);
+	dma_write(ctx, ch, IDMA_IN_BASE_ADDR_C, cfg->addr[1]);
+	dma_write(ctx, ch, IDMA_SRC_WIDTH, IDMA_SRC_WIDTH_F(cfg->fb_w));
+	dma_write(ctx, ch, IDMA_SRC_HEIGHT, IDMA_SRC_HEIGHT_F(cfg->fb_h));
+	dma_write(ctx, ch, IDMA_SRC_OFFSET, IDMA_SRC_OFFSET_Y(cfg->src_y) |
+					    IDMA_SRC_OFFSET_X(cfg->src_x));
+	dma_write(ctx, ch, IDMA_IMG_SIZE, IDMA_IMG_HEIGHT(cfg->src_h) |
+					  IDMA_IMG_WIDTH(cfg->src_w));
+
+	if (cfg->mirror_h)
+		mode |= ZUMA_IDMA_MIRROR_H;
+	if (cfg->mirror_v)
+		mode |= ZUMA_IDMA_MIRROR_V;
+	if (cfg->turn)
+		mode |= ZUMA_IDMA_TURN;
+	if (cfg->afbc)
+		mode |= ZUMA_IDMA_AFBC_EN;
+
+	dma_write_mask(ctx, ch, IDMA_IN_CON,
+		       IDMA_IMG_FORMAT(cfg->format) | mode,
+		       IDMA_IMG_FORMAT_MASK | ZUMA_IDMA_MODE_MASK);
+	dma_write(ctx, ch, ZUMA_IDMA_AFBC_PARAM, ZUMA_IDMA_AFBC_BLK_16X16);
+	dma_write(ctx, ch, ZUMA_IDMA_RECOVERY_CTRL,
+		  ZUMA_IDMA_RECOVERY_NUM_MAX |
+		  (cfg->afbc ? ZUMA_IDMA_RECOVERY_EN : 0));
+}
+
+static int dma_bind(struct device *dev, struct device *master, void *data)
+{
+	struct exynos_dpu_dma_context *ctx = dev_get_drvdata(dev);
+	struct drm_device *drm_dev = data;
+	struct exynos_drm_private *priv;
+
+	priv = drm_dev->dev_private;
+
+	/* the CRTC reaches the DMA context through priv->dma_dev */
+	priv->dma_dev = dev;
+
+	return exynos_drm_register_dma(drm_dev, dev, &ctx->dma_priv);
+};
+
+static const struct component_ops dma_component_ops = {
+	.bind = dma_bind,
+};
+
+/* DECON GLOBAL_CON, see regs-decon-zuma.h. */
+#define QUIESCE_GLOBAL_CON	0x0020
+#define QUIESCE_DECON_EN_F	BIT(0)
+#define QUIESCE_DECON_EN	BIT(1)
+#define QUIESCE_RUN_STATUS	BIT(4)
+#define QUIESCE_IDLE_STATUS	BIT(5)
+#define QUIESCE_SRESET		BIT(28)
+
+static const struct of_device_id quiesce_decon_match[] = {
+	{ .compatible = "google,zuma-decon" },
+	{ /* sentinel */ }
+};
+
+/* Stop one DECON. Its driver probes later, so map the registers here. */
+static void dpu_dma_quiesce_decon(struct device_node *np)
+{
+	void __iomem *main;
+	int idx, ret;
+	u32 val;
+
+	idx = of_property_match_string(np, "reg-names", "main");
+	main = of_iomap(np, idx < 0 ? 0 : idx);
+	if (!main) {
+		pr_warn("quiesce: cannot map %pOFn\n", np);
+		return;
+	}
+
+	val = readl(main + QUIESCE_GLOBAL_CON);
+	if (!(val & QUIESCE_RUN_STATUS)) {
+		pr_debug("quiesce: %pOFn already idle (%#x)\n", np, val);
+		goto out;
+	}
+
+	/* DECON_EN_F needs another TE in command mode, so clear both bits */
+	writel(val & ~(QUIESCE_DECON_EN_F | QUIESCE_DECON_EN),
+	       main + QUIESCE_GLOBAL_CON);
+
+	ret = readl_poll_timeout(main + QUIESCE_GLOBAL_CON, val,
+				 !(val & QUIESCE_RUN_STATUS), 100, 100000);
+	if (!ret) {
+		pr_info("quiesce: %pOFn stopped (%#x)\n", np, val);
+		goto out;
+	}
+
+	pr_warn("quiesce: %pOFn still running (%#x), SRESET\n", np, val);
+
+	/* A reset during a frame hangs the DSIM */
+	ret = readl_poll_timeout(main + QUIESCE_GLOBAL_CON, val,
+				 val & QUIESCE_IDLE_STATUS, 100, 100000);
+	if (ret)
+		pr_warn("quiesce: %pOFn never idle (%#x), SRESET anyway\n",
+			np, val);
+
+	writel(val | QUIESCE_SRESET, main + QUIESCE_GLOBAL_CON);
+	ret = readl_poll_timeout(main + QUIESCE_GLOBAL_CON, val,
+				 !(val & (QUIESCE_SRESET | QUIESCE_RUN_STATUS)),
+				 100, 100000);
+	if (ret)
+		pr_warn("quiesce: %pOFn SRESET did not settle (%#x)\n", np,
+			val);
+	else
+		pr_info("quiesce: %pOFn reset (%#x)\n", np, val);
+out:
+	iounmap(main);
+}
+
+/*
+ * Stop the DECON of the bootloader before the SysMMU is enabled, which would
+ * reset the SoC. The probe function is too late because the SysMMU is resumed
+ * before it.
+ */
+void dpu_dma_quiesce_boot_decon(void)
+{
+	struct device_node *np;
+
+	for_each_matching_node(np, quiesce_decon_match)
+		if (of_device_is_available(np))
+			dpu_dma_quiesce_decon(np);
+}
+
+static int dpu_dma_probe(struct platform_device *pdev)
+{
+	struct exynos_dpu_dma_context *ctx;
+	struct device *dev = &pdev->dev;
+	unsigned int i;
+	int ret;
+
+	ctx = devm_kzalloc(dev, sizeof(*ctx), GFP_KERNEL);
+	if (!ctx)
+		return -ENOMEM;
+
+	ctx->dev = dev;
+	ctx->data = of_device_get_match_data(dev);
+
+	platform_set_drvdata(pdev, ctx);
+
+	/*
+	 * Contiguous buffers can fail to allocate from the global CMA. A
+	 * shared-dma-pool has to be assigned by the driver.
+	 */
+	ret = of_reserved_mem_device_init_by_idx(dev, dev->of_node, 0);
+	if (ret && ret != -ENODEV)
+		dev_warn(dev, "no framebuffer pool (%d); using global CMA\n",
+			 ret);
+
+	ctx->aclk = devm_clk_get_enabled(dev, "aclk");
+	if (IS_ERR(ctx->aclk))
+		return dev_err_probe(dev, PTR_ERR(ctx->aclk),
+				     "cannot get aclk\n");
+
+	/* Map before the handler is installed: it reads ctx->regs. */
+	ctx->regs = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(ctx->regs))
+		return PTR_ERR(ctx->regs);
+
+	if (platform_get_resource(pdev, IORESOURCE_MEM, 1)) {
+		ctx->regs_hi = devm_platform_ioremap_resource(pdev, 1);
+		if (IS_ERR(ctx->regs_hi))
+			return PTR_ERR(ctx->regs_hi);
+
+		/* Two power domains are not attached automatically */
+		ret = devm_pm_domain_attach_list(dev, NULL, &ctx->pd_list);
+		if (ret < 0)
+			return dev_err_probe(dev, ret,
+					     "cannot attach the power domains\n");
+	}
+
+	/* Don't hold a reference here, or the power domain would stay on */
+	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		return ret;
+
+	/* After runtime PM is up: the handler uses it to test for power. */
+	for (i = 0; i < ctx->data->num_irqs; i++) {
+		struct dpu_dma_channel *ch = &ctx->channels[i];
+		int irq = platform_get_irq(pdev, i);
+
+		if (irq < 0)
+			return irq;
+
+		ch->ctx = ctx;
+		ch->id = ctx->data->first_irq_channel + i;
+
+		ret = devm_request_irq(dev, irq, dma_irq_handler, 0,
+				       dev_name(dev), ch);
+		if (ret)
+			return ret;
+	}
+
+	return component_add(dev, &dma_component_ops);
+}
+
+static const struct dpu_dma_data zuma_dpu_dma = {
+	.cfg_err_state = ZUMA_IDMA_CFG_ERR_STATE,
+	.first_irq_channel = 0,
+	.num_irqs = DPU_DMA_MAX_CHANNELS,
+};
+
+static const struct of_device_id dpu_dma_of_match[] = {
+	{ .compatible = "google,zuma-dpu-dma", .data = &zuma_dpu_dma },
+	{ /* sentinel */ }
+};
+MODULE_DEVICE_TABLE(of, dpu_dma_of_match);
+
+struct platform_driver dpu_dma_driver = {
+	.probe = dpu_dma_probe,
+	.driver = {
+		.name = "exynos-dpu-dma",
+		.of_match_table = dpu_dma_of_match,
+	},
+};
