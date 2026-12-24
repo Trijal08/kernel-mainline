@@ -1310,6 +1310,20 @@ config TOUCHSCREEN_SX8654
 	  To compile this driver as a module, choose M here: the
 	  module will be called sx8654.
 
+config TOUCHSCREEN_SYNA_TCM
+	tristate "Synaptics TouchComm SPI touchscreen"
+	depends on SPI_MASTER
+	select CRC_ITU_T
+	help
+	  Say Y here if you have a Synaptics TouchComm (TCM) protocol
+	  version 1 touchscreen controller attached over SPI, as found
+	  on Google Pixel phones.
+
+	  If unsure, say N.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called syna_tcm.
+
 config TOUCHSCREEN_TPS6507X
 	tristate "TPS6507x based touchscreens"
 	depends on I2C
@@ -1413,5 +1427,14 @@ config TOUCHSCREEN_HIMAX_HX83112B
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called himax_hx83112b.
+
+config TOUCHSCREEN_TBN_OPS
+	bool
+	help
+	  The always-built-in half of the negotiator: it holds the operations
+	  the negotiator publishes when it probes, and answers touch drivers
+	  from whatever is registered at the time.  Calls go through here so a
+	  touch driver never links against the negotiator module, and so
+	  cannot drag the AoC stack in behind it when it loads early.
 
 endif
