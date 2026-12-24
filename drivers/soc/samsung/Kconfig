@@ -72,6 +72,19 @@ config SAMSUNG_PM_CHECK_CHUNKSIZE
 	  the CRC data block will take more memory, but will identify any
 	  faults with better precision.
 
+config EXYNOS_ACPM_HW_PRESSURE
+	tristate "Exynos ACPM CPU frequency limit reporting"
+	depends on EXYNOS_ACPM_PROTOCOL && CPU_FREQ
+	depends on GENERIC_ARCH_TOPOLOGY
+	help
+	  The ACPM firmware can run a CPU at a lower frequency than requested
+	  because of its thermal and current limits. This driver reports such
+	  a limit to the scheduler, so that it does not place more work on the
+	  CPU than it can do.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called exynos-acpm-hw-pressure.
+
 config EXYNOS_REGULATOR_COUPLER
 	bool "Exynos SoC Regulator Coupler" if COMPILE_TEST
 	depends on ARCH_EXYNOS || COMPILE_TEST
