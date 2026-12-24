@@ -23,6 +23,7 @@ properties:
       - enum:
           - google,zuma-cmu-top
           - google,zuma-cmu-apm
+          - google,zumapro-cmu-dpu
           - google,zumapro-cmu-hsi0
           - google,zuma-cmu-hsi2
           - google,zuma-cmu-misc
@@ -94,6 +95,26 @@ allOf:
         clock-names:
           items:
             - const: oscclk
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: google,zumapro-cmu-dpu
+
+    then:
+      properties:
+        clocks:
+          items:
+            - description: External reference clock (24.576 MHz)
+            - description: Display bus clock (from CMU_TOP)
+            - description: MIPI DSI clock (from CMU_TOP)
+
+        clock-names:
+          items:
+            - const: oscclk
+            - const: bus
+            - const: dsim
 
   - if:
       properties:
