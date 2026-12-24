@@ -24,6 +24,7 @@
 #define CLKS_NR_MISC	(CLK_GOUT_MISC_XIU_D_MISC_ACLK + 1)
 #define CLKS_NR_PERIC0	(CLK_GOUT_PERIC0_SYSREG_PERIC0_PCLK + 1)
 #define CLKS_NR_PERIC1	(CLK_GOUT_PERIC1_SYSREG_PERIC1_PCLK + 1)
+#define CLKS_NR_DPU	(CLK_MOUT_DPU_DSIM_USER + 1)
 
 #define ZUMAPRO_GATE_DBG_OFFSET	0x4000
 #define ZUMAPRO_DRCG_EN_OFFSET	0x0104
@@ -33,8 +34,6 @@ static const unsigned long dcrg_memclk_sysreg[] __initconst = {
 	ZUMAPRO_DRCG_EN_OFFSET,
 	ZUMAPRO_MEMCLK_OFFSET,
 };
-
-/* ---- CMU_TOP --------------------------------------------------------------- */
 
 /* Register Offset definitions for CMU_TOP (0x26040000) */
 #define PLL_LOCKTIME_PLL_LF_MIF				0x0000
@@ -1399,8 +1398,6 @@ static void __init zumapro_cmu_top_init(struct device_node *np)
 CLK_OF_DECLARE(zumapro_cmu_top, "google,zumapro-cmu-top",
 	       zumapro_cmu_top_init);
 
-/* ---- CMU_APM --------------------------------------------------------------- */
-
 /* Register Offset definitions for CMU_APM (0x15400000) */
 #define APM_CMU_APM_CONTROLLER_OPTION							0x0800
 #define CLKOUT_CON_BLK_APM_CMU_APM_CLKOUT0						0x0810
@@ -1804,7 +1801,130 @@ static const struct samsung_cmu_info apm_cmu_info __initconst = {
 	.memclk_offset		= ZUMAPRO_MEMCLK_OFFSET,
 };
 
-/* ---- CMU_HSI0 -------------------------------------------------------------- */
+/* Register Offset definitions for CMU_DPUB (0x19400000) */
+#define PLL_CON0_MUX_CLKCMU_DPUB_DSIM_USER					0x0600
+#define PLL_CON1_MUX_CLKCMU_DPUB_DSIM_USER					0x0604
+#define PLL_CON0_MUX_CLKCMU_DPUB_NOC_USER					0x0610
+#define PLL_CON1_MUX_CLKCMU_DPUB_NOC_USER					0x0614
+#define DPUB_CMU_DPUB_CONTROLLER_OPTION					0x0800
+#define CLK_CON_DIV_DIV_CLK_DPUB_NOCP						0x1800
+#define CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_CMU_DPUB_IPCLKPORT_PCLK		0x2004
+#define CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_ALVCLK_DSIM0		0x2008
+#define CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_ALVCLK_DSIM1		0x200c
+#define CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_OSCCLK_DSIM0		0x2010
+#define CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_OSCCLK_DSIM1		0x2014
+#define CLK_CON_GAT_GOUT_BLK_DPUB_UID_AD_APB_DECON_MAIN_IPCLKPORT_PCLKM	0x2028
+#define CLK_CON_GAT_GOUT_BLK_DPUB_UID_DPUB_IPCLKPORT_ACLK_DECON		0x202c
+#define CLK_CON_GAT_GOUT_BLK_DPUB_UID_RSTNSYNC_CLK_DPUB_OSCCLK_IPCLKPORT_CLK	0x2040
+#define CLK_CON_GAT_GOUT_BLK_DPUB_UID_SYSREG_DPUB_IPCLKPORT_PCLK		0x2044
+#define QCH_CON_SYSREG_DPUB_QCH							0x30f0
+
+#define QCH_CON_DPUB_CMU_DPUB_QCH	0x3060
+#define QCH_CON_DPUB_QCH	0x3064
+#define QCH_CON_DPUB_QCH_ALV_DSIM0	0x3068
+#define QCH_CON_DPUB_QCH_ALV_DSIM1	0x306c
+#define QCH_CON_DPUB_QCH_OSC_DSIM0	0x3070
+#define QCH_CON_DPUB_QCH_OSC_DSIM1	0x3074
+#define QCH_CON_D_TZPC_DPUB_QCH	0x3078
+#define QCH_CON_GPC_DPUB_QCH	0x307c
+#define QCH_CON_SLH_AXI_MI_P_DPUB_QCH	0x30ec
+
+/*
+ * Lost while the power domain is off. The gates are not here, because the
+ * hardware controls them.
+ */
+static const unsigned long dpu_clk_regs[] __initconst = {
+	CLK_CON_DIV_DIV_CLK_DPUB_NOCP,
+	PLL_CON0_MUX_CLKCMU_DPUB_DSIM_USER,
+	PLL_CON0_MUX_CLKCMU_DPUB_NOC_USER,
+	QCH_CON_DPUB_CMU_DPUB_QCH,
+	QCH_CON_DPUB_QCH,
+	QCH_CON_DPUB_QCH_ALV_DSIM0,
+	QCH_CON_DPUB_QCH_ALV_DSIM1,
+	QCH_CON_DPUB_QCH_OSC_DSIM0,
+	QCH_CON_DPUB_QCH_OSC_DSIM1,
+	QCH_CON_D_TZPC_DPUB_QCH,
+	QCH_CON_GPC_DPUB_QCH,
+	QCH_CON_SLH_AXI_MI_P_DPUB_QCH,
+	QCH_CON_SYSREG_DPUB_QCH,
+	DPUB_CMU_DPUB_CONTROLLER_OPTION,
+};
+
+/* List of parent clocks for CMU_DPUB */
+PNAME(mout_dpu_bus_user_p)	= { "oscclk", "bus" };
+PNAME(mout_dpu_dsim_user_p)	= { "oscclk", "dsim" };
+
+static const struct samsung_mux_clock dpu_mux_clks[] __initconst = {
+	MUX(CLK_MOUT_DPU_BUS_USER, "mout_dpu_bus_user",
+	    mout_dpu_bus_user_p, PLL_CON0_MUX_CLKCMU_DPUB_NOC_USER, 4, 1),
+	MUX(CLK_MOUT_DPU_DSIM_USER, "mout_dpu_dsim_user",
+	    mout_dpu_dsim_user_p, PLL_CON0_MUX_CLKCMU_DPUB_DSIM_USER, 4, 1),
+};
+
+static const struct samsung_div_clock dpu_div_clks[] __initconst = {
+	DIV(CLK_DOUT_DPU_BUSP, "dout_dpu_busp", "mout_dpu_bus_user",
+	    CLK_CON_DIV_DIV_CLK_DPUB_NOCP, 0, 3),
+};
+
+/* Only the clocks of DPUB are needed */
+static const struct samsung_fixed_factor_clock dpu_ffactor_clks[] __initconst = {
+	FFACTOR(CLK_GOUT_DPU_DECON0_ECLK, "gout_dpu_decon0_eclk",
+		"gout_dpu_dsim0_oscclk", 1, 1, 0),
+	FFACTOR(CLK_GOUT_DPU_DECON0_VCLK, "gout_dpu_decon0_vclk",
+		"gout_dpu_dsim0_alvclk", 1, 1, 0),
+};
+
+static const struct samsung_gate_clock dpu_gate_clks[] __initconst = {
+	GATE(CLK_GOUT_DPU_PCLK, "gout_dpu_dpu_pclk", "dout_dpu_busp",
+	     CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_CMU_DPUB_IPCLKPORT_PCLK, 21, 0,
+	     0),
+	GATE(CLK_GOUT_DPU_CLK_DPU_OSCCLK_CLK, "gout_dpu_clk_dpu_oscclk_clk",
+	     "oscclk",
+	     CLK_CON_GAT_GOUT_BLK_DPUB_UID_RSTNSYNC_CLK_DPUB_OSCCLK_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_DPU_SYSREG_DPU_PCLK, "gout_dpu_sysreg_dpu_pclk",
+	     "dout_dpu_busp",
+	     CLK_CON_GAT_GOUT_BLK_DPUB_UID_SYSREG_DPUB_IPCLKPORT_PCLK, 21, 0,
+	     0),
+	GATE(CLK_GOUT_DPU_DECON0_ACLK, "gout_dpu_decon0_aclk",
+	     "mout_dpu_bus_user",
+	     CLK_CON_GAT_GOUT_BLK_DPUB_UID_DPUB_IPCLKPORT_ACLK_DECON, 21, 0, 0),
+	GATE(CLK_GOUT_DPU_DSIM0_ALVCLK, "gout_dpu_dsim0_alvclk",
+	     "mout_dpu_dsim_user",
+	     CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_ALVCLK_DSIM0, 21, 0,
+	     0),
+	GATE(CLK_GOUT_DPU_DSIM0_OSCCLK, "gout_dpu_dsim0_oscclk", "oscclk",
+	     CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_OSCCLK_DSIM0, 21, 0,
+	     0),
+	GATE(CLK_GOUT_DPU_DSIM1_ALVCLK, "gout_dpu_dsim1_alvclk",
+	     "mout_dpu_dsim_user",
+	     CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_ALVCLK_DSIM1, 21, 0,
+	     0),
+	GATE(CLK_GOUT_DPU_DSIM1_OSCCLK, "gout_dpu_dsim1_oscclk", "oscclk",
+	     CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_OSCCLK_DSIM1, 21, 0,
+	     0),
+};
+
+static const struct samsung_cmu_info dpu_cmu_info __initconst = {
+	.mux_clks		= dpu_mux_clks,
+	.nr_mux_clks		= ARRAY_SIZE(dpu_mux_clks),
+	.div_clks		= dpu_div_clks,
+	.nr_div_clks		= ARRAY_SIZE(dpu_div_clks),
+	.fixed_factor_clks	= dpu_ffactor_clks,
+	.nr_fixed_factor_clks	= ARRAY_SIZE(dpu_ffactor_clks),
+	.gate_clks		= dpu_gate_clks,
+	.nr_gate_clks		= ARRAY_SIZE(dpu_gate_clks),
+	.nr_clk_ids		= CLKS_NR_DPU,
+	.clk_regs		= dpu_clk_regs,
+	.nr_clk_regs		= ARRAY_SIZE(dpu_clk_regs),
+	.sysreg_clk_regs	= dcrg_memclk_sysreg,
+	.nr_sysreg_clk_regs	= ARRAY_SIZE(dcrg_memclk_sysreg),
+	.clk_name		= "bus",
+	.auto_clock_gate	= true,
+	.gate_dbg_offset	= ZUMAPRO_GATE_DBG_OFFSET,
+	.option_offset		= DPUB_CMU_DPUB_CONTROLLER_OPTION,
+	.drcg_offset		= ZUMAPRO_DRCG_EN_OFFSET,
+};
 
 /* Register Offset definitions for CMU_HSI0 (0x11000000) */
 #define PLL_LOCKTIME_PLL_USB								0x0000
@@ -1970,9 +2090,8 @@ static const struct samsung_cmu_info apm_cmu_info __initconst = {
 #define QCH_CON_USI4_HSI0_QCH								0x30d4
 
 /*
- * The registers that lose their value when the power domain of the block is
- * off, in the order in which the vendor's firmware interface restores them.
- * The gates are controlled by the hardware and don't need it.
+ * Lost while the power domain is off. The gates are not here, because the
+ * hardware controls them.
  */
 static const unsigned long hsi0_clk_regs[] __initconst = {
 	PLL_LOCKTIME_PLL_USB,
@@ -2133,11 +2252,7 @@ static const struct samsung_mux_clock hsi0_mux_clks[] __initconst = {
 };
 
 static const struct samsung_div_clock hsi0_div_clks[] __initconst = {
-	/*
-	 * The USB blocks do not take PLL_USB directly; this divider sits
-	 * between them, and every reference under the two muxes below is a
-	 * fraction of the PLL rather than the PLL itself.
-	 */
+	/* The references of the USB blocks are fractions of PLL_USB */
 	DIV(CLK_DOUT_HSI0_USB, "dout_hsi0_usb", "mout_pll_usb",
 	    CLK_CON_DIV_DIV_CLK_HSI0_USB, 0, 6),
 	DIV(CLK_DOUT_HSI0_USB31DRD,
@@ -2365,8 +2480,6 @@ static const struct samsung_cmu_info hsi0_cmu_info __initconst = {
 	.drcg_offset		= ZUMAPRO_DRCG_EN_OFFSET,
 	.memclk_offset		= ZUMAPRO_MEMCLK_OFFSET,
 };
-
-/* ---- CMU_HSI2 -------------------------------------------------------------- */
 
 /* Register Offset definitions for CMU_HSI2 (0x13000000) */
 #define PLL_CON0_MUX_CLKCMU_HSI2_BUS_USER						0x0610
@@ -2759,8 +2872,6 @@ static const struct samsung_cmu_info hsi2_cmu_info __initconst = {
 	.drcg_offset		= ZUMAPRO_DRCG_EN_OFFSET,
 	.memclk_offset		= ZUMAPRO_MEMCLK_OFFSET,
 };
-
-/* ---- CMU_MISC -------------------------------------------------------------- */
 
 /* Register Offset definitions for CMU_MISC (0x10010000) */
 #define PLL_CON0_MUX_CLKCMU_MISC_BUS_USER					0x0600
@@ -3206,8 +3317,6 @@ static void __init zumapro_cmu_misc_init(struct device_node *np)
 CLK_OF_DECLARE(zumapro_cmu_misc, "google,zumapro-cmu-misc",
 	       zumapro_cmu_misc_init);
 
-/* ---- CMU_PERIC0 ------------------------------------------------------------ */
-
 /* Register Offset definitions for CMU_PERIC0 (0x10800000) */
 #define PLL_CON0_MUX_CLKCMU_PERIC0_BUS_USER						0x0600
 #define PLL_CON1_MUX_CLKCMU_PERIC0_BUS_USER						0x0604
@@ -3608,8 +3717,6 @@ static const struct samsung_cmu_info peric0_cmu_info __initconst = {
 	.drcg_offset		= ZUMAPRO_DRCG_EN_OFFSET,
 };
 
-/* ---- CMU_PERIC1 ------------------------------------------------------------ */
-
 /* Register Offset definitions for CMU_PERIC1 (0x10c00000) */
 #define PLL_CON0_MUX_CLKCMU_PERIC1_BUS_USER						0x0600
 #define PLL_CON1_MUX_CLKCMU_PERIC1_BUS_USER						0x0604
@@ -3882,12 +3989,7 @@ static const struct samsung_cmu_info peric1_cmu_info __initconst = {
 	.drcg_offset		= ZUMAPRO_DRCG_EN_OFFSET,
 };
 
-/* ---- platform_driver ----------------------------------------------------- */
-
-/*
- * CMU_TOP and CMU_MISC are always powered. The others use runtime PM, so that
- * their registers are only accessed while their blocks have power.
- */
+/* All CMUs but CMU_TOP and CMU_MISC can lose their power */
 static int __init zumapro_cmu_probe(struct platform_device *pdev)
 {
 	return exynos_arm64_register_cmu_pm(pdev, true);
@@ -3909,6 +4011,9 @@ static const struct of_device_id zumapro_cmu_of_match[] = {
 	}, {
 		.compatible = "google,zumapro-cmu-peric1",
 		.data = &peric1_cmu_info,
+	}, {
+		.compatible = "google,zumapro-cmu-dpu",
+		.data = &dpu_cmu_info,
 	}, {
 	},
 };
