@@ -9,4 +9,5 @@ Contents:
    :maxdepth: 2
 
    iosm
+   s5xxx
    t7xx

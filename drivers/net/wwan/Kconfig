@@ -122,6 +122,23 @@ config MTK_T7XX
 
 	  If unsure, say N.
 
+config S5XXX_MODEM
+	tristate "Samsung Exynos Modem 5300/5400 PCIe WWAN modem driver"
+	depends on PCI && OF
+	depends on GPIOLIB || COMPILE_TEST
+	select FW_LOADER
+	help
+	  Enables support for the Samsung Exynos Modem 5300 and 5400, which are
+	  connected over PCIe in phones with the Google Tensor SoCs.
+
+	  The driver boots the modem and provides its control protocols as WWAN
+	  ports.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called s5xxx_modem.
+
+	  If unsure, say N.
+
 endif # WWAN
 
 endmenu
