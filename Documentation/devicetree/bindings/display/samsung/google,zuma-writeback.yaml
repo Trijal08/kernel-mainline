@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/samsung/google,zuma-writeback.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Zuma/Zumapro SoC Display Writeback
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  Writes the frames the display controller blends to memory on the Google Tensor
+  "zuma"/"zumapro" (G3/G4) SoCs, alongside sending them to the panel.
+
+properties:
+  compatible:
+    const: google,zuma-writeback
+
+  reg:
+    items:
+      - description: Write DMA
+      - description: Format conversion
+
+  reg-names:
+    items:
+      - const: dma
+      - const: dpp
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+
+  clock-names:
+    items:
+      - const: aclk
+
+  power-domains:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - clocks
+  - clock-names
+  - power-domains
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    writeback@19908000 {
+        compatible = "google,zuma-writeback";
+        reg = <0x19908000 0x1000>,
+              <0x19938000 0x1000>;
+        reg-names = "dma", "dpp";
+        interrupts = <GIC_SPI 264 IRQ_TYPE_LEVEL_HIGH 0>;
+        clocks = <&cmu_dpu 12>;
+        clock-names = "aclk";
+        power-domains = <&pd_dpuf0>;
+    };
