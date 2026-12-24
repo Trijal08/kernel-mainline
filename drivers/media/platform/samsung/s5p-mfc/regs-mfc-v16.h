@@ -31,6 +31,15 @@
 
 /* 10-bit samples go out in 16 bits each, rather than as 8 and 2 bits apart */
 #define S5P_FIMV_PIXEL_FORMAT_P010_V16		BIT(4)
+/* RGB sources: converted with the matrix of the signalled colorimetry */
+#define S5P_FIMV_PIXEL_FORMAT_CSC_SIGNALLED_V16	(3 << 6)
+#define S5P_FIMV_PIXEL_FORMAT_RGB_FULL_V16	BIT(8)
+
+#define S5P_FIMV_E_VIDEO_SIGNAL_TYPE_V16	0xf7c4
+#define S5P_FIMV_E_VIDEO_SIGNAL_TYPE_FLAG_V16	BIT(31)
+#define S5P_FIMV_E_VP9_COLOR_SPACE_SHIFT_V16	26
+#define S5P_FIMV_E_COLOR_RANGE_FULL_V16		BIT(25)
+#define S5P_FIMV_E_COLOUR_DESCRIPTION_V16	BIT(24)
 
 #define MFC_VERSION_V16				0x160
 #define MFC_VERSION_ZUMAPRO			0x16060000

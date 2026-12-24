@@ -1072,8 +1072,186 @@ static u32 s5p_mfc_enc_pixel_format_v16(const struct s5p_mfc_fmt *fmt)
 		return 3;
 	case V4L2_PIX_FMT_P010:
 		return S5P_FIMV_PIXEL_FORMAT_P010_V16;
+	/*
+	 * RGB is converted by the firmware, as the colorimetry signalled says
+	 */
+	case V4L2_PIX_FMT_ARGB32:
+	case V4L2_PIX_FMT_XRGB32:
+		return 8 | S5P_FIMV_PIXEL_FORMAT_CSC_SIGNALLED_V16;
+	case V4L2_PIX_FMT_RGB24:
+		return 9 | S5P_FIMV_PIXEL_FORMAT_CSC_SIGNALLED_V16;
+	case V4L2_PIX_FMT_RGB565:
+		return 10 | S5P_FIMV_PIXEL_FORMAT_CSC_SIGNALLED_V16;
+	case V4L2_PIX_FMT_RGBA32:
+	case V4L2_PIX_FMT_RGBX32:
+		return 12 | S5P_FIMV_PIXEL_FORMAT_CSC_SIGNALLED_V16;
+	case V4L2_PIX_FMT_ABGR32:
+	case V4L2_PIX_FMT_XBGR32:
+		return 13 | S5P_FIMV_PIXEL_FORMAT_CSC_SIGNALLED_V16;
 	default:
 		return 0;
+	}
+}
+
+/* ITU-T H.273 code points for the OUTPUT colorimetry */
+static void s5p_mfc_enc_h273(const struct s5p_mfc_ctx *ctx, u32 *primaries,
+			     u32 *transfer, u32 *matrix, bool *full)
+{
+	bool rgb = v4l2_is_format_rgb(v4l2_format_info(ctx->src_fmt->fourcc));
+	enum v4l2_quantization quant = ctx->quantization;
+	enum v4l2_ycbcr_encoding enc = ctx->ycbcr_enc;
+	enum v4l2_colorspace cs = ctx->colorspace;
+	enum v4l2_xfer_func xfer = ctx->xfer_func;
+
+	/*
+	 * The colorspace left to the driver: sRGB for RGB, else by frame size
+	 */
+	if (cs == V4L2_COLORSPACE_DEFAULT)
+		cs = rgb ? V4L2_COLORSPACE_SRGB : ctx->img_height > 576 ?
+		     V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M;
+	if (xfer == V4L2_XFER_FUNC_DEFAULT)
+		xfer = V4L2_MAP_XFER_FUNC_DEFAULT(cs);
+	if (enc == V4L2_YCBCR_ENC_DEFAULT)
+		enc = V4L2_MAP_YCBCR_ENC_DEFAULT(cs);
+	/* The stream is YCbCr whatever the source, so YCbCr's default range */
+	if (quant == V4L2_QUANTIZATION_DEFAULT)
+		quant = V4L2_MAP_QUANTIZATION_DEFAULT(false, cs, enc);
+	*full = quant == V4L2_QUANTIZATION_FULL_RANGE;
+
+	switch (cs) {
+	case V4L2_COLORSPACE_REC709:
+	case V4L2_COLORSPACE_SRGB:
+	case V4L2_COLORSPACE_JPEG:
+		*primaries = 1;
+		break;
+	case V4L2_COLORSPACE_470_SYSTEM_M:
+		*primaries = 4;
+		break;
+	case V4L2_COLORSPACE_470_SYSTEM_BG:
+		*primaries = 5;
+		break;
+	case V4L2_COLORSPACE_SMPTE170M:
+		*primaries = 6;
+		break;
+	case V4L2_COLORSPACE_SMPTE240M:
+		*primaries = 7;
+		break;
+	case V4L2_COLORSPACE_BT2020:
+		*primaries = 9;
+		break;
+	case V4L2_COLORSPACE_DCI_P3:
+		*primaries = 11;
+		break;
+	default:
+		*primaries = 2;
+		break;
+	}
+
+	switch (xfer) {
+	case V4L2_XFER_FUNC_709:
+		*transfer = 1;
+		break;
+	case V4L2_XFER_FUNC_SMPTE240M:
+		*transfer = 7;
+		break;
+	case V4L2_XFER_FUNC_NONE:
+		*transfer = 8;
+		break;
+	case V4L2_XFER_FUNC_SRGB:
+		*transfer = 13;
+		break;
+	case V4L2_XFER_FUNC_SMPTE2084:
+		*transfer = 16;
+		break;
+	case V4L2_XFER_FUNC_DCI_P3:
+		*transfer = 17;
+		break;
+	default:
+		*transfer = 2;
+		break;
+	}
+
+	/* For RGB, the firmware uses the matrix of the primaries */
+	if (rgb) {
+		switch (*primaries) {
+		case 1:
+		case 7:
+		case 9:
+			*matrix = *primaries;
+			break;
+		default:
+			*matrix = 6;
+			break;
+		}
+		return;
+	}
+
+	switch (enc) {
+	case V4L2_YCBCR_ENC_709:
+	case V4L2_YCBCR_ENC_XV709:
+		*matrix = 1;
+		break;
+	case V4L2_YCBCR_ENC_601:
+	case V4L2_YCBCR_ENC_XV601:
+		*matrix = 6;
+		break;
+	case V4L2_YCBCR_ENC_SMPTE240M:
+		*matrix = 7;
+		break;
+	case V4L2_YCBCR_ENC_BT2020:
+		*matrix = 9;
+		break;
+	case V4L2_YCBCR_ENC_BT2020_CONST_LUM:
+		*matrix = 10;
+		break;
+	default:
+		*matrix = 2;
+		break;
+	}
+}
+
+/* Write the colorimetry to the stream. It is also used to convert RGB. */
+static void s5p_mfc_enc_set_colour_v16(struct s5p_mfc_ctx *ctx)
+{
+	u32 primaries, transfer, matrix, reg;
+	bool full;
+
+	s5p_mfc_enc_h273(ctx, &primaries, &transfer, &matrix, &full);
+	/*
+	 * VP8, MPEG-4 and H.263 cannot say, and are taken to be BT.601 of
+	 * limited range; convert an RGB source to that.
+	 */
+	if (ctx->codec_mode != S5P_MFC_CODEC_H264_ENC &&
+	    ctx->codec_mode != S5P_FIMV_CODEC_HEVC_ENC &&
+	    ctx->codec_mode != S5P_MFC_CODEC_VP9_ENC) {
+		primaries = 6;
+		transfer = 6;
+		matrix = 6;
+		full = false;
+	}
+	reg = S5P_FIMV_E_VIDEO_SIGNAL_TYPE_FLAG_V16;
+	if (full)
+		reg |= S5P_FIMV_E_COLOR_RANGE_FULL_V16;
+	if (ctx->codec_mode == S5P_MFC_CODEC_VP9_ENC) {
+		/* VP9 names the matrix only */
+		static const u8 vp9[] = {
+			[1] = 2, [5] = 1, [6] = 3, [7] = 4, [9] = 5, [10] = 5,
+		};
+
+		reg |= vp9[matrix] << S5P_FIMV_E_VP9_COLOR_SPACE_SHIFT_V16;
+	} else {
+		reg |= S5P_FIMV_E_COLOUR_DESCRIPTION_V16 |
+		       primaries << 16 | transfer << 8 | matrix;
+	}
+	mfc_write(ctx->dev, reg, S5P_FIMV_E_VIDEO_SIGNAL_TYPE_V16);
+
+	/* An RGB source is converted to the range signalled */
+	if (s5p_mfc_enc_pixel_format_v16(ctx->src_fmt) &
+	    S5P_FIMV_PIXEL_FORMAT_CSC_SIGNALLED_V16) {
+		reg = readl(ctx->dev->mfc_regs->pixel_format);
+		if (full)
+			reg |= S5P_FIMV_PIXEL_FORMAT_RGB_FULL_V16;
+		writel(reg, ctx->dev->mfc_regs->pixel_format);
 	}
 }
 
@@ -2153,6 +2331,9 @@ static int s5p_mfc_init_encode_v6(struct s5p_mfc_ctx *ctx)
 			ctx->codec_mode);
 		return -EINVAL;
 	}
+
+	if (IS_MFCV16_PLUS(dev))
+		s5p_mfc_enc_set_colour_v16(ctx);
 
 	/* Set stride lengths for v7 & above */
 	if (IS_MFCV7_PLUS(dev)) {
