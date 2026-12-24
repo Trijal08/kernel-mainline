@@ -1683,10 +1683,20 @@ static int becore_map_resources(struct platform_device *pdev,
 					     (u64)res->start >> 16,
 					     desc->local_ip);
 
-		becore->c2serv[i] = devm_ioremap_resource(dev, res);
-		if (IS_ERR(becore->c2serv[i]))
-			return dev_err_probe(dev, PTR_ERR(becore->c2serv[i]),
-					     "cannot map %s\n", desc->name);
+		/*
+		 * Not devm_ioremap_resource(): the top pages of the YUVP and
+		 * MCSC windows are reserved-memory nodes as well, for the
+		 * one-to-one IOMMU mapping.  A UEFI firmware that builds its
+		 * memory map from the device tree (U-Boot does) lists them
+		 * there, the kernel then holds a "reserved" resource inside
+		 * the window, and an exclusive request of the window fails
+		 * with -EBUSY.
+		 */
+		becore->c2serv[i] = devm_ioremap(dev, res->start,
+						 resource_size(res));
+		if (!becore->c2serv[i])
+			return dev_err_probe(dev, -ENOMEM, "cannot map %s\n",
+					     desc->name);
 	}
 
 	return 0;
