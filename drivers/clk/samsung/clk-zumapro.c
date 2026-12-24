@@ -25,6 +25,7 @@
 #define CLKS_NR_PERIC0	(CLK_GOUT_PERIC0_SYSREG_PERIC0_PCLK + 1)
 #define CLKS_NR_PERIC1	(CLK_GOUT_PERIC1_SYSREG_PERIC1_PCLK + 1)
 #define CLKS_NR_DPU	(CLK_MOUT_DPU_DSIM_USER + 1)
+#define CLKS_NR_HSI1	(CLK_GOUT_HSI1_PCIE_GEN3_0_PIPE_PAL_APB_PCLK + 1)
 
 #define ZUMAPRO_GATE_DBG_OFFSET	0x4000
 #define ZUMAPRO_DRCG_EN_OFFSET	0x0104
@@ -2481,6 +2482,171 @@ static const struct samsung_cmu_info hsi0_cmu_info __initconst = {
 	.memclk_offset		= ZUMAPRO_MEMCLK_OFFSET,
 };
 
+/* Register offsets for CMU_HSI1 (0x12000000) */
+#define HSI1_CMU_HSI1_CONTROLLER_OPTION					0x0800
+#define PLL_CON0_MUX_CLKCMU_HSI1_NOC_USER				0x0600
+#define PLL_CON0_MUX_CLKCMU_HSI1_PCIE_USER				0x0610
+#define CLK_CON_GAT_CLK_BLK_HSI1_UID_HSI1_CMU_HSI1_IPCLKPORT_PCLK	0x2004
+#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_GPIO_HSI1_IPCLKPORT_PCLK		0x205c
+#define QCH_CON_GPIO_HSI1_QCH						0x303c
+#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_SYSREG_HSI1_IPCLKPORT_PCLK		0x20d4
+#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_PHY_REFCLK_IN		0x208c
+#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_DBI_ACLK		0x2068
+#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_MSTR_ACLK		0x206c
+#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_SLV_ACLK		0x2070
+#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_DRIVER_APB_CLK		0x2074
+#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_UDBG_APB_PCLK		0x2090
+#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_PIPE_PAL_APB_PCLK	0x2094
+
+#define PLL_CON0_MUX_CLKCMU_HSI1_ALT_USER	0x0620
+#define CLK_CON_MUX_MUX_CLK_HSI1_NOC	0x1000
+#define CLK_CON_DIV_DIV_CLK_HSI1_NOCP	0x1800
+#define CLK_CON_DIV_DIV_CLK_HSI1_NOC_LH	0x1804
+#define CLK_CON_DIV_CLK_HSI1_ALT	0x1808
+#define DMYQCH_CON_PCIE_GEN3_0_QCH_REF	0x3000
+#define QCH_CON_SYSMMU_S0_PMMU0_HSI1_QCH_S0	0x3004
+#define QCH_CON_D_TZPC_HSI1_QCH	0x3034
+#define QCH_CON_GPC_HSI1_QCH	0x3038
+#define QCH_CON_HSI1_CMU_HSI1_QCH	0x3040
+#define QCH_CON_LH_ACEL_SI_D_HSI1_QCH	0x3044
+#define QCH_CON_LH_AXI_MI_LP_AOC_HSI1_CU_QCH	0x3048
+#define QCH_CON_LH_AXI_MI_P_HSI1_CU_QCH	0x304c
+#define QCH_CON_LH_AXI_MI_LP_CPUCL0_HSI1_CU_QCH	0x3050
+#define QCH_CON_LH_AXI_SI_LD_HSI1_AOC_QCH	0x3054
+#define QCH_CON_LH_AXI_SI_LP_AOC_HSI1_CU_QCH	0x3058
+#define QCH_CON_LH_AXI_SI_P_HSI1_CU_QCH	0x305c
+#define QCH_CON_LH_AXI_SI_LP_CPUCL0_HSI1_CU_QCH	0x3060
+#define QCH_CON_PCIE_GEN3_0_QCH_APB	0x3064
+#define QCH_CON_PCIE_GEN3_0_QCH_AXI	0x306c
+#define QCH_CON_PCIE_GEN3_0_QCH_DBI	0x3074
+#define QCH_CON_PCIE_GEN3_0_QCH_PCS_APB	0x307c
+#define QCH_CON_PCIE_GEN3_0_QCH_PMA_APB	0x3080
+#define QCH_CON_PCIE_GEN3_0_QCH_UDBG	0x3084
+#define QCH_CON_PCIE_IA_GEN3A_0_QCH	0x3088
+#define QCH_CON_PPMU_HSI1_QCH	0x3090
+#define QCH_CON_SLH_AXI_MI_LP_AOC_HSI1_QCH	0x309c
+#define QCH_CON_SLH_AXI_MI_P_HSI1_QCH	0x30a0
+#define QCH_CON_LH_AXI_MI_LP_CPUCL0_HSI1_QCH	0x30a4
+#define QCH_CON_SSMT_HSI1_QCH	0x30a8
+#define QCH_CON_SSMT_PCIE_IA_GEN3A_0_QCH	0x30ac
+#define QCH_CON_SYSMMU_S0_HSI1_QCH_S0	0x30b4
+#define QCH_CON_SYSREG_HSI1_QCH	0x30bc
+#define QCH_CON_UASC_PCIE_GEN3A_DBI_0_QCH	0x30c0
+#define QCH_CON_UASC_PCIE_GEN3A_SLV_0_QCH	0x30c4
+
+/*
+ * Lost while the power domain is off. The gates are not here, because the
+ * hardware controls them.
+ */
+static const unsigned long hsi1_clk_regs[] __initconst = {
+	CLK_CON_DIV_DIV_CLK_HSI1_NOCP,
+	CLK_CON_DIV_DIV_CLK_HSI1_NOC_LH,
+	CLK_CON_DIV_CLK_HSI1_ALT,
+	CLK_CON_MUX_MUX_CLK_HSI1_NOC,
+	PLL_CON0_MUX_CLKCMU_HSI1_NOC_USER,
+	PLL_CON0_MUX_CLKCMU_HSI1_PCIE_USER,
+	PLL_CON0_MUX_CLKCMU_HSI1_ALT_USER,
+	DMYQCH_CON_PCIE_GEN3_0_QCH_REF,
+	QCH_CON_SYSMMU_S0_PMMU0_HSI1_QCH_S0,
+	QCH_CON_D_TZPC_HSI1_QCH,
+	QCH_CON_GPC_HSI1_QCH,
+	QCH_CON_GPIO_HSI1_QCH,
+	QCH_CON_HSI1_CMU_HSI1_QCH,
+	QCH_CON_LH_ACEL_SI_D_HSI1_QCH,
+	QCH_CON_LH_AXI_MI_LP_AOC_HSI1_CU_QCH,
+	QCH_CON_LH_AXI_MI_P_HSI1_CU_QCH,
+	QCH_CON_LH_AXI_MI_LP_CPUCL0_HSI1_CU_QCH,
+	QCH_CON_LH_AXI_SI_LD_HSI1_AOC_QCH,
+	QCH_CON_LH_AXI_SI_LP_AOC_HSI1_CU_QCH,
+	QCH_CON_LH_AXI_SI_P_HSI1_CU_QCH,
+	QCH_CON_LH_AXI_SI_LP_CPUCL0_HSI1_CU_QCH,
+	QCH_CON_PCIE_GEN3_0_QCH_APB,
+	QCH_CON_PCIE_GEN3_0_QCH_AXI,
+	QCH_CON_PCIE_GEN3_0_QCH_DBI,
+	QCH_CON_PCIE_GEN3_0_QCH_PCS_APB,
+	QCH_CON_PCIE_GEN3_0_QCH_PMA_APB,
+	QCH_CON_PCIE_GEN3_0_QCH_UDBG,
+	QCH_CON_PCIE_IA_GEN3A_0_QCH,
+	QCH_CON_PPMU_HSI1_QCH,
+	QCH_CON_SLH_AXI_MI_LP_AOC_HSI1_QCH,
+	QCH_CON_SLH_AXI_MI_P_HSI1_QCH,
+	QCH_CON_LH_AXI_MI_LP_CPUCL0_HSI1_QCH,
+	QCH_CON_SSMT_HSI1_QCH,
+	QCH_CON_SSMT_PCIE_IA_GEN3A_0_QCH,
+	QCH_CON_SYSMMU_S0_HSI1_QCH_S0,
+	QCH_CON_SYSREG_HSI1_QCH,
+	QCH_CON_UASC_PCIE_GEN3A_DBI_0_QCH,
+	QCH_CON_UASC_PCIE_GEN3A_SLV_0_QCH,
+	HSI1_CMU_HSI1_CONTROLLER_OPTION,
+};
+
+PNAME(mout_hsi1_noc_user_p)  = { "oscclk", "dout_cmu_hsi1_noc" };
+PNAME(mout_hsi1_pcie_user_p) = { "oscclk", "dout_cmu_hsi1_pcie" };
+
+static const struct samsung_mux_clock hsi1_mux_clks[] __initconst = {
+	MUX(CLK_MOUT_HSI1_NOC_USER, "mout_hsi1_noc_user",
+	    mout_hsi1_noc_user_p, PLL_CON0_MUX_CLKCMU_HSI1_NOC_USER, 4, 1),
+	MUX(CLK_MOUT_HSI1_PCIE_USER, "mout_hsi1_pcie_user",
+	    mout_hsi1_pcie_user_p, PLL_CON0_MUX_CLKCMU_HSI1_PCIE_USER, 4, 1),
+};
+
+static const struct samsung_gate_clock hsi1_gate_clks[] __initconst = {
+	GATE(CLK_GOUT_HSI1_CMU_HSI1_PCLK, "gout_hsi1_cmu_hsi1_pclk",
+	     "mout_hsi1_noc_user",
+	     CLK_CON_GAT_CLK_BLK_HSI1_UID_HSI1_CMU_HSI1_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI1_GPIO_HSI1_QCH, "gout_hsi1_gpio_hsi1_qch",
+	     "mout_hsi1_noc_user", QCH_CON_GPIO_HSI1_QCH, 0, 0, 0),
+	GATE(CLK_GOUT_HSI1_GPIO_HSI1_PCLK, "gout_hsi1_gpio_hsi1_pclk",
+	     "gout_hsi1_gpio_hsi1_qch",
+	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_GPIO_HSI1_IPCLKPORT_PCLK, 21, 0, 0),
+	GATE(CLK_GOUT_HSI1_SYSREG_HSI1_PCLK, "gout_hsi1_sysreg_hsi1_pclk",
+	     "mout_hsi1_noc_user",
+	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_SYSREG_HSI1_IPCLKPORT_PCLK, 21, 0,
+	     0),
+	/* PCIe GEN3_0 */
+	GATE(CLK_GOUT_HSI1_PCIE_GEN3_0_PHY_REFCLK_IN,
+	     "gout_hsi1_pcie_gen3_0_phy_refclk_in", "mout_hsi1_pcie_user",
+	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_PHY_REFCLK_IN, 21, 0, 0),
+	GATE(CLK_GOUT_HSI1_PCIE_GEN3_0_DBI_ACLK,
+	     "gout_hsi1_pcie_gen3_0_dbi_aclk", "mout_hsi1_noc_user",
+	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_DBI_ACLK, 21, 0, 0),
+	GATE(CLK_GOUT_HSI1_PCIE_GEN3_0_MSTR_ACLK,
+	     "gout_hsi1_pcie_gen3_0_mstr_aclk", "mout_hsi1_noc_user",
+	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_MSTR_ACLK, 21, 0, 0),
+	GATE(CLK_GOUT_HSI1_PCIE_GEN3_0_SLV_ACLK,
+	     "gout_hsi1_pcie_gen3_0_slv_aclk", "mout_hsi1_noc_user",
+	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_SLV_ACLK, 21, 0, 0),
+	GATE(CLK_GOUT_HSI1_PCIE_GEN3_0_DRIVER_APB_CLK,
+	     "gout_hsi1_pcie_gen3_0_driver_apb_clk", "mout_hsi1_noc_user",
+	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_DRIVER_APB_CLK, 21, 0,
+	     0),
+	GATE(CLK_GOUT_HSI1_PCIE_GEN3_0_UDBG_APB_PCLK,
+	     "gout_hsi1_pcie_gen3_0_udbg_apb_pclk", "mout_hsi1_noc_user",
+	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_UDBG_APB_PCLK, 21, 0, 0),
+	GATE(CLK_GOUT_HSI1_PCIE_GEN3_0_PIPE_PAL_APB_PCLK,
+	     "gout_hsi1_pcie_gen3_0_pipe_pal_apb_pclk", "mout_hsi1_noc_user",
+	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN3_0_PIPE_PAL_APB_PCLK,
+	     21, 0, 0),
+};
+
+static const struct samsung_cmu_info hsi1_cmu_info __initconst = {
+	.mux_clks		= hsi1_mux_clks,
+	.nr_mux_clks		= ARRAY_SIZE(hsi1_mux_clks),
+	.gate_clks		= hsi1_gate_clks,
+	.nr_gate_clks		= ARRAY_SIZE(hsi1_gate_clks),
+	.nr_clk_ids		= CLKS_NR_HSI1,
+	.clk_regs		= hsi1_clk_regs,
+	.nr_clk_regs		= ARRAY_SIZE(hsi1_clk_regs),
+	.sysreg_clk_regs	= dcrg_memclk_sysreg,
+	.nr_sysreg_clk_regs	= ARRAY_SIZE(dcrg_memclk_sysreg),
+	.clk_name		= "bus",
+	.auto_clock_gate	= true,
+	.gate_dbg_offset	= ZUMAPRO_GATE_DBG_OFFSET,
+	.option_offset		= HSI1_CMU_HSI1_CONTROLLER_OPTION,
+	.drcg_offset		= ZUMAPRO_DRCG_EN_OFFSET,
+};
+
 /* Register Offset definitions for CMU_HSI2 (0x13000000) */
 #define PLL_CON0_MUX_CLKCMU_HSI2_BUS_USER						0x0610
 #define PLL_CON1_MUX_CLKCMU_HSI2_BUS_USER						0x0614
@@ -4014,6 +4180,9 @@ static const struct of_device_id zumapro_cmu_of_match[] = {
 	}, {
 		.compatible = "google,zumapro-cmu-dpu",
 		.data = &dpu_cmu_info,
+	}, {
+		.compatible = "google,zumapro-cmu-hsi1",
+		.data = &hsi1_cmu_info,
 	}, {
 	},
 };

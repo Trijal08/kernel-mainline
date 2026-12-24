@@ -31,6 +31,7 @@ properties:
       - google,zumapro-cmu-apm
       - google,zumapro-cmu-dpu
       - google,zumapro-cmu-hsi0
+      - google,zumapro-cmu-hsi1
       - google,zumapro-cmu-hsi2
       - google,zumapro-cmu-misc
       - google,zumapro-cmu-peric0
@@ -191,6 +192,26 @@ allOf:
             - const: oscclk
             - const: bus
             - const: dsim
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: google,zumapro-cmu-hsi1
+
+    then:
+      properties:
+        clocks:
+          items:
+            - description: External reference clock (24.576 MHz)
+            - description: High Speed Interface bus clock (from CMU_TOP)
+            - description: High Speed Interface pcie clock (from CMU_TOP)
+
+        clock-names:
+          items:
+            - const: oscclk
+            - const: bus
+            - const: pcie
 
   - if:
       properties:
