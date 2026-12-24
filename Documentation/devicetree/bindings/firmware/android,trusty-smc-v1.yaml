@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/firmware/android,trusty-smc-v1.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Trusty secure OS
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  Trusty is an operating system for the secure world of the Arm TrustZone. The
+  kernel calls it with SMC instructions, and exchanges messages with its
+  applications over virtio devices that Trusty describes itself.
+
+properties:
+  compatible:
+    const: android,trusty-smc-v1
+
+  irq:
+    type: object
+    description:
+      The interrupts that Trusty owns. The kernel receives them first, and
+      then enters Trusty to handle them.
+
+    properties:
+      compatible:
+        const: android,trusty-irq-v1
+
+      ipi-range:
+        $ref: /schemas/types.yaml#/definitions/uint32-array
+        items:
+          - description: First inter-processor interrupt of Trusty
+          - description: Last inter-processor interrupt of Trusty
+          - description: Software generated interrupt that the first one uses
+
+    required:
+      - compatible
+
+    additionalProperties: false
+
+  log:
+    type: object
+    description: The log of Trusty.
+
+    properties:
+      compatible:
+        const: android,trusty-log-v1
+
+    required:
+      - compatible
+
+    additionalProperties: false
+
+  virtio:
+    type: object
+    description: The virtio devices of Trusty.
+
+    properties:
+      compatible:
+        const: android,trusty-virtio-v1
+
+    required:
+      - compatible
+
+    additionalProperties: false
+
+required:
+  - compatible
+
+additionalProperties: false
+
+examples:
+  - |
+    trusty {
+        compatible = "android,trusty-smc-v1";
+
+        irq {
+            compatible = "android,trusty-irq-v1";
+            ipi-range = <8 15 8>;
+        };
+
+        log {
+            compatible = "android,trusty-log-v1";
+        };
+
+        virtio {
+            compatible = "android,trusty-virtio-v1";
+        };
+    };
