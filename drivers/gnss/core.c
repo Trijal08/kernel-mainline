@@ -27,8 +27,19 @@
 static DEFINE_IDA(gnss_minors);
 static dev_t gnss_first;
 
-/* FIFO size must be a power of two */
-#define GNSS_READ_FIFO_SIZE	4096
+/*
+ * FIFO size must be a power of two.
+ *
+ * kfifo_in() takes what fits and reports the rest, and a driver has nowhere to
+ * put what did not go in, so whatever overflows is a hole in the middle of the
+ * receiver's byte stream -- which costs user space the stream's framing, not
+ * just a record.  The headroom therefore has to cover the largest burst a
+ * driver delivers times however long the reader can be kept off the CPU: the
+ * KEPLER driver hands over up to 2K at a time from a threaded interrupt that
+ * runs at realtime priority, so the old two-burst margin could be spent
+ * before an ordinary-priority reader ran at all.
+ */
+#define GNSS_READ_FIFO_SIZE	32768
 #define GNSS_WRITE_BUF_SIZE	1024
 
 #define to_gnss_device(d) container_of((d), struct gnss_device, dev)
