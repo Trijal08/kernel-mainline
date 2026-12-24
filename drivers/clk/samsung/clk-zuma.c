@@ -20,6 +20,7 @@
 
 #define CLKS_NR_TOP	(CLK_GOUT_CMU_TPU_TPUCTL + 1)
 #define CLKS_NR_APM	(CLK_APM_PLL_DIV16_APM + 1)
+#define CLKS_NR_DPU	(CLK_MOUT_DPU_DSIM_USER + 1)
 #define CLKS_NR_HSI0	(CLK_GOUT_HSI0_USI4 + 1)
 #define CLKS_NR_HSI2	(CLK_GOUT_HSI2_SR_HCI_SW_RST_PULSE_CLK + 1)
 #define CLKS_NR_MISC	(CLK_GOUT_MISC_XIU_D0_MISC_ACLK + 1)
@@ -2140,6 +2141,131 @@ static void __init zuma_cmu_apm_init(struct device_node *np)
 
 CLK_OF_DECLARE(zuma_cmu_apm, "google,zuma-cmu-apm",
 	       zuma_cmu_apm_init);
+
+/* Register offset definitions for CMU_DPUB (0x19400000) */
+#define PLL_CON0_MUX_CLKCMU_DPUB_DSIM_USER					0x0600
+#define PLL_CON1_MUX_CLKCMU_DPUB_DSIM_USER					0x0604
+#define PLL_CON0_MUX_CLKCMU_DPUB_NOC_USER					0x0610
+#define PLL_CON1_MUX_CLKCMU_DPUB_NOC_USER					0x0614
+#define DPUB_CMU_DPUB_CONTROLLER_OPTION					0x0800
+#define CLK_CON_DIV_DIV_CLK_DPUB_NOCP						0x1800
+#define CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_CMU_DPUB_IPCLKPORT_PCLK		0x2004
+#define CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_ALVCLK_DSIM0		0x2008
+#define CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_ALVCLK_DSIM1		0x200c
+#define CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_OSCCLK_DSIM0		0x2010
+#define CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_OSCCLK_DSIM1		0x2014
+#define CLK_CON_GAT_GOUT_BLK_DPUB_UID_AD_APB_DECON_MAIN_IPCLKPORT_PCLKM	0x2028
+#define CLK_CON_GAT_GOUT_BLK_DPUB_UID_DPUB_IPCLKPORT_ACLK_DECON		0x202c
+#define CLK_CON_GAT_GOUT_BLK_DPUB_UID_RSTNSYNC_CLK_DPUB_OSCCLK_IPCLKPORT_CLK	0x2040
+#define CLK_CON_GAT_GOUT_BLK_DPUB_UID_SYSREG_DPUB_IPCLKPORT_PCLK		0x2044
+#define QCH_CON_SYSREG_DPUB_QCH							0x30f0
+
+#define QCH_CON_DPUB_CMU_DPUB_QCH	0x3060
+#define QCH_CON_DPUB_QCH	0x3064
+#define QCH_CON_DPUB_QCH_ALV_DSIM0	0x3068
+#define QCH_CON_DPUB_QCH_ALV_DSIM1	0x306c
+#define QCH_CON_DPUB_QCH_OSC_DSIM0	0x3070
+#define QCH_CON_DPUB_QCH_OSC_DSIM1	0x3074
+#define QCH_CON_D_TZPC_DPUB_QCH	0x3078
+#define QCH_CON_GPC_DPUB_QCH	0x307c
+#define QCH_CON_SLH_AXI_MI_P_DPUB_QCH	0x30ec
+
+/*
+ * Lost while the power domain is off. The gates are not here, because the
+ * hardware controls them.
+ */
+static const unsigned long dpu_clk_regs[] __initconst = {
+	CLK_CON_DIV_DIV_CLK_DPUB_NOCP,
+	PLL_CON0_MUX_CLKCMU_DPUB_DSIM_USER,
+	PLL_CON0_MUX_CLKCMU_DPUB_NOC_USER,
+	QCH_CON_DPUB_CMU_DPUB_QCH,
+	QCH_CON_DPUB_QCH,
+	QCH_CON_DPUB_QCH_ALV_DSIM0,
+	QCH_CON_DPUB_QCH_ALV_DSIM1,
+	QCH_CON_DPUB_QCH_OSC_DSIM0,
+	QCH_CON_DPUB_QCH_OSC_DSIM1,
+	QCH_CON_D_TZPC_DPUB_QCH,
+	QCH_CON_GPC_DPUB_QCH,
+	QCH_CON_SLH_AXI_MI_P_DPUB_QCH,
+	QCH_CON_SYSREG_DPUB_QCH,
+	DPUB_CMU_DPUB_CONTROLLER_OPTION,
+};
+
+/* List of parent clocks for CMU_DPUB */
+PNAME(mout_dpu_bus_user_p)	= { "oscclk", "bus" };
+PNAME(mout_dpu_dsim_user_p)	= { "oscclk", "dsim" };
+
+static const struct samsung_mux_clock dpu_mux_clks[] __initconst = {
+	MUX(CLK_MOUT_DPU_BUS_USER, "mout_dpu_bus_user",
+	    mout_dpu_bus_user_p, PLL_CON0_MUX_CLKCMU_DPUB_NOC_USER, 4, 1),
+	MUX(CLK_MOUT_DPU_DSIM_USER, "mout_dpu_dsim_user",
+	    mout_dpu_dsim_user_p, PLL_CON0_MUX_CLKCMU_DPUB_DSIM_USER, 4, 1),
+};
+
+static const struct samsung_div_clock dpu_div_clks[] __initconst = {
+	DIV(CLK_DOUT_DPU_BUSP, "dout_dpu_busp", "mout_dpu_bus_user",
+	    CLK_CON_DIV_DIV_CLK_DPUB_NOCP, 0, 3),
+};
+
+/* Only the clocks of DPUB are needed */
+static const struct samsung_fixed_factor_clock dpu_ffactor_clks[] __initconst = {
+	FFACTOR(CLK_GOUT_DPU_DECON0_ECLK, "gout_dpu_decon0_eclk",
+		"gout_dpu_dsim0_oscclk", 1, 1, 0),
+	FFACTOR(CLK_GOUT_DPU_DECON0_VCLK, "gout_dpu_decon0_vclk",
+		"gout_dpu_dsim0_alvclk", 1, 1, 0),
+};
+
+static const struct samsung_gate_clock dpu_gate_clks[] __initconst = {
+	GATE(CLK_GOUT_DPU_PCLK, "gout_dpu_dpu_pclk", "dout_dpu_busp",
+	     CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_CMU_DPUB_IPCLKPORT_PCLK, 21, 0,
+	     0),
+	GATE(CLK_GOUT_DPU_CLK_DPU_OSCCLK_CLK, "gout_dpu_clk_dpu_oscclk_clk",
+	     "oscclk",
+	     CLK_CON_GAT_GOUT_BLK_DPUB_UID_RSTNSYNC_CLK_DPUB_OSCCLK_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_DPU_SYSREG_DPU_PCLK, "gout_dpu_sysreg_dpu_pclk",
+	     "dout_dpu_busp",
+	     CLK_CON_GAT_GOUT_BLK_DPUB_UID_SYSREG_DPUB_IPCLKPORT_PCLK, 21, 0,
+	     0),
+	GATE(CLK_GOUT_DPU_DECON0_ACLK, "gout_dpu_decon0_aclk",
+	     "mout_dpu_bus_user",
+	     CLK_CON_GAT_GOUT_BLK_DPUB_UID_DPUB_IPCLKPORT_ACLK_DECON, 21, 0, 0),
+	GATE(CLK_GOUT_DPU_DSIM0_ALVCLK, "gout_dpu_dsim0_alvclk",
+	     "mout_dpu_dsim_user",
+	     CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_ALVCLK_DSIM0, 21, 0,
+	     0),
+	GATE(CLK_GOUT_DPU_DSIM0_OSCCLK, "gout_dpu_dsim0_oscclk", "oscclk",
+	     CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_OSCCLK_DSIM0, 21, 0,
+	     0),
+	GATE(CLK_GOUT_DPU_DSIM1_ALVCLK, "gout_dpu_dsim1_alvclk",
+	     "mout_dpu_dsim_user",
+	     CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_ALVCLK_DSIM1, 21, 0,
+	     0),
+	GATE(CLK_GOUT_DPU_DSIM1_OSCCLK, "gout_dpu_dsim1_oscclk", "oscclk",
+	     CLK_CON_GAT_CLK_BLK_DPUB_UID_DPUB_IPCLKPORT_OSCCLK_DSIM1, 21, 0,
+	     0),
+};
+
+static const struct samsung_cmu_info dpu_cmu_info __initconst = {
+	.mux_clks		= dpu_mux_clks,
+	.nr_mux_clks		= ARRAY_SIZE(dpu_mux_clks),
+	.div_clks		= dpu_div_clks,
+	.nr_div_clks		= ARRAY_SIZE(dpu_div_clks),
+	.fixed_factor_clks	= dpu_ffactor_clks,
+	.nr_fixed_factor_clks	= ARRAY_SIZE(dpu_ffactor_clks),
+	.gate_clks		= dpu_gate_clks,
+	.nr_gate_clks		= ARRAY_SIZE(dpu_gate_clks),
+	.nr_clk_ids		= CLKS_NR_DPU,
+	.clk_regs		= dpu_clk_regs,
+	.nr_clk_regs		= ARRAY_SIZE(dpu_clk_regs),
+	.sysreg_clk_regs	= drcg_memclk_sysreg,
+	.nr_sysreg_clk_regs	= ARRAY_SIZE(drcg_memclk_sysreg),
+	.clk_name		= "bus",
+	.auto_clock_gate	= true,
+	.gate_dbg_offset	= ZUMA_GATE_DBG_OFFSET,
+	.option_offset		= DPUB_CMU_DPUB_CONTROLLER_OPTION,
+	.drcg_offset		= ZUMA_DRCG_EN_OFFSET,
+};
 
 /* Register offset definitions for CMU_HSI0 (0x11000000) */
 #define PLL_LOCKTIME_PLL_USB								0x0000
@@ -4828,6 +4954,9 @@ static int __init zuma_cmu_probe(struct platform_device *pdev)
 
 static const struct of_device_id zuma_cmu_of_match[] = {
 	{
+		.compatible = "google,zumapro-cmu-dpu",
+		.data = &dpu_cmu_info,
+	}, {
 		.compatible = "google,zumapro-cmu-hsi0",
 		.data = &hsi0_cmu_info,
 	}, {
