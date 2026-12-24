@@ -415,15 +415,18 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 			break;
 
 		pos = s5xxx_ring_copy_from(ring, tail, &hdr, sizeof(hdr));
-		if (le16_to_cpu(hdr.sync) != S5XXX_FRAME_SYNC) {
+		len = le16_to_cpu(hdr.len);
+		/* Waiting for the rest of a frame that can't be would never end */
+		if (le16_to_cpu(hdr.sync) != S5XXX_FRAME_SYNC ||
+		    len < sizeof(hdr) ||
+		    ALIGN(len, S5XXX_FRAME_ALIGN) >= size) {
 			dev_err_ratelimited(dev, "invalid frame, dropping %u bytes\n",
 					    avail);
 			tail = head;
 			break;
 		}
 
-		len = le16_to_cpu(hdr.len);
-		if (len < sizeof(hdr) || ALIGN(len, S5XXX_FRAME_ALIGN) > avail)
+		if (ALIGN(len, S5XXX_FRAME_ALIGN) > avail)
 			break;
 		tail = (tail + ALIGN(len, S5XXX_FRAME_ALIGN)) % size;
 
