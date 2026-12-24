@@ -76,8 +76,11 @@ static int pwrseq_s5400_power_cycle(struct pwrseq_s5400_ctx *ctx)
 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
 	fsleep(10 * USEC_PER_MSEC);
 	ret = pwrseq_s5400_clkbuf_init(ctx);
-	if (ret)
+	if (ret) {
+		/* Not with its power on and half of its resets released */
+		pwrseq_s5400_power_off(ctx);
 		return ret;
+	}
 	gpiod_set_value_cansleep(ctx->warm_reset_gpio, 0);
 
 	/* The boot ROM needs this long to bring its PCIe link up */
