@@ -72,7 +72,7 @@ static irqreturn_t s5xxx_irq(int irq, void *data)
 		return IRQ_HANDLED;
 
 	if (msg & S5XXX_MSG_CMD)
-		set_bit(FIELD_GET(S5XXX_MSG_CMD_MASK, msg), &sm->irq_cmds);
+		set_bit(FIELD_GET(S5XXX_MSG_CMD_MASK, msg), sm->irq_cmds);
 	else
 		atomic_or(msg, &sm->irq_msgs);
 
@@ -107,12 +107,12 @@ static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 	struct s5xxx_modem *sm = data;
 	u32 msgs = atomic_xchg(&sm->irq_msgs, 0);
 
-	if (test_and_clear_bit(S5XXX_CMD_INIT_START, &sm->irq_cmds))
+	if (test_and_clear_bit(S5XXX_CMD_INIT_START, sm->irq_cmds))
 		s5xxx_handle_init_start(sm);
-	if (test_and_clear_bit(S5XXX_CMD_PHONE_START, &sm->irq_cmds))
+	if (test_and_clear_bit(S5XXX_CMD_PHONE_START, sm->irq_cmds))
 		s5xxx_handle_phone_start(sm);
-	if (test_and_clear_bit(S5XXX_CMD_CRASH_RESET, &sm->irq_cmds) ||
-	    test_and_clear_bit(S5XXX_CMD_CRASH_EXIT, &sm->irq_cmds))
+	if (test_and_clear_bit(S5XXX_CMD_CRASH_RESET, sm->irq_cmds) ||
+	    test_and_clear_bit(S5XXX_CMD_CRASH_EXIT, sm->irq_cmds))
 		s5xxx_crashed(sm);
 
 	if (msgs && s5xxx_is_ready(sm)) {
@@ -138,7 +138,7 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 	WRITE_ONCE(sm->state, S5XXX_STATE_BOOT);
 	reinit_completion(&sm->started);
 	reinit_completion(&sm->opened);
-	sm->irq_cmds = 0;
+	bitmap_zero(sm->irq_cmds, S5XXX_MSG_CMD_MASK + 1);
 	atomic_set(&sm->irq_msgs, 0);
 	s5xxx_pm_reset(sm);
 	enable_irq(pci_irq_vector(sm->pdev, 0));
