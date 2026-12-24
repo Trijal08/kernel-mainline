@@ -1617,6 +1617,11 @@ int becore_geometry_apply(struct becore_device *becore,
 		return ret;
 
 	becore->array = *array;
+	/* The surfaces are sized from the other two */
+	if (becore_raster_equal(chain, &becore->chain) &&
+	    becore_raster_equal(scaled, &becore->scaled))
+		return 0;
+
 	becore->chain = *chain;
 	becore->scaled = *scaled;
 	becore_free_surfaces(becore);

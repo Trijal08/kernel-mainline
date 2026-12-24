@@ -118,6 +118,19 @@ static int becore_input_format(struct becore_device *becore,
 	return 0;
 }
 
+/* The chain a picture is made with from an array, or the one that always works */
+static void becore_video_chain(const struct becore_raster *array,
+			       const struct becore_raster *scaled,
+			       struct becore_raster *chain)
+{
+	if (!becore_chain_for_output(scaled, array, chain) &&
+	    !becore_geometry_ratios(NULL, array, chain, scaled))
+		return;
+
+	chain->width = BECORE_CHAIN_WIDTH;
+	chain->height = BECORE_CHAIN_HEIGHT;
+}
+
 /*
  * Take the producer's mosaic and the raster it sends them on, or keep what the
  * driver already has if there is no producer to ask -- which is the offline
@@ -149,13 +162,15 @@ static int becore_input_format(struct becore_device *becore,
  * rather than the whole allocation it was handed; staging the allocation and
  * relaxing this to a bound is the combination that accepts a producer here and
  * then refuses every frame it sends, which is far worse than either.
+ *
+ * The chain follows from the two ends it is between: the raster and the capture
+ * node's format.
  */
 static int becore_latch_input_format(struct becore_device *becore)
 {
 	struct v4l2_mbus_framefmt format;
 	struct becore_raster array;
-	struct becore_strip strip;
-	struct becore_rect crop;
+	struct becore_raster chain;
 	int ret;
 
 	lockdep_assert_held(&becore->lock);
@@ -175,56 +190,23 @@ static int becore_latch_input_format(struct becore_device *becore)
 
 	array.width = format.width;
 	array.height = format.height;
-	ret = becore_raster_validate(becore->dev, "array", &array,
-				     BECORE_ARRAY_EXTENT_MAX);
-	if (ret)
-		return ret;
-	ret = becore_input_profiles_validate(becore->dev, &array);
-	if (ret)
-		return ret;
-	/*
-	 * Fits, not equals.  The slots are allocated once, for one layout of
-	 * the board's whole array, and a producer that reads out smaller than
-	 * the array lays out in fewer bytes -- which is a slot with room to
-	 * spare rather than a mismatch.  Larger is still refused, because that
-	 * is the producer writing past the allocation.
-	 */
-	if (becore_input_allocation_size(&array) >
-	    becore->input_capacity) {
-		dev_err(becore->dev,
-			"producer sends %ux%u, which lays out in %zu bytes a slot where the slots are %zu\n",
-			array.width, array.height,
-			becore_input_allocation_size(&array),
-			becore->input_capacity);
-		return -ENOSPC;
-	}
+	becore_video_chain(&array, &becore->format, &chain);
 	/* The format may have been set for a wider array than this one */
-	if (becore->scaled.width >
-	    becore_chain_picture(&array, &becore->chain).width) {
+	if (becore->format.width > becore_chain_picture(&array, &chain).width) {
 		dev_err(becore->dev, "%ux%u is too small for a picture of %ux%u\n",
 			array.width, array.height,
-			becore->scaled.width, becore->scaled.height);
-		return -EINVAL;
+			becore->format.width, becore->format.height);
+		return -EPIPE;
 	}
-	/* A wide array's chain was made for its strips, and only for them */
-	ret = becore_strip_layout(&array, &becore->chain, &becore->scaled, 0,
-				  &strip);
-	if (!ret)
-		ret = becore_rgbp_crop(&strip.array, NULL, &becore->chain, &crop);
-	if (ret) {
-		dev_err(becore->dev,
-			"no crop of %ux%u reaches the %ux%u chain\n",
-			array.width, array.height,
-			becore->chain.width, becore->chain.height);
+	ret = becore_geometry_apply(becore, &array, &chain, &becore->format);
+	if (ret)
 		return ret;
-	}
 
 	becore->input_code = format.code;
 	becore->active_input_profile = becore_live_input_profile(&array);
-	becore->array = array;
 	/*
 	 * And what a frame the producer hands over will be stamped with, which
-	 * is why this is unwound with the other two when a stream does not
+	 * is why this is unwound with the mosaic when a stream does not
 	 * start.  The check above is a length -- it is the only thing this
 	 * driver can hold a pad's raster to -- and a length does not
 	 * distinguish two array widths inside one 256-column bucket.  So the
@@ -682,7 +664,7 @@ static int becore_queue_setup(struct vb2_queue *q, unsigned int *nbufs,
 	struct becore_device *becore = vb2_get_drv_priv(q);
 	struct v4l2_pix_format pix;
 
-	becore_video_fill_pix(&becore->scaled, &pix);
+	becore_video_fill_pix(&becore->format, &pix);
 	if (*nplanes) {
 		if (*nplanes != 1 || sizes[0] < pix.sizeimage)
 			return -EINVAL;
@@ -701,7 +683,7 @@ static int becore_buf_prepare(struct vb2_buffer *vb)
 	struct v4l2_pix_format pix;
 	dma_addr_t dma;
 
-	becore_video_fill_pix(&becore->scaled, &pix);
+	becore_video_fill_pix(&becore->format, &pix);
 	if (vb2_plane_size(vb, 0) < pix.sizeimage)
 		return -EINVAL;
 
@@ -713,7 +695,7 @@ static int becore_buf_prepare(struct vb2_buffer *vb)
 	 */
 	dma = vb2_dma_contig_plane_dma_addr(vb, 0);
 	if (!dma || upper_32_bits(dma) ||
-	    upper_32_bits(dma + becore_mcsc_output_active_size(&becore->scaled) - 1)) {
+	    upper_32_bits(dma + becore_mcsc_output_active_size(&becore->format) - 1)) {
 		dev_err_ratelimited(becore->dev,
 				    "buffer at %pad is outside 32-bit DMA\n",
 				    &dma);
@@ -756,13 +738,11 @@ static int becore_start_streaming(struct vb2_queue *q, unsigned int count)
 	struct becore_device *becore = vb2_get_drv_priv(q);
 	struct exynos_becore_input_stream_config stream_config;
 	struct exynos_becore_input *input;
-	struct becore_raster was_array;
 	struct becore_raster was_producer_array;
 	u32 was_code;
 	int ret;
 
 	mutex_lock(&becore->lock);
-	was_array = becore->array;
 	was_producer_array = becore->producer_array;
 	was_code = becore->input_code;
 	if (becore->video_streaming || becore->running) {
@@ -829,15 +809,11 @@ static int becore_start_streaming(struct vb2_queue *q, unsigned int count)
 		becore->video_streaming = false;
 		/*
 		 * The producer refused, so nothing it said about the frame it
-		 * sends was ever acted on -- and today refusing is what it does
-		 * for every raster but one, because the program that writes a
-		 * slot is a captured PDMA recipe selected by exactly matching
-		 * its source pad. Leaving what was latched behind would let the
-		 * offline loop, which has no producer to disagree with, encode
-		 * a geometry no frame was ever taken at, in a phase no sensor
-		 * read out.
+		 * sends was ever acted on.  Leaving its mosaic behind would let
+		 * the offline loop, which has no producer to disagree with,
+		 * encode in a phase no sensor read out.  The geometry stays: its
+		 * rasters fit each other and the surfaces.
 		 */
-		becore->array = was_array;
 		becore->producer_array = was_producer_array;
 		becore->input_code = was_code;
 		becore_stream_power_put(becore);
@@ -855,7 +831,6 @@ static int becore_start_streaming(struct vb2_queue *q, unsigned int count)
 		becore->producer_streaming = true;
 	} else {
 		/* The producer went away under the dropped lock; same rule. */
-		becore->array = was_array;
 		becore->producer_array = was_producer_array;
 		becore->input_code = was_code;
 		ret = -ENODEV;
@@ -894,13 +869,11 @@ static int becore_start_streaming(struct vb2_queue *q, unsigned int count)
 
 unlock:
 	/*
-	 * Nothing was proven at what was latched, so none of it persists. The
-	 * mosaic matters here as much as the raster: its one reader is the
-	 * demosaic's phase, the offline loop never re-latches, and a phase left
-	 * behind by a stream that never started is a picture with its colours
-	 * swapped and nothing saying so.
+	 * Nothing was proven at what the producer sends, so it does not
+	 * persist. The mosaic's one reader is the demosaic's phase, the offline
+	 * loop never re-latches, and a phase left behind by a stream that never
+	 * started is a picture with its colours swapped and nothing saying so.
 	 */
-	becore->array = was_array;
 	becore->producer_array = was_producer_array;
 	becore->input_code = was_code;
 	mutex_unlock(&becore->lock);
@@ -978,7 +951,7 @@ static int becore_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct becore_device *becore = video_drvdata(file);
 
-	becore_video_fill_pix(&becore->scaled, &f->fmt.pix);
+	becore_video_fill_pix(&becore->format, &f->fmt.pix);
 
 	return 0;
 }
@@ -1026,77 +999,47 @@ static u32 becore_video_clamp(u32 want, u32 chain)
 		       ALIGN_DOWN(chain, 2));
 }
 
-static void becore_video_negotiate(struct becore_device *becore,
-				   struct becore_raster *scaled,
-				   struct becore_raster *array,
-				   struct becore_raster *chain)
+/*
+ * The answer is the same whatever the producer is set to: a format belongs to
+ * this node, and whether the two fit is for the start of a stream to check. So
+ * the array is the one a sensor sends that fills the back end, or the wide one
+ * for a picture that needs it.
+ */
+static void becore_video_negotiate(struct becore_raster *scaled)
 {
-	struct v4l2_mbus_framefmt format;
-	struct becore_raster derived;
+	struct becore_raster array = {
+		.width = BECORE_ARRAY_WIDTH,
+		.height = BECORE_ARRAY_HEIGHT,
+	};
 	struct becore_raster candidate;
 	struct becore_raster picture;
+	struct becore_raster chain;
 
-	/*
-	 * The fallback is the compiled-in box, and deliberately not the chain
-	 * in force.  Keeping what is there would buy nothing -- `S_FMT`
-	 * replaces the chain either way -- and what is there is not this
-	 * node's to trust: the debugfs geometry file sets one for the offline
-	 * loop and is bounded only by what the *hardware* accepts.  An 8x8
-	 * chain set there would invert the clamp below, and a clamp with its
-	 * bounds the wrong way round returns the ceiling, so this node would
-	 * answer 8x8 while its size enumeration promises thirty-two.  The box
-	 * is the one chain that always works.
-	 */
-	chain->width = BECORE_CHAIN_WIDTH;
-	chain->height = BECORE_CHAIN_HEIGHT;
-
-	/*
-	 * The array the next stream will be read from, which the producer's pad
-	 * says before the stream does: a sensor's fast modes are smaller, and
-	 * the chain follows them.
-	 */
-	*array = becore->array;
-	if (!becore_input_format(becore, &format) && format.width && format.height) {
-		array->width = format.width;
-		array->height = format.height;
-	}
-	/* A picture larger than that will not come from the mode it is in now */
-	if (array->width < scaled->width || array->height < scaled->height) {
-		bool wide = scaled->width > BECORE_CHAIN_WIDTH;
-
-		array->width = wide ? BECORE_WIDE_ARRAY_WIDTH : BECORE_ARRAY_WIDTH;
-		array->height = wide ? BECORE_WIDE_ARRAY_HEIGHT : BECORE_ARRAY_HEIGHT;
+	if (scaled->width > array.width) {
+		array.width = BECORE_WIDE_ARRAY_WIDTH;
+		array.height = BECORE_WIDE_ARRAY_HEIGHT;
 	}
 
 	/*
-	 * And a derived chain is taken only if the *pair* it makes is one
-	 * %VIDIOC_S_FMT would accept.  Deriving it is arithmetic; whether it
-	 * works with an output is three ratio checks, and running the same
-	 * function the set runs is what stops `TRY_FMT` reporting a size
-	 * `S_FMT` then rejects -- by construction rather than by this
-	 * function's author having worked out which of the three binds.
-	 *
 	 * The candidate is clamped before it is checked, because the clamped
 	 * one is what would be used: DJAG's ratio is the chain over the
 	 * *output*, so checking the unclamped request would be checking a
 	 * geometry nobody was going to run.
 	 */
-	if (!becore_chain_for_output(scaled, array, &derived)) {
-		picture = becore_chain_picture(array, &derived);
+	if (!becore_chain_for_output(scaled, &array, &chain)) {
+		picture = becore_chain_picture(&array, &chain);
 		candidate.width = becore_video_clamp(scaled->width,
 						     picture.width);
 		candidate.height = becore_video_clamp(scaled->height,
 						      picture.height);
-		if (!becore_geometry_ratios(NULL, array, &derived,
-					    &candidate)) {
-			*chain = derived;
+		if (!becore_geometry_ratios(NULL, &array, &chain, &candidate)) {
 			*scaled = candidate;
 			return;
 		}
 	}
 
-	scaled->width = becore_video_clamp(scaled->width, chain->width);
-	scaled->height = becore_video_clamp(scaled->height, chain->height);
+	scaled->width = becore_video_clamp(scaled->width, BECORE_CHAIN_WIDTH);
+	scaled->height = becore_video_clamp(scaled->height, BECORE_CHAIN_HEIGHT);
 }
 
 /*
@@ -1155,6 +1098,9 @@ static int becore_g_selection(struct file *file, void *priv,
 			      struct v4l2_selection *sel)
 {
 	struct becore_device *becore = video_drvdata(file);
+	struct v4l2_mbus_framefmt format;
+	struct becore_raster array;
+	struct becore_raster chain;
 	struct becore_strip strip;
 	struct becore_rect crop;
 	int ret = 0;
@@ -1169,13 +1115,20 @@ static int becore_g_selection(struct file *file, void *priv,
 	 * writer that does not go through the video device stays covered.
 	 */
 	mutex_lock(&becore->lock);
+	/* What the next stream will run with, or this one does */
+	array = becore->array;
+	if (!becore_input_format(becore, &format)) {
+		array.width = format.width;
+		array.height = format.height;
+	}
+	becore_video_chain(&array, &becore->format, &chain);
 	switch (sel->target) {
 	case V4L2_SEL_TGT_CROP_BOUNDS:
 	case V4L2_SEL_TGT_CROP_DEFAULT:
 		sel->r.left = 0;
 		sel->r.top = 0;
-		sel->r.width = becore->array.width;
-		sel->r.height = becore->array.height;
+		sel->r.width = array.width;
+		sel->r.height = array.height;
 		break;
 	case V4L2_SEL_TGT_CROP:
 		/*
@@ -1186,20 +1139,19 @@ static int becore_g_selection(struct file *file, void *priv,
 		 * becore_rgbp_crop() returns, because %ERANGE is a set-side
 		 * answer about @flags.
 		 */
-		if (becore_strip_layout(&becore->array, &becore->chain,
-					&becore->scaled, 0, &strip) ||
+		if (becore_strip_layout(&array, &chain, &becore->format, 0,
+					&strip) ||
 		    becore_rgbp_crop(&strip.array,
-				     becore_strip_count(&becore->array) > 1 ?
+				     becore_strip_count(&array) > 1 ?
 				     &strip.window : becore_crop_window(becore),
-				     &becore->chain, &crop)) {
+				     &chain, &crop)) {
 			ret = -EINVAL;
 			break;
 		}
 		/* The strips are side by side, so together they are wider */
 		crop.x += strip.array_x;
-		if (becore_strip_count(&becore->array) > 1)
-			crop.width = becore_chain_picture(&becore->array,
-							  &becore->chain).width;
+		if (becore_strip_count(&array) > 1)
+			crop.width = becore_chain_picture(&array, &chain).width;
 		sel->r.left = crop.x;
 		sel->r.top = crop.y;
 		sel->r.width = crop.width;
@@ -1211,8 +1163,8 @@ static int becore_g_selection(struct file *file, void *priv,
 	case V4L2_SEL_TGT_COMPOSE_PADDED:
 		sel->r.left = 0;
 		sel->r.top = 0;
-		sel->r.width = becore->scaled.width;
-		sel->r.height = becore->scaled.height;
+		sel->r.width = becore->format.width;
+		sel->r.height = becore->format.height;
 		break;
 	default:
 		ret = -EINVAL;
@@ -1225,14 +1177,12 @@ static int becore_g_selection(struct file *file, void *priv,
 
 static int becore_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 {
-	struct becore_device *becore = video_drvdata(file);
 	struct becore_raster scaled = {
 		.width = f->fmt.pix.width,
 		.height = f->fmt.pix.height,
 	};
-	struct becore_raster array, chain;
 
-	becore_video_negotiate(becore, &scaled, &array, &chain);
+	becore_video_negotiate(&scaled);
 	becore_video_fill_pix(&scaled, &f->fmt.pix);
 
 	return 0;
@@ -1241,61 +1191,24 @@ static int becore_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 /*
  * The scaled raster is what a consumer chooses, and the chain comes with it.
  *
- * The array stays where it is -- it is the producer's, not this node's. The
- * chain is derived, because it is the only thing that decides the output's
- * aspect ratio and a consumer that asks for 16:9 is asking for 16:9 rather
- * than for a squeezed 4:3. What that changes with it is the field of view:
- * becore_rgbp_crop() narrows the array to the chain's shape, so a 16:9 request
- * is a 16:9 *crop* of the sensor and not a letterbox of the whole of it. That
- * is a choice this driver makes on the consumer's behalf and states here;
- * nothing in this interface lets the two be separated yet.
- *
- * Reallocating the surfaces is the part that can fail, and
- * becore_geometry_apply() is what puts the previous rasters back if it does. A
- * request the clamp already satisfied can still be refused there -- the DJAG
- * and binning ratio checks are exact where the clamp is a bound -- so the
- * return value matters and the format is only reported back once it has been
- * applied.
+ * The chain is derived when a stream starts, because it is the only thing that
+ * decides the output's aspect ratio and a consumer that asks for 16:9 is asking
+ * for 16:9 rather than for a squeezed 4:3. What that changes with it is the
+ * field of view: becore_rgbp_crop() narrows the array to the chain's shape, so
+ * a 16:9 request is a 16:9 *crop* of the sensor and not a letterbox of the
+ * whole of it. That is a choice this driver makes on the consumer's behalf and
+ * states here; nothing in this interface lets the two be separated yet.
  */
 static int becore_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct becore_device *becore = video_drvdata(file);
-	struct becore_raster scaled = {
-		.width = f->fmt.pix.width,
-		.height = f->fmt.pix.height,
-	};
-	struct becore_raster array, chain;
-	int ret;
 
 	if (vb2_is_busy(&becore->queue))
 		return -EBUSY;
 
-	becore_video_negotiate(becore, &scaled, &array, &chain);
-
-	/*
-	 * @video_lock is already held: it is the video device's own, so the
-	 * queue cannot start streaming underneath this.  What it does not cover
-	 * is the offline loop, which runs frames of its own through the same
-	 * surfaces -- so the same guards the debugfs geometry file uses apply
-	 * here, and for the same reason.
-	 */
-	mutex_lock(&becore->lock);
-	if (becore->reset_failed || becore->output_quarantined)
-		ret = -EIO;
-	else if (becore->running || becore->video_streaming)
-		ret = -EBUSY;
-	else if (scaled.width == becore->scaled.width &&
-		 scaled.height == becore->scaled.height &&
-		 chain.width == becore->chain.width &&
-		 chain.height == becore->chain.height)
-		ret = 0;
-	else
-		ret = becore_geometry_apply(becore, &array, &chain, &scaled);
-	mutex_unlock(&becore->lock);
-	if (ret)
-		return ret;
-
-	becore_video_fill_pix(&becore->scaled, &f->fmt.pix);
+	becore_try_fmt(file, priv, f);
+	becore->format.width = f->fmt.pix.width;
+	becore->format.height = f->fmt.pix.height;
 
 	return 0;
 }
