@@ -27,6 +27,7 @@ properties:
           - google,zumapro-cmu-hsi0
           - google,zuma-cmu-hsi1
           - google,zuma-cmu-hsi2
+          - google,zumapro-cmu-mfc
           - google,zuma-cmu-misc
           - google,zuma-cmu-peric0
           - google,zuma-cmu-peric1
@@ -192,6 +193,24 @@ allOf:
             - const: pcie
             - const: ufs
             - const: mmc
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: google,zumapro-cmu-mfc
+
+    then:
+      properties:
+        clocks:
+          items:
+            - description: External reference clock (24.576 MHz)
+            - description: Video codec clock (from CMU_TOP)
+
+        clock-names:
+          items:
+            - const: oscclk
+            - const: bus
 
   - if:
       properties:
