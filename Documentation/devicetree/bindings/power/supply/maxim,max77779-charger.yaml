@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/maxim,max77779-charger.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Maxim Integrated MAX77779 battery charger
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  This is a part of the MAX77779 PMIC, see
+  Documentation/devicetree/bindings/mfd/maxim,max77779.yaml.
+
+allOf:
+  - $ref: power-supply.yaml#
+
+properties:
+  compatible:
+    const: maxim,max77779-charger
+
+  monitored-battery: true
+
+  fuel-gauge:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The fuel gauge that measures the temperature of the battery.
+
+required:
+  - compatible
+
+unevaluatedProperties: false
