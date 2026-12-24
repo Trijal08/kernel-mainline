@@ -907,21 +907,27 @@ static int vidioc_decoder_cmd(struct file *file, void *priv,
 	if (ret)
 		return ret;
 
+	/* A drain needs both queues; until then the command is a no-op. */
+	if (!vb2_is_streaming(&ctx->vq_src) || !vb2_is_streaming(&ctx->vq_dst))
+		return 0;
+
+	spin_lock_irqsave(&dev->irqlock, flags);
+	if (ctx->draining) {
+		spin_unlock_irqrestore(&dev->irqlock, flags);
+		return -EBUSY;
+	}
 	switch (cmd->cmd) {
 	case V4L2_DEC_CMD_STOP:
-		if (!vb2_is_streaming(&ctx->vq_src))
-			return 0;
-
-		spin_lock_irqsave(&dev->irqlock, flags);
+		ctx->draining = true;
 		if (list_empty(&ctx->src_queue)) {
-			mfc_err("EOS: empty src queue, entering finishing state");
+			mfc_debug(2, "EOS: empty src queue, entering finishing state\n");
 			ctx->state = MFCINST_FINISHING;
 			if (s5p_mfc_ctx_ready(ctx))
 				set_work_bit_irqsave(ctx);
 			spin_unlock_irqrestore(&dev->irqlock, flags);
 			s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
 		} else {
-			mfc_err("EOS: marking last buffer of stream");
+			mfc_debug(2, "EOS: marking last buffer of stream\n");
 			buf = list_entry(ctx->src_queue.prev,
 						struct s5p_mfc_buf, list);
 			if (buf->flags & MFC_BUF_FLAG_USED)
@@ -932,22 +938,16 @@ static int vidioc_decoder_cmd(struct file *file, void *priv,
 		}
 		break;
 	case V4L2_DEC_CMD_START:
-		if (!vb2_is_streaming(&ctx->vq_dst))
-			return 0;
-
-		spin_lock_irqsave(&dev->irqlock, flags);
-		if (ctx->state == MFCINST_FINISHING ||
-		    ctx->state == MFCINST_FINISHED)
+		if (ctx->state == MFCINST_FINISHED)
 			ctx->state = MFCINST_RUNNING;
 		spin_unlock_irqrestore(&dev->irqlock, flags);
-
 		vb2_clear_last_buffer_dequeued(&ctx->vq_dst);
-
 		if (s5p_mfc_ctx_ready(ctx))
 			set_work_bit_irqsave(ctx);
 		s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
 		break;
 	default:
+		spin_unlock_irqrestore(&dev->irqlock, flags);
 		return -EINVAL;
 	}
 	return 0;
@@ -1174,6 +1174,7 @@ static void s5p_mfc_stop_streaming(struct vb2_queue *q)
 	int aborted = 0;
 	int ret;
 
+	ctx->draining = false;
 	spin_lock_irqsave(&dev->irqlock, flags);
 	if (IS_MFCV16_PLUS(dev)) {
 		clear_work_bit(ctx);
