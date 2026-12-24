@@ -58,6 +58,14 @@ static const struct s5p_mfc_fmt formats[] = {
 		.versions	= MFC_V16_BIT,
 	},
 	{
+		.fourcc		= V4L2_PIX_FMT_P010,
+		.codec_mode	= S5P_MFC_CODEC_NONE,
+		.type		= MFC_FMT_RAW,
+		.num_planes	= 1,
+		.versions	= MFC_V16_BIT,
+		.is_10bit	= true,
+	},
+	{
 		.fourcc		= V4L2_PIX_FMT_NV21M,
 		.codec_mode	= S5P_MFC_CODEC_NONE,
 		.type		= MFC_FMT_RAW,
@@ -195,6 +203,38 @@ static const struct s5p_mfc_fmt *find_format(struct v4l2_format *f, unsigned int
 			return &formats[i];
 	}
 	return NULL;
+}
+
+static bool s5p_mfc_dec_header_parsed(const struct s5p_mfc_ctx *ctx)
+{
+	return ctx->state >= MFCINST_HEAD_PARSED &&
+	       ctx->state < MFCINST_ABORT && ctx->buf_width && ctx->buf_height;
+}
+
+/* A raw format that holds the samples of the stream, fmt itself if it does. */
+static const struct s5p_mfc_fmt *
+s5p_mfc_dec_match_depth(const struct s5p_mfc_ctx *ctx,
+			const struct s5p_mfc_fmt *fmt)
+{
+	unsigned int i;
+
+	if (fmt->is_10bit == ctx->is_10bit)
+		return fmt;
+
+	for (i = 0; i < NUM_FORMATS; i++)
+		if (formats[i].type == MFC_FMT_RAW &&
+		    formats[i].is_10bit == ctx->is_10bit &&
+		    (formats[i].versions & ctx->dev->variant->version_bit))
+			return &formats[i];
+
+	return fmt;
+}
+
+/* The header tells the depth, and so which formats there are to choose from. */
+void s5p_mfc_dec_set_depth(struct s5p_mfc_ctx *ctx, bool is_10bit)
+{
+	ctx->is_10bit = is_10bit;
+	ctx->dst_fmt = s5p_mfc_dec_match_depth(ctx, ctx->dst_fmt);
 }
 
 static struct mfc_control controls[] = {
@@ -344,6 +384,7 @@ static int vidioc_enum_fmt(struct file *file, struct v4l2_fmtdesc *f,
 							bool out)
 {
 	struct s5p_mfc_dev *dev = video_drvdata(file);
+	struct s5p_mfc_ctx *ctx = file_to_ctx(file);
 	int i, j = 0;
 
 	for (i = 0; i < ARRAY_SIZE(formats); ++i) {
@@ -352,6 +393,9 @@ static int vidioc_enum_fmt(struct file *file, struct v4l2_fmtdesc *f,
 		else if (!out && formats[i].type != MFC_FMT_RAW)
 			continue;
 		else if ((dev->variant->version_bit & formats[i].versions) == 0)
+			continue;
+		else if (!out && s5p_mfc_dec_header_parsed(ctx) &&
+			 formats[i].is_10bit != ctx->is_10bit)
 			continue;
 
 		if (j == f->index)
@@ -471,8 +515,7 @@ static void s5p_mfc_dec_fill_capture(struct s5p_mfc_ctx *ctx,
 	 * with no layout behind it.  Requiring a parsed size keeps that from
 	 * reporting 0x0, which a client cannot tell from a real format.
 	 */
-	if (ctx->state < MFCINST_HEAD_PARSED || ctx->state >= MFCINST_ABORT ||
-	    !ctx->buf_width || !ctx->buf_height ||
+	if (!s5p_mfc_dec_header_parsed(ctx) ||
 	    (fmt != ctx->dst_fmt && !IS_MFCV16_PLUS(ctx->dev))) {
 		v4l2_fill_pixfmt_mp(pix_mp, fmt->fourcc, ctx->img_width,
 				    ctx->img_height);
@@ -574,6 +617,8 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 			mfc_debug(2, "Unsupported format by this MFC version.\n");
 			return -EINVAL;
 		}
+		if (s5p_mfc_dec_header_parsed(ctx))
+			fmt = s5p_mfc_dec_match_depth(ctx, fmt);
 		s5p_mfc_dec_fill_capture(ctx, pix_mp, fmt);
 	}
 

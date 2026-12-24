@@ -509,13 +509,14 @@ static void s5p_mfc_dec_calc_dpb_size_v6(struct s5p_mfc_ctx *ctx)
 	if (IS_MFCV16_PLUS(dev)) {
 		/*
 		 * v16 exposes linear NV12M in the firmware's own single-buffer
-		 * layout: 64-byte strides, a luma plane of ALIGN(height, 16)
-		 * rows, a chroma plane of half that, and no pad bytes.
+		 * layout: strides of 64 pixels, a luma plane of ALIGN(height,
+		 * 16) rows, a chroma plane of half that, and no pad bytes.
 		 */
 		ctx->buf_width = ALIGN(ctx->img_width, 64);
 		ctx->buf_height = ALIGN(ctx->img_height, 16);
-		ctx->stride[0] = ctx->buf_width;
-		ctx->stride[1] = ctx->buf_width;
+		ctx->stride[0] =
+			ctx->buf_width * (ctx->dst_fmt->is_10bit ? 2 : 1);
+		ctx->stride[1] = ctx->stride[0];
 		s5p_mfc_dpb_plane_sizes_v16(ctx, ctx->dst_fmt, &ctx->luma_size,
 					    &ctx->chroma_size);
 		mfc_debug(2, "DPB planes %u/%u, firmware minimum %u/%u\n",
@@ -671,6 +672,33 @@ static int s5p_mfc_set_dec_stream_buffer_v6(struct s5p_mfc_ctx *ctx,
 	return 0;
 }
 
+static void s5p_mfc_set_dec_pixel_format(struct s5p_mfc_ctx *ctx)
+{
+	u32 reg;
+
+	/* 0: NV12(CbCr), 1: NV21(CrCb), 2: YV12(CrCb), 3: I420(CbCr) */
+	switch (ctx->dst_fmt->fourcc) {
+	case V4L2_PIX_FMT_YUV420M:
+		reg = 3;
+		break;
+	case V4L2_PIX_FMT_YVU420M:
+		reg = 2;
+		break;
+	case V4L2_PIX_FMT_NV21M:
+		reg = 1;
+		break;
+	default:
+		reg = 0;
+		break;
+	}
+
+	/* This has no effect on streams of 8 bits. */
+	if (IS_MFCV16_PLUS(ctx->dev))
+		reg |= S5P_FIMV_PIXEL_FORMAT_P010_V16;
+
+	writel(reg, ctx->dev->mfc_regs->pixel_format);
+}
+
 /* Set decoding frame buffer */
 static int s5p_mfc_set_dec_frame_buffer_v6(struct s5p_mfc_ctx *ctx)
 {
@@ -787,6 +815,8 @@ static int s5p_mfc_set_dec_frame_buffer_v6(struct s5p_mfc_ctx *ctx)
 		if (ctx->codec_mode == S5P_MFC_CODEC_VP9_DEC)
 			options |= S5P_FIMV_D_OPT_VP9_STRIDE_V16;
 		writel(options, mfc_regs->d_init_buffer_options);
+		/* may have been chosen after the header was parsed */
+		s5p_mfc_set_dec_pixel_format(ctx);
 	}
 	writel(ctx->inst_no, mfc_regs->instance_id);
 	return s5p_mfc_hw_call(dev->mfc_cmds, cmd_host2risc, dev,
@@ -1918,16 +1948,7 @@ static int s5p_mfc_init_decode_v6(struct s5p_mfc_ctx *ctx)
 	else
 		writel(reg, mfc_regs->d_dec_options);
 
-	/* 0: NV12(CbCr), 1: NV21(CrCb), 2: YV12(CrCb), 3: I420(CbCr) */
-	if (ctx->dst_fmt->fourcc == V4L2_PIX_FMT_YUV420M)
-		writel(0x3, mfc_regs->pixel_format);
-	else if (ctx->dst_fmt->fourcc == V4L2_PIX_FMT_YVU420M)
-		writel(0x2, mfc_regs->pixel_format);
-	else if (ctx->dst_fmt->fourcc == V4L2_PIX_FMT_NV21M)
-		writel(0x1, mfc_regs->pixel_format);
-	else
-		writel(0x0, mfc_regs->pixel_format);
-
+	s5p_mfc_set_dec_pixel_format(ctx);
 
 	/* sei parse */
 	writel(ctx->sei_fp_parse & 0x1, mfc_regs->d_sei_enable);

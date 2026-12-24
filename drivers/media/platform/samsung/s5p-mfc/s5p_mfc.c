@@ -6,6 +6,7 @@
  * Kamil Debski, <k.debski@samsung.com>
  */
 
+#include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
@@ -676,6 +677,7 @@ static void s5p_mfc_handle_seq_done(struct s5p_mfc_ctx *ctx,
 {
 	struct s5p_mfc_dev *dev;
 	int width, height;
+	u32 chroma = S5P_FIMV_D_CHROMA_420_V16, depth = 0;
 
 	if (!ctx)
 		return;
@@ -686,12 +688,20 @@ static void s5p_mfc_handle_seq_done(struct s5p_mfc_ctx *ctx,
 	} else {
 		if (IS_MFCV16_PLUS(dev) &&
 		    (ctx->codec_mode == S5P_MFC_CODEC_HEVC_DEC ||
-		     ctx->codec_mode == S5P_MFC_CODEC_VP9_DEC) &&
-		    ((mfc_read(dev, S5P_FIMV_D_DECODED_PICTURE_PROFILE_V16) &
-		      S5P_FIMV_D_BIT_DEPTH_MINUS8_MASK_V16) ||
-		     (mfc_read(dev, S5P_FIMV_D_CHROMA_FORMAT_V16) &
-		      S5P_FIMV_D_CHROMA_FORMAT_MASK_V16) != S5P_FIMV_D_CHROMA_420_V16)) {
-			mfc_err("Only 8-bit 4:2:0 decoder output is supported\n");
+		     ctx->codec_mode == S5P_MFC_CODEC_VP9_DEC)) {
+			u32 info =
+				mfc_read(dev,
+					 S5P_FIMV_D_DECODED_PICTURE_PROFILE_V16);
+
+			depth = max(FIELD_GET(S5P_FIMV_D_LUMA_DEPTH_MINUS8_V16,
+					      info),
+				    FIELD_GET(S5P_FIMV_D_CHROMA_DEPTH_MINUS8_V16,
+					      info));
+			chroma = mfc_read(dev, S5P_FIMV_D_CHROMA_FORMAT_V16) &
+				 S5P_FIMV_D_CHROMA_FORMAT_MASK_V16;
+		}
+		if (depth > 2 || chroma != S5P_FIMV_D_CHROMA_420_V16) {
+			mfc_err("Only 4:2:0 of up to 10 bits is supported\n");
 			ctx->state = MFCINST_ERROR;
 			vb2_queue_error(&ctx->vq_src);
 			vb2_queue_error(&ctx->vq_dst);
@@ -711,6 +721,7 @@ static void s5p_mfc_handle_seq_done(struct s5p_mfc_ctx *ctx,
 		ctx->img_height = height;
 		/* Valid only now; S_FMT recomputes the layout from these. */
 		if (IS_MFCV16_PLUS(dev)) {
+			s5p_mfc_dec_set_depth(ctx, depth);
 			WRITE_ONCE(ctx->qos.tiled, false);
 			WRITE_ONCE(ctx->qos.mbaff,
 				   (ctx->codec_mode == S5P_MFC_CODEC_H264_DEC ||

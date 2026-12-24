@@ -118,6 +118,8 @@ static u32 s5p_mfc_qos_weight(struct s5p_mfc_ctx *ctx)
 		weight = weight * 100 / 25;
 	else if (raw->num_planes == 3)
 		weight = weight * 100 / 80;
+	else if (ctx->type == MFCINST_DECODER && READ_ONCE(ctx->is_10bit))
+		weight = weight * 100 / 75;
 
 	if (ctx->type == MFCINST_DECODER) {
 		if (READ_ONCE(ctx->qos.tiled))
@@ -184,13 +186,17 @@ struct s5p_mfc_qos_bw {
 	u32 write;
 };
 
-/* KB/s per UHD frame/s, for uncompressed 8-bit 4:2:0 buffers. */
+/*
+ * KB/s per UHD frame/s, for uncompressed 4:2:0 buffers, of 8 bits if not said.
+ */
 static const struct s5p_mfc_qos_bw zumapro_dec_bw[] = {
 	{ 32605, 34381, 21263 }, /* H.264 */
 	{ 29973, 28851, 17538 }, /* HEVC */
 	{ 28672, 30468, 22324 }, /* VP8 */
 	{ 18351, 18947, 16877 }, /* VP9 */
 	{ 31540, 25368, 15770 }, /* MPEG-4 and other legacy codecs */
+	{ 52859, 46245, 31351 }, /* HEVC, 10 bits */
+	{ 42384, 34452, 31766 }, /* VP9, 10 bits */
 };
 
 static const struct s5p_mfc_qos_bw zumapro_enc_bw[] = {
@@ -229,6 +235,8 @@ static void s5p_mfc_qos_bw(struct s5p_mfc_ctx *ctx, u64 mbs,
 		i = 4;
 		break;
 	}
+	if (ctx->type == MFCINST_DECODER && READ_ONCE(ctx->is_10bit))
+		i = ctx->codec_mode == S5P_MFC_CODEC_VP9_DEC ? 6 : 5;
 	bw = ctx->type == MFCINST_DECODER ? &zumapro_dec_bw[i] : &zumapro_enc_bw[i];
 	mbs = min_t(u64, mbs, 32400 * 120);
 	*avg += max_t(u64, div_u64(bw->read * mbs, 32400), 1) +
