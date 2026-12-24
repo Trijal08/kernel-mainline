@@ -14,6 +14,8 @@
 
 #define EXYNOS_USB_PHY_HS_PHY_CTRL_RST	(0x0)
 #define USB_PHY_RST_MASK		GENMASK(1, 0)
+/* phy_reset only (not ovrd_en) */
+#define USB_PHY_RESET			BIT(0)
 #define UTMI_PORT_RST_MASK		GENMASK(5, 4)
 
 #define EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON	(0x4)
@@ -24,6 +26,7 @@
 #define FSEL_48_MHZ_VAL			(0x2)
 
 #define EXYNOS_USB_PHY_CFG_PLLCFG0	(0x8)
+#define EXYNOS_PHY_CFG_PLL_CPBIAS_CNTRL_MASK	GENMASK(6, 0)
 #define PHY_CFG_PLL_FB_DIV_19_8_MASK	GENMASK(19, 8)
 #define DIV_19_8_19_2_MHZ_VAL		(0x170)
 #define DIV_19_8_20_MHZ_VAL		(0x160)
@@ -157,6 +160,12 @@ struct snps_eusb2_phy_drvdata {
 	int (*phy_init)(struct phy *p);
 	const char * const *clk_names;
 	int num_clks;
+	/*
+	 * Clear the PLL charge-pump bias control (eUSB rev 0x701, e.g. zumapro)
+	 */
+	bool cpbias_cntrl_zero;
+	/* An external repeater needs the full power-up sequence */
+	bool databook_power_up_timing;
 };
 
 struct snps_eusb2_hsphy {
@@ -254,6 +263,26 @@ static int exynos_eusb2_ref_clk_init(struct snps_eusb2_hsphy *phy)
 		}
 	}
 
+	/* The clock can have a wrong rate when its divider is not known */
+	if (!config) {
+		u32 dt_freq = 0;
+
+		if (!of_property_read_u32(phy->phy->dev.of_node,
+					  "samsung,ref-clock-frequency",
+					  &dt_freq)) {
+			for (int i = 0; i < ARRAY_SIZE(exynos_eusb2_ref_clk);
+			     i++) {
+				if (exynos_eusb2_ref_clk[i].freq == dt_freq) {
+					dev_info(&phy->phy->dev,
+						 "modeled ref_clk %lu implausible, using DT %u\n",
+						 ref_clk_freq, dt_freq);
+					config = &exynos_eusb2_ref_clk[i];
+					break;
+				}
+			}
+		}
+	}
+
 	if (!config) {
 		dev_err(&phy->phy->dev, "unsupported ref_clk_freq: %lu\n", ref_clk_freq);
 		return -EINVAL;
@@ -332,6 +361,14 @@ static int exynos_snps_eusb2_hsphy_init(struct phy *p)
 	if (ret)
 		return ret;
 
+	/* Some revisions need a charge pump bias of zero */
+	if (phy->data->cpbias_cntrl_zero)
+		snps_eusb2_hsphy_write_mask(phy->base,
+					    EXYNOS_USB_PHY_CFG_PLLCFG0,
+					    EXYNOS_PHY_CFG_PLL_CPBIAS_CNTRL_MASK,
+					    FIELD_PREP(EXYNOS_PHY_CFG_PLL_CPBIAS_CNTRL_MASK,
+						       0x0));
+
 	/* default parameter: tx fsls-vref */
 	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_PHY_CFG_TX,
 				    EXYNOS_PHY_CFG_TX_FSLS_VREF_TUNE_MASK,
@@ -339,13 +376,44 @@ static int exynos_snps_eusb2_hsphy_init(struct phy *p)
 
 	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_UTMI_TESTSE,
 				    TEST_IDDQ, 0);
-	fsleep(10); /* required after releasing test_iddq */
 
-	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
-				    USB_PHY_RST_MASK, 0);
+	if (phy->data->databook_power_up_timing) {
+		/*
+		 * Don't sleep here, the repeater does not latch when a step
+		 * takes too long
+		 */
 
-	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
-				    PHY_ENABLE, PHY_ENABLE);
+		/* Keep the PHY disabled while running the power-up sequence. */
+		snps_eusb2_hsphy_write_mask(phy->base,
+					    EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
+					    PHY_ENABLE, 0);
+		udelay(10);	/* phy_reset held >=10us after test_iddq */
+
+		/* Release the reset, but keep the override */
+		snps_eusb2_hsphy_write_mask(phy->base,
+					    EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
+					    USB_PHY_RESET, 0);
+		udelay(10);	/* REXT calibration */
+
+		snps_eusb2_hsphy_write_mask(phy->base,
+					    EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
+					    PHY_ENABLE, PHY_ENABLE);
+		udelay(1000);	/* REXT calibration after phy_enable */
+		/* T4: analog/digital powered up, utmi_clk starts */
+		udelay(28);
+		/* T5: Port-Reset (ESE1) transmitted on eUSB lines */
+		udelay(2500);
+	} else {
+		fsleep(10); /* required after releasing test_iddq */
+
+		snps_eusb2_hsphy_write_mask(phy->base,
+					    EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
+					    USB_PHY_RST_MASK, 0);
+
+		snps_eusb2_hsphy_write_mask(phy->base,
+					    EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
+					    PHY_ENABLE, PHY_ENABLE);
+	}
 
 	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
 				    UTMI_PORT_RST_MASK, 0);
@@ -361,6 +429,21 @@ static const struct snps_eusb2_phy_drvdata exynos2200_snps_eusb2_phy = {
 	.phy_init	= exynos_snps_eusb2_hsphy_init,
 	.clk_names	= exynos_eusb2_hsphy_clock_names,
 	.num_clks	= ARRAY_SIZE(exynos_eusb2_hsphy_clock_names),
+};
+
+static const struct snps_eusb2_phy_drvdata google_zuma_snps_eusb2_phy = {
+	.phy_init		= exynos_snps_eusb2_hsphy_init,
+	.clk_names		= exynos_eusb2_hsphy_clock_names,
+	.num_clks		= ARRAY_SIZE(exynos_eusb2_hsphy_clock_names),
+	.databook_power_up_timing = true,
+};
+
+static const struct snps_eusb2_phy_drvdata google_zumapro_snps_eusb2_phy = {
+	.phy_init		= exynos_snps_eusb2_hsphy_init,
+	.clk_names		= exynos_eusb2_hsphy_clock_names,
+	.num_clks		= ARRAY_SIZE(exynos_eusb2_hsphy_clock_names),
+	.cpbias_cntrl_zero	= true,
+	.databook_power_up_timing = true,
 };
 
 static int qcom_snps_eusb2_hsphy_init(struct phy *p)
@@ -615,6 +698,12 @@ static const struct of_device_id snps_eusb2_hsphy_of_match_table[] = {
 	}, {
 		.compatible = "samsung,exynos2200-eusb2-phy",
 		.data = &exynos2200_snps_eusb2_phy,
+	}, {
+		.compatible = "google,zuma-eusb2-phy",
+		.data = &google_zuma_snps_eusb2_phy,
+	}, {
+		.compatible = "google,zumapro-eusb2-phy",
+		.data = &google_zumapro_snps_eusb2_phy,
 	}, {
 		/* sentinel */
 	}
