@@ -496,6 +496,7 @@ struct brcmf_pciedev_info {
 	bool fwseed;
 	struct delayed_work poll_work;
 	bool poll_active;
+	unsigned long poll_busy_until;
 	/* Serializes brcmf_proto_msgbuf_rx_trigger between the MSI isr thread and
 	 * the poll worker, which runs alongside MSI as a missed-doorbell safety
 	 * net; without it the two contexts race on the D2H ring read pointers. */
@@ -1199,6 +1200,25 @@ static irqreturn_t brcmf_pcie_quick_check_isr(int irq, void *arg)
 }
 
 
+/* How often the poll worker runs with traffic about and without, and how long
+ * after the last of it the link counts as busy.
+ */
+#define BRCMF_PCIE_POLL_BUSY_MS		2
+#define BRCMF_PCIE_POLL_IDLE_MS		250
+#define BRCMF_PCIE_POLL_LINGER_MS	100
+
+static void brcmf_pcie_poll_mark_busy(struct brcmf_pciedev_info *devinfo)
+{
+	bool idle = time_after_eq(jiffies, READ_ONCE(devinfo->poll_busy_until));
+
+	WRITE_ONCE(devinfo->poll_busy_until,
+		   jiffies + msecs_to_jiffies(BRCMF_PCIE_POLL_LINGER_MS));
+	/* bring forward a worker that is waiting out the idle period */
+	if (idle && READ_ONCE(devinfo->poll_active))
+		mod_delayed_work(system_dfl_wq, &devinfo->poll_work,
+				 msecs_to_jiffies(BRCMF_PCIE_POLL_BUSY_MS));
+}
+
 static irqreturn_t brcmf_pcie_isr_thread(int irq, void *arg)
 {
 	struct brcmf_pciedev_info *devinfo = (struct brcmf_pciedev_info *)arg;
@@ -1225,6 +1245,7 @@ static irqreturn_t brcmf_pcie_isr_thread(int irq, void *arg)
 			mutex_lock(&devinfo->rx_lock);
 			brcmf_proto_msgbuf_rx_trigger(&devinfo->pdev->dev);
 			mutex_unlock(&devinfo->rx_lock);
+			brcmf_pcie_poll_mark_busy(devinfo);
 		}
 	}
 
@@ -1732,7 +1753,7 @@ static void brcmf_pcie_down(struct device *dev)
 
 	if (devinfo->poll_active) {
 		devinfo->poll_active = false;
-		cancel_delayed_work_sync(&devinfo->poll_work);
+		disable_delayed_work_sync(&devinfo->poll_work);
 	}
 
 	brcmf_pcie_fwcon_timer(devinfo, false);
@@ -1743,12 +1764,19 @@ static void brcmf_pcie_down(struct device *dev)
  * Only armed when MSI is unavailable (see brcmf_pcie_preinit); with MSI the
  * interrupt thread drains the rings and this worker must not run alongside
  * it, or the two contexts race on the ring read pointer.
+ *
+ * The doorbells it is there to catch get lost under load, so it only runs at
+ * full rate while there is traffic. At rest that rate would keep a CPU and the
+ * PCIe link from sleeping.
  */
 static void brcmf_pcie_poll_worker(struct work_struct *work)
 {
 	struct brcmf_pciedev_info *devinfo =
 		container_of(to_delayed_work(work),
 			     struct brcmf_pciedev_info, poll_work);
+	struct brcmf_commonring *rx_complete;
+	unsigned int delay;
+	u16 r_ptr;
 
 	if (!devinfo->poll_active || devinfo->state != BRCMFMAC_PCIE_STATE_UP)
 		return;
@@ -1761,13 +1789,22 @@ static void brcmf_pcie_poll_worker(struct work_struct *work)
 	 * freezes until it is forced awake -- the ~16s datapath stall. Draining the
 	 * mailbox here guarantees the NAK goes out within 2ms and the device stays
 	 * awake while the host is active. */
+	rx_complete = &devinfo->shared.commonrings[BRCMF_D2H_MSGRING_RX_COMPLETE]->commonring;
 	mutex_lock(&devinfo->rx_lock);
+	r_ptr = rx_complete->r_ptr;
 	brcmf_pcie_poll_mb_data(devinfo);
 	brcmf_proto_msgbuf_rx_trigger(&devinfo->pdev->dev);
+	if (rx_complete->r_ptr != r_ptr)
+		brcmf_pcie_poll_mark_busy(devinfo);
 
 	mutex_unlock(&devinfo->rx_lock);
 
-	schedule_delayed_work(&devinfo->poll_work, msecs_to_jiffies(2));
+	if (time_before(jiffies, READ_ONCE(devinfo->poll_busy_until)))
+		delay = BRCMF_PCIE_POLL_BUSY_MS;
+	else
+		delay = BRCMF_PCIE_POLL_IDLE_MS;
+	mod_delayed_work(system_dfl_wq, &devinfo->poll_work,
+			 msecs_to_jiffies(delay));
 }
 
 /* Hold every save/restore power domain up, the way the vendor driver does
@@ -1812,14 +1849,15 @@ static int brcmf_pcie_preinit(struct device *dev)
 	 * re-signaling, so that completion is never serviced and RX silently
 	 * stalls -- 0 Mbps with no trap -- until the watchdog reset, which does
 	 * not recover the datapath. Reproduced at ~480-595 Mbps within ~10-20s.
-	 * A 2ms poll of the D2H rings catches any missed doorbell; rx_lock
+	 * Polling the D2H rings every 2ms catches any missed doorbell; rx_lock
 	 * serializes it against the isr thread so the two never advance the same
 	 * ring read pointer (the reason this used to be gated on !have_msi).
 	 */
 	if (!devinfo->poll_active) {
-		devinfo->poll_active = true;
 		INIT_DELAYED_WORK(&devinfo->poll_work, brcmf_pcie_poll_worker);
-		schedule_delayed_work(&devinfo->poll_work, 0);
+		devinfo->poll_busy_until = jiffies;
+		devinfo->poll_active = true;
+		queue_delayed_work(system_dfl_wq, &devinfo->poll_work, 0);
 	}
 
 	return 0;
@@ -3147,7 +3185,7 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 fail:
 	if (devinfo->poll_active) {
 		devinfo->poll_active = false;
-		cancel_delayed_work_sync(&devinfo->poll_work);
+		disable_delayed_work_sync(&devinfo->poll_work);
 	}
 	brcmf_err(bus, "Dongle setup failed\n");
 	brcmf_pcie_bus_console_read(devinfo, true);
@@ -3597,7 +3635,7 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
 	if (devinfo->poll_active) {
 		devinfo->poll_active = false;
-		cancel_delayed_work_sync(&devinfo->poll_work);
+		disable_delayed_work_sync(&devinfo->poll_work);
 	}
 	if (devinfo->ci)
 		brcmf_pcie_intr_disable(devinfo);
@@ -3719,6 +3757,7 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 		brcmf_bus_change_state(bus, BRCMF_BUS_UP);
 		brcmf_pcie_intr_enable(devinfo);
 		brcmf_pcie_hostready(devinfo);
+		brcmf_pcie_poll_mark_busy(devinfo);
 		brcmf_pcie_fwcon_timer(devinfo, true);
 		return 0;
 	}
