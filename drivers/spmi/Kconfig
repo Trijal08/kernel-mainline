@@ -19,6 +19,16 @@ config SPMI_APPLE
 	  SPMI controller present on many Apple SoCs, including the
 	  t8103 (M1) and t600x (M1 Pro/Max).
 
+config SPMI_GPIO
+	tristate "GPIO-based bitbanging SPMI bus"
+	depends on GPIOLIB || COMPILE_TEST
+	help
+	  Say Y here to support an SPMI bus with a single master, whose clock
+	  and data lines are GPIOs.
+
+	  This driver can also be built as a module. If so, the module will be
+	  called spmi-gpio.
+
 config SPMI_HISI3670
 	tristate "Hisilicon 3670 SPMI Controller"
 	select IRQ_DOMAIN_HIERARCHY

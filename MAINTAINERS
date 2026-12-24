@@ -26744,6 +26744,7 @@ M:	Trijal Saha <trijalsaha2012@gmail.com>
 L:	linux-kernel@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/spmi/spmi-gpio.yaml
+F:	drivers/spmi/spmi-gpio.c
 
 SPMI SUBSYSTEM
 M:	Stephen Boyd <sboyd@kernel.org>
