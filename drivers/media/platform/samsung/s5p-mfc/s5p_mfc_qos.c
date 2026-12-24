@@ -16,28 +16,31 @@ struct s5p_mfc_qos_step {
 	u32 threshold;
 	u32 rate;
 	u32 firmware_us;
+	u32 tag;
 };
 
 /* Weighted 16x16 macroblocks/s, Hz, and firmware overhead per frame. */
 static const struct s5p_mfc_qos_step zumapro_dec_steps[] = {
-	{       0, 100000000, 2058 },
-	{  265147, 310000000, 1379 },
-	{  551811, 310000000, 1046 },
-	{ 1202239, 400000000,  732 },
-	{ 1887335, 465000000,  655 },
-	{ 2088750, 664000000,  479 },
-	{ 3197754, 664000000,  445 },
+	{       0, 100000000, 2058, 0 },
+	{  265147, 310000000, 1379, ZUMAPRO_BTS_MFC_310 },
+	{  551811, 310000000, 1046, ZUMAPRO_BTS_MFC_310 },
+	{ 1202239, 400000000,  732, ZUMAPRO_BTS_MFC_400 },
+	{ 1887335, 465000000,  655, ZUMAPRO_BTS_MFC_465 },
+	{ 2088750, 664000000,  479, ZUMAPRO_BTS_MFC_664 },
+	{ 3197754, 664000000,  445, ZUMAPRO_BTS_MFC_664_10BIT },
+	{ 4385292, 711000000,  445, ZUMAPRO_BTS_MFC_711 },
+	{ 5356906, 711000000,  273, ZUMAPRO_BTS_MFC_711_MAX },
 };
 
 static const struct s5p_mfc_qos_step zumapro_enc_steps[] = {
-	{       0, 100000000, 2058 },
-	{  265147, 310000000, 1379 },
-	{  551811, 310000000, 1046 },
-	{ 1202239, 400000000,  732 },
-	{ 1887335, 465000000,  655 },
-	{ 2088750, 465000000,  559 },
-	{ 2625764, 465000000,  479 },
-	{ 3185240, 664000000,  445 },
+	{       0, 100000000, 2058, 0 },
+	{  265147, 310000000, 1379, ZUMAPRO_BTS_MFC_310 },
+	{  551811, 310000000, 1046, ZUMAPRO_BTS_MFC_310 },
+	{ 1202239, 400000000,  732, ZUMAPRO_BTS_MFC_400 },
+	{ 1887335, 465000000,  655, ZUMAPRO_BTS_MFC_465 },
+	{ 2088750, 465000000,  559, ZUMAPRO_BTS_MFC_465 },
+	{ 2625764, 465000000,  479, ZUMAPRO_BTS_MFC_465 },
+	{ 3185240, 664000000,  445, ZUMAPRO_BTS_MFC_664 },
 };
 
 static const struct {
@@ -251,6 +254,8 @@ static void s5p_mfc_qos_bw(struct s5p_mfc_ctx *ctx, u64 mbs,
 static u32 s5p_mfc_qos_tag(u32 rate)
 {
 	switch (rate) {
+	case 711000000:
+		return ZUMAPRO_BTS_MFC_711;
 	case 664000000:
 		return ZUMAPRO_BTS_MFC_664;
 	case 465000000:
@@ -344,7 +349,7 @@ static int s5p_mfc_qos_update(struct s5p_mfc_dev *dev)
 	const struct s5p_mfc_qos_step *steps;
 	struct s5p_mfc_ctx *ctx;
 	u64 mbs = 0, kbps = 0, load, avg = 0, peak = 0;
-	u32 fps = 0, rate = 100000000;
+	u32 fps = 0, rate = 100000000, tag = 0;
 	bool decoder = false, uhd60 = false;
 	unsigned int count, i;
 
@@ -375,6 +380,7 @@ static int s5p_mfc_qos_update(struct s5p_mfc_dev *dev)
 			div_u64(mbs * 1000000, 1000000 - overhead);
 		if (load > steps[i].threshold || !i) {
 			rate = steps[i].rate;
+			tag = steps[i].tag;
 			break;
 		}
 	}
@@ -393,8 +399,10 @@ static int s5p_mfc_qos_update(struct s5p_mfc_dev *dev)
 		dev_dbg(dev->pm.device,
 			"MFC workload %llu MB/s, %u fps -> %u Hz, BW %llu/%llu KB/s\n",
 			mbs, fps, rate, avg, peak);
+	/* A rate raised for the bitrate needs the bus of that rate as well. */
+	tag |= s5p_mfc_qos_tag(rate);
 	return s5p_mfc_qos_apply(dev, rate, min_t(u64, avg, U32_MAX),
-				 min_t(u64, peak, U32_MAX), s5p_mfc_qos_tag(rate));
+				 min_t(u64, peak, U32_MAX), tag);
 }
 
 int s5p_mfc_qos_queue(struct vb2_buffer *vb)
