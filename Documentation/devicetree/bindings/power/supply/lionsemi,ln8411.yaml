@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/lionsemi,ln8411.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Lion Semiconductor LN8411 switched-capacitor direct charger
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The LN8411 divides its input by two or by four straight into the battery.
+  It charges from a USB Power Delivery source in programmable (PPS) mode,
+  whose voltage the host steps to set the charge current, with the main
+  charger in bypass. It can also run in reverse, doubling the battery
+  voltage onto its wireless input.
+
+allOf:
+  - $ref: power-supply.yaml#
+
+properties:
+  compatible:
+    const: lionsemi,ln8411
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  power-supplies:
+    description:
+      The USB Type-C port controller whose source supply is driven in PPS
+      mode.
+    maxItems: 1
+
+  lionsemi,main-charger:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      The main (buck) charger. It is put in bypass for a session, and its
+      charge current and float voltage are the session's targets.
+
+  lionsemi,fuel-gauge:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The fuel gauge, for the battery voltage.
+
+  input-current-limit-microamp:
+    description: Highest input current a session may draw.
+    minimum: 500000
+    maximum: 3500000
+    default: 3000000
+
+  lionsemi,input-topoff-microamp:
+    description:
+      Input current under which a session in constant voltage hands the
+      battery back to the main charger.
+    default: 500000
+
+  lionsemi,si-fet-ovp-drive:
+    type: boolean
+    description:
+      The USB input is isolated by an external silicon FET, which needs the
+      10 V gate drive.
+
+  lionsemi,cooling-levels-microamp:
+    description:
+      Battery charge current allowed at each cooling state, most permissive
+      first. Cooling state 0 is unrestricted; the last state should be 0 to
+      stop direct charging.
+    minItems: 2
+    maxItems: 64
+
+  "#cooling-cells":
+    const: 2
+
+  "#thermal-sensor-cells":
+    const: 0
+    description: The die temperature sensor.
+
+required:
+  - compatible
+  - reg
+  - power-supplies
+  - lionsemi,main-charger
+  - lionsemi,fuel-gauge
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        charge-pump@6e {
+            compatible = "lionsemi,ln8411";
+            reg = <0x6e>;
+            power-supplies = <&tcpc>;
+            lionsemi,main-charger = <&charger>;
+            lionsemi,fuel-gauge = <&fuel_gauge>;
+            input-current-limit-microamp = <3000000>;
+            lionsemi,input-topoff-microamp = <500000>;
+            lionsemi,si-fet-ovp-drive;
+            lionsemi,cooling-levels-microamp = <7413000 5073000 2733000 0>;
+            #cooling-cells = <2>;
+            #thermal-sensor-cells = <0>;
+        };
+    };
