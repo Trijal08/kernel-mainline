@@ -884,6 +884,17 @@ config CHARGER_BQ25890
 	help
 	  Say Y to enable support for the TI BQ25890 battery charger.
 
+config CHARGER_LN8411
+	tristate "Lion Semiconductor LN8411 direct charger"
+	depends on I2C
+	depends on TYPEC_TCPM
+	select REGMAP_I2C
+	help
+	  Say Y to enable support for the Lion Semiconductor LN8411
+	  switched-capacitor direct charger.  It charges the battery from a
+	  USB PD source in PPS mode, stepping the source voltage itself, with
+	  the main charger in bypass.
+
 config CHARGER_BQ25980
 	tristate "TI BQ25980 battery charger driver"
 	depends on I2C
