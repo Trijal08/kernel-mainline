@@ -159,15 +159,9 @@ static u32 s5p_mfc_qos_weight(struct s5p_mfc_ctx *ctx)
 
 static u64 s5p_mfc_qos_mbs(struct s5p_mfc_ctx *ctx, u32 fps)
 {
-	u32 width, height;
+	u32 height = READ_ONCE(ctx->img_height);
+	u32 width = READ_ONCE(ctx->img_width);
 
-	if (ctx->type == MFCINST_DECODER) {
-		width = READ_ONCE(ctx->img_width);
-		height = READ_ONCE(ctx->img_height);
-	} else {
-		width = ctx->enc_params.width;
-		height = ctx->enc_params.height;
-	}
 	return (u64)DIV_ROUND_UP(width, 16) * DIV_ROUND_UP(height, 16) * fps;
 }
 
