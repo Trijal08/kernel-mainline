@@ -24863,6 +24863,14 @@ B:	mailto:linux-samsung-soc@vger.kernel.org
 F:	Documentation/devicetree/bindings/sound/samsung*
 F:	sound/soc/samsung/
 
+SAMSUNG EXYNOS MODEM 5400 POWER SEQUENCING DRIVER
+M:	Trijal Saha <trijalsaha2012@gmail.com>
+L:	linux-pm@vger.kernel.org
+L:	linux-samsung-soc@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/regulator/samsung,s5400-pmu.yaml
+F:	drivers/power/sequencing/pwrseq-samsung-s5400.c
+
 SAMSUNG EXYNOS2200 SoC SUPPORT
 M:	Ivaylo Ivanov <ivo.ivanov.ivanov1@gmail.com>
 L:	linux-arm-kernel@lists.infradead.org (moderated for non-subscribers)
