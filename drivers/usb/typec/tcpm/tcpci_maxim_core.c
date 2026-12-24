@@ -230,6 +230,19 @@ static void max_tcpci_put_vbus_regulator(void *data)
 		regulator_put(chip->vbus_reg);
 }
 
+static void max_tcpci_sourcing_vbus_work(struct work_struct *work)
+{
+	struct max_tcpci_chip *chip = container_of(work, struct max_tcpci_chip,
+						   sourcing_vbus_work);
+
+	tcpm_sourcing_vbus(chip->port);
+}
+
+static void max_tcpci_cancel_sourcing_vbus_work(void *data)
+{
+	cancel_work_sync(data);
+}
+
 static int max_tcpci_set_vbus(struct tcpci *tcpci, struct tcpci_data *tdata, bool source, bool sink)
 {
 	struct max_tcpci_chip *chip = tdata_to_max_tcpci(tdata);
@@ -257,6 +270,13 @@ static int max_tcpci_set_vbus(struct tcpci *tcpci, struct tcpci_data *tdata, boo
 	if (source) {
 		if (!regulator_is_enabled(chip->vbus_reg))
 			ret = regulator_enable(chip->vbus_reg);
+		if (ret >= 0)
+			/*
+			 * The TCPC does not report the external boost. This is
+			 * a work item because tcpm_sourcing_vbus() takes the
+			 * lock that the caller holds.
+			 */
+			schedule_work(&chip->sourcing_vbus_work);
 	} else {
 		if (regulator_is_enabled(chip->vbus_reg))
 			ret = regulator_disable(chip->vbus_reg);
@@ -615,6 +635,8 @@ static int max_tcpci_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 
+	INIT_WORK(&chip->sourcing_vbus_work, max_tcpci_sourcing_vbus_work);
+
 	max_tcpci_init_regs(chip);
 	chip->tcpci = tcpci_register_port(chip->dev, &chip->data);
 	if (IS_ERR(chip->tcpci))
@@ -626,6 +648,12 @@ static int max_tcpci_probe(struct i2c_client *client)
 				       chip->tcpci);
         if (ret)
                 return ret;
+
+	ret = devm_add_action_or_reset(&client->dev,
+				       max_tcpci_cancel_sourcing_vbus_work,
+				       &chip->sourcing_vbus_work);
+	if (ret)
+		return ret;
 
 	chip->port = tcpci_get_tcpm_port(chip->tcpci);
 
