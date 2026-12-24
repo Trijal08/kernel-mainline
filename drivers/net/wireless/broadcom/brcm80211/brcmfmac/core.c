@@ -434,16 +434,17 @@ void brcmf_netif_rx(struct brcmf_if *ifp, struct sk_buff *skb)
 	/* Coalesce via GRO when available (see struct brcmf_if::gcells): fewer,
 	 * larger segments up the stack -> far fewer TCP ACKs on TX, which keeps
 	 * the dongle's TX A-MSDU/alfrag pool from starving (txq_hw_fill trap). */
-	if (ifp->gcells_ok) {
-		/* gro_cells_receive() needs BH disabled: its per-CPU queue is
-		 * lockless, and we are on the threaded PCIe ISR. Preempted here,
-		 * the cell fills to max_backlog and drops every RX frame forever. */
-		local_bh_disable();
+	/* gro_cells_receive() needs BH disabled: its per-CPU queue is lockless,
+	 * and we are on the threaded PCIe ISR. Preempted here, the cell fills to
+	 * max_backlog and drops every RX frame forever. The gcells_ok test sits
+	 * inside the same section so that brcmf_net_detach()'s synchronize_net()
+	 * also waits out a frame that has already decided to use the cells. */
+	local_bh_disable();
+	if (READ_ONCE(ifp->gcells_ok))
 		gro_cells_receive(&ifp->gcells, skb);
-		local_bh_enable();
-	} else {
+	else
 		netif_rx(skb);
-	}
+	local_bh_enable();
 }
 
 void brcmf_netif_mon_rx(struct brcmf_if *ifp, struct sk_buff *skb)
@@ -713,18 +714,22 @@ void brcmf_net_detach(struct net_device *ndev, bool locked)
 	bool registered = (ndev->reg_state == NETREG_REGISTERED);
 	struct brcmf_if *ifp = netdev_priv(ndev);
 
+	/* Tear the GRO cells down before unregistering. The netdev has
+	 * needs_free_netdev set, so unregister frees it -- and with it the
+	 * cells' NAPI instances, still enabled, which warned in
+	 * __netif_napi_del_locked() and left gro_cells_destroy() to run on
+	 * freed memory afterwards. Stop new RX from using them, wait out any
+	 * brcmf_netif_rx() already inside them, then destroy. */
+	if (ifp->gcells_ok) {
+		WRITE_ONCE(ifp->gcells_ok, false);
+		synchronize_net();
+		gro_cells_destroy(&ifp->gcells);
+	}
 	if (registered) {
 		if (locked)
 			cfg80211_unregister_netdevice(ndev);
 		else
 			unregister_netdev(ndev);
-	}
-	/* After unregister the interface is down (IFF_UP cleared), so
-	 * brcmf_netif_rx no longer reaches gro_cells_receive -- tear the GRO
-	 * context down before the netdev (and this priv) can be freed. */
-	if (ifp->gcells_ok) {
-		ifp->gcells_ok = false;
-		gro_cells_destroy(&ifp->gcells);
 	}
 	if (!registered) {
 		brcmf_cfg80211_free_vif(ndev);
