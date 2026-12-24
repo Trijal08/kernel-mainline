@@ -181,6 +181,8 @@ static void s5xxx_stop(struct s5xxx_modem *sm)
 	s5xxx_stop_boot(sm);
 	s5xxx_net_unregister(sm);
 	s5xxx_ports_unregister(sm);
+	/* A port can have queued a message after the rings were stopped */
+	s5xxx_rings_stop(sm);
 }
 
 static void s5xxx_boot_work(struct work_struct *work)
