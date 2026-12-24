@@ -168,6 +168,12 @@ struct becore_raster {
 	u32 height;
 };
 
+static inline bool becore_raster_equal(const struct becore_raster *a,
+				       const struct becore_raster *b)
+{
+	return a->width == b->width && a->height == b->height;
+}
+
 /*
  * An array wider than the chain can carry arrives as the sensor sent it and is
  * processed as two strips, side by side, one after the other.  The strips
@@ -640,10 +646,11 @@ struct becore_device {
 	struct becore_raster chain;
 	/*
 	 * The scaled picture MCSC writes, and so the capture node's format.
-	 * It is the one of the three that userspace has any business setting;
-	 * nothing lets it yet.
+	 * It follows @format when a stream starts.
 	 */
 	struct becore_raster scaled;
+	/* What the capture node is set to, whatever the producer sends */
+	struct becore_raster format;
 	/* The shortest time between two frames, from which the clock follows */
 	struct v4l2_fract frame_interval;
 	struct pm_qos_request cpu_latency;

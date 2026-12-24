@@ -3526,6 +3526,7 @@ static int becore_probe(struct platform_device *pdev)
 	becore->chain.height = BECORE_CHAIN_HEIGHT;
 	becore->scaled.width = BECORE_OUTPUT_WIDTH;
 	becore->scaled.height = BECORE_OUTPUT_HEIGHT;
+	becore->format = becore->scaled;
 	mutex_init(&becore->lock);
 	mutex_init(&becore->video_lock);
 	mutex_init(&becore->params_lock);
