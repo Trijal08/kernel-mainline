@@ -43,6 +43,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_domain.h>
+#include <linux/pm_qos.h>
 #include <linux/pm_runtime.h>
 #include <linux/refcount.h>
 #include <linux/scatterlist.h>
@@ -216,6 +217,11 @@ static_assert(BECORE_YUVP_CLUT_HEADER < BECORE_YUVP_HEADER_COUNT);
 #define BECORE_DEFAULT_FPS		30
 /* No sensor here reads out faster, and the overhead has to fit in a frame */
 #define BECORE_MAX_FPS			240
+/*
+ * A frame takes several interrupts and work items, one after another, so a CPU
+ * may take this small a part of the frame interval to wake up for each.
+ */
+#define BECORE_CPU_LATENCY_DIV		32
 
 /* INTCAM's ladder above the default, which only an exact rung reaches */
 static const unsigned long becore_intcam_rates[] = {
@@ -774,6 +780,9 @@ static int becore_qos_disable(struct becore_device *becore)
 	unsigned int i;
 	int ret = 0;
 
+	cpu_latency_qos_update_request(&becore->cpu_latency,
+				       PM_QOS_DEFAULT_VALUE);
+
 	for (i = 0; i < BECORE_NUM_DVFS; i++) {
 		struct becore_dvfs_vote *vote = &becore->dvfs[i];
 		int err;
@@ -804,12 +813,32 @@ static int becore_set_memory_bw(struct becore_device *becore)
 	return icc_set_bw(becore->memory_path, kBps_to_icc(kbps), kBps_to_icc(kbps));
 }
 
+static u32 becore_frame_us(struct becore_device *becore)
+{
+	const struct v4l2_fract *interval = &becore->frame_interval;
+
+	return div_u64((u64)USEC_PER_SEC * interval->numerator,
+		       interval->denominator);
+}
+
+static void becore_set_cpu_latency(struct becore_device *becore)
+{
+	cpu_latency_qos_update_request(&becore->cpu_latency,
+				       becore_frame_us(becore) /
+				       BECORE_CPU_LATENCY_DIV);
+}
+
+static void becore_remove_cpu_latency(void *data)
+{
+	struct becore_device *becore = data;
+
+	cpu_latency_qos_remove_request(&becore->cpu_latency);
+}
+
 /* The slowest rung at which a frame is done before the next one arrives */
 static unsigned long becore_intcam_rate(struct becore_device *becore)
 {
-	const struct v4l2_fract *interval = &becore->frame_interval;
-	u32 frame_us = div_u64((u64)USEC_PER_SEC * interval->numerator,
-			       interval->denominator);
+	u32 frame_us = becore_frame_us(becore);
 	unsigned int strips = becore_strip_count(&becore->array);
 	u32 pixels = strips * becore->chain.width * becore->chain.height;
 	u64 needed = div_u64((u64)pixels * USEC_PER_SEC,
@@ -855,6 +884,8 @@ int becore_set_frame_interval(struct becore_device *becore,
 	if (!vote->raised)
 		return 0;
 
+	becore_set_cpu_latency(becore);
+
 	ret = becore_set_memory_bw(becore);
 	if (ret)
 		return ret;
@@ -895,6 +926,8 @@ static int becore_qos_enable(struct becore_device *becore)
 		if (ret)
 			goto unwind;
 	}
+
+	becore_set_cpu_latency(becore);
 
 	return 0;
 
@@ -3502,6 +3535,10 @@ static int becore_probe(struct platform_device *pdev)
 	INIT_LIST_HEAD(&becore->queued_outputs);
 	INIT_LIST_HEAD(&becore->queued_params);
 	becore->frame_interval = (struct v4l2_fract) { 1, BECORE_DEFAULT_FPS };
+	cpu_latency_qos_add_request(&becore->cpu_latency, PM_QOS_DEFAULT_VALUE);
+	ret = devm_add_action_or_reset(dev, becore_remove_cpu_latency, becore);
+	if (ret)
+		return ret;
 	INIT_WORK(&becore->video_work, becore_video_work);
 	/*
 	 * A frame's work has the next frame's arrival for a deadline, and is
