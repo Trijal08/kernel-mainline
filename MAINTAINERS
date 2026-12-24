@@ -25039,9 +25039,11 @@ M:	Trijal Saha <trijalsaha2012@gmail.com>
 L:	netdev@vger.kernel.org
 L:	linux-samsung-soc@vger.kernel.org
 S:	Maintained
+F:	Documentation/devicetree/bindings/gnss/samsung,kepler.yaml
 F:	Documentation/devicetree/bindings/net/wwan/samsung,s5xxx-modem.yaml
 F:	Documentation/devicetree/bindings/regulator/samsung,s5400-pmu.yaml
 F:	Documentation/networking/device_drivers/wwan/s5xxx.rst
+F:	drivers/gnss/kepler.c
 F:	drivers/net/wwan/s5xxx/
 F:	drivers/power/sequencing/pwrseq-samsung-s5400.c
 
