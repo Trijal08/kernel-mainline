@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config DRM_ACCEL_EDGETPU
+	tristate "Google EdgeTPU"
+	depends on DRM_ACCEL
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on EXYNOS_GSA_HWMGR
+	depends on IOMMU_SUPPORT
+	depends on OF_RESERVED_MEM
+	depends on MMU
+	select DRM_GEM_SHMEM_HELPER
+	select DRM_ACCEL_GCIP
+	select DRM_SCHED
+	select MFD_SYSCON
+	help
+	  Choose this option for the EdgeTPU neural network accelerator of
+	  Google Tensor SoCs, such as Zuma. The driver loads the TPU's
+	  firmware through the GSA security core and starts it while the
+	  accel device is open, and runs the commands of each client in an
+	  IOMMU context of its own.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called edgetpu.

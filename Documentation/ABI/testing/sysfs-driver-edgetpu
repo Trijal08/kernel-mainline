@@ -1,0 +1,35 @@
+What:		/sys/bus/platform/drivers/edgetpu/.../firmware_version
+Date:		December 2026
+KernelVersion:	7.5
+Contact:	Trijal Saha <trijalsaha2012@gmail.com>
+Description:
+		Version of the loaded firmware, from its image: major, minor
+		and the versions of the two firmware interfaces it speaks,
+		separated by dots. Reading it before the firmware was first
+		loaded fails with ENODATA.
+
+What:		/sys/bus/platform/drivers/edgetpu/.../firmware_changelist
+Date:		December 2026
+KernelVersion:	7.5
+Contact:	Trijal Saha <trijalsaha2012@gmail.com>
+Description:
+		Source change the running firmware was built from, as it
+		reported at start. Reading it before the firmware first ran
+		fails with ENODATA.
+
+What:		/sys/bus/platform/drivers/edgetpu/.../firmware_build_time
+Date:		December 2026
+KernelVersion:	7.5
+Contact:	Trijal Saha <trijalsaha2012@gmail.com>
+Description:
+		Time the running firmware was built, in seconds since the
+		epoch, as it reported at start. Reading it before the firmware
+		first ran fails with ENODATA.
+
+What:		/sys/bus/platform/drivers/edgetpu/.../firmware_running
+Date:		December 2026
+KernelVersion:	7.5
+Contact:	Trijal Saha <trijalsaha2012@gmail.com>
+Description:
+		1 while the firmware runs, which is while the accel device is
+		open and for a short while after, 0 otherwise.
