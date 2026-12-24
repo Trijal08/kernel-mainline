@@ -36,6 +36,7 @@
 #include "common.h"
 #include "fwvid.h"
 #include "xtlv.h"
+#include "ratespec.h"
 
 #define BRCMF_SCAN_IE_LEN_MAX		2048
 
@@ -3462,6 +3463,75 @@ brcmf_cfg80211_get_station_ibss(struct brcmf_if *ifp,
 	return 0;
 }
 
+static void brcmf_convert_ratespec_to_rateinfo(u32 ratespec,
+					       struct rate_info *rateinfo)
+{
+	switch (FIELD_GET(BRCMF_RSPEC_BW, ratespec)) {
+	case BRCMF_RSPEC_BW_20MHZ:
+		rateinfo->bw = RATE_INFO_BW_20;
+		break;
+	case BRCMF_RSPEC_BW_40MHZ:
+		rateinfo->bw = RATE_INFO_BW_40;
+		break;
+	case BRCMF_RSPEC_BW_80MHZ:
+		rateinfo->bw = RATE_INFO_BW_80;
+		break;
+	case BRCMF_RSPEC_BW_160MHZ:
+		rateinfo->bw = RATE_INFO_BW_160;
+		break;
+	case BRCMF_RSPEC_BW_320MHZ:
+		rateinfo->bw = RATE_INFO_BW_320;
+		break;
+	default:
+		break;
+	}
+
+	switch (FIELD_GET(BRCMF_RSPEC_ENCODING, ratespec)) {
+	case BRCMF_RSPEC_ENCODING_HT:
+		rateinfo->flags |= RATE_INFO_FLAGS_MCS;
+		rateinfo->mcs = FIELD_GET(BRCMF_RSPEC_HT_MCS, ratespec);
+		return;
+	case BRCMF_RSPEC_ENCODING_VHT:
+		rateinfo->flags |= RATE_INFO_FLAGS_VHT_MCS;
+		break;
+	case BRCMF_RSPEC_ENCODING_HE:
+		rateinfo->flags |= RATE_INFO_FLAGS_HE_MCS;
+		rateinfo->he_dcm = FIELD_GET(BRCMF_RSPEC_DCM, ratespec);
+		switch (FIELD_GET(BRCMF_RSPEC_LTF_GI, ratespec)) {
+		case BRCMF_RSPEC_HE_1X_LTF_GI_0_8:
+		case BRCMF_RSPEC_HE_2X_LTF_GI_0_8:
+			rateinfo->he_gi = NL80211_RATE_INFO_HE_GI_0_8;
+			break;
+		case BRCMF_RSPEC_HE_2X_LTF_GI_1_6:
+			rateinfo->he_gi = NL80211_RATE_INFO_HE_GI_1_6;
+			break;
+		case BRCMF_RSPEC_HE_4X_LTF_GI_3_2:
+			rateinfo->he_gi = NL80211_RATE_INFO_HE_GI_3_2;
+			break;
+		}
+		break;
+	case BRCMF_RSPEC_ENCODING_EHT:
+		rateinfo->flags |= RATE_INFO_FLAGS_EHT_MCS;
+		switch (FIELD_GET(BRCMF_RSPEC_LTF_GI, ratespec)) {
+		case BRCMF_RSPEC_EHT_2X_LTF_GI_0_8:
+		case BRCMF_RSPEC_EHT_4X_LTF_GI_0_8:
+			rateinfo->eht_gi = NL80211_RATE_INFO_EHT_GI_0_8;
+			break;
+		case BRCMF_RSPEC_EHT_2X_LTF_GI_1_6:
+			rateinfo->eht_gi = NL80211_RATE_INFO_EHT_GI_1_6;
+			break;
+		case BRCMF_RSPEC_EHT_4X_LTF_GI_3_2:
+			rateinfo->eht_gi = NL80211_RATE_INFO_EHT_GI_3_2;
+			break;
+		}
+		break;
+	default:
+		return;
+	}
+	rateinfo->mcs = FIELD_GET(BRCMF_RSPEC_MCS, ratespec);
+	rateinfo->nss = FIELD_GET(BRCMF_RSPEC_NSS, ratespec);
+}
+
 static s32
 brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 			   const u8 *mac, struct station_info *sinfo)
@@ -3479,6 +3549,8 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 	s32 count_rssi = 0;
 	int rssi;
 	u32 i;
+	u16 struct_ver;
+	u16 info_len;
 
 	brcmf_dbg(TRACE, "Enter, MAC %pM\n", mac);
 	if (!check_vif_up(ifp->vif))
@@ -3503,7 +3575,9 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 			goto done;
 		}
 	}
-	brcmf_dbg(TRACE, "version %d\n", le16_to_cpu(sta_info_le.ver));
+	info_len = le16_to_cpu(sta_info_le.len);
+	struct_ver = le16_to_cpu(sta_info_le.ver);
+	brcmf_dbg(TRACE, "version %d\n", struct_ver);
 	sinfo->filled = BIT_ULL(NL80211_STA_INFO_INACTIVE_TIME);
 	sinfo->inactive_time = le32_to_cpu(sta_info_le.idle) * 1000;
 	sta_flags = le32_to_cpu(sta_info_le.flags);
@@ -3537,7 +3611,7 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 			sinfo->rxrate.legacy =
 				le32_to_cpu(sta_info_le.rx_rate) / 100;
 		}
-		if (le16_to_cpu(sta_info_le.ver) >= 4) {
+		if (struct_ver >= 4) {
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_BYTES);
 			sinfo->tx_bytes = le64_to_cpu(sta_info_le.tx_tot_bytes);
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_RX_BYTES);
@@ -3579,6 +3653,32 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 				sinfo->signal = rssi;
 				brcmf_dbg(CONN, "RSSI %d dBm\n", rssi);
 			}
+		}
+	}
+	/* the firmware decides on the length of the reply */
+	if (struct_ver >= 7) {
+		u32 tx_rspec = 0;
+		u32 rx_rspec = 0;
+
+		if (info_len >= offsetofend(struct brcmf_sta_info_le,
+					    v7.rx_rspec)) {
+			tx_rspec = le32_to_cpu(sta_info_le.v7.tx_rspec);
+			rx_rspec = le32_to_cpu(sta_info_le.v7.rx_rspec);
+		}
+
+		if (rx_rspec)
+			brcmf_convert_ratespec_to_rateinfo(rx_rspec,
+							   &sinfo->rxrate);
+
+		if (tx_rspec) {
+			brcmf_convert_ratespec_to_rateinfo(tx_rspec,
+							   &sinfo->txrate);
+		} else {
+			u32 nrate = 0;
+
+			brcmf_fil_iovar_int_get(ifp, "nrate", &nrate);
+			brcmf_convert_ratespec_to_rateinfo(nrate,
+							   &sinfo->txrate);
 		}
 	}
 done:
