@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/mfd/samsung,s2mpg15-pmic.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung S2MPG15 Power Management IC
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The Samsung S2MPG15 is the sub PMIC of the Google Tensor G3 and G4. It has
+  regulators, power meters and GPIOs, and measures the temperature with
+  thermistors. The ACPM firmware of the SoC provides the access to its
+  registers.
+
+properties:
+  compatible:
+    const: samsung,s2mpg15-pmic
+
+  gpio:
+    type: object
+    additionalProperties: false
+
+    properties:
+      compatible:
+        const: samsung,s2mpg15-gpio
+
+      gpio-controller: true
+
+      "#gpio-cells":
+        const: 2
+
+      ngpios:
+        const: 10
+
+    required:
+      - compatible
+      - gpio-controller
+      - "#gpio-cells"
+
+  interrupts:
+    maxItems: 1
+
+  meter:
+    type: object
+    additionalProperties: false
+
+    properties:
+      compatible:
+        const: samsung,s2mpg15-meter
+
+    required:
+      - compatible
+
+  regulators:
+    type: object
+    $ref: /schemas/regulator/samsung,s2mpg15-regulator.yaml#
+
+  system-power-controller: true
+
+  wakeup-source: true
+
+required:
+  - compatible
+  - interrupts
+  - regulators
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    pmic {
+        compatible = "samsung,s2mpg15-pmic";
+        interrupts-extended = <&vgpio2ap 1 IRQ_TYPE_LEVEL_HIGH>;
+        wakeup-source;
+
+        gpio {
+            compatible = "samsung,s2mpg15-gpio";
+            gpio-controller;
+            #gpio-cells = <2>;
+        };
+
+        regulators {
+            buck2s {
+                regulator-name = "vdd_g3d";
+                regulator-min-microvolt = <450000>;
+                regulator-max-microvolt = <1300000>;
+                regulator-ramp-delay = <6250>;
+            };
+        };
+    };
