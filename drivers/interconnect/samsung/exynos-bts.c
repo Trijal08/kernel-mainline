@@ -91,6 +91,8 @@ struct exynos_bts_master_data {
 	const char *name;
 	u32 bus_width;
 	bool realtime;
+	/* Reaches memory without the INT bus and only votes for peak bandwidth */
+	bool mem_only;
 	u32 mif_floor;
 	u32 int_floor;
 	const struct exynos_bts_policy *policies;
@@ -397,6 +399,11 @@ static const struct exynos_bts_master_data zumapro_masters[] = {
 		.policies = zumapro_disp_policies,
 		.num_policies = ARRAY_SIZE(zumapro_disp_policies),
 	},
+	{
+		.id = ZUMAPRO_BTS_MASTER_G3D,
+		.name = "g3d",
+		.mem_only = true,
+	},
 };
 
 /* Live Android devfreq OPP ladder, in kHz, highest first. */
@@ -678,6 +685,11 @@ static int exynos_bts_icc_set(struct icc_node *src, struct icc_node *dst)
 		struct exynos_bts_master *master = &bts->masters[i];
 		struct icc_node *node = master->node;
 
+		if (master->data->mem_only) {
+			mif_floor = max(mif_floor, node->peak_bw / BTS_MIF_BUS_WIDTH);
+			continue;
+		}
+
 		/* Downstream requires both total and peak, or neither. */
 		if (!node->avg_bw != !node->peak_bw) {
 			ret = -EINVAL;
@@ -701,7 +713,7 @@ static int exynos_bts_icc_set(struct icc_node *src, struct icc_node *dst)
 			int_floor = max(int_floor, policy->int_floor);
 		}
 	}
-	if (!total_bw) {
+	if (!total_bw && !mif_floor) {
 		ret = exynos_bts_set_idle(bts);
 		goto out;
 	}
