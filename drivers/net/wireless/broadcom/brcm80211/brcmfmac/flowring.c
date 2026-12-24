@@ -25,14 +25,6 @@
 #define BRCMF_FLOWRING_HASH_AP(da, fifo, ifidx) (da[5] * 2 + fifo + ifidx * 16)
 #define BRCMF_FLOWRING_HASH_STA(fifo, ifidx) (fifo + ifidx * 16)
 
-/* Standard 802.1d-priority -> access-category map (matches the vendor driver's
- * prio2ac). The firmware's AQM has only four EDCA fifos (one per AC); fifos
- * above that are special (mcast/trigger). An identity prio->fifo map therefore
- * steered prio 4-7 frames into those non-data fifos, corrupting the frame the
- * firmware aggregated and tripping txq_hw_fill under load. The driver also asks
- * the firmware to route by AC (bus:fl_prio_map) so host and dongle agree, which
- * keeps every priority mapped onto a posted ring (no TXDMA_QMISS).
- */
 static const u8 brcmf_flowring_prio2fifo[] = {
 	0,
 	1,
