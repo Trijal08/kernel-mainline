@@ -65,4 +65,16 @@ config GNSS_USB
 
 	  If unsure, say N.
 
+config GNSS_KEPLER
+	tristate "Samsung KEPLER GNSS receiver support"
+	depends on SPI
+	help
+	  Say Y here if you have a Samsung KEPLER GNSS receiver. It is in the
+	  package of the Samsung Exynos Modem 5400 and is connected over SPI.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called gnss-kepler.
+
+	  If unsure, say N.
+
 endif # GNSS
