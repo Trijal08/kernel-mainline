@@ -212,20 +212,19 @@ static bool s5xxx_link_release(struct s5xxx_modem *sm, bool sleep)
 /* The link is up again, so tell the modem what it has missed */
 static int s5xxx_link_ready(struct s5xxx_modem *sm)
 {
-	int ret = 0;
+	int ret;
 
 	spin_lock_bh(&sm->db_lock);
-	sm->link_up = true;
-	sm->link_armed = true;
 	/* Without this the modem keeps what it wanted to send */
-	s5xxx_ring_doorbell(sm, S5XXX_DB_LINK_ACK);
-	if (sm->db_pending) {
-		ret = s5xxx_ring_doorbell(sm, S5XXX_DB_MSG);
-		if (ret)
-			sm->link_up = false;
-		else
+	ret = s5xxx_ring_doorbell(sm, S5XXX_DB_LINK_ACK);
+	if (!ret) {
+		sm->link_armed = true;
+		if (sm->db_pending)
+			ret = s5xxx_ring_doorbell(sm, S5XXX_DB_MSG);
+		if (!ret)
 			sm->db_pending = false;
 	}
+	sm->link_up = !ret;
 	spin_unlock_bh(&sm->db_lock);
 
 	return ret;
