@@ -290,12 +290,8 @@ static int zuma_ufs_drv_init(struct exynos_ufs *ufs)
 	/* Enable WriteBooster */
 	hba->caps |= UFSHCD_CAP_WB_EN;
 
-	/*
-	 * Runtime clock gating and hibern8 retention are deferred (Phase 2:
-	 * needs the CAL h8-enter/exit PHY tweaks and M-PHY APB bracketing).
-	 * They do not affect system suspend, which gates clocks unconditionally.
-	 */
-	hba->caps &= ~(UFSHCD_CAP_CLK_GATING | UFSHCD_CAP_HIBERN8_WITH_CLK_GATING);
+	/* Enable clock gating and hibern8 */
+	hba->caps |= UFSHCD_CAP_CLK_GATING | UFSHCD_CAP_HIBERN8_WITH_CLK_GATING;
 
 	/*
 	 * Match downstream: system suspend fully powers the link down
@@ -311,11 +307,7 @@ static int zuma_ufs_drv_init(struct exynos_ufs *ufs)
 	reg = hci_readl(ufs, HCI_IOP_ACG_DISABLE);
 	hci_writel(ufs, reg & (~HCI_IOP_ACG_DISABLE_EN), HCI_IOP_ACG_DISABLE);
 
-	/*
-	 * Downstream brackets CAL with M-PHY APB enabled. Keep it forced on
-	 * while runtime PM is disabled for bring-up; bracket this around CAL
-	 * if runtime PM is re-enabled later.
-	 */
+	/* Until exynos_ufs_pre_link() has calibrated the M-PHY */
 	exynos_ufs_force_cal_clks(ufs);
 
 	return zuma_ufs_config_externals(ufs);
@@ -2575,7 +2567,8 @@ static const struct exynos_ufs_drv_data exynosautov920_ufs_drvs = {
 
 static const struct exynos_ufs_drv_data zuma_ufs_drvs = {
 	.uic_attr		= &gs101_uic_attr,
-	.quirks			= UFSHCI_QUIRK_SKIP_MANUAL_WB_FLUSH_CTRL |
+	.quirks			= UFSHCD_QUIRK_BROKEN_AUTO_HIBERN8 |
+				  UFSHCI_QUIRK_SKIP_MANUAL_WB_FLUSH_CTRL |
 				  UFSHCD_QUIRK_SKIP_DEF_UNIPRO_TIMEOUT_SETTING,
 	.opts			= EXYNOS_UFS_OPT_SKIP_CONFIG_PHY_ATTR |
 				  EXYNOS_UFS_OPT_UFSPR_SECURE |
