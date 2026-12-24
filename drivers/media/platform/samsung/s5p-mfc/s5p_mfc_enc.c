@@ -3319,10 +3319,13 @@ int s5p_mfc_enc_ctrls_setup(struct s5p_mfc_ctx *ctx)
 				int maximum = controls[i].maximum;
 				u64 skip = controls[i].menu_skip_mask;
 
-				/* v16's profile value 2 selects a 4:2:2 10-bit mode. */
+				/*
+				 * v16 has Main 10 under another value, and its
+				 * value for Main Still Picture is not known.
+				 */
 				if (IS_MFCV16_PLUS(ctx->dev) &&
 				    controls[i].id == V4L2_CID_MPEG_VIDEO_HEVC_PROFILE)
-					maximum = V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN;
+					skip |= BIT_ULL(V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_STILL_PICTURE);
 				/* Constrained baseline needs v6 firmware. */
 				if (IS_MFCV6_PLUS(ctx->dev) &&
 				    controls[i].id == V4L2_CID_MPEG_VIDEO_H264_PROFILE)
