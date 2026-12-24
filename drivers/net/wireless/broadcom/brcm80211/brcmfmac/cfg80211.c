@@ -3662,7 +3662,7 @@ brcmf_cfg80211_escan_handler(struct brcmf_if *ifp,
 
 	if (status == BRCMF_E_STATUS_PARTIAL) {
 		brcmf_dbg(SCAN, "ESCAN Partial result\n");
-		if (e->datalen < sizeof(*escan_result_le)) {
+		if (e->datalen < BRCMF_ESCAN_RESULT_MIN_LEN) {
 			bphy_err(drvr, "invalid event data length\n");
 			goto exit;
 		}
@@ -3674,7 +3674,7 @@ brcmf_cfg80211_escan_handler(struct brcmf_if *ifp,
 		escan_buflen = le32_to_cpu(escan_result_le->buflen);
 		if (escan_buflen > BRCMF_ESCAN_BUF_SIZE ||
 		    escan_buflen > e->datalen ||
-		    escan_buflen < sizeof(*escan_result_le)) {
+		    escan_buflen < BRCMF_ESCAN_RESULT_MIN_LEN) {
 			bphy_err(drvr, "Invalid escan buffer length: %d\n",
 				 escan_buflen);
 			goto exit;
