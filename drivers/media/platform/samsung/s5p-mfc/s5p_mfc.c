@@ -1123,6 +1123,10 @@ static int s5p_mfc_open(struct file *file)
 	if (vdev == dev->vfd_dec) {
 		q->io_modes = VB2_MMAP;
 		q->ops = get_dec_queue_ops();
+		/* decoded frames are read back as references */
+		q->bidirectional = 1;
+		/* and reading one is slow for the CPU if it is not cached */
+		q->allow_cache_hints = 1;
 	} else if (vdev == dev->vfd_enc) {
 		q->io_modes = VB2_MMAP | VB2_USERPTR | VB2_DMABUF;
 		q->ops = get_enc_queue_ops();
