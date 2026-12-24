@@ -47,7 +47,7 @@ struct panthor_devfreq {
 	spinlock_t lock;
 
 	/**
-	 * @pending_freq: Rate requested while the GPU was not active, or 0.
+	 * @pending_freq: Rate to apply once the GPU is active again, or 0.
 	 *
 	 * Applied by panthor_devfreq_resume(). Protected by @lock.
 	 */
@@ -404,11 +404,34 @@ void panthor_devfreq_resume(struct panthor_device *ptdev)
 void panthor_devfreq_suspend(struct panthor_device *ptdev)
 {
 	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
+	struct device *dev = ptdev->base.dev;
+	unsigned long irqflags, freq = 0;
+	struct dev_pm_opp *opp;
+	int err;
 
 	if (!pdevfreq->devfreq)
 		return;
 
 	drm_WARN_ON(&ptdev->base, devfreq_suspend_device(pdevfreq->devfreq));
+
+	/*
+	 * An idle GPU needs no voltage or bandwidth. panthor_devfreq_resume()
+	 * restores the OPP.
+	 */
+	opp = dev_pm_opp_find_freq_ceil_indexed(dev, &freq, 0);
+	if (IS_ERR(opp))
+		return;
+
+	spin_lock_irqsave(&pdevfreq->lock, irqflags);
+	if (!pdevfreq->pending_freq)
+		pdevfreq->pending_freq = pdevfreq->devfreq->previous_freq;
+	spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
+
+	err = panthor_devfreq_apply(ptdev, opp, freq);
+	dev_pm_opp_put(opp);
+	if (err)
+		drm_warn(&ptdev->base, "Couldn't apply the lowest OPP (%d)\n",
+			 err);
 }
 
 void panthor_devfreq_record_busy(struct panthor_device *ptdev)
