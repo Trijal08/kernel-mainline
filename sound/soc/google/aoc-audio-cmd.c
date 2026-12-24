@@ -456,17 +456,16 @@ int aoc_audio_mic(struct aoc_audio *aud, bool on)
 	struct cmd_audio_input_start cmd = { };
 	struct aoc_cmd_hdr data = { };
 	char rsp[AOC_CMD_RSP_MAX];
+	/* The stop command is just the header. */
+	size_t len = on ? sizeof(cmd) : sizeof(cmd.hdr);
 	int ret;
 
 	cmd.hdr.type = AOC_CMD_TYPE_CMD;
-	cmd.hdr.len = cpu_to_le16(sizeof(cmd));
+	cmd.hdr.len = cpu_to_le16(len);
 	cmd.hdr.id = cpu_to_le16(on ? AOC_CMD_AUDIO_INPUT_START_ID :
 				      AOC_CMD_AUDIO_INPUT_STOP_ID);
 	cmd.mic_input_source = AOC_MIC_SRC_AP;
-	/* the stop command is just the header */
-	ret = aoc_audio_cmd_on(aud, aud->ctrl_in, &cmd,
-			       on ? sizeof(cmd) : sizeof(cmd.hdr),
-			       rsp, sizeof(rsp));
+	ret = aoc_audio_cmd_on(aud, aud->ctrl_in, &cmd, len, rsp, sizeof(rsp));
 	if (ret || !on)
 		return ret;
 
