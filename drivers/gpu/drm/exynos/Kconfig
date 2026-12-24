@@ -23,6 +23,19 @@ config DRM_EXYNOS9_DECON
 	help
 	  Choose this option if you want to use Exynos DECON for DRM.
 
+config DRM_EXYNOS9_DP
+	bool "DisplayPort TX on Exynos"
+	depends on DRM_EXYNOS9_DECON
+	select DRM_PANEL
+	select DRM_DISPLAY_HELPER
+	select DRM_DISPLAY_DP_HELPER
+	select DRM_BRIDGE_CONNECTOR
+	select DRM_DISPLAY_HDMI_AUDIO_HELPER
+	select SND_SOC_HDMI_CODEC if SND_SOC
+	default DRM_EXYNOS
+	help
+	  This enables support for Exynos DisplayPort device.
+
 if DRM_EXYNOS
 
 comment "CRTCs"

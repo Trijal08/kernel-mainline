@@ -6,6 +6,7 @@
 exynosdrm-y := exynos_drm_drv.o exynos_drm_crtc.o exynos_drm_fb.o \
 		exynos_drm_gem.o exynos_drm_plane.o exynos_drm_dma.o
 exynosdrm-$(CONFIG_DRM_EXYNOS9_DECON)	+= exynos9_decon.o exynos9_decon_bw.o exynos9_decon_zuma.o exynos9_dpp_zuma.o exynos9_hdr_zuma.o exynos9_dsim.o exynos9_writeback.o exynos_dpp.o exynos_dpu_dma.o
+exynosdrm-$(CONFIG_DRM_EXYNOS9_DP)	+= exynos_drm_dp.o exynos_drm_dp_link_training.o
 
 exynosdrm-$(CONFIG_DRM_FBDEV_EMULATION) += exynos_drm_fbdev.o
 exynosdrm-$(CONFIG_DRM_EXYNOS_FIMD)	+= exynos_drm_fimd.o
