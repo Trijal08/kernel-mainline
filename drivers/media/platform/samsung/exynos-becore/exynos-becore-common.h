@@ -23,6 +23,7 @@
 #include <linux/list.h>
 #include <linux/media/samsung/exynos-becore-config.h>
 #include <linux/mutex.h>
+#include <linux/pm_qos.h>
 #include <linux/refcount.h>
 #include <linux/scatterlist.h>
 #include <linux/spinlock.h>
@@ -645,6 +646,7 @@ struct becore_device {
 	struct becore_raster scaled;
 	/* The shortest time between two frames, from which the clock follows */
 	struct v4l2_fract frame_interval;
+	struct pm_qos_request cpu_latency;
 	struct v4l2_subdev sd;
 	struct media_pad sink_pad;
 	/*
