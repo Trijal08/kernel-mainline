@@ -126,13 +126,30 @@ static u32 s5xxx_ring_copy_from(struct s5xxx_ring *ring, u32 pos, void *data,
 	return (pos + len) % size;
 }
 
-static bool s5xxx_ring_has_space(struct s5xxx_ring *ring, u32 len)
+/*
+ * Get the position for a frame of @len bytes, or -EAGAIN if there is no space.
+ * Only the tail is the modem's, but it can write to the head as well.
+ */
+static int s5xxx_ring_tx_pos(struct s5xxx_ring *ring, u32 len, u32 *pos)
 {
+	u32 size = ring->conf->tx_size;
 	u32 head = s5xxx_ring_read_ptr(ring, TX_HEAD);
 	u32 tail = s5xxx_ring_read_ptr(ring, TX_TAIL);
 
-	return tail < ring->conf->tx_size &&
-	       s5xxx_ring_space(ring->conf->tx_size, head, tail) >= len;
+	if (head >= size || tail >= size ||
+	    s5xxx_ring_space(size, head, tail) < len)
+		return -EAGAIN;
+
+	*pos = head;
+
+	return 0;
+}
+
+static bool s5xxx_ring_has_space(struct s5xxx_ring *ring, u32 len)
+{
+	u32 pos;
+
+	return !s5xxx_ring_tx_pos(ring, len, &pos);
 }
 
 static int s5xxx_ring_write(struct s5xxx_ring *ring, u8 ch, u8 ch_seq, u16 cfg,
@@ -149,13 +166,14 @@ static int s5xxx_ring_write(struct s5xxx_ring *ring, u8 ch, u8 ch_seq, u16 cfg,
 	};
 	u32 frame_len = ALIGN(sizeof(hdr) + len, S5XXX_FRAME_ALIGN);
 	u32 pos;
+	int ret;
 
 	lockdep_assert_held(&ring->tx_lock);
 
-	if (!s5xxx_ring_has_space(ring, frame_len))
-		return -EAGAIN;
+	ret = s5xxx_ring_tx_pos(ring, frame_len, &pos);
+	if (ret)
+		return ret;
 
-	pos = s5xxx_ring_read_ptr(ring, TX_HEAD);
 	pos = s5xxx_ring_copy_to(ring, pos, &hdr, sizeof(hdr));
 	pos = s5xxx_ring_copy_to(ring, pos, data, len);
 	pos = s5xxx_ring_copy_to(ring, pos, zeros,
