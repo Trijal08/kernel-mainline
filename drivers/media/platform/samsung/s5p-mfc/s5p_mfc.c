@@ -2079,6 +2079,7 @@ static const struct s5p_mfc_variant mfc_drvdata_zumapro = {
 	.num_clocks	= 1,
 	.enc_frmsize	= &enc_frmsize_v16,
 	.dec_frmsize	= &dec_frmsize_v16,
+	.qos		= &s5p_mfc_qos_zumapro,
 };
 
 static const struct of_device_id exynos_mfc_match[] = {

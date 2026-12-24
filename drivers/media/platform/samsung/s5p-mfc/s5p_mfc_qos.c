@@ -12,13 +12,6 @@
 #include "s5p_mfc_debug.h"
 #include "s5p_mfc_qos.h"
 
-struct s5p_mfc_qos_step {
-	u32 threshold;
-	u32 rate;
-	u32 firmware_us;
-	u32 tag;
-};
-
 /* Weighted 16x16 macroblocks/s, Hz, and firmware overhead per frame. */
 static const struct s5p_mfc_qos_step zumapro_dec_steps[] = {
 	{       0, 100000000, 2058, 0 },
@@ -43,15 +36,43 @@ static const struct s5p_mfc_qos_step zumapro_enc_steps[] = {
 	{ 3185240, 664000000,  445, ZUMAPRO_BTS_MFC_664 },
 };
 
-static const struct {
-	u32 rate;
-	u32 kbps;
-} zumapro_bitrate_steps[] = {
-	{ 100000000,  36864 },
-	{ 310000000, 113049 },
-	{ 400000000, 147456 },
-	{ 465000000, 172032 },
-	{ 664000000, 245760 },
+static const struct s5p_mfc_qos_rate zumapro_rates[] = {
+	{ 100000000,  36864, 0 },
+	{ 310000000, 113049, ZUMAPRO_BTS_MFC_310 },
+	{ 400000000, 147456, ZUMAPRO_BTS_MFC_400 },
+	{ 465000000, 172032, ZUMAPRO_BTS_MFC_465 },
+	/* Any higher bitrate takes 664 MHz; 711 MHz is for workloads only. */
+	{ 664000000, U32_MAX, ZUMAPRO_BTS_MFC_664 },
+	{ 711000000, U32_MAX, ZUMAPRO_BTS_MFC_711 },
+};
+
+/*
+ * KB/s per UHD frame/s, for uncompressed 4:2:0 buffers, of 8 bits if not said.
+ */
+const struct s5p_mfc_qos_data s5p_mfc_qos_zumapro = {
+	.dec_steps = zumapro_dec_steps,
+	.num_dec_steps = ARRAY_SIZE(zumapro_dec_steps),
+	.enc_steps = zumapro_enc_steps,
+	.num_enc_steps = ARRAY_SIZE(zumapro_enc_steps),
+	.rates = zumapro_rates,
+	.num_rates = ARRAY_SIZE(zumapro_rates),
+	.dec_bw = {
+		[S5P_MFC_QOS_H264] = { 32605, 34381, 21263 },
+		[S5P_MFC_QOS_HEVC] = { 29973, 28851, 17538 },
+		[S5P_MFC_QOS_VP8] = { 28672, 30468, 22324 },
+		[S5P_MFC_QOS_VP9] = { 18351, 18947, 16877 },
+		[S5P_MFC_QOS_OTHER] = { 31540, 25368, 15770 },
+		[S5P_MFC_QOS_HEVC_10BIT] = { 52859, 46245, 31351 },
+		[S5P_MFC_QOS_VP9_10BIT] = { 42384, 34452, 31766 },
+	},
+	.enc_bw = {
+		[S5P_MFC_QOS_H264] = { 45456, 56112, 11170 },
+		[S5P_MFC_QOS_HEVC] = { 46756, 52766,  9763 },
+		[S5P_MFC_QOS_VP8] = { 64000, 67318, 22518 },
+		[S5P_MFC_QOS_VP9] = { 72326, 59726, 16530 },
+		[S5P_MFC_QOS_OTHER] = { 44647, 55324,  9531 },
+	},
+	.uhd60_rate = 664000000,
 };
 
 static u32 s5p_mfc_qos_fps(struct s5p_mfc_ctx *ctx)
@@ -181,36 +202,10 @@ static u64 s5p_mfc_qos_kbps(struct s5p_mfc_ctx *ctx, u32 fps)
 	return s5p_mfc_qos_high_perf(ctx) ? kbps : kbps * 3;
 }
 
-struct s5p_mfc_qos_bw {
-	u32 peak;
-	u32 read;
-	u32 write;
-};
-
-/*
- * KB/s per UHD frame/s, for uncompressed 4:2:0 buffers, of 8 bits if not said.
- */
-static const struct s5p_mfc_qos_bw zumapro_dec_bw[] = {
-	{ 32605, 34381, 21263 }, /* H.264 */
-	{ 29973, 28851, 17538 }, /* HEVC */
-	{ 28672, 30468, 22324 }, /* VP8 */
-	{ 18351, 18947, 16877 }, /* VP9 */
-	{ 31540, 25368, 15770 }, /* MPEG-4 and other legacy codecs */
-	{ 52859, 46245, 31351 }, /* HEVC, 10 bits */
-	{ 42384, 34452, 31766 }, /* VP9, 10 bits */
-};
-
-static const struct s5p_mfc_qos_bw zumapro_enc_bw[] = {
-	{ 45456, 56112, 11170 }, /* H.264 */
-	{ 46756, 52766,  9763 }, /* HEVC */
-	{ 64000, 67318, 22518 }, /* VP8 */
-	{ 72326, 59726, 16530 }, /* VP9 */
-	{ 44647, 55324,  9531 }, /* MPEG-4 and H.263 */
-};
-
 static void s5p_mfc_qos_bw(struct s5p_mfc_ctx *ctx, u64 mbs,
 			   u64 *avg, u64 *peak)
 {
+	const struct s5p_mfc_qos_data *data = ctx->dev->variant->qos;
 	const struct s5p_mfc_qos_bw *bw;
 	unsigned int i;
 
@@ -218,49 +213,45 @@ static void s5p_mfc_qos_bw(struct s5p_mfc_ctx *ctx, u64 mbs,
 	case S5P_MFC_CODEC_H264_DEC:
 	case S5P_MFC_CODEC_H264_MVC_DEC:
 	case S5P_MFC_CODEC_H264_ENC:
-		i = 0;
+		i = S5P_MFC_QOS_H264;
 		break;
 	case S5P_MFC_CODEC_HEVC_DEC:
 	case S5P_MFC_CODEC_HEVC_ENC:
-		i = 1;
+		i = S5P_MFC_QOS_HEVC;
 		break;
 	case S5P_MFC_CODEC_VP8_DEC:
 	case S5P_MFC_CODEC_VP8_ENC:
-		i = 2;
+		i = S5P_MFC_QOS_VP8;
 		break;
 	case S5P_MFC_CODEC_VP9_DEC:
 	case S5P_MFC_CODEC_VP9_ENC:
-		i = 3;
+		i = S5P_MFC_QOS_VP9;
 		break;
 	default:
-		i = 4;
+		i = S5P_MFC_QOS_OTHER;
 		break;
 	}
 	if (ctx->type == MFCINST_DECODER && READ_ONCE(ctx->is_10bit))
-		i = ctx->codec_mode == S5P_MFC_CODEC_VP9_DEC ? 6 : 5;
-	bw = ctx->type == MFCINST_DECODER ? &zumapro_dec_bw[i] : &zumapro_enc_bw[i];
+		i = ctx->codec_mode == S5P_MFC_CODEC_VP9_DEC ?
+		    S5P_MFC_QOS_VP9_10BIT : S5P_MFC_QOS_HEVC_10BIT;
+	bw = ctx->type == MFCINST_DECODER ? &data->dec_bw[i] : &data->enc_bw[i];
 	mbs = min_t(u64, mbs, 32400 * 120);
 	*avg += max_t(u64, div_u64(bw->read * mbs, 32400), 1) +
 		max_t(u64, div_u64(bw->write * mbs, 32400), 1);
 	*peak += max_t(u64, div_u64(bw->peak * mbs, 32400), 1);
 }
 
-static u32 s5p_mfc_qos_tag(u32 rate)
+/*
+ * The interconnect tag of a rate, for when the rate is raised for its bitrate
+ */
+static u32 s5p_mfc_qos_tag(const struct s5p_mfc_qos_data *data, u32 rate)
 {
-	switch (rate) {
-	case 711000000:
-		return ZUMAPRO_BTS_MFC_711;
-	case 664000000:
-		return ZUMAPRO_BTS_MFC_664;
-	case 465000000:
-		return ZUMAPRO_BTS_MFC_465;
-	case 400000000:
-		return ZUMAPRO_BTS_MFC_400;
-	case 310000000:
-		return ZUMAPRO_BTS_MFC_310;
-	default:
-		return 0;
-	}
+	unsigned int i;
+
+	for (i = 0; i < data->num_rates; i++)
+		if (data->rates[i].rate == rate)
+			return data->rates[i].tag;
+	return 0;
 }
 
 static int s5p_mfc_qos_set_rate(struct s5p_mfc_dev *dev, unsigned long rate)
@@ -295,7 +286,8 @@ static int s5p_mfc_qos_apply(struct s5p_mfc_dev *dev, u32 rate,
 	u32 guard_avg = max(avg, pm->qos_avg_bw);
 	u32 guard_peak = max(peak, pm->qos_peak_bw);
 	u32 guard_tag = tag | pm->qos_tag;
-	unsigned long old_rate = pm->qos_rate ?: 100000000;
+	unsigned long old_rate = pm->qos_rate ?:
+						dev->variant->qos->rates[0].rate;
 	int ret, rollback_ret;
 
 	if (rate == pm->qos_rate && avg == pm->qos_avg_bw &&
@@ -340,10 +332,11 @@ rollback:
 
 static int s5p_mfc_qos_update(struct s5p_mfc_dev *dev)
 {
+	const struct s5p_mfc_qos_data *data = dev->variant->qos;
 	const struct s5p_mfc_qos_step *steps;
 	struct s5p_mfc_ctx *ctx;
 	u64 mbs = 0, kbps = 0, load, avg = 0, peak = 0;
-	u32 fps = 0, rate = 100000000, tag = 0;
+	u32 fps = 0, rate = data->rates[0].rate, tag = 0;
 	bool decoder = false, uhd60 = false;
 	unsigned int count, i;
 
@@ -365,8 +358,8 @@ static int s5p_mfc_qos_update(struct s5p_mfc_dev *dev)
 			uhd60 |= ctx_mbs >= 32400 * 60;
 		}
 	}
-	steps = decoder ? zumapro_dec_steps : zumapro_enc_steps;
-	count = decoder ? ARRAY_SIZE(zumapro_dec_steps) : ARRAY_SIZE(zumapro_enc_steps);
+	steps = decoder ? data->dec_steps : data->enc_steps;
+	count = decoder ? data->num_dec_steps : data->num_enc_steps;
 	for (i = count; i-- > 0;) {
 		u64 overhead = (u64)fps * (500 + steps[i].firmware_us);
 
@@ -378,23 +371,22 @@ static int s5p_mfc_qos_update(struct s5p_mfc_dev *dev)
 			break;
 		}
 	}
-	for (i = 0; i < ARRAY_SIZE(zumapro_bitrate_steps); i++) {
-		if (kbps <= zumapro_bitrate_steps[i].kbps ||
-		    i == ARRAY_SIZE(zumapro_bitrate_steps) - 1) {
-			rate = max(rate, zumapro_bitrate_steps[i].rate);
+	for (i = 0; i < data->num_rates; i++) {
+		if (kbps <= data->rates[i].kbps || i == data->num_rates - 1) {
+			rate = max(rate, data->rates[i].rate);
 			break;
 		}
 	}
-	/* Budget at least 664 MHz for uncompressed 4K60 decoding. */
+	/* Uncompressed UHD at 60 frames a second needs a rate of its own. */
 	if (uhd60)
-		rate = max(rate, 664000000U);
+		rate = max(rate, data->uhd60_rate);
 	if (rate != dev->pm.qos_rate || avg != dev->pm.qos_avg_bw ||
 	    peak != dev->pm.qos_peak_bw || dev->pm.qos_dirty)
 		dev_dbg(dev->pm.device,
 			"MFC workload %llu MB/s, %u fps -> %u Hz, BW %llu/%llu KB/s\n",
 			mbs, fps, rate, avg, peak);
 	/* A rate raised for the bitrate needs the bus of that rate as well. */
-	tag |= s5p_mfc_qos_tag(rate);
+	tag |= s5p_mfc_qos_tag(data, rate);
 	return s5p_mfc_qos_apply(dev, rate, min_t(u64, avg, U32_MAX),
 				 min_t(u64, peak, U32_MAX), tag);
 }
@@ -450,14 +442,17 @@ int s5p_mfc_qos_restore(struct s5p_mfc_dev *dev)
 	if (!dev->pm.rate_clock)
 		return 0;
 	dev->pm.qos_dirty = true;
-	return s5p_mfc_qos_apply(dev, dev->pm.qos_rate ?: 100000000,
-				 dev->pm.qos_avg_bw, dev->pm.qos_peak_bw, dev->pm.qos_tag);
+	return s5p_mfc_qos_apply(dev,
+				 dev->pm.qos_rate ?:
+					 dev->variant->qos->rates[0].rate,
+				 dev->pm.qos_avg_bw, dev->pm.qos_peak_bw,
+				 dev->pm.qos_tag);
 }
 
 void s5p_mfc_qos_cleanup(struct s5p_mfc_dev *dev)
 {
 	if (!IS_ERR_OR_NULL(dev->pm.rate_clock) &&
 	    (dev->pm.qos_rate || dev->pm.qos_dirty) &&
-	    s5p_mfc_qos_apply(dev, 100000000, 0, 0, 0))
+	    s5p_mfc_qos_apply(dev, dev->variant->qos->rates[0].rate, 0, 0, 0))
 		dev_warn(dev->pm.device, "cannot release MFC workload vote\n");
 }
