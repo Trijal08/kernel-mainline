@@ -1066,6 +1066,16 @@ static int exynos_ufs_phy_init(struct exynos_ufs *ufs)
 	if (ret)
 		goto out_exit_phy;
 
+	if (ufs->opts & EXYNOS_UFS_OPT_EXPLICIT_PHY_CAL) {
+		ret = phy_calibrate(generic_phy);
+		if (ret) {
+			dev_err(hba->dev, "%s: phy calibration failed, ret = %d\n",
+				__func__, ret);
+			phy_power_off(generic_phy);
+			goto out_exit_phy;
+		}
+	}
+
 	return 0;
 
 out_exit_phy:
