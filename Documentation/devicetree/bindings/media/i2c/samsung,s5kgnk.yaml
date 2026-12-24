@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/i2c/samsung,s5kgnk.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung S5KGNK Image Sensor
+
+maintainers:
+  - Marcus Ramberg <marcus@means.no>
+
+description:
+  The S5KGNK is an image sensor with a MIPI CSI-2 output on a C-PHY.
+
+allOf:
+  - $ref: /schemas/media/video-interface-devices.yaml#
+
+properties:
+  compatible:
+    const: samsung,s5kgnk
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+
+  clock-names:
+    const: mclk
+
+  reset-gpios:
+    maxItems: 1
+    description: Is high while the sensor runs.
+
+  port:
+    $ref: /schemas/graph.yaml#/$defs/port-base
+    additionalProperties: false
+
+    properties:
+      endpoint:
+        $ref: /schemas/media/video-interfaces.yaml#
+        unevaluatedProperties: false
+
+        properties:
+          bus-type:
+            const: 1
+
+          data-lanes:
+            minItems: 3
+            maxItems: 3
+
+        required:
+          - bus-type
+          - data-lanes
+
+patternProperties:
+  "^(pp3200_bb|pp1350|ldo1|vdig|vddio|ldo5|ldo4)-supply$": true
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - clock-names
+  - reset-gpios
+  - pp3200_bb-supply
+  - pp1350-supply
+  - ldo1-supply
+  - vdig-supply
+  - vddio-supply
+  - ldo5-supply
+  - ldo4-supply
+  - port
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/media/video-interfaces.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        camera@1a {
+            compatible = "samsung,s5kgnk";
+            reg = <0x1a>;
+            clocks = <&cam_mclk>;
+            clock-names = "mclk";
+            reset-gpios = <&gpp4 2 GPIO_ACTIVE_HIGH>;
+            pp3200_bb-supply = <&vreg_pp3200_bb>;
+            pp1350-supply = <&vreg_pp1350>;
+            ldo1-supply = <&vreg_ldo1>;
+            vdig-supply = <&vreg_vdig>;
+            vddio-supply = <&vreg_vddio>;
+            ldo5-supply = <&vreg_ldo5>;
+            ldo4-supply = <&vreg_ldo4>;
+
+            port {
+                endpoint {
+                    remote-endpoint = <&csi_in>;
+                    bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+                    data-lanes = <1 2 3>;
+                };
+            };
+        };
+    };
