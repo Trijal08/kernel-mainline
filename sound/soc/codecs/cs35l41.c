@@ -497,6 +497,34 @@ static irqreturn_t cs35l41_irq(int irq, void *data)
 		ret = IRQ_HANDLED;
 	}
 
+	if (ret == IRQ_NONE) {
+		/*
+		 * Mask sources that have no handler, or the interrupt would
+		 * never stop
+		 */
+		for (i = 0; i < ARRAY_SIZE(status); i++) {
+			unsigned int stray = status[i] & ~masks[i];
+
+			if (!stray)
+				continue;
+
+			dev_warn_once(cs35l41->dev,
+				      "masking unhandled IRQ1_STATUS%u source(s) %#x\n",
+				      i + 1, stray);
+
+			regmap_update_bits(cs35l41->regmap,
+					   CS35L41_IRQ1_MASK1 +
+						   (i * CS35L41_REGSTRIDE),
+					   stray, stray);
+			regmap_write(cs35l41->regmap,
+				     CS35L41_IRQ1_STATUS1 +
+					     (i * CS35L41_REGSTRIDE),
+				     stray);
+		}
+
+		ret = IRQ_HANDLED;
+	}
+
 done:
 	pm_runtime_put_autosuspend(cs35l41->dev);
 
