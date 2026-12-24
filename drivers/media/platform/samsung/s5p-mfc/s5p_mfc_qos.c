@@ -2,8 +2,9 @@
 /* Workload policy derived from the Samsung/Google MFC QoS driver. */
 
 #include <linux/clk.h>
-#include <linux/math64.h>
 #include <linux/interconnect.h>
+#include <linux/iopoll.h>
+#include <linux/math64.h>
 
 #include <dt-bindings/interconnect/google,zumapro.h>
 
@@ -254,13 +255,16 @@ static u32 s5p_mfc_qos_tag(u32 rate)
 static int s5p_mfc_qos_set_rate(struct s5p_mfc_dev *dev, unsigned long rate)
 {
 	struct clk *clk = dev->pm.rate_clock;
+	unsigned long cur;
 	int ret;
 
 	/* Refresh CCF before its same-rate shortcut, and verify firmware readback. */
 	if (!clk_get_rate(clk))
 		return -EIO;
 	ret = clk_set_rate(clk, rate);
-	if (!ret && clk_get_rate(clk) != rate)
+	/* The firmware may take the request now and act on it in a while. */
+	if (!ret && read_poll_timeout(clk_get_rate, cur, cur == rate, 100,
+				      20000, false, clk))
 		ret = -EIO;
 	if (ret)
 		dev_err(dev->pm.device, "cannot set MFC to %lu Hz: %d\n", rate, ret);
