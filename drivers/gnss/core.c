@@ -220,7 +220,8 @@ static void gnss_device_release(struct device *dev)
 	kfree(gdev);
 }
 
-struct gnss_device *gnss_allocate_device(struct device *parent)
+struct gnss_device *gnss_allocate_device_with_fifo(struct device *parent,
+						   unsigned int size)
 {
 	struct gnss_device *gdev;
 	struct device *dev;
@@ -253,7 +254,7 @@ struct gnss_device *gnss_allocate_device(struct device *parent)
 	mutex_init(&gdev->write_mutex);
 	init_waitqueue_head(&gdev->read_queue);
 
-	ret = kfifo_alloc(&gdev->read_fifo, GNSS_READ_FIFO_SIZE, GFP_KERNEL);
+	ret = kfifo_alloc(&gdev->read_fifo, size, GFP_KERNEL);
 	if (ret)
 		goto err_put_device;
 
@@ -270,6 +271,12 @@ err_put_device:
 	put_device(dev);
 
 	return NULL;
+}
+EXPORT_SYMBOL_GPL(gnss_allocate_device_with_fifo);
+
+struct gnss_device *gnss_allocate_device(struct device *parent)
+{
+	return gnss_allocate_device_with_fifo(parent, GNSS_READ_FIFO_SIZE);
 }
 EXPORT_SYMBOL_GPL(gnss_allocate_device);
 
