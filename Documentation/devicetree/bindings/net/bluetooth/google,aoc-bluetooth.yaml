@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/net/bluetooth/google,aoc-bluetooth.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Bluetooth controller behind the Google always-on coprocessor
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  In the Google Pixel 9 phones, the UART of the Broadcom BCM4390 Bluetooth
+  controller is connected to the always-on coprocessor, which forwards the HCI
+  packets. The control signals are connected to the SoC.
+
+properties:
+  compatible:
+    const: google,aoc-bluetooth
+
+  aoc:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The always-on coprocessor.
+
+  shutdown-gpios:
+    maxItems: 1
+    description: Enables the controller.
+
+  device-wakeup-gpios:
+    maxItems: 1
+    description: Wakes the controller up.
+
+  reg-on-latch-gpios:
+    maxItems: 1
+    description: Keeps the level of the enable signal in system sleep.
+
+required:
+  - compatible
+  - aoc
+  - shutdown-gpios
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    bluetooth {
+        compatible = "google,aoc-bluetooth";
+        aoc = <&aoc>;
+        shutdown-gpios = <&gpn8 0 GPIO_ACTIVE_HIGH>;
+        device-wakeup-gpios = <&gpn9 0 GPIO_ACTIVE_HIGH>;
+        reg-on-latch-gpios = <&gpp24 3 GPIO_ACTIVE_HIGH>;
+    };
