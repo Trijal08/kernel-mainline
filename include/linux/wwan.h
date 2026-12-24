@@ -20,6 +20,9 @@
  * @WWAN_PORT_ADB: ADB protocol control
  * @WWAN_PORT_MIPC: MTK MIPC diagnostic interface
  * @WWAN_PORT_NMEA: embedded GNSS receiver with NMEA output
+ * @WWAN_PORT_SIT: Samsung Exynos modem control (calls, SMS, SIM, data)
+ * @WWAN_PORT_RFS: Samsung Exynos modem access to its files on the host
+ * @WWAN_PORT_OEM_IPC: Samsung Exynos modem requests to the device's vendor
  *
  * @WWAN_PORT_MAX: Highest supported port types
  * @WWAN_PORT_UNKNOWN: Special value to indicate an unknown port type
@@ -36,6 +39,9 @@ enum wwan_port_type {
 	WWAN_PORT_ADB,
 	WWAN_PORT_MIPC,
 	WWAN_PORT_NMEA,
+	WWAN_PORT_SIT,
+	WWAN_PORT_RFS,
+	WWAN_PORT_OEM_IPC,
 
 	/* Add new port types above this line */
 
