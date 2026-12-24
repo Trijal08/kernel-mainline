@@ -1477,7 +1477,12 @@ static int enc_post_frame_start(struct s5p_mfc_ctx *ctx)
 	if (ctx->state == MFCINST_FINISHING && ctx->ref_queue_cnt == 0 &&
 	    !IS_MFCV16_PLUS(dev))
 		src_ready = false;
-	if (!src_ready || ctx->dst_queue_cnt == 0)
+	/*
+	 * A stream that is stopped must not run again, or stop_streaming()
+	 * would wait forever
+	 */
+	if (!src_ready || ctx->dst_queue_cnt == 0 ||
+	    ctx->state == MFCINST_ABORT)
 		clear_work_bit_irqsave(ctx);
 
 	return 0;
@@ -3185,6 +3190,34 @@ void s5p_mfc_enc_stream_complete(struct s5p_mfc_ctx *ctx)
 	enc_return_last_buffer(ctx);
 }
 
+/* Wait until no command of this stream runs. One can start another. */
+static void s5p_mfc_enc_wait_idle(struct s5p_mfc_ctx *ctx)
+{
+	struct s5p_mfc_dev *dev = ctx->dev;
+	enum s5p_mfc_inst_state state;
+	unsigned long flags;
+	bool busy;
+
+	do {
+		spin_lock_irqsave(&dev->irqlock, flags);
+		clear_work_bit(ctx);
+		busy = dev->curr_ctx == ctx->num && test_bit(0, &dev->hw_lock);
+		if (busy && (ctx->state == MFCINST_RUNNING ||
+			     ctx->state == MFCINST_FINISHING))
+			ctx->state = MFCINST_ABORT;
+		state = ctx->state;
+		spin_unlock_irqrestore(&dev->irqlock, flags);
+		if (!busy)
+			return;
+	} while (wait_event_timeout(ctx->queue,
+				    READ_ONCE(ctx->state) != state ||
+				    dev->curr_ctx != ctx->num ||
+				    !test_bit(0, &dev->hw_lock),
+				    msecs_to_jiffies(MFC_INT_TIMEOUT)));
+
+	mfc_err("timed out waiting for the stream to stop\n");
+}
+
 static void s5p_mfc_stop_streaming(struct vb2_queue *q)
 {
 	unsigned long flags;
@@ -3193,13 +3226,7 @@ static void s5p_mfc_stop_streaming(struct vb2_queue *q)
 	struct s5p_mfc_buf *mb_entry;
 
 	ctx->draining = false;
-	if ((ctx->state == MFCINST_FINISHING ||
-		ctx->state == MFCINST_RUNNING) &&
-		dev->curr_ctx == ctx->num && dev->hw_lock) {
-		ctx->state = MFCINST_ABORT;
-		s5p_mfc_wait_for_done_ctx(ctx, S5P_MFC_R2H_CMD_FRAME_DONE_RET,
-					  0);
-	}
+	s5p_mfc_enc_wait_idle(ctx);
 	/* Only a started stream is finished; an unstarted one keeps its step. */
 	if (ctx->state == MFCINST_RUNNING || ctx->state == MFCINST_FINISHING ||
 	    ctx->state == MFCINST_ABORT)
