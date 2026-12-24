@@ -14,6 +14,8 @@
 #include <linux/mfd/samsung/rtc.h>
 #include <linux/mfd/samsung/s2mpg10.h>
 #include <linux/mfd/samsung/s2mpg11.h>
+#include <linux/mfd/samsung/s2mpg14.h>
+#include <linux/mfd/samsung/s2mpg15.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -35,6 +37,7 @@ struct sec_pmic_acpm_platform_data {
 	const struct regmap_config *regmap_cfg_pmic;
 	const struct regmap_config *regmap_cfg_rtc;
 	const struct regmap_config *regmap_cfg_meter;
+	const struct regmap_config *regmap_cfg_gpio;
 };
 
 static const struct regmap_range s2mpg10_common_registers[] = {
@@ -365,6 +368,237 @@ static const struct regmap_config s2mpg11_regmap_config_meter = {
 	.cache_type = REGCACHE_FLAT,
 };
 
+/* The meter registers differ from those of the S2MPG10 and S2MPG11 */
+static const struct regmap_range s2mpg1415_meter_registers[] = {
+	regmap_reg_range(0x00, 0x3c), /* Meter config */
+	regmap_reg_range(0x63, 0xd3), /* ACC data, ACC count, LPF data, VBAT */
+	regmap_reg_range(0xd4, 0xe3), /* NTC thermistor LPF data */
+	regmap_reg_range(0xe4, 0xe5), /* External signed data */
+};
+
+static const struct regmap_range s2mpg1415_meter_ro_registers[] = {
+	regmap_reg_range(0x63, 0xd3), /* ACC data, ACC count, LPF data, VBAT */
+	regmap_reg_range(0xd4, 0xe3), /* NTC thermistor LPF data */
+	regmap_reg_range(0xe4, 0xe5), /* External signed data */
+};
+
+static const struct regmap_access_table s2mpg1415_meter_wr_table = {
+	.yes_ranges = s2mpg1415_meter_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg1415_meter_registers),
+	.no_ranges = s2mpg1415_meter_ro_registers,
+	.n_no_ranges = ARRAY_SIZE(s2mpg1415_meter_ro_registers),
+};
+
+static const struct regmap_access_table s2mpg1415_meter_rd_table = {
+	.yes_ranges = s2mpg1415_meter_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg1415_meter_registers),
+};
+
+/*
+ * CTRL2 is volatile too: ASYNC_RD is self-clearing, so a cached value would
+ * read back as still-set forever.
+ */
+static const struct regmap_range s2mpg1415_meter_volatile_registers[] = {
+	regmap_reg_range(S2MPG14_METER_CTRL2, S2MPG14_METER_CTRL2),
+	regmap_reg_range(0x63, 0xd3),
+	regmap_reg_range(0xd4, 0xe3),
+	regmap_reg_range(0xe4, 0xe5),
+};
+
+static const struct regmap_access_table s2mpg1415_meter_volatile_table = {
+	.yes_ranges = s2mpg1415_meter_volatile_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg1415_meter_volatile_registers),
+};
+
+static const struct regmap_config s2mpg1415_regmap_config_meter = {
+	.name = "meter",
+	.reg_bits = ACPM_ADDR_BITS,
+	.val_bits = 8,
+	.max_register = S2MPG14_METER_EXT_SIGNED_DATA_2,
+	.wr_table = &s2mpg1415_meter_wr_table,
+	.rd_table = &s2mpg1415_meter_rd_table,
+	.volatile_table = &s2mpg1415_meter_volatile_table,
+	.num_reg_defaults_raw = S2MPG14_METER_EXT_SIGNED_DATA_2 + 1,
+	.cache_type = REGCACHE_FLAT,
+};
+
+/*
+ * The common block of the S2MPG14 and S2MPG15 has the registers of the I3C
+ * interface. The virtual GPIOs are controlled by the SoC, so they are
+ * read-only.
+ */
+static const struct regmap_range s2mpg1415_common_registers[] = {
+	regmap_reg_range(S2MPG14_COMMON_VGPIO0, S2MPG14_COMMON_IBI3),
+	regmap_reg_range(S2MPG14_COMMON_CHIPID, S2MPG14_COMMON_IBIM2),
+};
+
+static const struct regmap_range s2mpg1415_common_ro_registers[] = {
+	regmap_reg_range(S2MPG14_COMMON_VGPIO0, S2MPG14_COMMON_IBI3),
+	regmap_reg_range(S2MPG14_COMMON_CHIPID, S2MPG14_COMMON_CHIPID),
+	regmap_reg_range(S2MPG14_COMMON_I3C_STA, S2MPG14_COMMON_I3C_STA),
+};
+
+static const struct regmap_range s2mpg1415_common_nonvolatile_registers[] = {
+	regmap_reg_range(S2MPG14_COMMON_CHIPID, S2MPG14_COMMON_CHIPID),
+	regmap_reg_range(S2MPG14_COMMON_I3C_CFG1, S2MPG14_COMMON_I3C_CFG2),
+	regmap_reg_range(S2MPG14_COMMON_IBIM1, S2MPG14_COMMON_IBIM2),
+};
+
+/* IBI0..IBI3 latch which block raised an in-band interrupt and clear on read */
+static const struct regmap_range s2mpg1415_common_precious_registers[] = {
+	regmap_reg_range(S2MPG14_COMMON_IBI0, S2MPG14_COMMON_IBI3),
+};
+
+static const struct regmap_access_table s2mpg1415_common_wr_table = {
+	.yes_ranges = s2mpg1415_common_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg1415_common_registers),
+	.no_ranges = s2mpg1415_common_ro_registers,
+	.n_no_ranges = ARRAY_SIZE(s2mpg1415_common_ro_registers),
+};
+
+static const struct regmap_access_table s2mpg1415_common_rd_table = {
+	.yes_ranges = s2mpg1415_common_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg1415_common_registers),
+};
+
+static const struct regmap_access_table s2mpg1415_common_volatile_table = {
+	.no_ranges = s2mpg1415_common_nonvolatile_registers,
+	.n_no_ranges = ARRAY_SIZE(s2mpg1415_common_nonvolatile_registers),
+};
+
+static const struct regmap_access_table s2mpg1415_common_precious_table = {
+	.yes_ranges = s2mpg1415_common_precious_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg1415_common_precious_registers),
+};
+
+static const struct regmap_config s2mpg1415_regmap_config_common = {
+	.name = "common",
+	.reg_bits = ACPM_ADDR_BITS,
+	.val_bits = 8,
+	.max_register = S2MPG14_COMMON_IBIM2,
+	.wr_table = &s2mpg1415_common_wr_table,
+	.rd_table = &s2mpg1415_common_rd_table,
+	.volatile_table = &s2mpg1415_common_volatile_table,
+	.precious_table = &s2mpg1415_common_precious_table,
+	.num_reg_defaults_raw = S2MPG14_COMMON_IBIM2 + 1,
+	.cache_type = REGCACHE_FLAT,
+};
+
+/* The S2MPG14 has five interrupt registers, one less than the S2MPG10 */
+static const struct regmap_range s2mpg14_pmic_registers[] = {
+	regmap_reg_range(S2MPG14_PMIC_INT1, S2MPG14_PMIC_SW_RESET),
+};
+
+static const struct regmap_range s2mpg14_pmic_ro_registers[] = {
+	regmap_reg_range(S2MPG14_PMIC_INT1, S2MPG14_PMIC_INT5),
+	regmap_reg_range(S2MPG14_PMIC_STATUS1, S2MPG14_PMIC_OFFSRC2),
+};
+
+static const struct regmap_range s2mpg14_pmic_nonvolatile_registers[] = {
+	regmap_reg_range(S2MPG14_PMIC_INT1M, S2MPG14_PMIC_INT5M),
+};
+
+static const struct regmap_range s2mpg14_pmic_precious_registers[] = {
+	regmap_reg_range(S2MPG14_PMIC_INT1, S2MPG14_PMIC_INT5),
+};
+
+static const struct regmap_access_table s2mpg14_pmic_wr_table = {
+	.yes_ranges = s2mpg14_pmic_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg14_pmic_registers),
+	.no_ranges = s2mpg14_pmic_ro_registers,
+	.n_no_ranges = ARRAY_SIZE(s2mpg14_pmic_ro_registers),
+};
+
+static const struct regmap_access_table s2mpg14_pmic_rd_table = {
+	.yes_ranges = s2mpg14_pmic_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg14_pmic_registers),
+};
+
+static const struct regmap_access_table s2mpg14_pmic_volatile_table = {
+	.no_ranges = s2mpg14_pmic_nonvolatile_registers,
+	.n_no_ranges = ARRAY_SIZE(s2mpg14_pmic_nonvolatile_registers),
+};
+
+static const struct regmap_access_table s2mpg14_pmic_precious_table = {
+	.yes_ranges = s2mpg14_pmic_precious_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg14_pmic_precious_registers),
+};
+
+static const struct regmap_config s2mpg14_regmap_config_pmic = {
+	.name = "pmic",
+	.reg_bits = ACPM_ADDR_BITS,
+	.val_bits = 8,
+	.max_register = S2MPG14_PMIC_SW_RESET,
+	.wr_table = &s2mpg14_pmic_wr_table,
+	.rd_table = &s2mpg14_pmic_rd_table,
+	.volatile_table = &s2mpg14_pmic_volatile_table,
+	.precious_table = &s2mpg14_pmic_precious_table,
+	.num_reg_defaults_raw = S2MPG14_PMIC_SW_RESET + 1,
+	.cache_type = REGCACHE_FLAT,
+};
+
+/* S2MPG15 PMIC block: four interrupt registers, masks from 0x04 */
+static const struct regmap_range s2mpg15_pmic_registers[] = {
+	regmap_reg_range(S2MPG15_PMIC_INT1, S2MPG15_PMIC_BB_USONIC),
+};
+
+static const struct regmap_range s2mpg15_pmic_ro_registers[] = {
+	regmap_reg_range(S2MPG15_PMIC_INT1, S2MPG15_PMIC_INT4),
+	regmap_reg_range(S2MPG15_PMIC_OFFSRC1, S2MPG15_PMIC_OFFSRC2),
+};
+
+static const struct regmap_range s2mpg15_pmic_nonvolatile_registers[] = {
+	regmap_reg_range(S2MPG15_PMIC_INT1M, S2MPG15_PMIC_INT4M),
+};
+
+static const struct regmap_range s2mpg15_pmic_precious_registers[] = {
+	regmap_reg_range(S2MPG15_PMIC_INT1, S2MPG15_PMIC_INT4),
+};
+
+static const struct regmap_access_table s2mpg15_pmic_wr_table = {
+	.yes_ranges = s2mpg15_pmic_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg15_pmic_registers),
+	.no_ranges = s2mpg15_pmic_ro_registers,
+	.n_no_ranges = ARRAY_SIZE(s2mpg15_pmic_ro_registers),
+};
+
+static const struct regmap_access_table s2mpg15_pmic_rd_table = {
+	.yes_ranges = s2mpg15_pmic_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg15_pmic_registers),
+};
+
+static const struct regmap_access_table s2mpg15_pmic_volatile_table = {
+	.no_ranges = s2mpg15_pmic_nonvolatile_registers,
+	.n_no_ranges = ARRAY_SIZE(s2mpg15_pmic_nonvolatile_registers),
+};
+
+static const struct regmap_access_table s2mpg15_pmic_precious_table = {
+	.yes_ranges = s2mpg15_pmic_precious_registers,
+	.n_yes_ranges = ARRAY_SIZE(s2mpg15_pmic_precious_registers),
+};
+
+static const struct regmap_config s2mpg15_regmap_config_pmic = {
+	.name = "pmic",
+	.reg_bits = ACPM_ADDR_BITS,
+	.val_bits = 8,
+	.max_register = S2MPG15_PMIC_BB_USONIC,
+	.wr_table = &s2mpg15_pmic_wr_table,
+	.rd_table = &s2mpg15_pmic_rd_table,
+	.volatile_table = &s2mpg15_pmic_volatile_table,
+	.precious_table = &s2mpg15_pmic_precious_table,
+	.num_reg_defaults_raw = S2MPG15_PMIC_BB_USONIC + 1,
+	.cache_type = REGCACHE_FLAT,
+};
+
+/* GPIO block: a status byte (or two) then one control byte per pin. */
+static const struct regmap_config s2mpg1415_regmap_config_gpio = {
+	.name = "gpio",
+	.reg_bits = ACPM_ADDR_BITS,
+	.val_bits = 8,
+	.max_register = 0x1f,
+	.cache_type = REGCACHE_NONE,
+};
+
 struct sec_pmic_acpm_shared_bus_context {
 	struct acpm_handle *acpm;
 	unsigned int acpm_chan_id;
@@ -377,6 +611,7 @@ enum sec_pmic_acpm_accesstype {
 	SEC_PMIC_ACPM_ACCESSTYPE_RTC = 0x02,
 	SEC_PMIC_ACPM_ACCESSTYPE_METER = 0x0a,
 	SEC_PMIC_ACPM_ACCESSTYPE_WLWP = 0x0b,
+	SEC_PMIC_ACPM_ACCESSTYPE_GPIO = 0x0c,
 	SEC_PMIC_ACPM_ACCESSTYPE_TRIM = 0x0f,
 };
 
@@ -525,6 +760,15 @@ static int sec_pmic_acpm_probe(struct platform_device *pdev)
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
 
+	if (pdata->regmap_cfg_gpio) {
+		regmap =
+			sec_pmic_acpm_regmap_init(dev, shared_ctx,
+						  SEC_PMIC_ACPM_ACCESSTYPE_GPIO,
+						  pdata->regmap_cfg_gpio, true);
+		if (IS_ERR(regmap))
+			return PTR_ERR(regmap);
+	}
+
 	ret = sec_pmic_probe(dev, pdata->device_type, irq, regmap_pmic, NULL);
 	if (ret)
 		return ret;
@@ -559,9 +803,32 @@ static const struct sec_pmic_acpm_platform_data s2mpg11_data = {
 	.regmap_cfg_meter = &s2mpg11_regmap_config_meter,
 };
 
+static const struct sec_pmic_acpm_platform_data s2mpg14_data = {
+	.device_type = S2MPG14,
+	.acpm_chan_id = 2,
+	.speedy_channel = 0,
+	.regmap_cfg_common = &s2mpg1415_regmap_config_common,
+	.regmap_cfg_pmic = &s2mpg14_regmap_config_pmic,
+	.regmap_cfg_rtc = &s2mpg10_regmap_config_rtc,
+	.regmap_cfg_meter = &s2mpg1415_regmap_config_meter,
+	.regmap_cfg_gpio = &s2mpg1415_regmap_config_gpio,
+};
+
+static const struct sec_pmic_acpm_platform_data s2mpg15_data = {
+	.device_type = S2MPG15,
+	.acpm_chan_id = 2,
+	.speedy_channel = 1,
+	.regmap_cfg_common = &s2mpg1415_regmap_config_common,
+	.regmap_cfg_pmic = &s2mpg15_regmap_config_pmic,
+	.regmap_cfg_meter = &s2mpg1415_regmap_config_meter,
+	.regmap_cfg_gpio = &s2mpg1415_regmap_config_gpio,
+};
+
 static const struct of_device_id sec_pmic_acpm_of_match[] = {
 	{ .compatible = "samsung,s2mpg10-pmic", .data = &s2mpg10_data, },
 	{ .compatible = "samsung,s2mpg11-pmic", .data = &s2mpg11_data, },
+	{ .compatible = "samsung,s2mpg14-pmic", .data = &s2mpg14_data, },
+	{ .compatible = "samsung,s2mpg15-pmic", .data = &s2mpg15_data, },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, sec_pmic_acpm_of_match);
