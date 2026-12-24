@@ -1892,9 +1892,15 @@ static const struct panthor_soc_data soc_data_gen5_am = {
 	.devfreq_disabled = true,
 };
 
+static const struct panthor_soc_data soc_data_google_zuma = {
+	.asn_hash_enable = true,
+	.asn_hash = { 0x0036db6d, 0x005b6db6, 0x0, },
+};
+
 static const struct of_device_id dt_match[] = {
 	{ .compatible = "cix,sky1-mali", .data = &soc_data_cix_sky1, },
 	{ .compatible = "mediatek,mt8196-mali", .data = &soc_data_mediatek_mt8196, },
+	{ .compatible = "google,zuma-mali", .data = &soc_data_google_zuma, },
 	{ .compatible = "rockchip,rk3588-mali" },
 	{ .compatible = "arm,mali-valhall-csf" },
 	{ .compatible = "arm,mali-gen5-am", .data = &soc_data_gen5_am, },
