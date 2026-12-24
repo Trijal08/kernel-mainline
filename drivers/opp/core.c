@@ -1207,6 +1207,14 @@ static int _set_required_opps(struct device *dev, struct opp_table *opp_table,
 	if (!devs)
 		return 0;
 
+	/* No device needs the required OPPs, so there is nothing to do. */
+	for (index = 0; index < opp_table->required_opp_count; index++)
+		if (devs[index])
+			break;
+
+	if (index == opp_table->required_opp_count)
+		return 0;
+
 	/* required-opps not fully initialized yet */
 	if (lazy_linking_pending(opp_table))
 		return -EBUSY;
