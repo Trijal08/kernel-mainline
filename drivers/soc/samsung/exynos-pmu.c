@@ -1059,11 +1059,9 @@ static void zumapro_report_sleep_abort(void)
 	int len = 0, i, bit;
 	char buf[160];
 
-	if (!zumapro_gicd)
-		return;
-
 	/* ISPENDR0 is SGIs and PPIs, which always look pending around here. */
-	for (i = 1; i < ZUMAPRO_GIC_NR_PEND_REGS && len < sizeof(buf) - 8; i++) {
+	for (i = 1; zumapro_gicd && i < ZUMAPRO_GIC_NR_PEND_REGS &&
+	     len < sizeof(buf) - 8; i++) {
 		unsigned long pend =
 			readl(zumapro_gicd + ZUMAPRO_GICD_ISPENDR(i));
 
@@ -1073,6 +1071,24 @@ static void zumapro_report_sleep_abort(void)
 	}
 	pr_info("zumapro: SYS_SLEEP aborted early, pending GIC INTIDs:%s\n",
 		len ? buf : " none");
+
+	/*
+	 * External interrupts are masked during suspend, so the GIC does not
+	 * show them
+	 */
+	{
+		static const unsigned int in[] = { GS101_EINT_INT_IN,
+			GS101_EINT2_INT_IN, GS101_EINT3_INT_IN };
+		u32 v[3], m[3];
+
+		for (i = 0; i < 3; i++) {
+			regmap_read(pmu_context->pmureg, in[i], &v[i]);
+			regmap_read(pmu_context->pmureg,
+				    GS101_EINT_WAKEUP_MASK + 4 * i, &m[i]);
+		}
+		pr_info("zumapro: EINT_IN %#010x %#010x %#010x, wake mask %#010x %#010x %#010x\n",
+			v[0], v[1], v[2], m[0], m[1], m[2]);
+	}
 }
 
 static void zumapro_sys_sleep_resume(void *data)
