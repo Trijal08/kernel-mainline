@@ -1426,4 +1426,6 @@ struct brcmf_eventmsgs_ext_le {
 	u8 mask[] __counted_by(len);
 };
 
+#define BRCMF_HE_CMD_ENABLE		0
+
 #endif /* FWIL_TYPES_H_ */

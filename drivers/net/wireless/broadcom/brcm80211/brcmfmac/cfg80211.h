@@ -349,6 +349,7 @@ struct brcmf_cfg80211_wowl {
  * @conn_info: association info.
  * @pmk_list: wpa2 pmk list.
  * @scan_status: scan activity on the dongle.
+ * @iftype_data: HE and EHT capabilities of each band, for station and AP mode.
  * @pub: common driver information.
  * @channel: current channel.
  * @int_escan_map: bucket map for which internal e-scan is done.
@@ -381,6 +382,7 @@ struct brcmf_cfg80211_info {
 	struct brcmf_cfg80211_connect_info conn_info;
 	struct brcmf_pmk_list_le pmk_list;
 	unsigned long scan_status;
+	struct ieee80211_sband_iftype_data iftype_data[NUM_NL80211_BANDS][2];
 	struct brcmf_pub *pub;
 	u32 channel;
 	u32 int_escan_map;
