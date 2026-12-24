@@ -5,6 +5,7 @@
  * Copyright 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
  */
 
+#include <dt-bindings/clock/google,zumapro.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 
 / {
@@ -13,6 +14,13 @@
 	#size-cells = <1>;
 
 	interrupt-parent = <&gic>;
+
+	/* The frequency is set by the board */
+	ext_24_5m: clock-1 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-output-names = "oscclk";
+	};
 
 	cpus {
 		#address-cells = <1>;
@@ -226,6 +234,22 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 
+		cmu_misc: clock-controller@10010000 {
+			compatible = "google,zumapro-cmu-misc";
+			reg = <0x10010000 0x10000>;
+			#clock-cells = <1>;
+			clocks = <&cmu_top CLK_DOUT_CMU_MISC_NOC>,
+				 <&cmu_top CLK_DOUT_CMU_MISC_SC>;
+			clock-names = "bus", "sss";
+			samsung,sysreg = <&sysreg_misc>;
+		};
+
+		sysreg_misc: syscon@10030000 {
+			compatible = "google,zumapro-misc-sysreg", "syscon";
+			reg = <0x10030000 0x10000>;
+			clocks = <&cmu_misc CLK_GOUT_MISC_SYSREG_MISC_PCLK>;
+		};
+
 		gic: interrupt-controller@10400000 {
 			compatible = "arm,gic-v3";
 			reg = <0x10400000 0x10000>, /* GICD */
@@ -247,6 +271,81 @@
 					affinity = <&cpu7>;
 				};
 			};
+		};
+
+		cmu_peric0: clock-controller@10800000 {
+			compatible = "google,zumapro-cmu-peric0";
+			reg = <0x10800000 0x10000>;
+			#clock-cells = <1>;
+			clocks = <&ext_24_5m>,
+				 <&cmu_top CLK_DOUT_CMU_PERIC0_NOC>,
+				 <&cmu_top CLK_DOUT_CMU_PERIC0_IP>;
+			clock-names = "oscclk", "bus", "ip";
+			samsung,sysreg = <&sysreg_peric0>;
+		};
+
+		sysreg_peric0: syscon@10820000 {
+			compatible = "google,zumapro-peric0-sysreg", "syscon";
+			reg = <0x10820000 0x10000>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_SYSREG_PERIC0_PCLK>;
+		};
+
+		cmu_peric1: clock-controller@10c00000 {
+			compatible = "google,zumapro-cmu-peric1";
+			reg = <0x10c00000 0x10000>;
+			#clock-cells = <1>;
+			clocks = <&ext_24_5m>,
+				 <&cmu_top CLK_DOUT_CMU_PERIC1_NOC>,
+				 <&cmu_top CLK_DOUT_CMU_PERIC1_IP>;
+			clock-names = "oscclk", "bus", "ip";
+			samsung,sysreg = <&sysreg_peric1>;
+		};
+
+		sysreg_peric1: syscon@10c20000 {
+			compatible = "google,zumapro-peric1-sysreg", "syscon";
+			reg = <0x10c20000 0x10000>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_SYSREG_PERIC1_PCLK>;
+		};
+
+		cmu_hsi2: clock-controller@13000000 {
+			compatible = "google,zumapro-cmu-hsi2";
+			reg = <0x13000000 0x10000>;
+			#clock-cells = <1>;
+			clocks = <&ext_24_5m>,
+				 <&cmu_top CLK_DOUT_CMU_HSI2_NOC>,
+				 <&cmu_top CLK_DOUT_CMU_HSI2_PCIE>,
+				 <&cmu_top CLK_DOUT_CMU_HSI2_UFS_EMBD>,
+				 <&cmu_top CLK_DOUT_CMU_HSI2_MMC_CARD>;
+			clock-names = "oscclk", "bus", "pcie", "ufs", "mmc";
+			samsung,sysreg = <&sysreg_hsi2>;
+		};
+
+		sysreg_hsi2: syscon@13020000 {
+			compatible = "google,zumapro-hsi2-sysreg", "syscon";
+			reg = <0x13020000 0x10000>;
+			clocks = <&cmu_hsi2 CLK_GOUT_HSI2_SYSREG_HSI2_PCLK>;
+		};
+
+		cmu_apm: clock-controller@15400000 {
+			compatible = "google,zumapro-cmu-apm";
+			reg = <0x15400000 0x10000>;
+			#clock-cells = <1>;
+			clocks = <&ext_24_5m>;
+			clock-names = "oscclk";
+			samsung,sysreg = <&sysreg_apm>;
+		};
+
+		sysreg_apm: syscon@15420000 {
+			compatible = "google,zumapro-apm-sysreg", "syscon";
+			reg = <0x15420000 0x10000>;
+		};
+
+		cmu_top: clock-controller@26040000 {
+			compatible = "google,zumapro-cmu-top";
+			reg = <0x26040000 0x10000>;
+			#clock-cells = <1>;
+			clocks = <&ext_24_5m>;
+			clock-names = "oscclk";
 		};
 	};
 
