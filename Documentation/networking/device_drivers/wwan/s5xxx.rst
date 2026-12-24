@@ -1,0 +1,91 @@
+.. SPDX-License-Identifier: GPL-2.0-only
+
+=====================================
+Samsung Exynos Modem 5300/5400 driver
+=====================================
+
+The s5xxx_modem driver boots the Samsung Exynos Modem 5300 and 5400 over
+PCIe. User space handles the control protocols.
+
+The host controller must support PCI power control and runtime suspend.
+Connect the root port to the modem PMU through the device tree graph.
+Enable PCI_PWRCTRL_GENERIC for the root port and provide the PMU supply,
+clock buffer and reset. The bootloader needs the host link to go down
+within a second. Other users of the same host can prevent this.
+
+Firmware
+========
+
+Provide the uncompressed files before the driver binds. Most of them are
+specific to the board or device. Keep the names in ``firmware-name`` in
+the following order, including names for optional files.
+
+If the first boot fails, the driver resets the modem and tries again.
+If both attempts fail, check the files and bind the driver again.
+After a crash the driver restarts the modem only if it had been online
+for at least a minute.
+
+Main image
+  firmware of the modem, with a table of contents
+
+Handover block
+  The driver copies these 161 bytes as supplied. Numeric fields are
+  little endian 32 bit values::
+
+    offset  size
+    0       4     version of the format, 1
+    4       4     project
+    8       4     hardware revision
+    12      8     major and minor version of the board
+    20      8     modem SKU and modem hardware
+    28      12    flags, 0
+    40      8     RF sub ID and RF configuration
+    48      16    product, stage and variant of the board, and 0
+    64      32    IMEIs for both SIM cards, each padded with zeros to 16 bytes
+    96      65    signature of the IMEIs, a string with 64 hexadecimal digits
+
+Normal and protected settings
+  two files with settings and calibration of the device
+
+Replay region (optional)
+  state of the firmware from an earlier boot
+
+GNSS firmware (optional)
+  firmware of the GNSS receiver
+
+GNSS configuration (optional)
+  configuration of the GNSS receiver, which replaces the one in its firmware
+
+RF configuration (5400 only)
+  configuration of the RF part
+
+Control ports
+=============
+
+For modem ``wwan0`` the port names and sysfs types are as follows.
+
+============================  =======  =============================
+Port                          Type     Use
+============================  =======  =============================
+wwan0at0                      AT       AT commands
+wwan0sit0 and wwan0sit1       SIT      Control for the two SIM cards
+wwan0rfs0                     RFS      File requests from the modem
+wwan0oemipc0 to wwan0oemipc3  OEM-IPC  Vendor requests
+============================  =======  =============================
+
+Each read returns at most one message. A short read leaves the rest for
+the next read. Each write queues one message. Transmission can still time
+out after the write returns. The maximum write size is 2036 bytes for AT,
+4096 for RFS and 521216 for SIT and OEM IPC.
+
+The modem asks for its configuration once. The driver waits up to two
+seconds for an application to open ``wwan0rfs0`` before continuing boot.
+
+Message tracing
+===============
+
+The ``s5xxx:s5xxx_tx`` and ``s5xxx:s5xxx_rx`` events record the channel,
+flags, payload length and up to 256 payload bytes per frame. RX tracing
+runs before channel selection. Payloads can include file data, receiver
+traffic and IP packets on the RAW ring. TX tracing records a queued
+frame before notification. It excludes bootloader transfers.
