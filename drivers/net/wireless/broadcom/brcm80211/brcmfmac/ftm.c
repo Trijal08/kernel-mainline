@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: ISC
 /*
- * Copyright (c) 2026 Broadcom
+ * Copyright (c) 2026 Trijal Saha
  *
- * Fine Timing Measurement (802.11mc ranging) exposed as cfg80211 peer
- * measurement. The firmware carries the measurement engine behind the
- * "proxd" iovar; this translates a cfg80211 pmsr request into proxd
- * sessions and turns the results the firmware reports back into
- * cfg80211 pmsr results.
+ * Fine timing measurement (802.11mc) as cfg80211 peer measurement, on top of
+ * the "proxd" iovar.
  */
 
 #include <linux/netdevice.h>
@@ -21,10 +18,8 @@
 #include "xtlv.h"
 #include "ftm.h"
 
-/* proxd iovar interface version reported by a BCM4390 */
 #define BRCMF_PROXD_API_VERSION		0x0300
 
-/* wl_proxd_cmd_t */
 enum brcmf_proxd_cmd {
 	BRCMF_PROXD_CMD_GET_VERSION	= 1,
 	BRCMF_PROXD_CMD_ENABLE		= 2,
@@ -37,13 +32,11 @@ enum brcmf_proxd_cmd {
 	BRCMF_PROXD_CMD_GET_RESULT	= 9,
 };
 
-/* wl_proxd_method_t */
 #define BRCMF_PROXD_METHOD_FTM		4
 
-/* session flags (WL_PROXD_SESSION_FLAG_*) */
-#define BRCMF_PROXD_SESSION_FLAG_INITIATOR	0x00000001
+/* session flags */
+#define BRCMF_PROXD_SESSION_FLAG_INITIATOR	BIT(0)
 
-/* TLV ids (wl_proxd_tlv_types_t) used here */
 enum brcmf_proxd_tlv_id {
 	BRCMF_PROXD_TLV_ID_CHANSPEC	= 3,	/* u32 */
 	BRCMF_PROXD_TLV_ID_BURST_NUM_FTM = 9,	/* u16, ftms per burst */
@@ -56,7 +49,6 @@ enum brcmf_proxd_tlv_id {
 	BRCMF_PROXD_TLV_ID_RTT_RESULT	= 515,
 };
 
-/* wl_proxd_event_type_t */
 enum brcmf_proxd_event_type {
 	BRCMF_PROXD_EVENT_BURST_END	= 5,
 	BRCMF_PROXD_EVENT_SESSION_END	= 6,
@@ -125,7 +117,7 @@ struct brcmf_proxd_event_le {
 	u8 tlvs[];
 };
 
-/* wl_proxd_intvl_t -- a time span and its unit */
+/* a time span and its unit */
 struct brcmf_proxd_intvl_le {
 	__le32 intvl;
 	__le16 tmu;
@@ -141,7 +133,7 @@ struct brcmf_proxd_intvl_le {
  * @version: result structure version
  * @length: length up to the samples
  * @sid: session id
- * @flags: WL_PROXD_RESULT_FLAG_*
+ * @flags: result flags
  * @status: firmware status, BRCMF_PROXD_E_OK on success
  * @peer: address measured
  * @state: session state
@@ -204,10 +196,7 @@ static u16 brcmf_ftm_peer_sid(unsigned int peer)
 	return peer + 1;
 }
 
-/* append one TLV to a config buffer and advance the cursor. The firmware
- * reads these 32-bit aligned, as the vendor driver packs them, so each entry
- * is padded out to a four-byte boundary.
- */
+/* the firmware wants each TLV padded to four bytes */
 static void brcmf_ftm_put_tlv(u8 **cursor, u16 id, u16 len, const void *data)
 {
 	brcmf_xtlv_pack_header((struct brcmf_xtlv *)*cursor, id, len, data,
@@ -254,11 +243,7 @@ static int brcmf_ftm_start_peer(struct brcmf_cfg80211_info *cfg,
 	__le16 num_burst, num_ftm;
 	int err;
 
-	/* a mask says which of the session flag bits this config sets, then
-	 * the flags themselves -- as the vendor driver pairs them. The session
-	 * flags are a 64-bit field on this firmware generation; a 32-bit one
-	 * is the wrong length and the whole config is rejected.
-	 */
+	/* the mask says which of the flags to change */
 	flags = cpu_to_le64(BRCMF_PROXD_SESSION_FLAG_INITIATOR);
 	brcmf_ftm_put_tlv(&cursor, BRCMF_PROXD_TLV_ID_SESSION_FLAGS_MASK,
 			  sizeof(flags), &flags);
@@ -297,6 +282,14 @@ static int brcmf_ftm_start_peer(struct brcmf_cfg80211_info *cfg,
 	return brcmf_ftm_cmd(ifp, BRCMF_PROXD_CMD_START_SESSION, sid, NULL, 0);
 }
 
+static void brcmf_ftm_stop_peer(struct brcmf_if *ifp, unsigned int peer)
+{
+	u16 sid = brcmf_ftm_peer_sid(peer);
+
+	brcmf_ftm_cmd(ifp, BRCMF_PROXD_CMD_STOP_SESSION, sid, NULL, 0);
+	brcmf_ftm_cmd(ifp, BRCMF_PROXD_CMD_DELETE_SESSION, sid, NULL, 0);
+}
+
 int brcmf_ftm_start(struct wiphy *wiphy, struct wireless_dev *wdev,
 		    struct cfg80211_pmsr_request *req)
 {
@@ -306,10 +299,12 @@ int brcmf_ftm_start(struct wiphy *wiphy, struct wireless_dev *wdev,
 	unsigned int i;
 	int err;
 
+	/* also keeps back the events until all sessions are started */
+	guard(mutex)(&cfg->ftm.lock);
+
 	if (cfg->ftm.req)
 		return -EBUSY;
 
-	/* enable the engine before the first session, idempotent in firmware */
 	err = brcmf_ftm_cmd(ifp, BRCMF_PROXD_CMD_ENABLE, 0, NULL, 0);
 	if (err) {
 		bphy_err(drvr, "FTM enable failed: %d\n", err);
@@ -322,22 +317,15 @@ int brcmf_ftm_start(struct wiphy *wiphy, struct wireless_dev *wdev,
 		if (err) {
 			bphy_err(drvr, "FTM peer %u start failed: %d\n", i,
 				 err);
-			goto unwind;
+			while (i--)
+				brcmf_ftm_stop_peer(ifp, i);
+			return err;
 		}
 	}
 
 	cfg->ftm.req = req;
-	cfg->ftm.reported = 0;
+	cfg->ftm.pending = GENMASK(req->n_peers - 1, 0);
 	return 0;
-
-unwind:
-	while (i--) {
-		u16 sid = brcmf_ftm_peer_sid(i);
-
-		brcmf_ftm_cmd(ifp, BRCMF_PROXD_CMD_STOP_SESSION, sid, NULL, 0);
-		brcmf_ftm_cmd(ifp, BRCMF_PROXD_CMD_DELETE_SESSION, sid, NULL, 0);
-	}
-	return err;
 }
 
 void brcmf_ftm_abort(struct wiphy *wiphy, struct wireless_dev *wdev,
@@ -347,65 +335,72 @@ void brcmf_ftm_abort(struct wiphy *wiphy, struct wireless_dev *wdev,
 	struct brcmf_if *ifp = netdev_priv(wdev->netdev);
 	unsigned int i;
 
+	guard(mutex)(&cfg->ftm.lock);
+
 	if (cfg->ftm.req != req)
 		return;
 
-	for (i = 0; i < req->n_peers; i++) {
-		u16 sid = brcmf_ftm_peer_sid(i);
-
-		brcmf_ftm_cmd(ifp, BRCMF_PROXD_CMD_STOP_SESSION, sid, NULL, 0);
-		brcmf_ftm_cmd(ifp, BRCMF_PROXD_CMD_DELETE_SESSION, sid, NULL, 0);
-	}
+	for (i = 0; i < req->n_peers; i++)
+		brcmf_ftm_stop_peer(ifp, i);
 	cfg->ftm.req = NULL;
 }
 
-/* find a TLV by id within a bounded buffer */
-static const struct brcmf_proxd_tlv_le *
-brcmf_ftm_find_tlv(const u8 *buf, u32 buflen, u16 id)
+static const struct brcmf_proxd_rtt_result_le *
+brcmf_ftm_find_result(const u8 *buf, u32 buflen)
 {
-	while (buflen >= sizeof(struct brcmf_proxd_tlv_le)) {
-		const struct brcmf_proxd_tlv_le *tlv = (const void *)buf;
-		u16 len = le16_to_cpu(tlv->len);
+	const struct brcmf_proxd_tlv_le *tlv;
+	u32 len;
 
-		if (sizeof(*tlv) + len > buflen)
+	while (buflen >= sizeof(*tlv)) {
+		tlv = (const struct brcmf_proxd_tlv_le *)buf;
+		len = sizeof(*tlv) + le16_to_cpu(tlv->len);
+		if (len > buflen)
 			break;
-		if (le16_to_cpu(tlv->id) == id)
-			return tlv;
-		buf += sizeof(*tlv) + len;
-		buflen -= sizeof(*tlv) + len;
+
+		if (le16_to_cpu(tlv->id) == BRCMF_PROXD_TLV_ID_RTT_RESULT) {
+			if (le16_to_cpu(tlv->len) <
+			    sizeof(struct brcmf_proxd_rtt_result_le))
+				break;
+			return (const void *)tlv->data;
+		}
+
+		len = min(round_up(len, 4), buflen);
+		buf += len;
+		buflen -= len;
 	}
+
 	return NULL;
 }
 
-/* turn one firmware RTT result into a cfg80211 pmsr result and report it */
+/* @rtt is NULL if the session ended without a result */
 static void brcmf_ftm_report(struct brcmf_cfg80211_info *cfg,
-			     struct wireless_dev *wdev,
-			     const struct brcmf_proxd_rtt_result_le *r)
+			     struct wireless_dev *wdev, unsigned int peer,
+			     const struct brcmf_proxd_rtt_result_le *rtt,
+			     bool final)
 {
 	struct cfg80211_pmsr_result res = {};
-	u32 dist = le32_to_cpu(r->avg_dist);
+	u32 dist;
 
-	memcpy(res.addr, r->peer, ETH_ALEN);
+	memcpy(res.addr, cfg->ftm.req->peers[peer].addr, ETH_ALEN);
 	res.host_time = ktime_get_boottime_ns();
 	res.type = NL80211_PMSR_TYPE_FTM;
-	res.final = 1;
+	res.final = final;
 
-	if (le32_to_cpu(r->status) != BRCMF_PROXD_E_OK || !r->num_valid_rtt) {
+	if (!rtt || le32_to_cpu(rtt->status) != BRCMF_PROXD_E_OK ||
+	    !rtt->num_valid_rtt) {
 		res.status = NL80211_PMSR_STATUS_FAILURE;
-		res.ftm.failure_reason =
-			NL80211_PMSR_FTM_FAILURE_NO_RESPONSE;
+		res.ftm.failure_reason = NL80211_PMSR_FTM_FAILURE_NO_RESPONSE;
 	} else {
 		res.status = NL80211_PMSR_STATUS_SUCCESS;
-		res.ftm.burst_index = le16_to_cpu(r->burst_num);
-		res.ftm.num_ftmr_attempts = r->num_ftm;
+		res.ftm.burst_index = le16_to_cpu(rtt->burst_num);
+		res.ftm.num_ftmr_attempts = rtt->num_ftm;
 		res.ftm.num_ftmr_attempts_valid = 1;
-		res.ftm.num_ftmr_successes = r->num_valid_rtt;
+		res.ftm.num_ftmr_successes = rtt->num_valid_rtt;
 		res.ftm.num_ftmr_successes_valid = 1;
-		/* avg_dist is 1/256 m, cfg80211 wants millimetres. A value
-		 * is only reported when the firmware marked it valid.
-		 */
+		dist = le32_to_cpu(rtt->avg_dist);
 		if (dist != BRCMF_PROXD_DIST_INVALID) {
-			res.ftm.dist_avg = (s64)dist * 1000 / 256;
+			/* from 1/256 m to mm */
+			res.ftm.dist_avg = ((s64)dist * 1000) >> 8;
 			res.ftm.dist_avg_valid = 1;
 		}
 	}
@@ -417,16 +412,14 @@ int brcmf_ftm_event(struct brcmf_if *ifp,
 		    const struct brcmf_event_msg *e, void *data)
 {
 	struct brcmf_cfg80211_info *cfg = ifp->drvr->config;
-	struct wireless_dev *wdev = &ifp->vif->wdev;
 	const struct brcmf_proxd_event_le *ev = data;
-	const struct brcmf_proxd_tlv_le *tlv;
+	struct wireless_dev *wdev = &ifp->vif->wdev;
 	const struct brcmf_proxd_rtt_result_le *rtt;
-	u32 datalen = e->datalen;
+	unsigned int peer;
+	bool final;
 	u16 type;
 
-	if (!cfg->ftm.req)
-		return 0;
-	if (datalen < sizeof(*ev))
+	if (e->datalen < sizeof(*ev))
 		return 0;
 
 	type = le16_to_cpu(ev->type);
@@ -434,19 +427,32 @@ int brcmf_ftm_event(struct brcmf_if *ifp,
 	    type != BRCMF_PROXD_EVENT_SESSION_END)
 		return 0;
 
-	tlv = brcmf_ftm_find_tlv(ev->tlvs, datalen - sizeof(*ev),
-				 BRCMF_PROXD_TLV_ID_RTT_RESULT);
-	if (!tlv || le16_to_cpu(tlv->len) < sizeof(*rtt))
+	guard(mutex)(&cfg->ftm.lock);
+
+	peer = le16_to_cpu(ev->sid) - 1;
+	if (!cfg->ftm.req || peer >= cfg->ftm.req->n_peers ||
+	    !test_bit(peer, &cfg->ftm.pending))
 		return 0;
 
-	rtt = (const struct brcmf_proxd_rtt_result_le *)tlv->data;
-	brcmf_ftm_report(cfg, wdev, rtt);
+	rtt = brcmf_ftm_find_result(ev->tlvs, e->datalen - sizeof(*ev));
+	if (type == BRCMF_PROXD_EVENT_SESSION_END) {
+		final = true;
+	} else {
+		if (!rtt)
+			return 0;
+		final = le16_to_cpu(rtt->burst_num) + 1 >=
+			BIT(cfg->ftm.req->peers[peer].ftm.num_bursts_exp);
+	}
 
-	/* a result per peer completes the request */
-	if (++cfg->ftm.reported >= cfg->ftm.req->n_peers) {
+	brcmf_ftm_report(cfg, wdev, peer, rtt, final);
+	if (final)
+		__clear_bit(peer, &cfg->ftm.pending);
+
+	if (!cfg->ftm.pending) {
 		cfg80211_pmsr_complete(wdev, cfg->ftm.req, GFP_KERNEL);
 		cfg->ftm.req = NULL;
 	}
+
 	return 0;
 }
 
@@ -456,11 +462,8 @@ void brcmf_ftm_attach(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp)
 	u8 buf[64] = {};
 	struct brcmf_proxd_iov_le *iov = (void *)buf;
 
-	/* A version GET the firmware answers is proof the proxd engine is
-	 * present. It has to be a read: the same command sent as a set is not
-	 * a query and the firmware rejects it, which would hide a working
-	 * engine.
-	 */
+	mutex_init(&cfg->ftm.lock);
+
 	iov->version = cpu_to_le16(BRCMF_PROXD_API_VERSION);
 	iov->len = cpu_to_le16(BRCMF_PROXD_IOV_HDR_SIZE);
 	iov->cmd = cpu_to_le16(BRCMF_PROXD_CMD_GET_VERSION);

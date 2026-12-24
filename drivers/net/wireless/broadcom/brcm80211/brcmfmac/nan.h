@@ -1,15 +1,13 @@
 /* SPDX-License-Identifier: ISC */
 /*
- * Copyright (c) 2026 Broadcom
- *
- * Neighbor Awareness Networking (Wi-Fi Aware), exposed through the cfg80211
- * NAN interface. The firmware "nan" iovar ABI it is built on is private to
- * nan.c.
+ * Copyright (c) 2026 Trijal Saha
  */
+
 #ifndef BRCMFMAC_NAN_H
 #define BRCMFMAC_NAN_H
 
 #include <linux/list.h>
+#include <linux/mutex.h>
 
 struct brcmf_cfg80211_info;
 struct brcmf_cfg80211_vif;
@@ -23,11 +21,13 @@ struct wireless_dev;
 /**
  * struct brcmf_nan - NAN interface state
  *
+ * @lock: protects @funcs
  * @vif: the NAN management virtual interface, NULL when there is none
  * @funcs: the service functions currently added, &struct brcmf_nan_func
  * @enabled: the firmware NAN engine is up
  */
 struct brcmf_nan {
+	struct mutex lock;
 	struct brcmf_cfg80211_vif *vif;
 	struct list_head funcs;
 	bool enabled;
