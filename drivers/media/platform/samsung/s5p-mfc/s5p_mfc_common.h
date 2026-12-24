@@ -917,6 +917,8 @@ static inline void s5p_mfc_raw_plane_addrs(const struct s5p_mfc_ctx *ctx,
 	*c1 = 0;
 	if (fmt->num_planes == 1) {
 		*c = *y + ctx->luma_size;
+		if (ctx->chroma_size_1)
+			*c1 = *c + ctx->chroma_size;
 		return;
 	}
 	*c = vb2_dma_contig_plane_dma_addr(vb, 1);

@@ -21,6 +21,7 @@
 #include <linux/dma-mapping.h>
 
 #include <asm/cacheflush.h>
+#include <media/v4l2-common.h>
 
 #include "s5p_mfc_common.h"
 #include "s5p_mfc_cmd.h"
@@ -598,17 +599,28 @@ static void s5p_mfc_enc_calc_src_size_v6(struct s5p_mfc_dev *dev,
 	mb_height = MB_HEIGHT(height);
 
 	if (IS_MFCV16_PLUS(dev)) {
+		const struct v4l2_format_info *info =
+			v4l2_format_info(fmt ? fmt->fourcc : V4L2_PIX_FMT_NV12);
+		unsigned int i, size[3] = {};
+
 		/*
-		 * The firmware's own single-buffer layout: a luma plane of
-		 * ALIGN(height, 16) rows, a chroma plane of half that, no pad
+		 * The firmware's own single-buffer layout: planes of
+		 * ALIGN(height, 16) rows, subsampled as the format is, no pad
 		 * bytes between or after them.
 		 */
 		l->buf_width = ALIGN(width, S5P_FIMV_NV12M_HALIGN_V6);
 		l->buf_height = ALIGN(height, 16);
-		l->stride[0] = l->buf_width;
-		l->stride[1] = l->buf_width;
-		l->luma_size = l->stride[0] * l->buf_height;
-		l->chroma_size = l->stride[1] * l->buf_height / 2;
+		for (i = 0; i < info->comp_planes; i++) {
+			unsigned int div = i ? info->hdiv : 1;
+
+			l->stride[i] = DIV_ROUND_UP(l->buf_width, div) *
+				       info->bpp[i];
+			size[i] = l->stride[i] * l->buf_height /
+				  (i ? info->vdiv : 1);
+		}
+		l->luma_size = size[0];
+		l->chroma_size = size[1];
+		l->chroma_size_1 = size[2];
 		return;
 	}
 
@@ -865,8 +877,7 @@ static void s5p_mfc_get_enc_frame_buffer_v6(struct s5p_mfc_ctx *ctx,
 
 	*y_addr = readl(mfc_regs->e_encoded_source_first_plane_addr);
 	*c_addr = readl(mfc_regs->e_encoded_source_second_plane_addr);
-	if (ctx->src_fmt->fourcc == V4L2_PIX_FMT_YUV420M || ctx->src_fmt->fourcc ==
-			V4L2_PIX_FMT_YVU420M)
+	if (ctx->chroma_size_1)
 		*c_1_addr = readl(mfc_regs->e_encoded_source_third_plane_addr);
 	else
 		*c_1_addr = 0;
@@ -967,6 +978,26 @@ static int s5p_mfc_set_slice_mode(struct s5p_mfc_ctx *ctx)
 	return 0;
 }
 
+/* The firmware's code for a source format, and its 16-bit sample flag. */
+static u32 s5p_mfc_enc_pixel_format_v16(const struct s5p_mfc_fmt *fmt)
+{
+	switch (fmt->fourcc) {
+	case V4L2_PIX_FMT_NV21:
+	case V4L2_PIX_FMT_NV21M:
+		return 1;
+	case V4L2_PIX_FMT_YVU420:
+	case V4L2_PIX_FMT_YVU420M:
+		return 2;
+	case V4L2_PIX_FMT_YUV420:
+	case V4L2_PIX_FMT_YUV420M:
+		return 3;
+	case V4L2_PIX_FMT_P010:
+		return S5P_FIMV_PIXEL_FORMAT_P010_V16;
+	default:
+		return 0;
+	}
+}
+
 static int s5p_mfc_set_enc_params(struct s5p_mfc_ctx *ctx)
 {
 	struct s5p_mfc_dev *dev = ctx->dev;
@@ -1028,7 +1059,13 @@ static int s5p_mfc_set_enc_params(struct s5p_mfc_ctx *ctx)
 	writel(reg, mfc_regs->e_enc_options);
 
 	/* memory structure cur. frame */
-	if (ctx->src_fmt->fourcc == V4L2_PIX_FMT_NV12M ||
+	if (IS_MFCV16_PLUS(dev)) {
+		reg = readl(mfc_regs->e_enc_options);
+		reg &= ~(0x1 << 7);
+		writel(reg, mfc_regs->e_enc_options);
+		writel(s5p_mfc_enc_pixel_format_v16(ctx->src_fmt),
+		       mfc_regs->pixel_format);
+	} else if (ctx->src_fmt->fourcc == V4L2_PIX_FMT_NV12M ||
 	    ctx->src_fmt->fourcc == V4L2_PIX_FMT_NV12) {
 		/* 0: Linear, 1: 2D tiled*/
 		reg = readl(mfc_regs->e_enc_options);
@@ -1723,8 +1760,11 @@ static int s5p_mfc_set_enc_params_vp9(struct s5p_mfc_ctx *ctx)
 
 	s5p_mfc_set_enc_params(ctx);
 
-	/* Profile 0: the exposed raw format is 8-bit 4:2:0. */
-	writel(vp9->vp9_level << 8, mfc_regs->e_picture_profile);
+	/* Profile 0 for 8-bit 4:2:0, profile 2 for 10-bit. */
+	reg = vp9->vp9_level << 8;
+	if (ctx->is_10bit)
+		reg |= 2 | S5P_FIMV_E_BIT_DEPTH_10_V16;
+	writel(reg, mfc_regs->e_picture_profile);
 	reg = (vp9->num_ref & 1) | S5P_FIMV_E_VPX_IVF_HEADER_DISABLE_V16;
 	mfc_write(dev, reg, S5P_FIMV_E_VP9_OPTIONS_V16);
 	reg = vp9->golden_frame_sel | (vp9->golden_frame_ref_period << 1);
@@ -1779,12 +1819,19 @@ static int s5p_mfc_set_enc_params_hevc(struct s5p_mfc_ctx *ctx)
 	/* tier & level */
 	reg = 0;
 	/* profile */
-	reg |= p_hevc->profile & 0x3;
+	if (IS_MFCV16_PLUS(dev) &&
+	    (ctx->is_10bit ||
+	     p_hevc->profile == V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10))
+		reg |= S5P_FIMV_E_PROFILE_HEVC_MAIN_10_V16;
+	else
+		reg |= p_hevc->profile & 0x3;
 	/* level */
 	reg &= ~(0xFF << 8);
 	reg |= (p_hevc->level << 8);
 	/* tier - 0 ~ 1 */
 	reg |= (p_hevc->tier << 16);
+	if (ctx->is_10bit)
+		reg |= S5P_FIMV_E_BIT_DEPTH_10_V16;
 	writel(reg, mfc_regs->e_picture_profile);
 
 	switch (p_hevc->loopfilter) {
@@ -2043,8 +2090,7 @@ static int s5p_mfc_init_encode_v6(struct s5p_mfc_ctx *ctx)
 	if (IS_MFCV7_PLUS(dev)) {
 		writel(ctx->stride[0], mfc_regs->e_source_first_plane_stride);
 		writel(ctx->stride[1], mfc_regs->e_source_second_plane_stride);
-		if (ctx->src_fmt->fourcc == V4L2_PIX_FMT_YUV420M || ctx->src_fmt->fourcc ==
-				V4L2_PIX_FMT_YVU420M)
+		if (ctx->chroma_size_1)
 			writel(ctx->stride[2], mfc_regs->e_source_third_plane_stride);
 	}
 

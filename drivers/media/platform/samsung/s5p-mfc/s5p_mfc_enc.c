@@ -66,21 +66,50 @@ static const struct s5p_mfc_fmt formats[] = {
 		.codec_mode	= S5P_MFC_CODEC_NONE,
 		.type		= MFC_FMT_RAW,
 		.num_planes	= 2,
-		.versions	= MFC_V6PLUS_BITS,
+		.versions	= MFC_V6PLUS_BITS | MFC_V16_BIT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_NV21,
+		.codec_mode	= S5P_MFC_CODEC_NONE,
+		.type		= MFC_FMT_RAW,
+		.num_planes	= 1,
+		.versions	= MFC_V16_BIT,
 	},
 	{
 		.fourcc         = V4L2_PIX_FMT_YUV420M,
 		.codec_mode     = S5P_MFC_CODEC_NONE,
 		.type           = MFC_FMT_RAW,
 		.num_planes     = 3,
-		.versions       = MFC_V12_BIT,
+		.versions       = MFC_V12_BIT | MFC_V16_BIT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_YUV420,
+		.codec_mode	= S5P_MFC_CODEC_NONE,
+		.type		= MFC_FMT_RAW,
+		.num_planes	= 1,
+		.versions	= MFC_V16_BIT,
 	},
 	{
 		.fourcc         = V4L2_PIX_FMT_YVU420M,
 		.codec_mode     = S5P_MFC_CODEC_NONE,
 		.type           = MFC_FMT_RAW,
 		.num_planes     = 3,
-		.versions       = MFC_V12_BIT,
+		.versions       = MFC_V12_BIT | MFC_V16_BIT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_YVU420,
+		.codec_mode	= S5P_MFC_CODEC_NONE,
+		.type		= MFC_FMT_RAW,
+		.num_planes	= 1,
+		.versions	= MFC_V16_BIT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_P010,
+		.codec_mode	= S5P_MFC_CODEC_NONE,
+		.type		= MFC_FMT_RAW,
+		.num_planes	= 1,
+		.versions	= MFC_V16_BIT,
+		.is_10bit	= true,
 	},
 	{
 		.fourcc		= V4L2_PIX_FMT_H264,
@@ -769,7 +798,7 @@ static struct mfc_control controls[] = {
 		.id = V4L2_CID_MPEG_VIDEO_HEVC_PROFILE,
 		.type = V4L2_CTRL_TYPE_MENU,
 		.minimum = V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN,
-		.maximum = V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_STILL_PICTURE,
+		.maximum = V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10,
 		.step = 1,
 		.default_value = V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN,
 	},
@@ -1387,10 +1416,20 @@ static int vidioc_querycap(struct file *file, void *priv,
 	return 0;
 }
 
+/* 10-bit sources are for the codecs with 10-bit profiles. */
+static bool s5p_mfc_enc_takes(const struct s5p_mfc_ctx *ctx,
+			      const struct s5p_mfc_fmt *fmt)
+{
+	return !fmt->is_10bit || !ctx->dst_fmt ||
+	       ctx->dst_fmt->codec_mode == S5P_FIMV_CODEC_HEVC_ENC ||
+	       ctx->dst_fmt->codec_mode == S5P_MFC_CODEC_VP9_ENC;
+}
+
 static int vidioc_enum_fmt(struct file *file, struct v4l2_fmtdesc *f,
 							bool out)
 {
 	struct s5p_mfc_dev *dev = video_drvdata(file);
+	struct s5p_mfc_ctx *ctx = file_to_ctx(file);
 	int i, j = 0;
 
 	for (i = 0; i < ARRAY_SIZE(formats); ++i) {
@@ -1399,6 +1438,8 @@ static int vidioc_enum_fmt(struct file *file, struct v4l2_fmtdesc *f,
 		else if (!out && formats[i].type != MFC_FMT_ENC)
 			continue;
 		else if ((dev->variant->version_bit & formats[i].versions) == 0)
+			continue;
+		else if (out && !s5p_mfc_enc_takes(ctx, &formats[i]))
 			continue;
 
 		if (j == f->index) {
@@ -1557,14 +1598,14 @@ static void s5p_mfc_enc_fill_output(struct v4l2_pix_format_mplane *pix_mp,
 	pix_mp->plane_fmt[0].bytesperline = l->stride[0];
 	if (fmt->num_planes == 1) {
 		/* Luma, then chroma at bytesperline * height. */
-		pix_mp->plane_fmt[0].sizeimage = l->luma_size + l->chroma_size;
+		pix_mp->plane_fmt[0].sizeimage = l->luma_size + l->chroma_size +
+						 l->chroma_size_1;
 		return;
 	}
 	pix_mp->plane_fmt[0].sizeimage = l->luma_size;
 	pix_mp->plane_fmt[1].bytesperline = l->stride[1];
 	pix_mp->plane_fmt[1].sizeimage = l->chroma_size;
-	if (fmt->fourcc == V4L2_PIX_FMT_YUV420M ||
-	    fmt->fourcc == V4L2_PIX_FMT_YVU420M) {
+	if (fmt->num_planes == 3) {
 		pix_mp->plane_fmt[2].bytesperline = l->stride[2];
 		pix_mp->plane_fmt[2].sizeimage = l->chroma_size_1;
 	}
@@ -1648,6 +1689,10 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 				pix_fmt_mp->plane_fmt[0].sizeimage));
 	} else if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
 		fmt = find_format(f, MFC_FMT_RAW);
+		if (fmt && !s5p_mfc_enc_takes(ctx, fmt)) {
+			pix_fmt_mp->pixelformat = V4L2_PIX_FMT_NV12;
+			fmt = find_format(f, MFC_FMT_RAW);
+		}
 		if (!fmt) {
 			mfc_debug(2, "failed to try output format\n");
 			return -EINVAL;
@@ -1749,6 +1794,14 @@ static int vidioc_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 		ctx->codec_mode = ctx->dst_fmt->codec_mode;
 		if (IS_MFCV16_PLUS(dev))
 			s5p_mfc_enc_update_controls(ctx);
+		if (ctx->src_fmt && !s5p_mfc_enc_takes(ctx, ctx->src_fmt)) {
+			struct v4l2_format nv12 = {
+				.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_NV12,
+			};
+
+			ctx->src_fmt = find_format(&nv12, MFC_FMT_RAW);
+			ctx->is_10bit = 0;
+		}
 		/* The source frame, bounded to this codec's range as TRY_FMT did. */
 		width = ctx->img_width;
 		height = ctx->img_height;
@@ -1767,6 +1820,7 @@ static int vidioc_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	} else if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
 		/* src_fmt is validated by call to vidioc_try_fmt */
 		ctx->src_fmt = find_format(f, MFC_FMT_RAW);
+		ctx->is_10bit = ctx->src_fmt->is_10bit;
 		/* The frame asked for is the visible one; TRY_FMT padded the buffer. */
 		s5p_mfc_enc_bound_source(dev, ctx->dst_fmt->codec_mode,
 					 &width, &height);
@@ -2392,6 +2446,14 @@ static int s5p_mfc_enc_s_ctrl(struct v4l2_ctrl *ctrl)
 			p->codec.hevc.profile =
 			V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_STILL_PICTURE;
 			break;
+		case V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10:
+			if (!IS_MFCV16_PLUS(ctx->dev)) {
+				ret = -EINVAL;
+				break;
+			}
+			p->codec.hevc.profile =
+				V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN_10;
+			break;
 		default:
 			ret = -EINVAL;
 		}
@@ -2803,21 +2865,18 @@ static int s5p_mfc_queue_setup(struct vb2_queue *vq,
 			*buf_count = MFC_MAX_BUFFERS;
 
 		if (ctx->src_fmt && ctx->src_fmt->num_planes == 1)
-			psize[0] = ctx->luma_size + ctx->chroma_size;
+			psize[0] = ctx->luma_size + ctx->chroma_size +
+				   ctx->chroma_size_1;
 		else
 			psize[0] = ctx->luma_size;
 		psize[1] = ctx->chroma_size;
-		if (ctx->src_fmt && (ctx->src_fmt->fourcc ==
-					V4L2_PIX_FMT_YUV420M || ctx->src_fmt->fourcc ==
-					V4L2_PIX_FMT_YVU420M))
+		if (ctx->src_fmt && ctx->src_fmt->num_planes == 3)
 			psize[2] = ctx->chroma_size_1;
 
 		if (IS_MFCV6_PLUS(dev)) {
 			alloc_devs[0] = ctx->dev->mem_dev[BANK_L_CTX];
 			alloc_devs[1] = ctx->dev->mem_dev[BANK_L_CTX];
-			if (ctx->src_fmt && (ctx->src_fmt->fourcc ==
-						V4L2_PIX_FMT_YUV420M || ctx->src_fmt->fourcc ==
-						V4L2_PIX_FMT_YVU420M))
+			if (ctx->src_fmt && ctx->src_fmt->num_planes == 3)
 				alloc_devs[2] = ctx->dev->mem_dev[BANK_L_CTX];
 		} else {
 			alloc_devs[0] = ctx->dev->mem_dev[BANK_R_CTX];
@@ -2890,15 +2949,15 @@ static int s5p_mfc_buf_prepare(struct vb2_buffer *vb)
 		mfc_debug(2, "plane size: %ld, chroma size: %d\n",
 			vb2_plane_size(vb, 1), ctx->chroma_size);
 		if (ctx->src_fmt->num_planes == 1 ?
-		    vb2_plane_size(vb, 0) < ctx->luma_size + ctx->chroma_size :
+		    vb2_plane_size(vb, 0) < ctx->luma_size + ctx->chroma_size +
+					    ctx->chroma_size_1 :
 		    (vb2_plane_size(vb, 0) < ctx->luma_size ||
 		     vb2_plane_size(vb, 1) < ctx->chroma_size)) {
 			mfc_err("plane size is too small for output\n");
 			return -EINVAL;
 		}
-		if ((ctx->src_fmt->fourcc == V4L2_PIX_FMT_YUV420M ||
-		     ctx->src_fmt->fourcc == V4L2_PIX_FMT_YVU420M) &&
-		    (vb2_plane_size(vb, 2) < ctx->chroma_size_1)) {
+		if (ctx->src_fmt->num_planes == 3 &&
+		    vb2_plane_size(vb, 2) < ctx->chroma_size_1) {
 			mfc_err("plane size is too small for output\n");
 			return -EINVAL;
 		}
