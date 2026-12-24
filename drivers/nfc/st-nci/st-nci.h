@@ -14,6 +14,10 @@
 #define ST_NCI_RUNNING			1
 
 #define ST_NCI_CORE_PROP                0x01
+#define ST_NCI_CORE_PROP_TRACE          0x02
+
+/* NCI 2.0 RF_FIELD_INFO_NTF, which the NCI core does not define */
+#define ST_NCI_OP_RF_FIELD_INFO_NTF     nci_opcode_pack(NCI_GID_RF_MGMT, 0x07)
 #define ST_NCI_SET_NFC_MODE             0x02
 
 /*
