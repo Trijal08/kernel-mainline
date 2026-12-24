@@ -131,7 +131,7 @@ config S5XXX_MODEM
 	  connected over PCIe in phones with the Google Tensor SoCs.
 
 	  The driver boots the modem and provides its control protocols as WWAN
-	  ports.
+	  ports and its data connections as WWAN links.
 
 	  To compile this driver as a module, choose M here: the module will be
 	  called s5xxx_modem.

@@ -6,6 +6,7 @@ s5xxx_modem-y :=	s5xxx_pci.o \
 			s5xxx_pm.o \
 			s5xxx_ring.o \
 			s5xxx_port.o \
+			s5xxx_netdev.o \
 			s5xxx_trace.o
 
 # for tracing framework to find s5xxx_trace.h
