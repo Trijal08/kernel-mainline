@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/google/google,aoc.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google always-on coprocessor
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The always-on coprocessor (AOC) of the Google Tensor SoCs has the audio DSP and
+  the sensor hub, and in some phones also the UART of the Bluetooth controller.
+  The kernel loads its firmware, which the GSA security core verifies, and then
+  talks to its services through ring buffers in the memory.
+
+properties:
+  compatible:
+    const: google,aoc
+
+  reg:
+    items:
+      - description: Mailbox of the A32 core
+      - description: Mailbox of the F1 core
+      - description: Mailbox of the P6 core
+      - description: Power request
+      - description: Partition IDs of the DMA accesses
+
+  reg-names:
+    items:
+      - const: mbox-a32
+      - const: mbox-f1
+      - const: mbox-p6
+      - const: req
+      - const: ssmt
+
+  interrupts:
+    maxItems: 3
+
+  interrupt-names:
+    items:
+      - const: aoc_a32
+      - const: aoc_f1
+      - const: aoc_p6
+
+  iommus:
+    maxItems: 1
+
+  memory-region:
+    maxItems: 1
+    description: The memory of the coprocessor.
+
+  gsa-device:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The security core that verifies the firmware.
+
+  google,chipid:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The chip ID block, whose content the firmware needs.
+
+  aoc-board-id:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Number of the board, for the firmware.
+
+  aoc-board-rev:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Revision of the board, for the firmware.
+
+  google,wifi-chip:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Type of the Wi-Fi chip, for the firmware.
+
+  sensor_1v8-supply:
+    description: Digital supply of the sensors.
+
+  sensor_3v3-supply:
+    description: Analog supply of the sensors.
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - interrupt-names
+  - iommus
+  - memory-region
+  - gsa-device
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    aoc@15200000 {
+        compatible = "google,aoc";
+        reg = <0x15200000 0x1000>,
+              <0x15220000 0x1000>,
+              <0x15240000 0x1000>,
+              <0x154b0000 0x1000>,
+              <0x19060000 0x5000>;
+        reg-names = "mbox-a32", "mbox-f1", "mbox-p6", "req", "ssmt";
+        interrupts = <GIC_SPI 77 IRQ_TYPE_LEVEL_HIGH 0>,
+                     <GIC_SPI 78 IRQ_TYPE_LEVEL_HIGH 0>,
+                     <GIC_SPI 79 IRQ_TYPE_LEVEL_HIGH 0>;
+        interrupt-names = "aoc_a32", "aoc_f1", "aoc_p6";
+        iommus = <&sysmmu_aoc>;
+        memory-region = <&aoc_reserve>;
+        gsa-device = <&gsa>;
+    };
