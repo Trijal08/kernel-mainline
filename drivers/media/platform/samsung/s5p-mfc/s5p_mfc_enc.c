@@ -1429,7 +1429,6 @@ static int vidioc_enum_fmt(struct file *file, struct v4l2_fmtdesc *f,
 							bool out)
 {
 	struct s5p_mfc_dev *dev = video_drvdata(file);
-	struct s5p_mfc_ctx *ctx = file_to_ctx(file);
 	int i, j = 0;
 
 	for (i = 0; i < ARRAY_SIZE(formats); ++i) {
@@ -1438,8 +1437,6 @@ static int vidioc_enum_fmt(struct file *file, struct v4l2_fmtdesc *f,
 		else if (!out && formats[i].type != MFC_FMT_ENC)
 			continue;
 		else if ((dev->variant->version_bit & formats[i].versions) == 0)
-			continue;
-		else if (out && !s5p_mfc_enc_takes(ctx, &formats[i]))
 			continue;
 
 		if (j == f->index) {
@@ -1689,10 +1686,6 @@ static int vidioc_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 				pix_fmt_mp->plane_fmt[0].sizeimage));
 	} else if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
 		fmt = find_format(f, MFC_FMT_RAW);
-		if (fmt && !s5p_mfc_enc_takes(ctx, fmt)) {
-			pix_fmt_mp->pixelformat = V4L2_PIX_FMT_NV12;
-			fmt = find_format(f, MFC_FMT_RAW);
-		}
 		if (!fmt) {
 			mfc_debug(2, "failed to try output format\n");
 			return -EINVAL;
@@ -1794,14 +1787,6 @@ static int vidioc_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 		ctx->codec_mode = ctx->dst_fmt->codec_mode;
 		if (IS_MFCV16_PLUS(dev))
 			s5p_mfc_enc_update_controls(ctx);
-		if (ctx->src_fmt && !s5p_mfc_enc_takes(ctx, ctx->src_fmt)) {
-			struct v4l2_format nv12 = {
-				.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_NV12,
-			};
-
-			ctx->src_fmt = find_format(&nv12, MFC_FMT_RAW);
-			ctx->is_10bit = 0;
-		}
 		/* The source frame, bounded to this codec's range as TRY_FMT did. */
 		width = ctx->img_width;
 		height = ctx->img_height;
@@ -2866,6 +2851,12 @@ static int s5p_mfc_queue_setup(struct vb2_queue *vq,
 		psize[0] = ctx->enc_dst_buf_size;
 		alloc_devs[0] = ctx->dev->mem_dev[BANK_L_CTX];
 	} else if (vq->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
+		/*
+		 * Clients may set the source before the codec, so a 10-bit
+		 * source meets a codec without 10-bit profiles only here.
+		 */
+		if (ctx->src_fmt && !s5p_mfc_enc_takes(ctx, ctx->src_fmt))
+			return -EINVAL;
 		if (ctx->src_fmt)
 			*plane_count = ctx->src_fmt->num_planes;
 		else
