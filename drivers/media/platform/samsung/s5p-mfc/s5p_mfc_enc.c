@@ -3113,11 +3113,13 @@ static int s5p_mfc_start_streaming_inner(struct vb2_queue *q, unsigned int count
 							S5P_MFC_R2H_CMD_SEQ_DONE_RET,
 							0);
 			}
-			if (q->memory != V4L2_MEMORY_DMABUF) {
-				if (ctx->src_bufs_cnt < ctx->pb_count) {
-					mfc_err("Need minimum %d OUTPUT buffers\n", ctx->pb_count);
-					return -ENOBUFS;
-				}
+			/*
+			 * Count the OUTPUT buffers allocated: imported ones are
+			 * only set up when first queued.
+			 */
+			if (vb2_get_num_buffers(&ctx->vq_src) < ctx->pb_count) {
+				mfc_err("Need minimum %d OUTPUT buffers\n", ctx->pb_count);
+				return -ENOBUFS;
 			}
 		}
 	}
@@ -3132,10 +3134,29 @@ static int s5p_mfc_start_streaming_inner(struct vb2_queue *q, unsigned int count
 
 static int s5p_mfc_start_streaming(struct vb2_queue *q, unsigned int count)
 {
+	struct s5p_mfc_ctx *ctx = vb2_get_drv_priv(q);
+	bool capture = q->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+	struct list_head *list = capture ? &ctx->dst_queue : &ctx->src_queue;
+	unsigned long flags;
 	int ret = s5p_mfc_start_streaming_inner(q, count);
+	struct s5p_mfc_buf *b;
 
-	if (ret)
-		s5p_mfc_qos_stop(q);
+	if (!ret)
+		return 0;
+
+	s5p_mfc_qos_stop(q);
+	/* A queue that does not start gives its buffers back to vb2 */
+	spin_lock_irqsave(&ctx->dev->irqlock, flags);
+	while (!list_empty(list)) {
+		b = list_first_entry(list, struct s5p_mfc_buf, list);
+		list_del(&b->list);
+		vb2_buffer_done(&b->b->vb2_buf, VB2_BUF_STATE_QUEUED);
+	}
+	if (capture)
+		ctx->dst_queue_cnt = 0;
+	else
+		ctx->src_queue_cnt = 0;
+	spin_unlock_irqrestore(&ctx->dev->irqlock, flags);
 	return ret;
 }
 
