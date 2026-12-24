@@ -2237,6 +2237,12 @@ static int s5p_mfc_enc_s_ctrl(struct v4l2_ctrl *ctrl)
 	int ret = 0;
 
 	switch (ctrl->id) {
+	case V4L2_CID_MPEG_VIDEO_BITRATE_MODE:
+		p->rc_mode = ctrl->val;
+		break;
+	case V4L2_CID_MPEG_VIDEO_CONSTANT_QUALITY:
+		p->rc_quality = ctrl->val;
+		break;
 	case V4L2_CID_COLORIMETRY_HDR10_CLL_INFO:
 		p->hdr10_cll = *ctrl->p_new.p_hdr10_cll;
 		break;
@@ -3364,8 +3370,16 @@ int s5p_mfc_enc_ctrls_setup(struct s5p_mfc_ctx *ctx)
 		if (controls[i].is_volatile && ctx->ctrls[i])
 			ctx->ctrls[i]->flags |= V4L2_CTRL_FLAG_VOLATILE;
 	}
-	/* HDR10 static metadata, sent with HEVC */
+	/* HDR10 static metadata, sent with HEVC; rate control by mode */
 	if (IS_MFCV16_PLUS(ctx->dev)) {
+		v4l2_ctrl_new_std_menu(&ctx->ctrl_handler,
+				       &s5p_mfc_enc_ctrl_ops,
+				       V4L2_CID_MPEG_VIDEO_BITRATE_MODE,
+				       V4L2_MPEG_VIDEO_BITRATE_MODE_CQ, 0,
+				       V4L2_MPEG_VIDEO_BITRATE_MODE_VBR);
+		v4l2_ctrl_new_std(&ctx->ctrl_handler, &s5p_mfc_enc_ctrl_ops,
+				  V4L2_CID_MPEG_VIDEO_CONSTANT_QUALITY, 1, 100,
+				  1, 50);
 		v4l2_ctrl_new_std_compound(&ctx->ctrl_handler,
 					   &s5p_mfc_enc_ctrl_ops,
 					   V4L2_CID_COLORIMETRY_HDR10_CLL_INFO,

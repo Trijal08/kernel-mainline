@@ -1399,8 +1399,13 @@ static int s5p_mfc_set_enc_params(struct s5p_mfc_ctx *ctx)
 	else
 		writel(1, mfc_regs->e_rc_bit_rate);
 
-	/* reaction coefficient */
-	if (p->rc_frame) {
+	/* reaction coefficient, or on v16 the bitrate mode */
+	if (p->rc_frame && IS_MFCV16_PLUS(dev)) {
+		/* The other CBR modes miss the bitrate by up to a quarter */
+		writel(p->rc_mode == V4L2_MPEG_VIDEO_BITRATE_MODE_CBR ?
+		       S5P_FIMV_E_RC_CBR_LOOSE_V16 : S5P_FIMV_E_RC_VBR_V16,
+		       mfc_regs->e_rc_mode);
+	} else if (p->rc_frame) {
 		if (IS_MFCV12(dev)) {
 			/* loose CBR */
 			if (p->rc_reaction_coeff < LOOSE_CBR_MAX)
@@ -2358,11 +2363,81 @@ static int s5p_mfc_decode_one_frame_v6(struct s5p_mfc_ctx *ctx,
 
 }
 
+/* The client's rate control settings, kept while constant quality stands in */
+struct s5p_mfc_enc_rc_save {
+	int rc_frame;
+	int rc_mb;
+	u8 qp[3];
+};
+
+/*
+ * Constant quality uses a fixed QP, scaled from 1 to 100, without rate control
+ */
+static void s5p_mfc_enc_cq(struct s5p_mfc_ctx *ctx,
+			   struct s5p_mfc_enc_rc_save *save, bool restore)
+{
+	struct s5p_mfc_enc_params *p = &ctx->enc_params;
+	u8 *qp[3], min = 0, max;
+	unsigned int i, n = 3;
+
+	switch (ctx->codec_mode) {
+	case S5P_MFC_CODEC_H264_ENC:
+		qp[0] = &p->codec.h264.rc_frame_qp;
+		qp[1] = &p->codec.h264.rc_p_frame_qp;
+		qp[2] = &p->codec.h264.rc_b_frame_qp;
+		max = 51;
+		break;
+	case S5P_FIMV_CODEC_HEVC_ENC:
+		qp[0] = &p->codec.hevc.rc_frame_qp;
+		qp[1] = &p->codec.hevc.rc_p_frame_qp;
+		qp[2] = &p->codec.hevc.rc_b_frame_qp;
+		max = 51;
+		break;
+	case S5P_MFC_CODEC_VP8_ENC:
+	case S5P_MFC_CODEC_VP9_ENC:
+		qp[0] = &p->codec.vpx.rc_frame_qp;
+		qp[1] = &p->codec.vpx.rc_p_frame_qp;
+		n = 2;
+		max = ctx->codec_mode == S5P_MFC_CODEC_VP9_ENC ? 255 : 127;
+		break;
+	default:
+		qp[0] = &p->codec.mpeg4.rc_frame_qp;
+		qp[1] = &p->codec.mpeg4.rc_p_frame_qp;
+		qp[2] = &p->codec.mpeg4.rc_b_frame_qp;
+		min = 1;
+		max = 31;
+		break;
+	}
+
+	if (restore) {
+		p->rc_frame = save->rc_frame;
+		p->rc_mb = save->rc_mb;
+		for (i = 0; i < n; i++)
+			*qp[i] = save->qp[i];
+		return;
+	}
+
+	save->rc_frame = p->rc_frame;
+	save->rc_mb = p->rc_mb;
+	for (i = 0; i < n; i++) {
+		save->qp[i] = *qp[i];
+		*qp[i] = min + DIV_ROUND_CLOSEST((100 - p->rc_quality) * (max - min), 99);
+	}
+	p->rc_frame = 0;
+	p->rc_mb = 0;
+}
+
 static int s5p_mfc_init_encode_v6(struct s5p_mfc_ctx *ctx)
 {
 	struct s5p_mfc_dev *dev = ctx->dev;
 	const struct s5p_mfc_regs *mfc_regs = dev->mfc_regs;
 
+	bool cq = IS_MFCV16_PLUS(dev) &&
+		  ctx->enc_params.rc_mode == V4L2_MPEG_VIDEO_BITRATE_MODE_CQ;
+	struct s5p_mfc_enc_rc_save save;
+
+	if (cq)
+		s5p_mfc_enc_cq(ctx, &save, false);
 	if (ctx->codec_mode == S5P_MFC_CODEC_H264_ENC)
 		s5p_mfc_set_enc_params_h264(ctx);
 	else if (ctx->codec_mode == S5P_MFC_CODEC_MPEG4_ENC)
@@ -2378,8 +2453,12 @@ static int s5p_mfc_init_encode_v6(struct s5p_mfc_ctx *ctx)
 	else {
 		mfc_err("Unknown codec for encoding (%x).\n",
 			ctx->codec_mode);
+		if (cq)
+			s5p_mfc_enc_cq(ctx, &save, true);
 		return -EINVAL;
 	}
+	if (cq)
+		s5p_mfc_enc_cq(ctx, &save, true);
 
 	if (IS_MFCV16_PLUS(dev))
 		s5p_mfc_enc_set_colour_v16(ctx);
