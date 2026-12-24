@@ -1675,23 +1675,6 @@ static int exynos_iommu_map(struct iommu_domain *iommu_domain,
 	return ret;
 }
 
-static void exynos_iommu_tlb_invalidate_entry(struct exynos_iommu_domain *domain,
-					      sysmmu_iova_t iova, size_t size)
-{
-	struct sysmmu_drvdata *data;
-	unsigned long flags;
-
-	spin_lock_irqsave(&domain->lock, flags);
-
-	list_for_each_entry(data, &domain->clients, domain_node)
-		sysmmu_tlb_invalidate_entry(data, 0, iova, size);
-	if (domain->vm_data)
-		sysmmu_tlb_invalidate_entry(domain->vm_data, domain->vid, iova,
-					    size);
-
-	spin_unlock_irqrestore(&domain->lock, flags);
-}
-
 static void exynos_iommu_flush_iotlb_all(struct iommu_domain *iommu_domain)
 {
 	struct exynos_iommu_domain *domain = to_exynos_domain(iommu_domain);
@@ -1704,6 +1687,40 @@ static void exynos_iommu_flush_iotlb_all(struct iommu_domain *iommu_domain)
 	if (domain->vm_data)
 		sysmmu_tlb_invalidate_flpdcache(domain->vm_data, domain->vid,
 						0);
+	spin_unlock_irqrestore(&domain->lock, flags);
+}
+
+static void sysmmu_tlb_invalidate_range(struct sysmmu_drvdata *data,
+					unsigned int vid, sysmmu_iova_t iova,
+					size_t size)
+{
+	/*
+	 * Only v9 can invalidate a range with one command, so flush the whole
+	 * TLB on others
+	 */
+	if (MMU_MAJ_VER(data->version) == 9 || size <= SPAGE_SIZE)
+		sysmmu_tlb_invalidate_entry(data, vid, iova, size);
+	else
+		sysmmu_tlb_invalidate_flpdcache(data, vid, iova);
+}
+
+static void exynos_iommu_iotlb_sync(struct iommu_domain *iommu_domain,
+				    struct iommu_iotlb_gather *gather)
+{
+	struct exynos_iommu_domain *domain = to_exynos_domain(iommu_domain);
+	size_t size = gather->end - gather->start + 1;
+	struct sysmmu_drvdata *data;
+	unsigned long flags;
+
+	if (gather->end < gather->start)
+		return;
+
+	spin_lock_irqsave(&domain->lock, flags);
+	list_for_each_entry(data, &domain->clients, domain_node)
+		sysmmu_tlb_invalidate_range(data, 0, gather->start, size);
+	if (domain->vm_data)
+		sysmmu_tlb_invalidate_range(domain->vm_data, domain->vid,
+					    gather->start, size);
 	spin_unlock_irqrestore(&domain->lock, flags);
 }
 
@@ -1775,7 +1792,8 @@ static size_t exynos_iommu_unmap(struct iommu_domain *iommu_domain,
 done:
 	spin_unlock_irqrestore(&domain->pgtablelock, flags);
 
-	exynos_iommu_tlb_invalidate_entry(domain, iova, size);
+	/* Invalidated by exynos_iommu_iotlb_sync(), once for the whole unmap */
+	iommu_iotlb_gather_add_range(gather, iova, size);
 
 	return size;
 err:
@@ -1902,6 +1920,7 @@ static const struct iommu_ops exynos_iommu_ops = {
 		.map_pages	= exynos_iommu_map,
 		.unmap_pages	= exynos_iommu_unmap,
 		.flush_iotlb_all = exynos_iommu_flush_iotlb_all,
+		.iotlb_sync	= exynos_iommu_iotlb_sync,
 		.iova_to_phys	= exynos_iommu_iova_to_phys,
 		.free		= exynos_iommu_domain_free,
 	}
