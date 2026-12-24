@@ -518,6 +518,60 @@ static void max_tcpci_unregister_tcpci_port(void *tcpci)
 	tcpci_unregister_port(tcpci);
 }
 
+static int max_tcpci_ext_bst_get_direction(struct gpio_chip *gc,
+					   unsigned int offset)
+{
+	return GPIO_LINE_DIRECTION_OUT;
+}
+
+static int max_tcpci_ext_bst_get(struct gpio_chip *gc, unsigned int offset)
+{
+	struct max_tcpci_chip *chip = gpiochip_get_data(gc);
+	int ret;
+	u8 val;
+
+	ret = max_tcpci_read8(chip, TCPC_VENDOR_EXTBST_CTRL, &val);
+	if (ret)
+		return ret;
+
+	return !!(val & EXT_BST_EN);
+}
+
+static int max_tcpci_ext_bst_set(struct gpio_chip *gc, unsigned int offset,
+				 int value)
+{
+	struct max_tcpci_chip *chip = gpiochip_get_data(gc);
+
+	return max_tcpci_write8(chip, TCPC_VENDOR_EXTBST_CTRL,
+				value ? EXT_BST_EN : 0);
+}
+
+static int max_tcpci_ext_bst_direction_output(struct gpio_chip *gc,
+					      unsigned int offset, int value)
+{
+	return max_tcpci_ext_bst_set(gc, offset, value);
+}
+
+/* The GPIO enables an external boost for VBUS */
+static int max_tcpci_gpio_init(struct max_tcpci_chip *chip)
+{
+	if (!IS_ENABLED(CONFIG_GPIOLIB))
+		return 0;
+
+	chip->gpio.label = "max77759_tcpc_gpio";
+	chip->gpio.parent = chip->dev;
+	chip->gpio.owner = THIS_MODULE;
+	chip->gpio.base = -1;
+	chip->gpio.ngpio = 1;
+	chip->gpio.can_sleep = true;
+	chip->gpio.get_direction = max_tcpci_ext_bst_get_direction;
+	chip->gpio.direction_output = max_tcpci_ext_bst_direction_output;
+	chip->gpio.get = max_tcpci_ext_bst_get;
+	chip->gpio.set = max_tcpci_ext_bst_set;
+
+	return devm_gpiochip_add_data(chip->dev, &chip->gpio, chip);
+}
+
 static int max_tcpci_probe(struct i2c_client *client)
 {
 	int ret;
@@ -584,6 +638,10 @@ static int max_tcpci_probe(struct i2c_client *client)
 					chip);
 	if (ret < 0)
 		return ret;
+
+	ret = max_tcpci_gpio_init(chip);
+	if (ret)
+		return dev_err_probe(chip->dev, ret, "Failed to init GPIO\n");
 
 	return 0;
 }
