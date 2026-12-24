@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/sound/google,aoc-sound.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Sound card of the Google always-on coprocessor
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The always-on coprocessor of the Google Tensor SoCs has the audio DSP, and the
+  serial audio interfaces to which the speaker amplifiers are connected.
+
+properties:
+  compatible:
+    const: google,aoc-sound
+
+  aoc:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The always-on coprocessor.
+
+  speakers:
+    type: object
+
+    properties:
+      sound-dai:
+        minItems: 1
+        maxItems: 4
+        description: The amplifiers, in the order of their channels.
+
+    required:
+      - sound-dai
+
+    additionalProperties: false
+
+required:
+  - compatible
+  - aoc
+
+additionalProperties: false
+
+examples:
+  - |
+    sound {
+        compatible = "google,aoc-sound";
+        aoc = <&aoc>;
+
+        speakers {
+            sound-dai = <&cs35l41_l 0>, <&cs35l41_r 0>;
+        };
+    };
