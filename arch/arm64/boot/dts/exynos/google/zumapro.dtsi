@@ -5920,6 +5920,8 @@
 			clock-names = "core", "coregroup";
 			power-domains = <&pd_g3d>, <&pd_embedded_g3d>;
 			power-domain-names = "top", "cores";
+			interconnects = <&bts ZUMAPRO_BTS_MASTER_G3D
+					 &bts ZUMAPRO_BTS_SLAVE_MIF>;
 			/*
 			 * SLC temporarily removed for bring-up: rule out whether
 			 * enabling the gpu_write_alloc partition switches the cache to
@@ -5955,6 +5957,9 @@
 			 * This replaces a dynamic-power-coefficient plus invented
 			 * per-OPP voltages, which underestimated the bottom rung
 			 * by 4.7x -- 28 mW modelled against 135 mW measured.
+			 *
+			 * opp-peak-kBps is the downstream minimum MIF rate of
+			 * each row, at 16 bytes per MIF clock cycle.
 			 */
 			gpu_opp_table: opp-table {
 				compatible = "operating-points-v2";
@@ -5963,84 +5968,98 @@
 					opp-hz = /bits/ 64 <150000000>,
 						 /bits/ 64 <160000000>;
 					opp-microwatt = <140000>;
+					opp-peak-kBps = <0>;
 				};
 
 				opp-302000000 {
 					opp-hz = /bits/ 64 <302000000>,
 						 /bits/ 64 <386000000>;
 					opp-microwatt = <210000>;
+					opp-peak-kBps = <0>;
 				};
 
 				opp-337000000 {
 					opp-hz = /bits/ 64 <337000000>,
 						 /bits/ 64 <430000000>;
 					opp-microwatt = <240000>;
+					opp-peak-kBps = <0>;
 				};
 
 				opp-376000000 {
 					opp-hz = /bits/ 64 <376000000>,
 						 /bits/ 64 <531000000>;
 					opp-microwatt = <250000>;
+					opp-peak-kBps = <0>;
 				};
 
 				opp-419000000 {
 					opp-hz = /bits/ 64 <419000000>,
 						 /bits/ 64 <531000000>;
 					opp-microwatt = <270000>;
+					opp-peak-kBps = <0>;
 				};
 
 				opp-467000000 {
 					opp-hz = /bits/ 64 <467000000>,
 						 /bits/ 64 <659000000>;
 					opp-microwatt = <320000>;
+					opp-peak-kBps = <13520000>;
 				};
 
 				opp-521000000 {
 					opp-hz = /bits/ 64 <521000000>,
 						 /bits/ 64 <659000000>;
 					opp-microwatt = <350000>;
+					opp-peak-kBps = <13520000>;
 				};
 
 				opp-580000000 {
 					opp-hz = /bits/ 64 <580000000>,
 						 /bits/ 64 <749000000>;
 					opp-microwatt = <420000>;
+					opp-peak-kBps = <21632000>;
 				};
 
 				opp-649000000 {
 					opp-hz = /bits/ 64 <649000000>,
 						 /bits/ 64 <749000000>;
 					opp-microwatt = <430000>;
+					opp-peak-kBps = <21632000>;
 				};
 
 				opp-723000000 {
 					opp-hz = /bits/ 64 <723000000>,
 						 /bits/ 64 <900000000>;
 					opp-microwatt = <500000>;
+					opp-peak-kBps = <21632000>;
 				};
 
 				opp-807000000 {
 					opp-hz = /bits/ 64 <807000000>,
 						 /bits/ 64 <900000000>;
 					opp-microwatt = <550000>;
+					opp-peak-kBps = <27456000>;
 				};
 
 				opp-850000000 {
 					opp-hz = /bits/ 64 <850000000>,
 						 /bits/ 64 <900000000>;
 					opp-microwatt = <600000>;
+					opp-peak-kBps = <27456000>;
 				};
 
 				opp-890000000 {
 					opp-hz = /bits/ 64 <890000000>,
 						 /bits/ 64 <900000000>;
 					opp-microwatt = <610000>;
+					opp-peak-kBps = <50752000>;
 				};
 
 				opp-940000000 {
 					opp-hz = /bits/ 64 <940000000>,
 						 /bits/ 64 <950000000>;
 					opp-microwatt = <740000>;
+					opp-peak-kBps = <50752000>;
 				};
 			};
 		};
