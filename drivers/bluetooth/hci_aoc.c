@@ -93,11 +93,17 @@
 /*
  * Every data-ring message opens with a u32 id.  HCI goes out as id 8 followed
  * by a flag byte and the H4 type; it comes back as id 8..11 for event, ACL,
- * SCO and ISO, with no type byte.  Requests to the AOC's BT HAL server are id
- * 39 followed by a FlatBuffer: root { payload_type: ubyte; payload: table },
- * PowerControl being payload type 3 with { on: bool; ?: bool }.
+ * SCO and ISO, with no type byte.  The flag is 1 on a command and 0 on
+ * everything else, which is how the stock HAL sets it.  The AOC carries
+ * commands either way, but with the flag clear it keeps every LE Extended
+ * Advertising Report to itself, so an extended scan finds nothing.
+ *
+ * Requests to the AOC's BT HAL server are id 39 followed by a FlatBuffer:
+ * root { payload_type: ubyte; payload: table }, PowerControl being payload
+ * type 3 with { on: bool; ?: bool }.
  */
 #define AOC_BT_ID_HCI		8
+#define AOC_BT_HCI_FLAG_CMD	1
 #define AOC_BT_ID_HAL		39
 #define AOC_BT_XACT_TIMEOUT_MS	800
 
@@ -626,6 +632,9 @@ static int aoc_bt_send_frame(struct hci_dev *hdev, struct sk_buff *skb)
 	struct aoc_bt *bt = hci_get_drvdata(hdev);
 	u8 pre[6] = { AOC_BT_ID_HCI, 0, 0, 0, 0, hci_skb_pkt_type(skb) };
 	int ret;
+
+	if (hci_skb_pkt_type(skb) == HCI_COMMAND_PKT)
+		pre[4] = AOC_BT_HCI_FLAG_CMD;
 
 	aoc_bt_tx_wake(bt);
 	ret = aoc_bt_tx(bt, AOC_BT_MSG_DATA, pre, sizeof(pre), skb->data,
