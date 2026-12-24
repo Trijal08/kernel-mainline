@@ -3308,6 +3308,43 @@ static void quirk_hotplug_bridge(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_HINT, 0x0020, quirk_hotplug_bridge);
 
 /*
+ * The boot ROM of the Samsung Exynos Modem 5300 and 5400 has no class code, and
+ * its BARs read back as zero when they are sized. The BARs work when they are
+ * assigned nevertheless, and the modem has these sizes once its firmware runs.
+ */
+static void quirk_samsung_modem_bars(struct pci_dev *dev)
+{
+	static const resource_size_t sizes[PCI_STD_NUM_BARS] = {
+		SZ_64K, 0, SZ_1M, SZ_1M, SZ_1M, SZ_1M,
+	};
+	struct resource *res;
+	int i;
+
+	/* Root ports of Samsung SoCs have the same ID */
+	if (pci_pcie_type(dev) != PCI_EXP_TYPE_ENDPOINT ||
+	    dev->class >> 8 != PCI_CLASS_NOT_DEFINED)
+		return;
+
+	/* Resources are not assigned to devices without a class */
+	dev->class = PCI_CLASS_NETWORK_OTHER << 8;
+
+	for (i = 0; i < PCI_STD_NUM_BARS; i++) {
+		res = pci_resource_n(dev, i);
+		if (!sizes[i] || res->flags)
+			continue;
+
+		res->flags = IORESOURCE_MEM | IORESOURCE_SIZEALIGN |
+			     IORESOURCE_UNSET;
+		if (!i)
+			res->flags |= IORESOURCE_MEM_64;
+		resource_set_range(res, 0, sizes[i]);
+	}
+
+	pci_info(dev, "boot ROM does not size its BARs, using fixed sizes\n");
+}
+DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SAMSUNG, 0xa5a5, quirk_samsung_modem_bars);
+
+/*
  * This is a quirk for the Ricoh MMC controller found as a part of some
  * multifunction chips.
  *
