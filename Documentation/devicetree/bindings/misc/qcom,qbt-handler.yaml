@@ -9,7 +9,7 @@ title: Qualcomm ultrasonic fingerprint IPC handler
 maintainers:
   - Trijal Saha <trijalsaha2012@gmail.com>
 
-description:
+description: |
   Application-processor side of a Qualcomm ultrasonic under-display
   fingerprint sensor (such as the QFS4008). The sensor itself is driven by
   secure firmware over a TrustZone-owned SPI bus and is invisible to Linux.
