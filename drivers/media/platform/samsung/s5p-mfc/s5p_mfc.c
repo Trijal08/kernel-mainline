@@ -1130,6 +1130,11 @@ static int s5p_mfc_open(struct file *file)
 	} else if (vdev == dev->vfd_enc) {
 		q->io_modes = VB2_MMAP | VB2_USERPTR | VB2_DMABUF;
 		q->ops = get_enc_queue_ops();
+		/*
+		 * the stream is read by the CPU, which scans it byte by byte to
+		 * mux it
+		 */
+		q->allow_cache_hints = 1;
 	} else {
 		ret = -ENOENT;
 		goto err_queue_init;
