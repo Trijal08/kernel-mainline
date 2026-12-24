@@ -391,6 +391,7 @@ void s5xxx_mark_busy(struct s5xxx_modem *sm);
 int s5xxx_pm_init(struct s5xxx_modem *sm);
 void s5xxx_pm_start(struct s5xxx_modem *sm);
 void s5xxx_pm_stop(struct s5xxx_modem *sm);
+void s5xxx_pm_reset(struct s5xxx_modem *sm);
 
 /* s5xxx_ring.c */
 u32 s5xxx_ring_space(u32 size, u32 head, u32 tail);
