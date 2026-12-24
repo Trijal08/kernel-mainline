@@ -978,6 +978,85 @@ static int s5p_mfc_set_slice_mode(struct s5p_mfc_ctx *ctx)
 	return 0;
 }
 
+/*
+ * Raise the level if the frame size, the frame rate, or the bitrate needs it.
+ * The limits are from Annex A of H.264 and HEVC, main tier.
+ */
+static unsigned int s5p_mfc_enc_level(const struct s5p_mfc_ctx *ctx,
+				      const u32 (*limits)[4],
+				      unsigned int count, unsigned int unit,
+				      unsigned int bits, unsigned int level)
+{
+	const struct s5p_mfc_enc_params *p = &ctx->enc_params;
+	u64 size = (u64)DIV_ROUND_UP(ctx->img_width, unit) *
+		   DIV_ROUND_UP(ctx->img_height, unit);
+	u64 rate = div_u64(size * p->rc_framerate_num,
+			   max(p->rc_framerate_denom, 1U));
+	u64 bitrate = p->rc_frame ? p->rc_bitrate : 0;
+	unsigned int i;
+
+	for (i = 0; i < count; i++) {
+		if (size <= limits[i][1] && rate <= limits[i][2] &&
+		    bitrate <= (u64)limits[i][3] * bits)
+			break;
+	}
+	return max(level, limits[min(i, count - 1)][0]);
+}
+
+static unsigned int s5p_mfc_h264_level(const struct s5p_mfc_ctx *ctx)
+{
+	/* level, frame size and rate in macroblocks, bitrate in kbit/s */
+	static const u32 limits[][4] = {
+		{ 10, 99, 1485, 64 },
+		{ 11, 396, 3000, 192 },
+		{ 12, 396, 6000, 384 },
+		{ 13, 396, 11880, 768 },
+		{ 20, 396, 11880, 2000 },
+		{ 21, 792, 19800, 4000 },
+		{ 22, 1620, 20250, 4000 },
+		{ 30, 1620, 40500, 10000 },
+		{ 31, 3600, 108000, 14000 },
+		{ 32, 5120, 216000, 20000 },
+		{ 40, 8192, 245760, 20000 },
+		{ 41, 8192, 245760, 50000 },
+		{ 42, 8704, 522240, 50000 },
+		{ 50, 22080, 589824, 135000 },
+		{ 51, 36864, 983040, 240000 },
+		{ 52, 36864, 2073600, 240000 },
+		{ 60, 139264, 4177920, 240000 },
+	};
+	const struct s5p_mfc_h264_enc_params *h264 =
+		&ctx->enc_params.codec.h264;
+	/* High profile allows a quarter more */
+	unsigned int bits = h264->profile == 0x2 ? 1250 : 1000;
+
+	return s5p_mfc_enc_level(ctx, limits, ARRAY_SIZE(limits), 16, bits,
+				 h264->level);
+}
+
+static unsigned int s5p_mfc_hevc_level(const struct s5p_mfc_ctx *ctx)
+{
+	/* level, luma picture size and rate in samples, bitrate in kbit/s */
+	static const u32 limits[][4] = {
+		{ 10, 36864, 552960, 128 },
+		{ 20, 122880, 3686400, 1500 },
+		{ 21, 245760, 7372800, 3000 },
+		{ 30, 552960, 16588800, 6000 },
+		{ 31, 983040, 33177600, 10000 },
+		{ 40, 2228224, 66846720, 12000 },
+		{ 41, 2228224, 133693440, 20000 },
+		{ 50, 8912896, 267386880, 25000 },
+		{ 51, 8912896, 534773760, 40000 },
+		{ 52, 8912896, 1069547520, 60000 },
+		{ 60, 35651584, 1069547520, 60000 },
+		{ 61, 35651584, 2139095040, 120000 },
+		{ 62, 35651584, 4278190080U, 240000 },
+	};
+
+	return s5p_mfc_enc_level(ctx, limits, ARRAY_SIZE(limits), 1, 1000,
+				 ctx->enc_params.codec.hevc.level);
+}
+
 /* The firmware's code for a source format, and its 16-bit sample flag. */
 static u32 s5p_mfc_enc_pixel_format_v16(const struct s5p_mfc_fmt *fmt)
 {
@@ -1222,21 +1301,16 @@ static int s5p_mfc_set_enc_params_h264(struct s5p_mfc_ctx *ctx)
 	writel(reg, mfc_regs->e_gop_config);
 
 	/* UHD encoding case */
-	if (ctx->img_width == 3840 && ctx->img_height == 2160) {
-		if (p_h264->level < 51) {
-			mfc_debug(2, "Set Level 5.1 for UHD\n");
-			p_h264->level = 51;
-		}
-		if (p_h264->profile != 0x2) {
-			mfc_debug(2, "Set High profile for UHD\n");
-			p_h264->profile = 0x2;
-		}
+	if (ctx->img_width == 3840 && ctx->img_height == 2160 &&
+	    p_h264->profile != 0x2) {
+		mfc_debug(2, "Set High profile for UHD\n");
+		p_h264->profile = 0x2;
 	}
 
 	/* profile & level */
 	reg = 0;
 	/** level */
-	reg |= ((p_h264->level & 0xFF) << 8);
+	reg |= (s5p_mfc_h264_level(ctx) & 0xFF) << 8;
 	/** profile - 0 ~ 3 */
 	reg |= p_h264->profile & 0x3F;
 	writel(reg, mfc_regs->e_picture_profile);
@@ -1809,12 +1883,6 @@ static int s5p_mfc_set_enc_params_hevc(struct s5p_mfc_ctx *ctx)
 	reg |= (p->num_b_frame << 16);
 	writel(reg, mfc_regs->e_gop_config);
 
-	/* UHD encoding case */
-	if ((ctx->img_width == 3840) && (ctx->img_height == 2160)) {
-		p_hevc->level = 51;
-		p_hevc->tier = 0;
-	/* this tier can be changed */
-	}
 
 	/* tier & level */
 	reg = 0;
@@ -1827,7 +1895,7 @@ static int s5p_mfc_set_enc_params_hevc(struct s5p_mfc_ctx *ctx)
 		reg |= p_hevc->profile & 0x3;
 	/* level */
 	reg &= ~(0xFF << 8);
-	reg |= (p_hevc->level << 8);
+	reg |= s5p_mfc_hevc_level(ctx) << 8;
 	/* tier - 0 ~ 1 */
 	reg |= (p_hevc->tier << 16);
 	if (ctx->is_10bit)
