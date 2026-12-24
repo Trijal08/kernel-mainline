@@ -1136,8 +1136,18 @@ static int __init xbc_parse_tree(void)
 	if (!ret) {
 		while (p < xbc_data + xbc_data_size - 1 && *p == '\0')
 			p++;
-		if (p < xbc_data + xbc_data_size - 1)
+		if (p < xbc_data + xbc_data_size - 1) {
+			/*
+			 * Some bootloaders include their trailer in the size,
+			 * so keep the keys that were parsed.
+			 */
+#ifdef __KERNEL__
+			pr_warn("bootconfig: ignoring unexpected data after null character at %d\n",
+				(int)(p - xbc_data));
+#else
 			ret = xbc_parse_error("Unexpected data after null character", p);
+#endif
+		}
 	}
 
 	return ret;
