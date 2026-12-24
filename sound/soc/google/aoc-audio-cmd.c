@@ -9,7 +9,7 @@
  */
 
 #include <linux/completion.h>
-#include <linux/delay.h>
+#include <linux/iopoll.h>
 #include <linux/mutex.h>
 #include <linux/soc/google/aoc.h>
 #include <linux/string.h>
@@ -19,8 +19,8 @@
 #include "aoc-audio-ipc.h"
 
 #define AOC_CMD_TIMEOUT_MS	200
-#define AOC_CMD_REPLY_TRIES	50	/* ~10ms of 200us polls for a lagging reply */
-/* Switching the DSP's mode reloads blocks, well past that reply window. */
+#define AOC_CMD_REPLY_POLL_US	200
+/* Switching the DSP's mode reloads blocks, which takes longer. */
 #define AOC_CMD_DSP_MODE_TIMEOUT_MS	700
 
 /*
@@ -48,7 +48,7 @@ static int aoc_audio_cmd_to(struct aoc_audio *aud, struct aoc_service *ctrl,
 {
 	struct device *dev = aud->card.dev;
 	char drain[AOC_CMD_RSP_MAX];
-	unsigned int i;
+	bool ready;
 	int ret;
 
 	if (!ctrl) {
@@ -77,18 +77,20 @@ static int aoc_audio_cmd_to(struct aoc_audio *aud, struct aoc_service *ctrl,
 	}
 
 	/*
-	 * The reply lags the doorbell, so poll for it briefly rather than
-	 * reading once.  Its contents are not used -- draining the channel is
-	 * what matters -- so a command that never replies is not an error; the
-	 * next command clears any late reply above.
+	 * The firmware rings once it has taken the command, which can be before
+	 * the reply is there.  It answers every command it accepts, so no reply
+	 * means that it dropped this one.
 	 */
-	for (i = 0; i < AOC_CMD_REPLY_TRIES; i++) {
-		if (aoc_service_can_read(ctrl)) {
-			aoc_service_read(ctrl, rsp, rsp_len);
-			break;
-		}
-		usleep_range(200, 400);
+	ret = read_poll_timeout(aoc_service_can_read, ready, ready,
+				AOC_CMD_REPLY_POLL_US,
+				timeout_ms * USEC_PER_MSEC, false, ctrl);
+	if (ret) {
+		dev_err(dev, "control command %#06x got no reply\n",
+			le16_to_cpu(((const struct aoc_cmd_hdr *)req)->id));
+		goto out;
 	}
+
+	aoc_service_read(ctrl, rsp, rsp_len);
 	ret = 0;
 out:
 	mutex_unlock(&aud->cmd_lock);
