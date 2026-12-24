@@ -72,6 +72,7 @@
 #define REFCLK_CTRL_EN		BIT(7)
 #define UNIPRO_PCLK_CTRL_EN	BIT(6)
 #define UNIPRO_MCLK_CTRL_EN	BIT(5)
+#define MPHY_APBCLK_CTRL_EN	BIT(10)
 #define HCI_CORECLK_CTRL_EN	BIT(4)
 #define CLK_CTRL_EN_MASK	(REFCLK_CTRL_EN |\
 				 UNIPRO_PCLK_CTRL_EN |\
@@ -211,6 +212,27 @@ static inline void exynos_ufs_gate_clks(struct exynos_ufs *ufs)
 static inline void exynos_ufs_ungate_clks(struct exynos_ufs *ufs)
 {
 	exynos_ufs_ctrl_clkstop(ufs, false);
+}
+
+/*
+ * With automatic control the clocks for the registers of the M-PHY are off
+ * while there is no link. Keep them on for the calibration.
+ */
+static void exynos_ufs_force_cal_clks(struct exynos_ufs *ufs)
+{
+	u32 reg = hci_readl(ufs, HCI_MISC);
+
+	reg &= ~(UNIPRO_MCLK_CTRL_EN | MPHY_APBCLK_CTRL_EN);
+	hci_writel(ufs, reg, HCI_MISC);
+}
+
+static void exynos_ufs_restore_link_clk_ctrl(struct exynos_ufs *ufs)
+{
+	u32 reg = hci_readl(ufs, HCI_MISC);
+
+	reg |= MPHY_APBCLK_CTRL_EN | REFCLK_CTRL_EN | UNIPRO_PCLK_CTRL_EN;
+	reg &= ~HCI_CORECLK_CTRL_EN;
+	hci_writel(ufs, reg, HCI_MISC);
 }
 
 static int exynos_ufs_shareability(struct exynos_ufs *ufs)
@@ -1176,6 +1198,9 @@ static int exynos_ufs_pre_link(struct ufs_hba *hba)
 		exynos_ufs_config_phy_cap_attr(ufs);
 	}
 
+	if (ufs->opts & EXYNOS_UFS_OPT_MPHY_APBCLK_CTRL)
+		exynos_ufs_restore_link_clk_ctrl(ufs);
+
 	return 0;
 }
 
@@ -1677,6 +1702,8 @@ static void exynos_ufs_pre_hibern8(struct ufs_hba *hba, enum uic_cmd_dme cmd)
 		if (ufs->opts & EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL)
 			exynos_ufs_disable_auto_ctrl_hcc(ufs);
 		exynos_ufs_ungate_clks(ufs);
+		if (ufs->opts & EXYNOS_UFS_OPT_MPHY_APBCLK_CTRL)
+			exynos_ufs_force_cal_clks(ufs);
 
 		phy_notify_state(ufs->phy, phystate);
 
@@ -1709,6 +1736,10 @@ static void exynos_ufs_post_hibern8(struct ufs_hba *hba, enum uic_cmd_dme cmd)
 	static const union phy_notify phystate = {
 		.ufs_state = PHY_UFS_HIBERN8_ENTER
 	};
+
+	if (cmd == UIC_CMD_DME_HIBER_EXIT &&
+	    ufs->opts & EXYNOS_UFS_OPT_MPHY_APBCLK_CTRL)
+		exynos_ufs_restore_link_clk_ctrl(ufs);
 
 	if (cmd == UIC_CMD_DME_HIBER_ENTER) {
 		phy_notify_state(ufs->phy, phystate);
@@ -1854,8 +1885,13 @@ static int exynos_ufs_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 {
 	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
 
-	if (!ufshcd_is_link_active(hba))
+	if (!ufshcd_is_link_active(hba)) {
+		/* The register is lost when the block was without power */
+		if (ufs->opts & EXYNOS_UFS_OPT_MPHY_APBCLK_CTRL)
+			exynos_ufs_force_cal_clks(ufs);
+
 		phy_power_on(ufs->phy);
+	}
 
 	exynos_ufs_config_smu(ufs);
 	exynos_ufs_fmp_resume(hba);
