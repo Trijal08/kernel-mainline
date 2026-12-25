@@ -787,6 +787,11 @@ static void brcmf_msgbuf_txflow(struct brcmf_msgbuf *msgbuf, u16 flowid)
 			break;
 		}
 		skb_orphan(skb);
+		if (skb_linearize(skb)) {
+			bphy_err(drvr, "skb_linearize failed, dropping tx\n");
+			brcmu_pkt_buf_free_skb(skb);
+			continue;
+		}
 		if (brcmf_msgbuf_alloc_pktid(msgbuf->drvr->bus_if->dev,
 					     msgbuf->tx_pktids, skb, ETH_HLEN,
 					     &physaddr, &pktid)) {
