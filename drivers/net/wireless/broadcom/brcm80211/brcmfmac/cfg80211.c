@@ -6296,6 +6296,29 @@ static void brcmf_cfg80211_abort_scan(struct wiphy *wiphy,
 	brcmf_abort_scanning(wiphy_to_cfg(wiphy));
 }
 
+/* no set_antenna, the firmware does not come up with fewer chains */
+static int brcmf_cfg80211_get_antenna(struct wiphy *wiphy, int radio_idx,
+				      u32 *tx_ant, u32 *rx_ant)
+{
+	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
+	struct brcmf_if *ifp = netdev_priv(cfg_to_ndev(cfg));
+	u32 tx;
+	u32 rx;
+	int err;
+
+	err = brcmf_fil_iovar_int_get(ifp, "txchain", &tx);
+	if (err)
+		return err;
+	err = brcmf_fil_iovar_int_get(ifp, "rxchain", &rx);
+	if (err)
+		return err;
+
+	*tx_ant = tx;
+	*rx_ant = rx;
+
+	return 0;
+}
+
 static int brcmf_cfg80211_crit_proto_start(struct wiphy *wiphy,
 					   struct wireless_dev *wdev,
 					   enum nl80211_crit_proto_id proto,
@@ -6520,6 +6543,7 @@ static struct cfg80211_ops brcmf_cfg80211_ops = {
 	.change_virtual_intf = brcmf_cfg80211_change_iface,
 	.scan = brcmf_cfg80211_scan,
 	.abort_scan = brcmf_cfg80211_abort_scan,
+	.get_antenna = brcmf_cfg80211_get_antenna,
 	.set_wiphy_params = brcmf_cfg80211_set_wiphy_params,
 	.join_ibss = brcmf_cfg80211_join_ibss,
 	.leave_ibss = brcmf_cfg80211_leave_ibss,
