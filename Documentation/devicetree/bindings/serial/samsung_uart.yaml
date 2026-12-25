@@ -30,6 +30,8 @@ properties:
           - samsung,exynos8895-uart
       - items:
           - enum:
+              - google,zuma-uart
+              - google,zumapro-uart
               - samsung,exynos2200-uart
           - const: google,gs101-uart
       - items:
