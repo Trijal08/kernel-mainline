@@ -241,6 +241,9 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 #define BRCMF_HOSTCAP_DS_NO_OOB_DW		0x1000
 #define BRCMF_HOSTCAP_H2D_DAR			0x10000
 #define BRCMF_HOSTCAP_UR_FW_NO_TRAP		0x800000
+#define BRCMF_HOSTCAP_HSCB			0x2000000
+
+#define BRCMF_PCIE_SHARED2_HSCB			0x800
 
 #define BRCMF_PCIE_FLAGS_HTOD_SPLIT		0x4000
 #define BRCMF_PCIE_FLAGS_DTOH_SPLIT		0x8000
@@ -256,6 +259,10 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 #define BRCMF_SHARED_DMA_SCRATCH_ADDR_OFFSET	56
 #define BRCMF_SHARED_DMA_RINGUPD_LEN_OFFSET	64
 #define BRCMF_SHARED_DMA_RINGUPD_ADDR_OFFSET	68
+/* in place of the two above with BRCMF_PCIE_SHARED2_HSCB */
+#define BRCMF_SHARED_HOST_SCB_ADDR_OFFSET	64
+#define BRCMF_SHARED_HOST_SCB_SIZE_OFFSET	72
+#define BRCMF_SHARED_FLAGS2_OFFSET		80
 #define BRCMF_SHARED_HOST_CAP_OFFSET		84
 #define BRCMF_SHARED_HOST_CAP2_OFFSET		112
 #define BRCMF_SHARED_HOST_CAP3_OFFSET		116
@@ -354,6 +361,7 @@ struct brcmf_pcie_shared_info {
 	dma_addr_t ringupd_dmahandle;
 	u8 version;
 	bool mb_via_ctl;
+	bool host_scb;
 };
 
 #define BRCMF_OTP_MAX_PARAM_LEN 16
@@ -396,6 +404,9 @@ struct brcmf_pciedev_info {
 	void *idxbuf;
 	u32 idxbuf_sz;
 	dma_addr_t idxbuf_dmahandle;
+	void *host_scb_buf;
+	u32 host_scb_size;
+	dma_addr_t host_scb_dmahandle;
 	u16 (*read_ptr)(struct brcmf_pciedev_info *devinfo, u32 mem_offset);
 	void (*write_ptr)(struct brcmf_pciedev_info *devinfo, u32 mem_offset,
 			  u16 value);
@@ -1791,6 +1802,10 @@ static int brcmf_pcie_init_scratchbuffers(struct brcmf_pciedev_info *devinfo)
 	       BRCMF_SHARED_DMA_SCRATCH_LEN_OFFSET;
 	brcmf_pcie_write_tcm32(devinfo, addr, BRCMF_DMA_D2H_SCRATCH_BUF_LEN);
 
+	/* the address of the station control blocks is in the same place */
+	if (devinfo->shared.host_scb)
+		return 0;
+
 	devinfo->shared.ringupd =
 		dma_alloc_coherent(&devinfo->pdev->dev,
 				   BRCMF_DMA_D2H_RINGUPD_BUF_LEN,
@@ -2009,6 +2024,47 @@ brcmf_pcie_adjust_ramsize(struct brcmf_pciedev_info *devinfo, u8 *data,
 }
 
 
+static bool brcmf_pcie_setup_host_scb(struct brcmf_pciedev_info *devinfo,
+				      u32 sharedram_addr)
+{
+	struct device *dev = &devinfo->pdev->dev;
+	u32 size;
+	u32 addr;
+
+	addr = sharedram_addr + BRCMF_SHARED_FLAGS2_OFFSET;
+	if (!(brcmf_pcie_read_tcm32(devinfo, addr) & BRCMF_PCIE_SHARED2_HSCB))
+		return false;
+
+	addr = sharedram_addr + BRCMF_SHARED_HOST_SCB_SIZE_OFFSET;
+	size = brcmf_pcie_read_tcm32(devinfo, addr);
+	if (!size)
+		return false;
+
+	if (devinfo->host_scb_buf && devinfo->host_scb_size < size) {
+		dma_free_coherent(dev, devinfo->host_scb_size,
+				  devinfo->host_scb_buf,
+				  devinfo->host_scb_dmahandle);
+		devinfo->host_scb_buf = NULL;
+	}
+	if (!devinfo->host_scb_buf) {
+		devinfo->host_scb_buf =
+			dma_alloc_coherent(dev, size,
+					   &devinfo->host_scb_dmahandle,
+					   GFP_KERNEL);
+		if (!devinfo->host_scb_buf)
+			return false;
+		devinfo->host_scb_size = size;
+	}
+
+	addr = sharedram_addr + BRCMF_SHARED_HOST_SCB_ADDR_OFFSET;
+	brcmf_pcie_write_tcm32(devinfo, addr,
+			       lower_32_bits(devinfo->host_scb_dmahandle));
+	brcmf_pcie_write_tcm32(devinfo, addr + 4,
+			       upper_32_bits(devinfo->host_scb_dmahandle));
+
+	return true;
+}
+
 static int
 brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
 			       u32 sharedram_addr)
@@ -2067,6 +2123,10 @@ brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
 			host_cap |= BRCMF_HOSTCAP_H2D_DAR;
 		host_cap |= BRCMF_HOSTCAP_DS_NO_OOB_DW;
 		host_cap |= BRCMF_HOSTCAP_UR_FW_NO_TRAP;
+		shared->host_scb = brcmf_pcie_setup_host_scb(devinfo,
+							     sharedram_addr);
+		if (shared->host_scb)
+			host_cap |= BRCMF_HOSTCAP_HSCB;
 
 		brcmf_pcie_write_tcm32(devinfo, sharedram_addr +
 				       BRCMF_SHARED_HOST_CAP_OFFSET,
@@ -3375,6 +3435,12 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 	brcmf_pcie_release_ringbuffers(devinfo);
 	if (!err)
 		brcmf_pcie_reset_device(devinfo);
+	if (devinfo->host_scb_buf) {
+		dma_free_coherent(&devinfo->pdev->dev, devinfo->host_scb_size,
+				  devinfo->host_scb_buf,
+				  devinfo->host_scb_dmahandle);
+		devinfo->host_scb_buf = NULL;
+	}
 	brcmf_pcie_release_resource(devinfo);
 	release_firmware(devinfo->clm_fw);
 	release_firmware(devinfo->txcap_fw);
