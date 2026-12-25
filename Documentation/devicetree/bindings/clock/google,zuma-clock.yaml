@@ -24,6 +24,7 @@ properties:
           - google,zuma-cmu-top
           - google,zuma-cmu-apm
           - google,zuma-cmu-misc
+          - google,zuma-cmu-peric0
       - items:
           - const: google,zumapro-cmu-top
           - const: google,zuma-cmu-top
@@ -33,6 +34,9 @@ properties:
       - items:
           - const: google,zumapro-cmu-misc
           - const: google,zuma-cmu-misc
+      - items:
+          - const: google,zumapro-cmu-peric0
+          - const: google,zuma-cmu-peric0
 
   reg:
     description: 64 KiB CMU register window.
@@ -97,6 +101,27 @@ allOf:
             - const: bus
             - const: sss
             - const: oscclk
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            enum:
+              - google,zuma-cmu-peric0
+
+    then:
+      properties:
+        clocks:
+          items:
+            - description: External reference clock (24.576 MHz)
+            - description: Connectivity Peripheral 0/1 bus clock (from CMU_TOP)
+            - description: Connectivity Peripheral 0/1 IP clock (from CMU_TOP)
+
+        clock-names:
+          items:
+            - const: oscclk
+            - const: bus
+            - const: ip
 
   - if:
       properties:
