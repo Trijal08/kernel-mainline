@@ -661,7 +661,16 @@ static int brcmf_netdev_open(struct net_device *ndev)
 	return 0;
 }
 
+static void brcmf_netdev_uninit(struct net_device *ndev)
+{
+	struct brcmf_if *ifp = netdev_priv(ndev);
+
+	cancel_work_sync(&ifp->multicast_work);
+	cancel_work_sync(&ifp->ndoffload_work);
+}
+
 static const struct net_device_ops brcmf_netdev_ops_pri = {
+	.ndo_uninit = brcmf_netdev_uninit,
 	.ndo_open = brcmf_netdev_open,
 	.ndo_stop = brcmf_netdev_stop,
 	.ndo_start_xmit = brcmf_netdev_start_xmit,
@@ -970,10 +979,6 @@ static void brcmf_del_if(struct brcmf_pub *drvr, s32 bsscfgidx,
 			netif_stop_queue(ifp->ndev);
 		}
 
-		if (ifp->ndev->netdev_ops == &brcmf_netdev_ops_pri) {
-			cancel_work_sync(&ifp->multicast_work);
-			cancel_work_sync(&ifp->ndoffload_work);
-		}
 		brcmf_net_detach(ifp->ndev, locked);
 	} else {
 		/* Only p2p device interfaces which get dynamically created
