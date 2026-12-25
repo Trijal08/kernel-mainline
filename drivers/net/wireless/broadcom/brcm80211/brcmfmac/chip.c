@@ -2,6 +2,7 @@
 /*
  * Copyright (c) 2014 Broadcom Corporation
  */
+#include <linux/bitfield.h>
 #include <linux/kernel.h>
 #include <linux/delay.h>
 #include <linux/list.h>
@@ -20,6 +21,46 @@
 /* SOC Interconnect types (aka chip types) */
 #define SOCI_SB		0
 #define SOCI_AI		1
+#define SOCI_NCI	6
+
+/* NCI EROM */
+#define NCI_NODEPTR_MASK		GENMASK(31, 3)
+#define NCI_OOBR_BASE_MASK		GENMASK(12, 0)
+#define NCI_EROM1_BASE_MASK		GENMASK(11, 0)
+
+#define NCI_ID_COREINFOPTR_MASK		GENMASK(12, 0)
+#define NCI_ID_BPID_MASK		GENMASK(23, 20)
+#define NCI_ID_NADDR_MASK		GENMASK(25, 24)
+#define NCI_ID_MASTER			BIT(26)
+#define NCI_ID_COREINFO_EROM1		BIT(27)
+#define NCI_ID_WORDOFFSET_MASK		GENMASK(31, 28)
+#define NCI_ID_ENDMARKER		0xffffffff
+
+#define NCI_COREINFO_ID_MASK		GENMASK(11, 0)
+#define NCI_COREINFO_REV_MASK		GENMASK(19, 12)
+#define NCI_COREINFO_BACKPLANE		BIT(27)
+#define NCI_COREINFO_VENDOR_BRCM		BIT(11)
+
+#define NCI_IFACECFG_OFFSET		4
+#define NCI_IFACECFG_COUNT_MASK		GENMASK(15, 12)
+
+#define NCI_SP_64BIT_ADDR	BIT(5)
+#define NCI_SP_BOUND_ADDR	BIT(6)
+#define NCI_SP_BASE_ADDR_MASK	GENMASK(31, 8)
+
+/* bytes that follow an address descriptor */
+#define NCI_SP_64BIT_ADDR_SKIP	12
+#define NCI_SP_BOUND_ADDR_SKIP	4
+
+#define NCI_BP_BOOKER			0
+#define NCI_BP_WL_PMNI			2
+#define NCI_BP_SAQM_PMNI		8
+
+#define NCI_DMP_CONTROL_OFFSET		8
+
+#define NCI_IDM_RESET_CONTROL		0x140
+#define NCI_IDM_RESET_ENTRY		BIT(0)
+#define NCI_IDM_RESET_TIMEOUT_US	5000
 
 /* PL-368 DMP definitions */
 #define DMP_DESC_TYPE_MSK	0x0000000F
@@ -228,6 +269,7 @@ struct sbsocramregs {
 struct brcmf_core_priv {
 	struct brcmf_core pub;
 	u32 wrapbase;
+	u32 dmp_ctrl;
 	struct list_head list;
 	struct brcmf_chip_priv *chip;
 };
@@ -988,6 +1030,210 @@ u32 brcmf_chip_enum_base(u16 devid)
 	return SI_ENUM_BASE_DEFAULT;
 }
 
+static bool brcmf_chip_nci_iscoreup(struct brcmf_core_priv *core)
+{
+	struct brcmf_chip_priv *ci = core->chip;
+	u32 val;
+
+	val = ci->ops->read32(ci->ctx, core->wrapbase + NCI_IDM_RESET_CONTROL);
+
+	return !(val & NCI_IDM_RESET_ENTRY);
+}
+
+static void brcmf_chip_nci_cflags(struct brcmf_core_priv *core, u32 mask,
+				  u32 set)
+{
+	struct brcmf_chip_priv *ci = core->chip;
+	u32 val;
+
+	val = ci->ops->read32(ci->ctx, core->dmp_ctrl);
+	val = (val & ~mask) | (set & mask);
+	ci->ops->write32(ci->ctx, core->dmp_ctrl, val);
+	ci->ops->read32(ci->ctx, core->dmp_ctrl);
+}
+
+static void brcmf_chip_nci_idm_reset(struct brcmf_core_priv *core, bool assert)
+{
+	u32 reg = core->wrapbase + NCI_IDM_RESET_CONTROL;
+	struct brcmf_chip_priv *ci = core->chip;
+	u32 val;
+
+	val = ci->ops->read32(ci->ctx, reg) & ~NCI_IDM_RESET_ENTRY;
+	if (assert)
+		val |= NCI_IDM_RESET_ENTRY;
+	ci->ops->write32(ci->ctx, reg, val);
+
+	SPINWAIT(brcmf_chip_nci_iscoreup(core) == assert,
+		 NCI_IDM_RESET_TIMEOUT_US);
+	if (brcmf_chip_nci_iscoreup(core) == assert)
+		brcmf_err("core 0x%x: reset %s timed out\n", core->pub.id,
+			  assert ? "entry" : "exit");
+}
+
+static void brcmf_chip_nci_coredisable(struct brcmf_core_priv *core,
+				       u32 prereset, u32 reset)
+{
+	u32 clk = SICF_FGC | SICF_CLOCK_EN;
+
+	brcmf_chip_nci_cflags(core, clk, 0);
+	udelay(1);
+	brcmf_chip_nci_cflags(core, ~clk, prereset | reset);
+	brcmf_chip_nci_idm_reset(core, true);
+
+	brcmf_chip_nci_cflags(core, SICF_CLOCK_EN, SICF_CLOCK_EN);
+	brcmf_chip_nci_cflags(core, SICF_FGC, SICF_FGC);
+	udelay(1);
+	brcmf_chip_nci_cflags(core, clk, 0);
+}
+
+static void brcmf_chip_nci_resetcore(struct brcmf_core_priv *core, u32 prereset,
+				     u32 reset, u32 postreset)
+{
+	u32 clk = SICF_FGC | SICF_CLOCK_EN;
+
+	brcmf_chip_nci_coredisable(core, prereset, reset);
+
+	brcmf_chip_nci_idm_reset(core, false);
+	brcmf_chip_nci_cflags(core, ~clk, postreset);
+
+	brcmf_chip_nci_cflags(core, SICF_CLOCK_EN, SICF_CLOCK_EN);
+	brcmf_chip_nci_cflags(core, SICF_FGC, SICF_FGC);
+	udelay(1);
+	brcmf_chip_nci_cflags(core, SICF_FGC, 0);
+}
+
+static u32 brcmf_chip_nci_get_desc(struct brcmf_chip_priv *ci, u32 *eromaddr)
+{
+	u32 val;
+
+	val = ci->ops->read32(ci->ctx, *eromaddr);
+	*eromaddr += 4;
+
+	return val;
+}
+
+static u32 brcmf_chip_nci_get_iface(struct brcmf_chip_priv *ci, u32 *eromaddr,
+				    bool backplane, u32 *regbase, u32 *wrapbase)
+{
+	u32 wordoffset;
+	bool has_regs;
+	bool master;
+	u32 naddr;
+	u32 desc;
+	u32 node;
+	u32 bpid;
+	u32 i;
+
+	node = brcmf_chip_nci_get_desc(ci, eromaddr) & NCI_NODEPTR_MASK;
+	desc = brcmf_chip_nci_get_desc(ci, eromaddr);
+	wordoffset = FIELD_GET(NCI_ID_WORDOFFSET_MASK, desc);
+	naddr = FIELD_GET(NCI_ID_NADDR_MASK, desc);
+	bpid = FIELD_GET(NCI_ID_BPID_MASK, desc);
+	master = desc & NCI_ID_MASTER;
+
+	if (bpid == NCI_BP_BOOKER && !*wrapbase)
+		*wrapbase = node;
+
+	/* naddr is one less if addresses follow, wordoffset is 0 at the end */
+	if (!master &&
+	    (wordoffset > 1 ||
+	     (!wordoffset &&
+	      ci->ops->read32(ci->ctx, *eromaddr) != NCI_ID_ENDMARKER)))
+		naddr++;
+
+	has_regs = !master && (backplane || (bpid >= NCI_BP_WL_PMNI &&
+					     bpid <= NCI_BP_SAQM_PMNI));
+
+	for (i = 0; i < naddr; i++) {
+		desc = brcmf_chip_nci_get_desc(ci, eromaddr);
+		if (!i && has_regs && !*regbase)
+			*regbase = desc & NCI_SP_BASE_ADDR_MASK;
+
+		if (desc & NCI_SP_64BIT_ADDR)
+			*eromaddr += NCI_SP_64BIT_ADDR_SKIP;
+		else if (desc & NCI_SP_BOUND_ADDR)
+			*eromaddr += NCI_SP_BOUND_ADDR_SKIP;
+	}
+
+	return wordoffset;
+}
+
+static int brcmf_chip_nci_scan(struct brcmf_chip_priv *ci)
+{
+	struct brcmf_core_priv *priv;
+	struct brcmf_core *core;
+	bool backplane;
+	u32 wordoffset;
+	u32 erom1base;
+	u32 ifacecnt;
+	u32 coreinfo;
+	u32 eromaddr;
+	u32 oobrbase;
+	u32 wrapbase;
+	u32 coreptr;
+	u32 regbase;
+	u16 coreid;
+	u32 desc;
+	u32 i;
+
+	eromaddr = ci->ops->read32(ci->ctx,
+				   CORE_CC_REG(ci->pub.enum_base, eromptr));
+	eromaddr &= NCI_NODEPTR_MASK;
+	oobrbase = eromaddr & ~NCI_OOBR_BASE_MASK;
+	erom1base = eromaddr & ~NCI_EROM1_BASE_MASK;
+
+	while (ci->ops->read32(ci->ctx, eromaddr) != NCI_ID_ENDMARKER) {
+		desc = ci->ops->read32(ci->ctx, eromaddr + 4);
+		coreptr = (desc & NCI_ID_COREINFO_EROM1) ? erom1base : oobrbase;
+		coreptr += desc & NCI_ID_COREINFOPTR_MASK;
+
+		coreinfo = ci->ops->read32(ci->ctx, coreptr);
+		backplane = coreinfo & NCI_COREINFO_BACKPLANE;
+		coreid = coreinfo & NCI_COREINFO_ID_MASK;
+		if (coreid < 0xff)
+			coreid |= NCI_COREINFO_VENDOR_BRCM;
+
+		desc = ci->ops->read32(ci->ctx, coreptr + NCI_IFACECFG_OFFSET);
+		ifacecnt = FIELD_GET(NCI_IFACECFG_COUNT_MASK, desc);
+
+		wordoffset = 0;
+		wrapbase = 0;
+		regbase = 0;
+		for (i = 0; i < ifacecnt; i++)
+			wordoffset = brcmf_chip_nci_get_iface(ci, &eromaddr,
+							      backplane,
+							      &regbase,
+							      &wrapbase);
+
+		core = brcmf_chip_add_core(ci, coreid, regbase, wrapbase);
+		if (IS_ERR(core))
+			return PTR_ERR(core);
+
+		core->rev = FIELD_GET(NCI_COREINFO_REV_MASK, coreinfo);
+		priv = container_of(core, struct brcmf_core_priv, pub);
+		priv->dmp_ctrl = coreptr + NCI_DMP_CONTROL_OFFSET;
+
+		if (!wordoffset)
+			break;
+	}
+
+	return 0;
+}
+
+static const char *brcmf_chip_socitype_name(u32 socitype)
+{
+	switch (socitype) {
+	case SOCI_SB:
+		return "SB";
+	case SOCI_AI:
+		return "AXI";
+	case SOCI_NCI:
+		return "NCI";
+	default:
+		return "unknown";
+	}
+}
+
 static int brcmf_chip_recognition(struct brcmf_chip_priv *ci)
 {
 	struct brcmf_core *core;
@@ -1015,7 +1261,7 @@ static int brcmf_chip_recognition(struct brcmf_chip_priv *ci)
 	brcmf_chip_name(ci->pub.chip, ci->pub.chiprev,
 			ci->pub.name, sizeof(ci->pub.name));
 	brcmf_dbg(INFO, "found %s chip: %s\n",
-		  socitype == SOCI_SB ? "SB" : "AXI", ci->pub.name);
+		  brcmf_chip_socitype_name(socitype), ci->pub.name);
 
 	if (socitype == SOCI_SB) {
 		if (ci->pub.chip != BRCM_CC_4329_CHIP_ID) {
@@ -1062,6 +1308,14 @@ static int brcmf_chip_recognition(struct brcmf_chip_priv *ci)
 		ci->resetcore = brcmf_chip_ai_resetcore;
 
 		brcmf_chip_dmp_erom_scan(ci);
+	} else if (socitype == SOCI_NCI) {
+		ci->iscoreup = brcmf_chip_nci_iscoreup;
+		ci->coredisable = brcmf_chip_nci_coredisable;
+		ci->resetcore = brcmf_chip_nci_resetcore;
+
+		ret = brcmf_chip_nci_scan(ci);
+		if (ret)
+			return ret;
 	} else {
 		brcmf_err("chip backplane type %u is not supported\n",
 			  socitype);
@@ -1090,6 +1344,7 @@ static void brcmf_chip_disable_arm(struct brcmf_chip_priv *chip, u16 id)
 {
 	struct brcmf_core *core;
 	struct brcmf_core_priv *cpu;
+	u32 reg;
 	u32 val;
 
 
@@ -1104,9 +1359,10 @@ static void brcmf_chip_disable_arm(struct brcmf_chip_priv *chip, u16 id)
 	case BCMA_CORE_ARM_CR4:
 	case BCMA_CORE_ARM_CA7:
 		cpu = container_of(core, struct brcmf_core_priv, pub);
+		reg = cpu->dmp_ctrl ?: cpu->wrapbase + BCMA_IOCTL;
 
 		/* clear all IOCTL bits except HALT bit */
-		val = chip->ops->read32(chip->ctx, cpu->wrapbase + BCMA_IOCTL);
+		val = chip->ops->read32(chip->ctx, reg);
 		val &= ARMCR4_BCMA_IOCTL_CPUHALT;
 		brcmf_chip_resetcore(core, val, ARMCR4_BCMA_IOCTL_CPUHALT,
 				     ARMCR4_BCMA_IOCTL_CPUHALT);
