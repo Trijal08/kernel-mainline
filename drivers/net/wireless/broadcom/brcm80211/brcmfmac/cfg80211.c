@@ -3222,7 +3222,8 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 	err = brcmf_fil_iovar_data_get(ifp, "tdls_sta_info",
 				       &sta_info_le,
 				       sizeof(sta_info_le));
-	is_tdls_peer = !err;
+	/* some firmware answers for any station, not only for TDLS peers */
+	is_tdls_peer = !err && memcmp(mac, ifp->vif->profile.bssid, ETH_ALEN);
 	if (err) {
 		err = brcmf_fil_iovar_data_get(ifp, "sta_info",
 					       &sta_info_le,
