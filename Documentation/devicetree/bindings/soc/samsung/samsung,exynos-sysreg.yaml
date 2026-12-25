@@ -23,6 +23,7 @@ properties:
               - google,gs101-peric1-sysreg
               - google,zuma-apm-sysreg
               - google,zumapro-apm-sysreg
+              - google,zumapro-hsi0-sysreg
               - google,zuma-hsi2-sysreg
               - google,zumapro-hsi2-sysreg
               - google,zuma-misc-sysreg
@@ -114,6 +115,7 @@ allOf:
               - google,gs101-misc-sysreg
               - google,gs101-peric0-sysreg
               - google,gs101-peric1-sysreg
+              - google,zumapro-hsi0-sysreg
               - google,zuma-hsi2-sysreg
               - google,zumapro-hsi2-sysreg
               - google,zuma-misc-sysreg
