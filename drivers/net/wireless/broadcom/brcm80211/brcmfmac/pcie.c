@@ -1962,6 +1962,11 @@ static int brcmf_pcie_reset(struct device *dev)
 		return err;
 
 	brcmf_pcie_intr_disable(devinfo);
+
+	/* wait for a handler that is still delivering frames */
+	if (devinfo->irq_allocated)
+		synchronize_irq(devinfo->pdev->irq);
+
 	brcmf_pcie_bus_console_read(devinfo, true);
 
 	brcmf_detach(dev);
