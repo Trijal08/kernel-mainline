@@ -929,19 +929,38 @@ static void
 brcmf_msgbuf_process_ioctl_complete(struct brcmf_msgbuf *msgbuf, void *buf)
 {
 	struct msgbuf_ioctl_resp_hdr *ioctl_resp;
+	u32 pktid;
+	u16 trans_id;
 
 	ioctl_resp = (struct msgbuf_ioctl_resp_hdr *)buf;
-
-	msgbuf->ioctl_resp_status =
-			(s16)le16_to_cpu(ioctl_resp->compl_hdr.status);
-	msgbuf->ioctl_resp_ret_len = le16_to_cpu(ioctl_resp->resp_len);
-	msgbuf->ioctl_resp_pktid = le32_to_cpu(ioctl_resp->msg.request_id);
-
-	brcmf_msgbuf_ioctl_resp_wake(msgbuf);
+	pktid = le32_to_cpu(ioctl_resp->msg.request_id);
+	trans_id = le16_to_cpu(ioctl_resp->trans_id);
 
 	if (msgbuf->cur_ioctlrespbuf)
 		msgbuf->cur_ioctlrespbuf--;
 	brcmf_msgbuf_rxbuf_ioctlresp_post(msgbuf);
+
+	/* ignore the response to a command that has timed out */
+	if (trans_id != (u16)msgbuf->reqid) {
+		struct sk_buff *skb;
+
+		bphy_err(msgbuf->drvr,
+			 "stale ioctl resp cmd=%u trans_id=%u want=%u\n",
+			 le32_to_cpu(ioctl_resp->cmd), trans_id,
+			 (u16)msgbuf->reqid);
+		skb = brcmf_msgbuf_get_pktid(msgbuf->drvr->bus_if->dev,
+					     msgbuf->rx_pktids, pktid);
+		if (skb)
+			brcmu_pkt_buf_free_skb(skb);
+		return;
+	}
+
+	msgbuf->ioctl_resp_status =
+			(s16)le16_to_cpu(ioctl_resp->compl_hdr.status);
+	msgbuf->ioctl_resp_ret_len = le16_to_cpu(ioctl_resp->resp_len);
+	msgbuf->ioctl_resp_pktid = pktid;
+
+	brcmf_msgbuf_ioctl_resp_wake(msgbuf);
 }
 
 
