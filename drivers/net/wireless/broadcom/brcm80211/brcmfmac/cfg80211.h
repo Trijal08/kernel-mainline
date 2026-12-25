@@ -12,6 +12,7 @@
 #include "core.h"
 #include "fwil_types.h"
 #include "p2p.h"
+#include "ftm.h"
 
 #define	DOT11_MGMT_HDR_LEN		24	/* d11 management header len */
 
@@ -360,6 +361,7 @@ struct brcmf_cfg80211_wowl {
  * @iftype_data: HE and EHT capabilities of each band, for station and AP mode.
  * @eht: firmware has EHT and takes the EHT sub-feature commands.
  * @mlo_max_links: links the firmware will put in an association, zero for none.
+ * @ftm: in-flight peer measurement (FTM) state.
  * @pub: common driver information.
  * @channel: current channel.
  * @int_escan_map: bucket map for which internal e-scan is done.
@@ -395,6 +397,7 @@ struct brcmf_cfg80211_info {
 	struct ieee80211_sband_iftype_data iftype_data[NUM_NL80211_BANDS][2];
 	bool eht;
 	u8 mlo_max_links;
+	struct brcmf_ftm ftm;
 	struct brcmf_pub *pub;
 	u32 channel;
 	u32 int_escan_map;
@@ -499,6 +502,8 @@ s32 brcmf_vif_set_mgmt_ie(struct brcmf_cfg80211_vif *vif, s32 pktflag,
 s32 brcmf_vif_clear_mgmt_ies(struct brcmf_cfg80211_vif *vif);
 u16 channel_to_chanspec(struct brcmu_d11inf *d11inf,
 			struct ieee80211_channel *ch);
+u16 chandef_to_chanspec(struct brcmu_d11inf *d11inf,
+			struct cfg80211_chan_def *ch);
 enum nl80211_band brcmf_chan_band_to_nl80211(u8 band);
 bool brcmf_get_vif_state_any(struct brcmf_cfg80211_info *cfg,
 			     unsigned long state);

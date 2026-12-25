@@ -369,8 +369,8 @@ brcmf_get_control_channel(struct wiphy *wiphy, const struct brcmu_chan *ch)
 	return ieee80211_get_channel(wiphy, freq);
 }
 
-static u16 chandef_to_chanspec(struct brcmu_d11inf *d11inf,
-			       struct cfg80211_chan_def *ch)
+u16 chandef_to_chanspec(struct brcmu_d11inf *d11inf,
+			struct cfg80211_chan_def *ch)
 {
 	struct brcmu_chan ch_inf;
 	s32 primary_offset;
@@ -6785,6 +6785,8 @@ static struct cfg80211_ops brcmf_cfg80211_ops = {
 	.mgmt_tx = brcmf_cfg80211_mgmt_tx,
 	.set_cqm_rssi_range_config = brcmf_cfg80211_set_cqm_rssi_range_config,
 	.set_monitor_channel = brcmf_cfg80211_set_monitor_channel,
+	.start_pmsr = brcmf_ftm_start,
+	.abort_pmsr = brcmf_ftm_abort,
 	.remain_on_channel = brcmf_p2p_remain_on_channel,
 	.cancel_remain_on_channel = brcmf_cfg80211_cancel_remain_on_channel,
 	.get_channel = brcmf_cfg80211_get_channel,
@@ -7767,6 +7769,7 @@ static void brcmf_register_event_handlers(struct brcmf_cfg80211_info *cfg)
 	brcmf_fweh_register(cfg->pub, BRCMF_E_PSK_SUP,
 			    brcmf_notify_connect_status);
 	brcmf_fweh_register(cfg->pub, BRCMF_E_RSSI, brcmf_notify_rssi);
+	brcmf_fweh_register(cfg->pub, BRCMF_E_PROXD, brcmf_ftm_event);
 
 	brcmf_fwvid_register_event_handlers(cfg->pub);
 }
@@ -9021,6 +9024,8 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 
 	if (!brcmf_fil_iovar_int_get(ifp, "rrm", &rrm) && rrm)
 		wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_RRM);
+
+	brcmf_ftm_attach(wiphy_to_cfg(wiphy), ifp);
 
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SCAN_V2)) {
 		wiphy_ext_feature_set(wiphy,
