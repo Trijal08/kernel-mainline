@@ -6277,9 +6277,12 @@ static bool brcmf_is_linkup(struct brcmf_cfg80211_vif *vif,
 
 	if ((vif->profile.use_fwsup == BRCMF_PROFILE_FWSUP_PSK ||
 	     vif->profile.use_fwsup == BRCMF_PROFILE_FWSUP_SAE) &&
-	    event == BRCMF_E_PSK_SUP &&
-	    status == BRCMF_E_STATUS_FWSUP_COMPLETED)
-		set_bit(BRCMF_VIF_STATUS_EAP_SUCCESS, &vif->sme_state);
+	    event == BRCMF_E_PSK_SUP) {
+		/* unicast keys installed, group key may still be missing */
+		if (status == BRCMF_E_STATUS_FWSUP_COMPLETED ||
+		    status == BRCMF_E_STATUS_FWSUP_WAIT_G1)
+			set_bit(BRCMF_VIF_STATUS_EAP_SUCCESS, &vif->sme_state);
+	}
 	if (event == BRCMF_E_SET_SSID && status == BRCMF_E_STATUS_SUCCESS) {
 		brcmf_dbg(CONN, "Processing set ssid\n");
 		memcpy(vif->profile.bssid, e->addr, ETH_ALEN);
@@ -6334,7 +6337,8 @@ static bool brcmf_is_nonetwork(struct brcmf_cfg80211_info *cfg,
 	}
 
 	if (event == BRCMF_E_PSK_SUP &&
-	    status != BRCMF_E_STATUS_FWSUP_COMPLETED) {
+	    status != BRCMF_E_STATUS_FWSUP_COMPLETED &&
+	    status != BRCMF_E_STATUS_FWSUP_WAIT_G1) {
 		brcmf_dbg(CONN, "Processing failed supplicant state: %u\n",
 			  status);
 		return true;
