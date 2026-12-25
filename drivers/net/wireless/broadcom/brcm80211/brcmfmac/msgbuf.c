@@ -796,7 +796,7 @@ static void brcmf_msgbuf_txflow(struct brcmf_msgbuf *msgbuf, u16 flowid)
 					     msgbuf->tx_pktids, skb, ETH_HLEN,
 					     &physaddr, &pktid)) {
 			brcmf_flowring_reinsert(flow, flowid, skb);
-			bphy_err(drvr, "No PKTID available !!\n");
+			brcmf_dbg(MSGBUF, "No PKTID available !!\n");
 			break;
 		}
 		msgbuf->tx_pktids->array[pktid].gen =
@@ -1284,7 +1284,8 @@ brcmf_msgbuf_process_rx_complete(struct brcmf_msgbuf *msgbuf, void *buf)
 		ifp = msgbuf->drvr->mon_if;
 
 		if (!ifp) {
-			bphy_err(drvr, "Received unexpected monitor pkt\n");
+			/* Management frames come up without a monitor too */
+			brcmf_dbg(MSGBUF, "802.11 frame with no monitor if\n");
 			brcmu_pkt_buf_free_skb(skb);
 			return;
 		}
