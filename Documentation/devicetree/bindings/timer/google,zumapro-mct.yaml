@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/timer/google,zumapro-mct.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Tensor G4 Multi Core Timer (MCT)
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  The Google Tensor G4 has version 3 of the Samsung Multi Core Timer. It
+  consists of a 64-bit free running counter and of comparators, each with an
+  interrupt of its own. Unlike the timer of the Exynos4210, it has no global
+  comparators and no separate local timers.
+
+properties:
+  compatible:
+    const: google,zumapro-mct
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 2
+
+  clock-names:
+    items:
+      - const: fin_pll
+      - const: mct
+
+  interrupts:
+    description: The interrupts of the comparators, in the order of their index.
+    maxItems: 9
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - clock-names
+  - interrupts
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    timer@100d0000 {
+        compatible = "google,zumapro-mct";
+        reg = <0x100d0000 0x800>;
+        clocks = <&ext_24_5m>, <&cmu_misc 10>;
+        clock-names = "fin_pll", "mct";
+        interrupts = <GIC_SPI 758 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 759 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 760 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 761 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 762 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 763 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 764 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 765 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 766 IRQ_TYPE_LEVEL_HIGH>;
+    };
