@@ -155,6 +155,7 @@ struct s3c64xx_spi_dma_data {
  * @clk_ioclk: True if clock is present on this device
  * @has_loopback: True if loopback mode can be supported
  * @use_32bit_io: True if the SoC allows only 32-bit register accesses.
+ * @native_cs: True if the SPI core can drive the native chip select.
  *
  * The Samsung s3c64xx SPI controller are used on various Samsung SoC's but
  * differ in some aspects such as the size of the fifo and spi bus clock
@@ -175,6 +176,7 @@ struct s3c64xx_spi_port_config {
 	bool	clk_ioclk;
 	bool	has_loopback;
 	bool	use_32bit_io;
+	bool	native_cs;
 };
 
 /**
@@ -374,6 +376,16 @@ static void s3c64xx_spi_set_cs(struct spi_device *spi, bool enable)
 			writel(S3C64XX_SPI_CS_SIG_INACT,
 			       sdd->regs + S3C64XX_SPI_CS_REG);
 	}
+}
+
+/* The controller sends no clock while a manual chip select is inactive */
+static void s3c64xx_spi_set_native_cs(struct spi_device *spi, bool level)
+{
+	struct s3c64xx_spi_driver_data *sdd;
+
+	sdd = spi_controller_get_devdata(spi->controller);
+	writel(level ? S3C64XX_SPI_CS_SIG_INACT : 0,
+	       sdd->regs + S3C64XX_SPI_CS_REG);
 }
 
 static int s3c64xx_spi_prepare_transfer(struct spi_controller *spi)
@@ -877,7 +889,8 @@ static int s3c64xx_spi_transfer_one(struct spi_controller *host,
 		sdd->state &= ~TXBUSY;
 
 		/* Start the signals */
-		s3c64xx_spi_set_cs(spi, true);
+		if (!host->set_cs || spi_is_csgpiod(spi))
+			s3c64xx_spi_set_cs(spi, true);
 
 		status = s3c64xx_enable_datapath(sdd, xfer, use_dma);
 
@@ -1311,6 +1324,8 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 	host->mode_bits = SPI_CPOL | SPI_CPHA | SPI_CS_HIGH;
 	if (sdd->port_conf->has_loopback)
 		host->mode_bits |= SPI_LOOP;
+	if (sdd->port_conf->native_cs && !sci->no_cs)
+		host->set_cs = s3c64xx_spi_set_native_cs;
 	host->auto_runtime_pm = true;
 	if (!is_polling(sdd))
 		host->can_dma = s3c64xx_spi_can_dma;
@@ -1604,6 +1619,7 @@ static const struct s3c64xx_spi_port_config gs101_spi_port_config = {
 	.clk_from_cmu	= true,
 	.has_loopback	= true,
 	.use_32bit_io	= true,
+	.native_cs	= true,
 	.quirks		= S3C64XX_SPI_QUIRK_CS_AUTO,
 };
 
