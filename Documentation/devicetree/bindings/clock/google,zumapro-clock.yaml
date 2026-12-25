@@ -30,6 +30,7 @@ properties:
       - enum:
           - google,zumapro-cmu-top
           - google,zumapro-cmu-apm
+          - google,zumapro-cmu-hsi2
           - google,zumapro-cmu-misc
           - google,zumapro-cmu-peric0
           - google,zumapro-cmu-peric1
@@ -39,6 +40,9 @@ properties:
       - items:
           - const: google,zuma-cmu-apm
           - const: google,zumapro-cmu-apm
+      - items:
+          - const: google,zuma-cmu-hsi2
+          - const: google,zumapro-cmu-hsi2
       - items:
           - const: google,zuma-cmu-misc
           - const: google,zumapro-cmu-misc
@@ -51,11 +55,11 @@ properties:
 
   clocks:
     minItems: 1
-    maxItems: 3
+    maxItems: 5
 
   clock-names:
     minItems: 1
-    maxItems: 3
+    maxItems: 5
 
   "#clock-cells":
     const: 1
@@ -95,6 +99,31 @@ allOf:
         clock-names:
           items:
             - const: oscclk
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            enum:
+              - google,zumapro-cmu-hsi2
+
+    then:
+      properties:
+        clocks:
+          items:
+            - description: External reference clock (24.576 MHz)
+            - description: High Speed Interface bus clock (from CMU_TOP)
+            - description: High Speed Interface pcie clock (from CMU_TOP)
+            - description: High Speed Interface ufs clock (from CMU_TOP)
+            - description: High Speed Interface mmc clock (from CMU_TOP)
+
+        clock-names:
+          items:
+            - const: oscclk
+            - const: bus
+            - const: pcie
+            - const: ufs
+            - const: mmc
 
   - if:
       properties:
