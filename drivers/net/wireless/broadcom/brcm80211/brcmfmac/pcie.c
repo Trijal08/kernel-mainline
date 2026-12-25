@@ -2362,6 +2362,14 @@ static int brcmf_pcie_get_resource(struct brcmf_pciedev_info *devinfo)
 
 	pci_set_master(pdev);
 
+	if (pdev->device == BRCM_PCIE_4390_DEVICE_ID) {
+		err = pci_reset_function_locked(pdev);
+		if (err) {
+			brcmf_err(bus, "function reset failed err=%d\n", err);
+			return err;
+		}
+	}
+
 	/* Bar-0 mapped address */
 	bar0_addr = pci_resource_start(pdev, 0);
 	/* Bar-1 mapped address */
