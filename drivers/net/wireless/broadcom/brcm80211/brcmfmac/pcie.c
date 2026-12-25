@@ -2623,6 +2623,8 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 fail:
 	brcmf_err(bus, "Dongle setup failed\n");
 	brcmf_pcie_bus_console_read(devinfo, true);
+	/* stop resets before the dump; the driver is released below */
+	brcmf_bus_cancel_reset_work(bus);
 	brcmf_fw_crashed(dev);
 	device_release_driver(dev);
 }
