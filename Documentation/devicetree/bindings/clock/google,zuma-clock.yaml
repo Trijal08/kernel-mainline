@@ -25,6 +25,7 @@ properties:
           - google,zuma-cmu-apm
           - google,zuma-cmu-misc
           - google,zuma-cmu-peric0
+          - google,zuma-cmu-peric1
       - items:
           - const: google,zumapro-cmu-top
           - const: google,zuma-cmu-top
@@ -37,6 +38,9 @@ properties:
       - items:
           - const: google,zumapro-cmu-peric0
           - const: google,zuma-cmu-peric0
+      - items:
+          - const: google,zumapro-cmu-peric1
+          - const: google,zuma-cmu-peric1
 
   reg:
     description: 64 KiB CMU register window.
@@ -108,6 +112,7 @@ allOf:
           contains:
             enum:
               - google,zuma-cmu-peric0
+              - google,zuma-cmu-peric1
 
     then:
       properties:
