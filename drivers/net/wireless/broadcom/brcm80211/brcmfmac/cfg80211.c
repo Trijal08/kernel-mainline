@@ -5542,6 +5542,61 @@ brcmf_parse_configure_security(struct brcmf_if *ifp,
 	return err;
 }
 
+#define BRCMF_MACMODE_DISABLED	0
+#define BRCMF_MACMODE_DENY	1	/* deny the listed, allow the rest */
+#define BRCMF_MACMODE_ALLOW	2	/* allow the listed, deny the rest */
+
+struct brcmf_maclist_le {
+	__le32 count;
+	u8 ea[][ETH_ALEN];
+};
+
+static int brcmf_cfg80211_set_mac_acl(struct wiphy *wiphy,
+				      struct net_device *ndev,
+				      const struct cfg80211_acl_data *params)
+{
+	struct brcmf_if *ifp = netdev_priv(ndev);
+	u32 macmode = BRCMF_MACMODE_DISABLED;
+	struct brcmf_pub *drvr = ifp->drvr;
+	struct brcmf_maclist_le *maclist;
+	int n = 0;
+	int err;
+	int len;
+	int i;
+
+	if (params) {
+		if (params->acl_policy == NL80211_ACL_POLICY_DENY_UNLESS_LISTED)
+			macmode = BRCMF_MACMODE_ALLOW;
+		else if (params->acl_policy ==
+				NL80211_ACL_POLICY_ACCEPT_UNLESS_LISTED &&
+			 params->n_acl_entries)
+			macmode = BRCMF_MACMODE_DENY;
+		n = params->n_acl_entries;
+	}
+
+	len = sizeof(*maclist) + n * ETH_ALEN;
+	maclist = kzalloc(len, GFP_KERNEL);
+	if (!maclist)
+		return -ENOMEM;
+
+	maclist->count = cpu_to_le32(n);
+	for (i = 0; i < n; i++)
+		memcpy(maclist->ea[i], params->mac_addrs[i].addr, ETH_ALEN);
+
+	err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_MACLIST, maclist, len);
+	if (err) {
+		bphy_err(drvr, "SET_MACLIST failed (%d)\n", err);
+		goto out;
+	}
+	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_MACMODE, macmode);
+	if (err)
+		bphy_err(drvr, "SET_MACMODE failed (%d)\n", err);
+
+out:
+	kfree(maclist);
+	return err;
+}
+
 #define BRCMF_BSS_ROLE_AP	2
 #define BRCMF_BSS_ROLE_STA	3
 
@@ -5864,6 +5919,12 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		brcmf_dbg(TRACE, "GO mode configuration complete\n");
 	} else {
 		WARN_ON(1);
+	}
+
+	if (settings->acl) {
+		err = brcmf_cfg80211_set_mac_acl(wiphy, ndev, settings->acl);
+		if (err)
+			goto exit;
 	}
 
 	brcmf_config_ap_mgmt_ie(ifp->vif, &settings->beacon);
@@ -6691,6 +6752,7 @@ static struct cfg80211_ops brcmf_cfg80211_ops = {
 	.set_bitrate_mask = brcmf_cfg80211_set_bitrate_mask,
 	.update_ft_ies = brcmf_cfg80211_update_ft_ies,
 	.set_tid_config = brcmf_cfg80211_set_tid_config,
+	.set_mac_acl = brcmf_cfg80211_set_mac_acl,
 	.set_wiphy_params = brcmf_cfg80211_set_wiphy_params,
 	.join_ibss = brcmf_cfg80211_join_ibss,
 	.leave_ibss = brcmf_cfg80211_leave_ibss,
@@ -8973,6 +9035,9 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 	wiphy->tid_config_support.vif = BIT(NL80211_TID_CONFIG_ATTR_AMPDU_CTRL);
 	wiphy->tid_config_support.peer =
 		BIT(NL80211_TID_CONFIG_ATTR_AMPDU_CTRL);
+
+	/* AP MAC address filter, up to the maximum of the firmware */
+	wiphy->max_acl_mac_addrs = 10;
 
 	wiphy->mgmt_stypes = brcmf_txrx_stypes;
 	wiphy->max_remain_on_channel_duration = 5000;
