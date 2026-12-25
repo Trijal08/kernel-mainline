@@ -18,6 +18,7 @@
 #include <linux/clk.h>
 #include <linux/slab.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/of.h>
 #include <linux/spinlock.h>
 
@@ -627,20 +628,15 @@ static irqreturn_t exynos5_i2c_irq(int irqno, void *dev_id)
  */
 static int exynos5_i2c_wait_bus_idle(struct exynos5_i2c *i2c)
 {
-	unsigned long stop_time;
 	u32 trans_status;
+	int ret;
 
-	/* wait for 100 milli seconds for the bus to be idle */
-	stop_time = jiffies + msecs_to_jiffies(100) + 1;
-	do {
-		trans_status = readl(i2c->regs + HSI2C_TRANS_STATUS);
-		if (!(trans_status & HSI2C_MASTER_BUSY))
-			return 0;
+	/* A stop condition takes a few bit times, so look again soon */
+	ret = readl_poll_timeout(i2c->regs + HSI2C_TRANS_STATUS, trans_status,
+				 !(trans_status & HSI2C_MASTER_BUSY),
+				 10, 100 * USEC_PER_MSEC);
 
-		usleep_range(50, 200);
-	} while (time_before(jiffies, stop_time));
-
-	return -EBUSY;
+	return ret ? -EBUSY : 0;
 }
 
 static void exynos5_i2c_bus_recover(struct exynos5_i2c *i2c)
