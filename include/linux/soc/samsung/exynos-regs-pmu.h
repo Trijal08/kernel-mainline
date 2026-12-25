@@ -1008,6 +1008,10 @@
 #define GS101_PHY_CTRL_PCIE_GEN4_1              0x3ec4
 #define GS101_PHY_CTRL_UFS                      0x3ec8
 
+/* For Tensor G3 and G4 */
+#define GS301_CLUSTER1_NONCPU_OUT               0x1520
+#define GS301_CLUSTER1_NONCPU_INT_EN            0x1544
+
 /* PMU INTR GEN */
 #define GS101_GRP1_INTR_BID_UPEND				(0x0108)
 #define GS101_GRP1_INTR_BID_CLEAR				(0x010c)
