@@ -8682,6 +8682,7 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 	bool gscan;
 	__le32 bandlist[BRCMF_MAX_BANDLIST_ENTRIES];
 	u32 n_bands;
+	u32 rrm = 0;
 	int err, i;
 
 	wiphy->max_scan_ssids = WL_NUM_SCAN_MAX;
@@ -8752,6 +8753,9 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 	    brcmf_feat_is_enabled(ifp, BRCMF_FEAT_OKC))
 		wiphy_ext_feature_set(wiphy,
 				      NL80211_EXT_FEATURE_FAST_ROAM_OFFLOAD);
+
+	if (!brcmf_fil_iovar_int_get(ifp, "rrm", &rrm) && rrm)
+		wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_RRM);
 
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SCAN_V2)) {
 		wiphy_ext_feature_set(wiphy,
