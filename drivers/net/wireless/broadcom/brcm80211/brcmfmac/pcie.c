@@ -775,6 +775,45 @@ brcmf_pcie_select_core(struct brcmf_pciedev_info *devinfo, u16 coreid)
 }
 
 
+/* the BCM4390 needs its firmware to leave L1 */
+static int brcmf_pcie_disable_link_states(struct pci_dev *pdev)
+{
+	u16 lnkctl;
+	int err;
+
+	if (!brcmf_pcie_is_4390(pdev))
+		return 0;
+
+	/* the result depends on the ASPM policy, so check the register */
+	pci_enable_link_state(pdev, 0);
+
+	err = pcie_capability_read_word(pdev, PCI_EXP_LNKCTL, &lnkctl);
+	if (err) {
+		err = pcibios_err_to_errno(err);
+		pci_err(pdev, "failed to read link control err=%d\n", err);
+		return err;
+	}
+
+	if (lnkctl & PCI_EXP_LNKCTL_ASPM_L1) {
+		pci_err(pdev, "failed to disable L1\n");
+		return -EIO;
+	}
+
+	return 0;
+}
+
+static void brcmf_pcie_enable_link_states(struct pci_dev *pdev)
+{
+	int err;
+
+	if (!brcmf_pcie_is_4390(pdev))
+		return;
+
+	err = pci_enable_link_state(pdev, PCIE_LINK_STATE_ALL);
+	if (err)
+		pci_warn(pdev, "failed to enable link states err=%d\n", err);
+}
+
 static void brcmf_pcie_reset_device(struct brcmf_pciedev_info *devinfo)
 {
 	struct brcmf_core *core;
@@ -1238,7 +1277,8 @@ static int brcmf_pcie_request_irq(struct brcmf_pciedev_info *devinfo)
 }
 
 
-static void brcmf_pcie_release_irq(struct brcmf_pciedev_info *devinfo)
+static void brcmf_pcie_release_irq(struct brcmf_pciedev_info *devinfo,
+				   bool hw_access)
 {
 	struct pci_dev *pdev = devinfo->pdev;
 	struct brcmf_bus *bus = dev_get_drvdata(&pdev->dev);
@@ -1248,7 +1288,9 @@ static void brcmf_pcie_release_irq(struct brcmf_pciedev_info *devinfo)
 	if (!devinfo->irq_allocated)
 		return;
 
-	brcmf_pcie_intr_disable(devinfo);
+	WRITE_ONCE(devinfo->irq_ready, false);
+	if (hw_access)
+		brcmf_pcie_intr_disable(devinfo);
 	free_irq(pdev->irq, devinfo);
 	if (devinfo->have_msi)
 		pci_disable_msi(pdev);
@@ -1263,8 +1305,12 @@ static void brcmf_pcie_release_irq(struct brcmf_pciedev_info *devinfo)
 	if (devinfo->in_irq)
 		brcmf_err(bus, "Still in IRQ (processing) !!!\n");
 
-	status = brcmf_pcie_read_pcie32(devinfo, devinfo->reginfo->mailboxint);
-	brcmf_pcie_write_pcie32(devinfo, devinfo->reginfo->mailboxint, status);
+	if (hw_access) {
+		status = brcmf_pcie_read_pcie32(devinfo,
+						devinfo->reginfo->mailboxint);
+		brcmf_pcie_write_pcie32(devinfo, devinfo->reginfo->mailboxint,
+					status);
+	}
 
 	devinfo->irq_allocated = false;
 }
@@ -1877,13 +1923,16 @@ static int brcmf_pcie_reset(struct device *dev)
 	struct brcmf_fw_request *fwreq;
 	int err;
 
-	brcmf_pcie_intr_disable(devinfo);
+	err = brcmf_pcie_disable_link_states(devinfo->pdev);
+	if (err)
+		return err;
 
+	brcmf_pcie_intr_disable(devinfo);
 	brcmf_pcie_bus_console_read(devinfo, true);
 
 	brcmf_detach(dev);
 
-	brcmf_pcie_release_irq(devinfo);
+	brcmf_pcie_release_irq(devinfo, true);
 	brcmf_pcie_release_scratchbuffers(devinfo);
 	brcmf_pcie_release_ringbuffers(devinfo);
 	brcmf_pcie_reset_device(devinfo);
@@ -2859,6 +2908,8 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 	if (ret)
 		goto fail;
 
+	brcmf_pcie_enable_link_states(devinfo->pdev);
+
 	brcmf_pcie_bus_console_read(devinfo, false);
 
 	brcmf_pcie_fwcon_timer(devinfo, true);
@@ -3124,6 +3175,10 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	brcmf_dbg(PCIE, "Enter %x:%x\n", pdev->vendor, pdev->device);
 
+	ret = brcmf_pcie_disable_link_states(pdev);
+	if (ret)
+		return ret;
+
 	ret = -ENOMEM;
 	devinfo = kzalloc_obj(*devinfo);
 	if (devinfo == NULL)
@@ -3252,6 +3307,7 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 {
 	struct brcmf_pciedev_info *devinfo;
 	struct brcmf_bus *bus;
+	int err;
 
 	brcmf_dbg(PCIE, "Enter\n");
 
@@ -3260,12 +3316,21 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 		return;
 
 	devinfo = bus->bus_priv.pcie->devinfo;
-	brcmf_pcie_bus_console_read(devinfo, false);
+	err = brcmf_pcie_disable_link_states(pdev);
+	if (err) {
+		pci_err(pdev, "L1 off failed, skipping device accesses\n");
+		/* without a reset, the firmware keeps using the DMA buffers */
+		pci_clear_master(pdev);
+	} else {
+		brcmf_pcie_bus_console_read(devinfo, false);
+	}
 	brcmf_pcie_fwcon_timer(devinfo, false);
 
 	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
-	if (devinfo->ci)
+	if (!err && devinfo->ci)
 		brcmf_pcie_intr_disable(devinfo);
+	else if (err)
+		WRITE_ONCE(devinfo->irq_ready, false);
 
 	if (devinfo->irq_allocated)
 		synchronize_irq(pdev->irq);
@@ -3280,10 +3345,11 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 	kfree(bus->msgbuf);
 	kfree(bus);
 
-	brcmf_pcie_release_irq(devinfo);
+	brcmf_pcie_release_irq(devinfo, !err);
 	brcmf_pcie_release_scratchbuffers(devinfo);
 	brcmf_pcie_release_ringbuffers(devinfo);
-	brcmf_pcie_reset_device(devinfo);
+	if (!err)
+		brcmf_pcie_reset_device(devinfo);
 	brcmf_pcie_release_resource(devinfo);
 	release_firmware(devinfo->clm_fw);
 	release_firmware(devinfo->txcap_fw);
@@ -3376,7 +3442,7 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 cleanup:
 	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
 	/* the interrupt thread uses the chip */
-	brcmf_pcie_release_irq(devinfo);
+	brcmf_pcie_release_irq(devinfo, true);
 	brcmf_chip_detach(devinfo->ci);
 	devinfo->ci = NULL;
 	pdev = devinfo->pdev;
