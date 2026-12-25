@@ -1451,7 +1451,10 @@ struct brcmf_wsec_info {
 #define BRCMF_EHT_FEATURE_STA_DISABLE	BIT(2)
 
 #define BRCMF_MLO_CMD_CONFIG		1
+#define BRCMF_MLO_CMD_STATUS		2
 #define BRCMF_MLO_CMD_CAP		5
+
+#define BRCMF_MLO_STATUS_VER_2		2
 
 #define BRCMF_MLO_CONFIG_VER_1		1
 
@@ -1507,6 +1510,58 @@ struct brcmf_mlo_config_le {
 	u8 mode;
 	u8 mld_addr[ETH_ALEN];
 	struct brcmf_mlo_link_config_le link_config[];
+};
+
+/**
+ * struct brcmf_mlo_link_peer_le - peer addresses on one link
+ *
+ * @link_addr: the peer's address on this link, i.e. the BSSID of a STA's AP.
+ * @mld_addr: the peer's MLD address, zero if the peer is not an MLD.
+ */
+struct brcmf_mlo_link_peer_le {
+	u8 link_addr[ETH_ALEN];
+	u8 mld_addr[ETH_ALEN];
+};
+
+/**
+ * struct brcmf_mlo_link_status_le - one operative link
+ *
+ * @link_id: link id, assigned by the AP.
+ * @link_idx: the firmware's own link config index.
+ * @link_addr: own address on this link.
+ * @chanspec: the link's channel.
+ * @num_peers: peers on this link, one for a STA.
+ * @link_pwrst: power state of the link.
+ * @peer: @num_peers peer entries.
+ */
+struct brcmf_mlo_link_status_le {
+	u8 link_id;
+	u8 link_idx;
+	u8 link_addr[ETH_ALEN];
+	__le16 chanspec;
+	u8 num_peers;
+	u8 link_pwrst;
+	struct brcmf_mlo_link_peer_le peer[];
+};
+
+/**
+ * struct brcmf_mlo_status_le - reply to the MLO status subcommand
+ *
+ * @version: structure version, see BRCMF_MLO_STATUS_VER_2.
+ * @length: length of the reply.
+ * @mld_addr: own MLD address while multi-link is operative.
+ * @mode: operating mode, see BRCMF_MLO_MODE_AUTO.
+ * @num_links_operative: number of entries in @link_status.
+ * @link_status: struct brcmf_mlo_link_status_le entries, which are variable
+ *	length, so they have to be walked rather than indexed.
+ */
+struct brcmf_mlo_status_le {
+	__le16 version;
+	__le16 length;
+	u8 mld_addr[ETH_ALEN];
+	u8 mode;
+	u8 num_links_operative;
+	u8 link_status[];
 };
 
 #endif /* FWIL_TYPES_H_ */
