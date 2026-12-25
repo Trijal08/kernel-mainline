@@ -278,6 +278,7 @@ int brcmf_c_preinit_dcmds(struct brcmf_if *ifp)
 	char *ptr;
 	s32 txbf;
 	s32 err;
+	u32 preinit_status;
 
 	if (is_valid_ether_addr(ifp->mac_addr)) {
 		/* set mac address */
@@ -407,11 +408,22 @@ int brcmf_c_preinit_dcmds(struct brcmf_if *ifp)
 		brcmf_dbg(INFO, "CLM version = %s\n", clmver);
 	}
 
+	/* only firmware that configures itself has this iovar */
+	ifp->fwil_fwerr = true;
+	err = brcmf_fil_iovar_int_get(ifp, "preinit_status", &preinit_status);
+	ifp->fwil_fwerr = false;
+	if (err && err != -BRCMF_FW_UNSUPPORTED)
+		wiphy_warn(drvr->wiphy, "failed querying preinit_status: %d\n",
+			   err);
+	drvr->fw_self_configured = !err;
+
 	/* set mpc */
-	err = brcmf_fil_iovar_int_set(ifp, "mpc", 1);
-	if (err) {
-		bphy_err(drvr, "failed setting mpc\n");
-		goto done;
+	if (!drvr->fw_self_configured) {
+		err = brcmf_fil_iovar_int_set(ifp, "mpc", 1);
+		if (err) {
+			bphy_err(drvr, "failed setting mpc\n");
+			goto done;
+		}
 	}
 
 	brcmf_c_set_joinpref_default(ifp);
@@ -431,6 +443,20 @@ int brcmf_c_preinit_dcmds(struct brcmf_if *ifp)
 	if (err) {
 		bphy_err(drvr, "BRCMF_C_SET_SCAN_UNASSOC_TIME error (%d)\n",
 			 err);
+		goto done;
+	}
+
+	if (drvr->fw_self_configured) {
+		err = brcmf_fil_iovar_int_set(ifp, "amsdu", 0);
+		if (err) {
+			bphy_err(drvr, "failed disabling A-MSDU\n");
+			goto done;
+		}
+		err = brcmf_fil_iovar_int_set(ifp, "bus:fl_prio_map", 0);
+		if (err) {
+			bphy_err(drvr, "failed setting bus:fl_prio_map\n");
+			goto done;
+		}
 		goto done;
 	}
 
