@@ -6411,6 +6411,19 @@ brcmf_cfg80211_set_bitrate_mask(struct wiphy *wiphy, struct net_device *ndev,
 	return 0;
 }
 
+static int
+brcmf_cfg80211_update_ft_ies(struct wiphy *wiphy, struct net_device *ndev,
+			     struct cfg80211_update_ft_ies_params *ftie)
+{
+	struct brcmf_if *ifp = netdev_priv(ndev);
+
+	/* the firmware builds the elements itself */
+	if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_FBT))
+		return -EOPNOTSUPP;
+
+	return 0;
+}
+
 static int brcmf_cfg80211_crit_proto_start(struct wiphy *wiphy,
 					   struct wireless_dev *wdev,
 					   enum nl80211_crit_proto_id proto,
@@ -6637,6 +6650,7 @@ static struct cfg80211_ops brcmf_cfg80211_ops = {
 	.abort_scan = brcmf_cfg80211_abort_scan,
 	.get_antenna = brcmf_cfg80211_get_antenna,
 	.set_bitrate_mask = brcmf_cfg80211_set_bitrate_mask,
+	.update_ft_ies = brcmf_cfg80211_update_ft_ies,
 	.set_wiphy_params = brcmf_cfg80211_set_wiphy_params,
 	.join_ibss = brcmf_cfg80211_join_ibss,
 	.leave_ibss = brcmf_cfg80211_leave_ibss,
