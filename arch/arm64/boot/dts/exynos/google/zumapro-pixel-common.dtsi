@@ -14,9 +14,14 @@
 #include "zumapro.dtsi"
 
 / {
+	aliases {
+		serial0 = &serial_0;
+	};
+
 	chosen {
 		/* Required by the bootloader. */
 		bootargs = "";
+		stdout-path = &serial_0;
 
 		framebuffer0: framebuffer-0 {
 			compatible = "simple-framebuffer";
@@ -113,6 +118,16 @@
 		samsung,pin-pud = <ZUMAPRO_PIN_PULL_NONE>;
 		samsung,pin-drv = <ZUMAPRO_PIN_DRV_2_5_MA>;
 	};
+};
+
+&serial_0 {
+	status = "okay";
+};
+
+&usi_uart {
+	samsung,clkreq-on; /* needed for UART mode */
+
+	status = "okay";
 };
 
 &watchdog_cl0 {
