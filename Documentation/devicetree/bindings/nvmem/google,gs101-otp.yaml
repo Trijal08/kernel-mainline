@@ -20,8 +20,13 @@ allOf:
 
 properties:
   compatible:
-    items:
-      - const: google,gs101-otp
+    oneOf:
+      - enum:
+          - google,gs101-otp
+          - google,zuma-otp
+      - items:
+          - const: google,zumapro-otp
+          - const: google,zuma-otp
 
   clocks:
     maxItems: 1
