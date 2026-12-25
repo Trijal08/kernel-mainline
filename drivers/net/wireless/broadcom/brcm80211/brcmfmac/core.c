@@ -455,7 +455,13 @@ void brcmf_netif_rx(struct brcmf_if *ifp, struct sk_buff *skb)
 	ifp->ndev->stats.rx_packets++;
 
 	brcmf_dbg(DATA, "rx proto=0x%X\n", ntohs(skb->protocol));
-	netif_rx(skb);
+	/* BH off makes synchronize_net() in brcmf_net_detach() wait for this */
+	local_bh_disable();
+	if (READ_ONCE(ifp->gcells_ok))
+		gro_cells_receive(&ifp->gcells, skb);
+	else
+		netif_rx(skb);
+	local_bh_enable();
 }
 
 void brcmf_netif_mon_rx(struct brcmf_if *ifp, struct sk_buff *skb)
@@ -703,6 +709,11 @@ int brcmf_net_attach(struct brcmf_if *ifp, bool locked)
 
 	netif_carrier_off(ndev);
 
+	if (gro_cells_init(&ifp->gcells, ndev) == 0)
+		ifp->gcells_ok = true;
+	else
+		bphy_err(drvr, "gro_cells_init failed; RX GRO disabled\n");
+
 	ndev->priv_destructor = brcmf_cfg80211_free_vif;
 	brcmf_dbg(INFO, "%s: Broadcom Dongle Host Driver\n", ndev->name);
 	return 0;
@@ -715,6 +726,15 @@ fail:
 
 void brcmf_net_detach(struct net_device *ndev, bool locked)
 {
+	struct brcmf_if *ifp = netdev_priv(ndev);
+
+	/* Unregistering frees the netdev, so the cells have to go first */
+	if (ifp->gcells_ok) {
+		WRITE_ONCE(ifp->gcells_ok, false);
+		synchronize_net();
+		gro_cells_destroy(&ifp->gcells);
+	}
+
 	if (ndev->reg_state == NETREG_REGISTERED) {
 		if (locked)
 			cfg80211_unregister_netdevice(ndev);

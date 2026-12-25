@@ -11,6 +11,7 @@
 #define BRCMFMAC_CORE_H
 
 #include <net/cfg80211.h>
+#include <net/gro_cells.h>
 #include "fweh.h"
 
 #if IS_MODULE(CONFIG_BRCMFMAC)
@@ -228,6 +229,8 @@ struct brcmf_if {
 	struct in6_addr ipv6_addr_tbl[NDOL_MAX_ENTRIES];
 	u8 ipv6addr_idx;
 	bool fwil_fwerr;
+	struct gro_cells gcells;
+	bool gcells_ok;
 };
 
 int brcmf_netdev_wait_pend8021x(struct brcmf_if *ifp);
