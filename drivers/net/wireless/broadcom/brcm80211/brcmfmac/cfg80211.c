@@ -1671,6 +1671,41 @@ static void brcmf_link_down(struct brcmf_cfg80211_vif *vif, u16 reason,
 	brcmf_dbg(TRACE, "Exit\n");
 }
 
+static void
+brcmf_assoc_params_to_v3(struct brcmf_assoc_params_v3_le *params,
+			 const struct brcmf_assoc_params_le *legacy)
+{
+	u32 count = le32_to_cpu(legacy->chanspec_num);
+
+	/* flags, bssid_cnt, mld_addr and pad stay zero */
+	params->version = cpu_to_le16(3);
+	ether_addr_copy(params->bssid, legacy->bssid);
+	params->chanspec_num = legacy->chanspec_num;
+	memcpy(params->chanspec_list, legacy->chanspec_list,
+	       flex_array_size(params, chanspec_list, count));
+}
+
+static int brcmf_set_ssid_v3(struct brcmf_if *ifp,
+			     const struct brcmf_join_params *legacy)
+{
+	u32 count = le32_to_cpu(legacy->params_le.chanspec_num);
+	struct brcmf_join_params_v3_le *params;
+	size_t size;
+	int err;
+
+	size = struct_size(params, assoc_le.chanspec_list, count);
+	params = kzalloc(size, GFP_KERNEL);
+	if (!params)
+		return -ENOMEM;
+
+	params->ssid_le = legacy->ssid_le;
+	brcmf_assoc_params_to_v3(&params->assoc_le, &legacy->params_le);
+	err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_SSID, params, size);
+	kfree(params);
+
+	return err;
+}
+
 static int brcmf_set_ssid(struct brcmf_if *ifp,
 			  const struct brcmf_join_params *legacy, size_t legacy_size)
 {
@@ -1682,6 +1717,8 @@ static int brcmf_set_ssid(struct brcmf_if *ifp,
 	if (!ifp->drvr->join_version)
 		return brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_SSID,
 					     (void *)legacy, legacy_size);
+	if (ifp->drvr->join_version == 3)
+		return brcmf_set_ssid_v3(ifp, legacy);
 	if (ifp->drvr->join_version != 1)
 		return -EOPNOTSUPP;
 
@@ -1695,7 +1732,7 @@ static int brcmf_set_ssid(struct brcmf_if *ifp,
 	ether_addr_copy(params->assoc_le.bssid, legacy->params_le.bssid);
 	params->assoc_le.chanspec_num = legacy->params_le.chanspec_num;
 	memcpy(params->assoc_le.chanspec_list, legacy->params_le.chanspec_list,
-	       count * sizeof(__le16));
+	       flex_array_size(params, assoc_le.chanspec_list, count));
 	err = brcmf_fil_cmd_data_set(ifp, BRCMF_C_SET_SSID, params, size);
 	kfree(params);
 	return err;
@@ -2346,9 +2383,34 @@ static int brcmf_join_v1(struct brcmf_if *ifp,
 	ether_addr_copy(params->assoc_le.bssid, legacy->assoc_le.bssid);
 	params->assoc_le.chanspec_num = legacy->assoc_le.chanspec_num;
 	memcpy(params->assoc_le.chanspec_list, legacy->assoc_le.chanspec_list,
-	       count * sizeof(__le16));
+	       flex_array_size(params, assoc_le.chanspec_list, count));
 	err = brcmf_fil_bsscfg_data_set(ifp, "join", params, size);
 	kfree(params);
+	return err;
+}
+
+static int brcmf_join_v3(struct brcmf_if *ifp,
+			 const struct brcmf_ext_join_params_le *legacy)
+{
+	u32 count = le32_to_cpu(legacy->assoc_le.chanspec_num);
+	struct brcmf_ext_join_params_v3_le *params;
+	size_t size;
+	int err;
+
+	size = struct_size(params, assoc_le.chanspec_list, count);
+	params = kzalloc(size, GFP_KERNEL);
+	if (!params)
+		return -ENOMEM;
+
+	params->version = cpu_to_le16(3);
+	params->ssid_le = legacy->ssid_le;
+	params->scan_le = legacy->scan_le;
+	/* version 3 does not accept -1 for the default scan type */
+	params->scan_le.scan_type = 0;
+	brcmf_assoc_params_to_v3(&params->assoc_le, &legacy->assoc_le);
+	err = brcmf_fil_bsscfg_data_set(ifp, "join", params, size);
+	kfree(params);
+
 	return err;
 }
 
@@ -2373,7 +2435,7 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	u32 ssid_len;
 
 	brcmf_dbg(TRACE, "Enter\n");
-	if (drvr->join_version > 1)
+	if (!brcmf_join_version_supported(drvr->join_version))
 		return -EOPNOTSUPP;
 	if (!check_vif_up(ifp->vif))
 		return -EIO;
@@ -2567,6 +2629,8 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 
 	if (ifp->drvr->join_version == 1)
 		err = brcmf_join_v1(ifp, ext_join_params);
+	else if (ifp->drvr->join_version == 3)
+		err = brcmf_join_v3(ifp, ext_join_params);
 	else
 		err = brcmf_fil_bsscfg_data_set(ifp, "join", ext_join_params,
 						join_params_size);

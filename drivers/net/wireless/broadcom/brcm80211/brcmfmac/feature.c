@@ -310,7 +310,7 @@ static void brcmf_feat_join_params(struct brcmf_if *ifp)
 				       sizeof(version));
 	if (!err)
 		ifp->drvr->join_version = le16_to_cpu(version.major);
-	if (ifp->drvr->join_version > 1)
+	if (!brcmf_join_version_supported(ifp->drvr->join_version))
 		bphy_err(ifp->drvr, "unsupported join params v%u\n",
 			 ifp->drvr->join_version);
 }

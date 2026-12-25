@@ -167,6 +167,11 @@ struct brcmf_pub {
 	u16 join_version;
 };
 
+static inline bool brcmf_join_version_supported(u16 version)
+{
+	return version == 0 || version == 1 || version == 3;
+}
+
 /* forward declarations */
 struct brcmf_cfg80211_vif;
 struct brcmf_fws_mac_descriptor;
