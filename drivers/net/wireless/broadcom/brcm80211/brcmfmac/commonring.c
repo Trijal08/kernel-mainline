@@ -185,6 +185,9 @@ int brcmf_commonring_write_complete(struct brcmf_commonring *commonring)
 
 	commonring->f_ptr = commonring->w_ptr;
 
+	/* the device must not see the new index before the messages */
+	dma_wmb();
+
 	if (commonring->cr_write_wptr)
 		commonring->cr_write_wptr(commonring->cr_ctx);
 	if (commonring->cr_ring_bell)
