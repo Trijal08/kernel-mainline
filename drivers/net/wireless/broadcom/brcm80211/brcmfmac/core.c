@@ -1211,10 +1211,18 @@ static void brcmf_bus_schedule_reset(struct brcmf_bus *bus_if)
 
 void brcmf_bus_cancel_reset_work(struct brcmf_bus *bus_if)
 {
+	struct work_struct *work;
+
 	mutex_lock(&bus_if->bus_reset_lock);
 	bus_if->removing = true;
-	if (bus_if->drvr && bus_if->drvr->bus_reset.func)
-		cancel_work_sync(&bus_if->drvr->bus_reset);
+	if (bus_if->drvr && bus_if->drvr->bus_reset.func) {
+		work = &bus_if->drvr->bus_reset;
+		/* a reset that fails can release the driver from its own work */
+		if (current_work() == work)
+			cancel_work(work);
+		else
+			cancel_work_sync(work);
+	}
 	mutex_unlock(&bus_if->bus_reset_lock);
 }
 
