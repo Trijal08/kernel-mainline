@@ -5945,6 +5945,9 @@ static int brcmf_cfg80211_get_channel(struct wiphy *wiphy,
 	case BRCMU_CHAN_BW_160:
 		width = NL80211_CHAN_WIDTH_160;
 		break;
+	case BRCMU_CHAN_BW_320:
+		width = NL80211_CHAN_WIDTH_320;
+		break;
 	}
 
 	freq = ieee80211_channel_to_frequency(ch.control_ch_num, band);
@@ -7354,6 +7357,9 @@ static int brcmf_construct_chaninfo(struct brcmf_cfg80211_info *cfg,
 		 * HT40 upper, HT40 lower, and VHT80.
 		 */
 		switch (ch.bw) {
+		case BRCMU_CHAN_BW_320:
+			channel->flags &= ~IEEE80211_CHAN_NO_320MHZ;
+			break;
 		case BRCMU_CHAN_BW_160:
 			channel->flags &= ~IEEE80211_CHAN_NO_160MHZ;
 			break;
@@ -7374,7 +7380,8 @@ static int brcmf_construct_chaninfo(struct brcmf_cfg80211_info *cfg,
 			 */
 			channel->flags = IEEE80211_CHAN_NO_HT40 |
 					 IEEE80211_CHAN_NO_80MHZ |
-					 IEEE80211_CHAN_NO_160MHZ;
+					 IEEE80211_CHAN_NO_160MHZ |
+					 IEEE80211_CHAN_NO_320MHZ;
 			ch.bw = BRCMU_CHAN_BW_20;
 			cfg->d11inf.encchspec(&ch);
 			chaninfo = ch.chspec;

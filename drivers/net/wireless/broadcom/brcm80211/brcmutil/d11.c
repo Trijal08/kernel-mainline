@@ -68,9 +68,37 @@ static u16 d11ac_bw(enum brcmu_chan_bw bw)
 		return BRCMU_CHSPEC_D11AC_BW_80;
 	case BRCMU_CHAN_BW_160:
 		return BRCMU_CHSPEC_D11AC_BW_160;
+	case BRCMU_CHAN_BW_320:
+		return BRCMU_CHSPEC_D11AC_BW_320;
 	default:
 		WARN_ON(1);
 	}
+	return 0;
+}
+
+/* 6 GHz centre channel for each 320 MHz index, index 3 is not used */
+static const u8 d11ac_320_cch[] = { 31, 95, 159, 0, 63, 127, 191 };
+
+static u8 d11ac_320_id2cch(u16 chspec)
+{
+	u8 id = brcmu_maskget16(chspec, BRCMU_CHSPEC_D11AC_320_CH_MASK,
+				BRCMU_CHSPEC_D11AC_320_CH_SHIFT);
+
+	if (id >= ARRAY_SIZE(d11ac_320_cch))
+		return 0;
+
+	return d11ac_320_cch[id];
+}
+
+static u8 d11ac_320_cch2id(u8 cch)
+{
+	u8 id;
+
+	for (id = 0; id < ARRAY_SIZE(d11ac_320_cch); id++)
+		if (d11ac_320_cch[id] && d11ac_320_cch[id] == cch)
+			return id;
+
+	WARN_ONCE(1, "Invalid 320 MHz centre channel %u\n", cch);
 	return 0;
 }
 
@@ -79,10 +107,20 @@ static void brcmu_d11ac_encchspec(struct brcmu_chan *ch)
 	if (ch->bw == BRCMU_CHAN_BW_20 || ch->sb == BRCMU_CHAN_SB_NONE)
 		ch->sb = BRCMU_CHAN_SB_L;
 
-	brcmu_maskset16(&ch->chspec, BRCMU_CHSPEC_CH_MASK,
-			BRCMU_CHSPEC_CH_SHIFT, ch->chnum);
-	brcmu_maskset16(&ch->chspec, BRCMU_CHSPEC_D11AC_SB_MASK,
-			BRCMU_CHSPEC_D11AC_SB_SHIFT, ch->sb);
+	if (ch->bw == BRCMU_CHAN_BW_320) {
+		ch->chspec &= ~(BRCMU_CHSPEC_CH_MASK |
+				BRCMU_CHSPEC_D11AC_320_SB_MASK);
+		brcmu_maskset16(&ch->chspec, BRCMU_CHSPEC_D11AC_320_CH_MASK,
+				BRCMU_CHSPEC_D11AC_320_CH_SHIFT,
+				d11ac_320_cch2id(ch->chnum));
+		brcmu_maskset16(&ch->chspec, BRCMU_CHSPEC_D11AC_320_SB_MASK,
+				BRCMU_CHSPEC_D11AC_320_SB_SHIFT, ch->sb);
+	} else {
+		brcmu_maskset16(&ch->chspec, BRCMU_CHSPEC_CH_MASK,
+				BRCMU_CHSPEC_CH_SHIFT, ch->chnum);
+		brcmu_maskset16(&ch->chspec, BRCMU_CHSPEC_D11AC_SB_MASK,
+				BRCMU_CHSPEC_D11AC_SB_SHIFT, ch->sb);
+	}
 	brcmu_maskset16(&ch->chspec, BRCMU_CHSPEC_D11AC_BW_MASK,
 			0, d11ac_bw(ch->bw));
 
@@ -224,6 +262,21 @@ static void brcmu_d11ac_decchspec(struct brcmu_chan *ch)
 			WARN_ONCE(1, "Invalid chanspec 0x%04x\n", ch->chspec);
 			break;
 		}
+		break;
+	case BRCMU_CHSPEC_D11AC_BW_320:
+		ch->bw = BRCMU_CHAN_BW_320;
+		ch->chnum = d11ac_320_id2cch(ch->chspec);
+		ch->sb = brcmu_maskget16(ch->chspec,
+					 BRCMU_CHSPEC_D11AC_320_SB_MASK,
+					 BRCMU_CHSPEC_D11AC_320_SB_SHIFT);
+		if (!ch->chnum) {
+			WARN_ONCE(1, "Invalid chanspec 0x%04x\n", ch->chspec);
+			ch->control_ch_num = 0;
+			break;
+		}
+		/* the first of the sixteen is 150 MHz below the centre */
+		ch->control_ch_num = ch->chnum - 15 * CH_10MHZ_APART +
+				     ch->sb * CH_20MHZ_APART;
 		break;
 	case BRCMU_CHSPEC_D11AC_BW_8080:
 	default:
