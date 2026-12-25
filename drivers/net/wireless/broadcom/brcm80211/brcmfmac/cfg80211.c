@@ -6319,6 +6319,98 @@ static int brcmf_cfg80211_get_antenna(struct wiphy *wiphy, int radio_idx,
 	return 0;
 }
 
+static u32 brcmf_rspec(u32 encoding, u32 nss, u32 mcs)
+{
+	return FIELD_PREP(BRCMF_RSPEC_ENCODING, encoding) |
+	       FIELD_PREP(BRCMF_RSPEC_NSS, nss) |
+	       FIELD_PREP(BRCMF_RSPEC_MCS, mcs);
+}
+
+/* the firmware takes one fixed rate, or 0 for all rates */
+static u32
+brcmf_rspec_from_bitrate_mask(const struct cfg80211_bitrate_mask *mask,
+			      struct ieee80211_supported_band *sband,
+			      enum nl80211_band band)
+{
+	u32 legacy = mask->control[band].legacy;
+	unsigned int n = 0;
+	int i;
+	int m;
+
+	n += hweight32(legacy);
+	for (i = 0; i < IEEE80211_HT_MCS_MASK_LEN; i++)
+		n += hweight8(mask->control[band].ht_mcs[i]);
+	for (i = 0; i < NL80211_VHT_NSS_MAX; i++)
+		n += hweight16(mask->control[band].vht_mcs[i]);
+	for (i = 0; i < NL80211_HE_NSS_MAX; i++)
+		n += hweight16(mask->control[band].he_mcs[i]);
+	for (i = 0; i < NL80211_EHT_NSS_MAX; i++)
+		n += hweight16(mask->control[band].eht_mcs[i]);
+
+	if (n != 1)
+		return 0;
+
+	for (i = 0; i < NL80211_EHT_NSS_MAX; i++)
+		if (mask->control[band].eht_mcs[i]) {
+			m = ffs(mask->control[band].eht_mcs[i]) - 1;
+			return brcmf_rspec(BRCMF_RSPEC_ENCODING_EHT, i + 1, m);
+		}
+	for (i = 0; i < NL80211_HE_NSS_MAX; i++)
+		if (mask->control[band].he_mcs[i]) {
+			m = ffs(mask->control[band].he_mcs[i]) - 1;
+			return brcmf_rspec(BRCMF_RSPEC_ENCODING_HE, i + 1, m);
+		}
+	for (i = 0; i < NL80211_VHT_NSS_MAX; i++)
+		if (mask->control[band].vht_mcs[i]) {
+			m = ffs(mask->control[band].vht_mcs[i]) - 1;
+			return brcmf_rspec(BRCMF_RSPEC_ENCODING_VHT, i + 1, m);
+		}
+	for (i = 0; i < IEEE80211_HT_MCS_MASK_LEN; i++)
+		if (mask->control[band].ht_mcs[i]) {
+			m = i * 8 + (ffs(mask->control[band].ht_mcs[i]) - 1);
+			return FIELD_PREP(BRCMF_RSPEC_ENCODING,
+					  BRCMF_RSPEC_ENCODING_HT) | m;
+		}
+	if (legacy) {
+		i = ffs(legacy) - 1;
+		if (sband && i < sband->n_bitrates)
+			return sband->bitrates[i].bitrate / 5;
+	}
+	return 0;
+}
+
+static int
+brcmf_cfg80211_set_bitrate_mask(struct wiphy *wiphy, struct net_device *ndev,
+				unsigned int link_id, const u8 *peer,
+				const struct cfg80211_bitrate_mask *mask)
+{
+	struct brcmf_if *ifp = netdev_priv(ndev);
+	struct brcmf_pub *drvr = ifp->drvr;
+	static const char * const rate_iovar[NUM_NL80211_BANDS] = {
+		[NL80211_BAND_2GHZ] = "2g_rate",
+		[NL80211_BAND_5GHZ] = "5g_rate",
+		[NL80211_BAND_6GHZ] = "6g_rate",
+	};
+	enum nl80211_band band;
+	int err;
+
+	for (band = 0; band < NUM_NL80211_BANDS; band++) {
+		struct ieee80211_supported_band *sband = wiphy->bands[band];
+		u32 rspec;
+
+		if (!sband || !rate_iovar[band])
+			continue;
+		rspec = brcmf_rspec_from_bitrate_mask(mask, sband, band);
+		err = brcmf_fil_iovar_int_set(ifp, rate_iovar[band], rspec);
+		if (err) {
+			bphy_err(drvr, "%s set 0x%08x failed (%d)\n",
+				 rate_iovar[band], rspec, err);
+			return err;
+		}
+	}
+	return 0;
+}
+
 static int brcmf_cfg80211_crit_proto_start(struct wiphy *wiphy,
 					   struct wireless_dev *wdev,
 					   enum nl80211_crit_proto_id proto,
@@ -6544,6 +6636,7 @@ static struct cfg80211_ops brcmf_cfg80211_ops = {
 	.scan = brcmf_cfg80211_scan,
 	.abort_scan = brcmf_cfg80211_abort_scan,
 	.get_antenna = brcmf_cfg80211_get_antenna,
+	.set_bitrate_mask = brcmf_cfg80211_set_bitrate_mask,
 	.set_wiphy_params = brcmf_cfg80211_set_wiphy_params,
 	.join_ibss = brcmf_cfg80211_join_ibss,
 	.leave_ibss = brcmf_cfg80211_leave_ibss,
