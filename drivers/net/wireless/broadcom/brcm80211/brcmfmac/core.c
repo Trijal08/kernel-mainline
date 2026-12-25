@@ -750,10 +750,19 @@ static int brcmf_net_mon_open(struct net_device *ndev)
 {
 	struct brcmf_if *ifp = netdev_priv(ndev);
 	struct brcmf_pub *drvr = ifp->drvr;
+	struct brcmf_if *sta_ifp;
 	u32 monitor;
 	int err;
 
 	brcmf_dbg(TRACE, "Enter\n");
+
+	/* the firmware refuses this while associated */
+	sta_ifp = brcmf_get_ifp(drvr, 0);
+	if (sta_ifp && sta_ifp->vif &&
+	    test_bit(BRCMF_VIF_STATUS_CONNECTED, &sta_ifp->vif->sme_state)) {
+		bphy_err(drvr, "monitor mode needs the station disconnected\n");
+		return -EBUSY;
+	}
 
 	err = brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_MONITOR, &monitor);
 	if (err) {
