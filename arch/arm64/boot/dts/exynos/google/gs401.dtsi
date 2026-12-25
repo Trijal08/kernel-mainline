@@ -3176,11 +3176,11 @@
 			compatible = "arm,pl330", "arm,primecell";
 			reg = <0x10110000 0x1000>;
 			interrupts = <GIC_SPI 808 IRQ_TYPE_LEVEL_HIGH 0>;
-			clocks = <&cmu_misc CLK_GOUT_MISC_PDMA_ACLK>,
-				 <&cmu_misc CLK_GOUT_MISC_QE_PDMA_ACLK>,
-				 <&cmu_misc CLK_GOUT_MISC_QE_PDMA_PCLK>,
-				 <&cmu_misc CLK_GOUT_MISC_SSMT_PDMA_ACLK>,
-				 <&cmu_misc CLK_GOUT_MISC_SSMT_PDMA_PCLK>;
+			clocks = <&cmu_misc CLK_GOUT_MISC_PDMA0_ACLK>,
+				 <&cmu_misc CLK_GOUT_MISC_QE_PDMA0_ACLK>,
+				 <&cmu_misc CLK_GOUT_MISC_QE_PDMA0_PCLK>,
+				 <&cmu_misc CLK_GOUT_MISC_SSMT_PDMA0_ACLK>,
+				 <&cmu_misc CLK_GOUT_MISC_SSMT_PDMA0_PCLK>;
 			clock-names = "apb_pclk", "qe_aclk", "qe_pclk",
 				      "ssmt_aclk", "ssmt_pclk";
 			#dma-cells = <1>;
@@ -3303,8 +3303,8 @@
 		// 	compatible = "google,gs101-trng",
 		// 		     "samsung,exynos850-trng";
 		// 	reg = <0x10141400 0x100>;
-		// 	clocks = <&cmu_misc CLK_GOUT_MISC_SSS_I_ACLK>,
-		// 		 <&cmu_misc CLK_GOUT_MISC_SSS_I_PCLK>;
+		// 	clocks = <&cmu_misc CLK_GOUT_MISC_SC_I_ACLK>,
+		// 		 <&cmu_misc CLK_GOUT_MISC_SC_I_PCLK>;
 		// 	clock-names = "secss", "pclk";
 		// };
 
@@ -3363,8 +3363,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_0>,
-				 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_0>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI1_USI_PCLK>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_USI1_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1000>;
 
@@ -3376,8 +3376,8 @@
 				reg = <0x10880000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_0>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_0>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI1_USI_IPCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI1_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 642 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c1_bus>;
@@ -3389,8 +3389,8 @@
 			serial_1: serial@10880000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x10880000 0xc0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_0>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_0>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI1_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI1_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 642 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart1_bus_single>;
@@ -3405,8 +3405,8 @@
 				reg = <0x10880000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_0>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_0>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI1_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI1_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 642 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi1_bus>;
@@ -3422,8 +3422,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_1>,
-				 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_1>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI2_USI_PCLK>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_USI2_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1004>;
 
@@ -3435,8 +3435,8 @@
 				reg = <0x10890000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_1>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_1>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI2_USI_IPCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI2_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 643 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c2_bus>;
@@ -3448,8 +3448,8 @@
 			serial_2: serial@10890000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x10890000 0xc0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_1>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_1>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI2_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI2_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 643 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart2_bus_single>;
@@ -3464,8 +3464,8 @@
 				reg = <0x10890000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_1>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_1>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI2_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI2_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 643 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi2_bus>;
@@ -3481,8 +3481,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_2>,
-				 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_2>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI3_USI_PCLK>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_USI3_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1008>;
 
@@ -3494,8 +3494,8 @@
 				reg = <0x108a0000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_2>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_2>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI3_USI_IPCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI3_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 644 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c3_bus>;
@@ -3507,8 +3507,8 @@
 			serial_3: serial@108a0000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x108a0000 0xc0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_2>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_2>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI3_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI3_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 644 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart3_bus_single>;
@@ -3523,8 +3523,8 @@
 				reg = <0x108a0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_2>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_2>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI3_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI3_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 644 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi3_bus>;
@@ -3540,8 +3540,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_3>,
-				 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_3>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI4_USI_PCLK>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_USI4_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x100c>;
 
@@ -3553,8 +3553,8 @@
 				reg = <0x108b0000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_3>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_3>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI4_USI_IPCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI4_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 645 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c4_bus>;
@@ -3566,8 +3566,8 @@
 			serial_4: serial@108b0000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x108b0000 0xc0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_3>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_3>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI4_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI4_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 645 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart4_bus_single>;
@@ -3582,8 +3582,8 @@
 				reg = <0x108b0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_3>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_3>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI4_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI4_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 645 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi4_bus>;
@@ -3599,8 +3599,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_4>,
-				 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_4>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI5_USI_PCLK>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_USI5_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1010>;
 
@@ -3612,8 +3612,8 @@
 				reg = <0x108c0000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_4>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_4>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI5_USI_IPCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI5_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 646 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c5_bus>;
@@ -3625,8 +3625,8 @@
 			serial_5: serial@108c0000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x108c0000 0xc0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_4>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_4>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI5_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI5_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 646 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart5_bus_single>;
@@ -3641,8 +3641,8 @@
 				reg = <0x108c0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_4>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_4>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI5_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI5_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 646 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi5_bus>;
@@ -3658,8 +3658,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_5>,
-				 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_5>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI6_USI_PCLK>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_USI6_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1014>;
 
@@ -3671,8 +3671,8 @@
 				reg = <0x108d0000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_5>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_5>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI6_USI_IPCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI6_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 647 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c6_bus>;
@@ -3684,8 +3684,8 @@
 			serial_6: serial@108d0000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x108d0000 0xc0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_5>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_5>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI6_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI6_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 647 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart6_bus_single>;
@@ -3700,8 +3700,8 @@
 				reg = <0x108d0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_PCLK_5>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP0_IPCLK_5>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI6_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI6_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 647 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi6_bus>;
@@ -3836,8 +3836,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_PCLK_0>,
-				 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_IPCLK_0>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI0_UART_PCLK>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_USI0_UART_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1020>;
 			samsung,mode = <USI_MODE_UART>;
@@ -3847,8 +3847,8 @@
 			serial_0: serial@10870000 {
 				compatible = "google,gs101-uart";
 				reg = <0x10870000 0xc0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_PCLK_0>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_IPCLK_0>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI0_UART_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI0_UART_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 641 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart0_bus>;
@@ -3865,8 +3865,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_PCLK_2>,
-				 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_IPCLK_2>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI14_USI_PCLK>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_USI14_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1028>;
 
@@ -3878,8 +3878,8 @@
 				reg = <0x10980000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_IPCLK_2>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_PCLK_2>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI14_USI_IPCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI14_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 648 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c14_bus>;
@@ -3891,8 +3891,8 @@
 			serial_14: serial@10980000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x10980000 0xc0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_PCLK_2>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_IPCLK_2>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI14_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI14_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 648 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart14_bus_single>;
@@ -3907,8 +3907,8 @@
 				reg = <0x10980000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_PCLK_2>,
-					 <&cmu_peric0 CLK_GOUT_PERIC0_PERIC0_TOP1_IPCLK_2>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI14_USI_PCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI14_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 648 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi14_bus>;
@@ -3950,8 +3950,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_1>,
-				 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_1>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI0_USI_PCLK>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_USI0_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric1 0x1000>;
 
@@ -3963,8 +3963,8 @@
 				reg = <0x10c80000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_1>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_1>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI0_USI_IPCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI0_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 656 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c0_bus>;
@@ -3976,8 +3976,8 @@
 			serial_usi0: serial@10c80000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x10c80000 0xc0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_1>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_1>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI0_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI0_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 656 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart0_bus_single>;
@@ -3992,8 +3992,8 @@
 				reg = <0x10c80000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_1>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_1>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI0_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI0_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 656 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi0_bus>;
@@ -4009,8 +4009,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_2>,
-				 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_2>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI9_USI_PCLK>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_USI9_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric1 0x1004>;
 
@@ -4022,8 +4022,8 @@
 				reg = <0x10c90000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_2>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_2>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI9_USI_IPCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI9_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 657 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c9_bus>;
@@ -4035,8 +4035,8 @@
 			serial_9: serial@10c90000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x10c90000 0xc0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_2>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_2>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI9_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI9_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 657 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart9_bus_single>;
@@ -4051,8 +4051,8 @@
 				reg = <0x10c90000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_2>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_2>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI9_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI9_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 657 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi9_bus>;
@@ -4068,8 +4068,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_3>,
-				 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_3>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI10_USI_PCLK>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_USI10_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric1 0x1008>;
 
@@ -4081,8 +4081,8 @@
 				reg = <0x10ca0000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_3>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_3>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI10_USI_IPCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI10_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 658 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c10_bus>;
@@ -4094,8 +4094,8 @@
 			serial_10: serial@10ca0000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x10ca0000 0xc0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_3>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_3>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI10_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI10_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 658 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart10_bus_single>;
@@ -4110,8 +4110,8 @@
 				reg = <0x10ca0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_3>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_3>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI10_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI10_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 658 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi10_bus>;
@@ -4127,8 +4127,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_4>,
-				 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_4>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI11_USI_PCLK>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_USI11_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric1 0x100c>;
 
@@ -4140,8 +4140,8 @@
 				reg = <0x10cb0000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_4>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_4>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI11_USI_IPCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI11_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 659 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c11_bus>;
@@ -4153,8 +4153,8 @@
 			serial_11: serial@10cb0000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x10cb0000 0xc0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_4>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_4>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI11_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI11_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 659 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart11_bus_single>;
@@ -4169,8 +4169,8 @@
 				reg = <0x10cb0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_4>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_4>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI11_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI11_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 659 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi11_bus>;
@@ -4186,8 +4186,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_5>,
-				 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_5>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI12_USI_PCLK>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_USI12_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric1 0x1010>;
 
@@ -4199,8 +4199,8 @@
 				reg = <0x10cc0000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_5>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_5>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI12_USI_IPCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI12_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 660 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c12_bus>;
@@ -4212,8 +4212,8 @@
 			serial_12: serial@10cc0000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x10cc0000 0xc0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_5>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_5>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI12_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI12_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 660 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart12_bus_single>;
@@ -4228,8 +4228,8 @@
 				reg = <0x10cc0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_5>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_5>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI12_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI12_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 660 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi12_bus>;
@@ -4245,8 +4245,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_6>,
-				 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_6>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI13_USI_PCLK>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_USI13_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric1 0x1014>;
 
@@ -4258,8 +4258,8 @@
 				reg = <0x10cd0000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_6>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_6>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI13_USI_IPCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI13_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 661 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c13_bus>;
@@ -4271,8 +4271,8 @@
 			serial_13: serial@10cd0000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x10cd0000 0xc0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_6>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_6>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI13_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI13_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 661 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart13_bus_single>;
@@ -4287,8 +4287,8 @@
 				reg = <0x10cd0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_6>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_6>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI13_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI13_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 661 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi13_bus>;
@@ -4304,8 +4304,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_15>,
-				 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_8>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI15_USI_PCLK>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_USI15_USI_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric1 0x1018>;
 			status = "disabled";
@@ -4316,8 +4316,8 @@
 				reg = <0x10ce0000 0xc0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_8>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_15>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI15_USI_IPCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI15_USI_PCLK>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				interrupts = <GIC_SPI 662 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&hsi2c15_bus>;
@@ -4328,8 +4328,8 @@
 			serial_15: serial@10ce0000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x10ce0000 0xc0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_15>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_8>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI15_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI15_USI_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 662 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart15_bus_single>;
@@ -4343,8 +4343,8 @@
 				reg = <0x10ce0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_PCLK_15>,
-					 <&cmu_peric1 CLK_GOUT_PERIC1_PERIC1_TOP0_IPCLK_8>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_USI15_USI_PCLK>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_USI15_USI_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 662 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&spi15_bus>;
@@ -4363,9 +4363,11 @@
 				 <&cmu_top CLK_DOUT_CMU_HSI0_NOC>,
 				 <&cmu_top CLK_DOUT_CMU_HSI0_DPGTC>,
 				 <&cmu_top CLK_DOUT_CMU_HSI0_USB32DRD>,
-				 <&cmu_top CLK_DOUT_CMU_HSI0_USBDPDBG>;
-			clock-names = "oscclk", "bus", "dpgtc", "usb31drd",
-				      "usbdpdbg";
+				 <&cmu_top CLK_DOUT_CMU_HSI0_USBDPDBG>,
+				 <&cmu_top CLK_DOUT_CMU_HSI0_DPOSC>,
+				 <&cmu_top CLK_DOUT_CMU_HSI0_PERI>;
+			clock-names = "oscclk", "bus", "dpgtc", "usb32drd",
+				      "usbdpdbg", "dposc", "peri";
 			samsung,sysreg = <&sysreg_hsi0>;
 		};
 
@@ -4402,9 +4404,9 @@
 		usb_hsphy: phy@11110000 {
 			compatible = "google,gs301-eusb2-phy";
 			reg = <0x11110000 0x0200>;
-			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_I_USB20_PHY_REFCLK_26>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_ACLK_PHYCTRL>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_UASC_HSI0_CTRL_ACLK>;
+			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_EUSB_PHY_REFCLK_26>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_EUSB_APB_CLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_EUSB_CTRL_PCLK>;
 			clock-names = "ref", "bus", "ctrl";
 			samsung,ref-clock-frequency = <19200000>;
 			#phy-cells = <0>;
@@ -4434,12 +4436,12 @@
 			 * ("ss_phy_ref") plus the PCS/PHY APB and PHY ACLK
 			 * gates, else the SS PLL never locks.
 			 */
-			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_ACLK_PHYCTRL>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_I_USB20_PHY_REFCLK_26>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_I_USBDPPHY_REF_SOC_PLL>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_I_USBDPPHY_SCL_APB_PCLK>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_I_USBPCS_APB_CLK>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_USBDPPHY_I_ACLK>;
+			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_CTRL_PCLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_EUSB_PHY_REFCLK_26>,
+				 <&cmu_hsi0 CLK_MOUT_HSI0_USBDPDBG_USER>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_CTRL_PCLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_TCA_APB_CLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBSUBCTL_APB_PCLK>;
 			clock-names = "phy", "ref", "ss_phy_ref",
 				      "scl_apb", "pcs_apb", "ss_phy_aclk";
 			#phy-cells = <1>;
@@ -4572,8 +4574,8 @@
 			 * PHY.
 			 */
 			samsung,phy-init-before-setup;
-			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_BUS_CLK_EARLY>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_I_USB31DRD_SUSPEND_CLK_26>,
+			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBLINK_ACLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USB32DRD_SUSPEND_CLK_26>,
 				 <&cmu_hsi0 CLK_GOUT_HSI0_UASC_HSI0_LINK_ACLK>,
 				 <&cmu_hsi0 CLK_GOUT_HSI0_UASC_HSI0_LINK_PCLK>;
 			clock-names = "bus_early", "susp_clk", "link_aclk", "link_pclk";
@@ -4585,7 +4587,7 @@
 			usbdrd31_dwc3: usb@0 {
 				compatible = "snps,dwc3";
 				reg = <0x0 0x10000>;
-				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_I_USB31DRD_REF_CLK_40>;
+				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USB32DRD_REF_CLK_40>;
 				clock-names = "ref";
 				interrupts = <GIC_SPI 402 IRQ_TYPE_LEVEL_HIGH 0>;
 				phys = <&usbdrd31_phy 0>, <&usbdrd31_phy 1>;
@@ -4808,7 +4810,7 @@
 			compatible = "google,gs401-pinctrl",
 				     "google,gs301-pinctrl";
 			reg = <0x13060000 0x00001000>;
-			clocks = <&cmu_hsi2 CLK_GOUT_HSI2_GPIO_HSI2_PCLK>;
+			clocks = <&cmu_hsi2 CLK_GOUT_HSI2_GPIO_HSI2UFS_PCLK>;
 			clock-names = "pclk";
 			interrupts = <GIC_SPI 433 IRQ_TYPE_LEVEL_HIGH 0>;
 		};
@@ -4820,8 +4822,8 @@
 			      <0x12110000 0x5000>,
 			      <0x12130000 0xd000>;
 			reg-names = "phy", "pcs", "soc", "udbg";
-			clocks = <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_UDBG_APB_PCLK>,
-				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_PIPE_PAL_APB_PCLK>;
+			clocks = <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_PHY_UDBG_I_APB_PCLK>,
+				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_PIPE_PAL_PCIE_I_APB_PCLK>;
 			samsung,pmu-syscon = <&pmu_system_controller>;
 			samsung,pmu-offset = <0x3ec4>;
 			num-lanes = <2>;
@@ -4852,10 +4854,10 @@
 			bus-range = <0x00 0xff>;
 			num-lanes = <2>;
 			max-link-speed = <3>;
-			clocks = <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_DBI_ACLK>,
-				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_MSTR_ACLK>,
-				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_SLV_ACLK>,
-				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_DRIVER_APB_CLK>,
+			clocks = <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_DBI_ACLK_UG>,
+				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_MSTR_ACLK_UG>,
+				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_SLV_ACLK_UG>,
+				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_I_DRIVER_APB_CLK>,
 				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN3_0_PHY_REFCLK_IN>;
 			phys = <&pcie_0_phy>;
 			phy-names = "pcie-phy";
@@ -4997,8 +4999,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_apm CLK_GOUT_APM_APM_USI1_UART_PCLK>,
-				 <&cmu_apm CLK_GOUT_APM_APM_USI1_UART_IPCLK>;
+			clocks = <&cmu_apm CLK_GOUT_APM_APM_USI1_UART_INT_PCLK>,
+				 <&cmu_apm CLK_GOUT_APM_APM_USI1_UART_INT_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_apm 0x4e4>;
 			samsung,mode = <USI_MODE_UART>;
@@ -5007,8 +5009,8 @@
 			serial_18: serial@155d0000 {
 				compatible = "google,gs301-uart", "google,gs101-uart";
 				reg = <0x155d0000 0xc0>;
-				clocks = <&cmu_apm CLK_GOUT_APM_APM_USI1_UART_PCLK>,
-					 <&cmu_apm CLK_GOUT_APM_APM_USI1_UART_IPCLK>;
+				clocks = <&cmu_apm CLK_GOUT_APM_APM_USI1_UART_INT_PCLK>,
+					 <&cmu_apm CLK_GOUT_APM_APM_USI1_UART_INT_IPCLK>;
 				clock-names = "uart", "clk_uart_baud0";
 				interrupts = <GIC_SPI 71 IRQ_TYPE_LEVEL_HIGH 0>;
 				pinctrl-0 = <&uart18_bus>;
@@ -5064,8 +5066,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_PCLK>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_CLK_HSI0_USI2_USI_CLK>;
+			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI2_HSI0_PCLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USI2_HSI0_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_hsi0 0x101c>;
 			status = "disabled";
@@ -5076,8 +5078,8 @@
 				reg = <0x111d0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_PCLK>,
-					 <&cmu_hsi0 CLK_GOUT_HSI0_CLK_HSI0_USI2_USI_CLK>;
+				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI2_HSI0_PCLK>,
+					 <&cmu_hsi0 CLK_GOUT_HSI0_USI2_HSI0_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 408 IRQ_TYPE_LEVEL_HIGH 0>;
 				status = "disabled";
@@ -5090,8 +5092,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_PCLK>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_CLK_HSI0_USI3_USI_CLK>;
+			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI3_HSI0_PCLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USI3_HSI0_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_hsi0 0x1020>;
 			status = "disabled";
@@ -5102,8 +5104,8 @@
 				reg = <0x111e0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_PCLK>,
-					 <&cmu_hsi0 CLK_GOUT_HSI0_CLK_HSI0_USI3_USI_CLK>;
+				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI3_HSI0_PCLK>,
+					 <&cmu_hsi0 CLK_GOUT_HSI0_USI3_HSI0_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 409 IRQ_TYPE_LEVEL_HIGH 0>;
 				status = "disabled";
@@ -5116,8 +5118,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_PCLK>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_CLK_HSI0_BUS_CLK>;
+			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI4_HSI0_PCLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USI4_HSI0_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_hsi0 0x1024>;
 			status = "disabled";
@@ -5128,8 +5130,8 @@
 				reg = <0x111f0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_PCLK>,
-					 <&cmu_hsi0 CLK_GOUT_HSI0_CLK_HSI0_BUS_CLK>;
+				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI4_HSI0_PCLK>,
+					 <&cmu_hsi0 CLK_GOUT_HSI0_USI4_HSI0_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 410 IRQ_TYPE_LEVEL_HIGH 0>;
 				status = "disabled";
@@ -5142,8 +5144,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_PCLK>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_CLK_HSI0_BUS_CLK>;
+			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI0_HSI0_PCLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USI0_HSI0_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_hsi0 0x1014>;
 			status = "disabled";
@@ -5154,8 +5156,8 @@
 				reg = <0x111b0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_PCLK>,
-					 <&cmu_hsi0 CLK_GOUT_HSI0_CLK_HSI0_BUS_CLK>;
+				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI0_HSI0_PCLK>,
+					 <&cmu_hsi0 CLK_GOUT_HSI0_USI0_HSI0_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 406 IRQ_TYPE_LEVEL_HIGH 0>;
 				status = "disabled";
@@ -5168,8 +5170,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_PCLK>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_CLK_HSI0_USI1_USI_CLK>;
+			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI1_HSI0_PCLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USI1_HSI0_IPCLK>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_hsi0 0x1018>;
 			status = "disabled";
@@ -5180,8 +5182,8 @@
 				reg = <0x111c0000 0x30>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_PCLK>,
-					 <&cmu_hsi0 CLK_GOUT_HSI0_CLK_HSI0_USI1_USI_CLK>;
+				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI1_HSI0_PCLK>,
+					 <&cmu_hsi0 CLK_GOUT_HSI0_USI1_HSI0_IPCLK>;
 				clock-names = "spi", "spi_busclk0";
 				interrupts = <GIC_SPI 407 IRQ_TYPE_LEVEL_HIGH 0>;
 				status = "disabled";
@@ -5259,7 +5261,7 @@
 			compatible = "google,gs401-pinctrl",
 				     "google,gs301-pinctrl";
 			reg = <0x15060000 0x00001000>;
-			clocks = <&cmu_apm CLK_GOUT_APM_APBIF_GPIO_ALIVE_PCLK>;
+			clocks = <&cmu_apm CLK_GOUT_APM_APBIF_GPIO_CUSTOM_ALIVE_PCLK>;
 			clock-names = "pclk";
 
 			wakeup-interrupt-controller {
@@ -5350,9 +5352,9 @@
 			power-domains = <&pd_dpub>;
 			#clock-cells = <1>;
 
-			clocks = <&ext_26m>,
+			clocks = <&ext_24_5m>,
 				 <&cmu_top CLK_DOUT_CMU_DPUB_NOC>,
-				 <&cmu_top CLK_DOUT_CMU_SHARED0_DIV4>;
+				 <&cmu_top CLK_DOUT_CMU_DPUB_DSIM>;
 			clock-names = "oscclk", "bus", "dsim";
 			samsung,sysreg = <&sysreg_dpu>;
 		};
@@ -5360,7 +5362,7 @@
 		sysreg_cam0: sysreg_dpu: syscon@19420000 {
 			compatible = "google,gs101-dpu-sysreg", "syscon";
 			reg = <0x19420000 0x10000>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_SYSREG_DPU_PCLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_SYSREG_DPUB_PCLK>;
 		};
 
 		/*
@@ -5388,7 +5390,7 @@
 				     <GIC_SPI 243 IRQ_TYPE_LEVEL_HIGH 0>, /* frame_start */
 				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH 0>; /* extra */
 			interrupt-names = "frame_done", "frame_start", "extra";
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>,
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>,
 				 <&acpm_ipc GS101_CLK_ACPM_DVFS_DISP>;
 			clock-names = "aclk", "dvfs";
 			power-domains = <&pd_dpuf0>;
@@ -5461,7 +5463,7 @@
 				     <GIC_SPI 246 IRQ_TYPE_LEVEL_HIGH 0>; /* extra */
 			interrupt-names = "frame_done", "frame_start", "extra";
 			/* one ACLK_DECON gate serves the whole DPUB block */
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>;
 			decon,id = <1>;
@@ -5506,7 +5508,7 @@
 				     <GIC_SPI 287 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 288 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 289 IRQ_TYPE_LEVEL_HIGH 0>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>, <&pd_dpuf1>;
 			/*
@@ -5528,7 +5530,7 @@
 			      <0x19938000 0x1000>;
 			reg-names = "dma", "dpp";
 			interrupts = <GIC_SPI 264 IRQ_TYPE_LEVEL_HIGH 0>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>;
 			status = "disabled";
@@ -5557,7 +5559,7 @@
 			      <0x19980000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <0>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>;
 			status = "disabled";
@@ -5572,7 +5574,7 @@
 			      <0x19981000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <1>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>;
 			status = "disabled";
@@ -5587,7 +5589,7 @@
 			      <0x19982000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <2>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>;
 			status = "disabled";
@@ -5602,7 +5604,7 @@
 			      <0x19983000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <3>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>;
 			status = "disabled";
@@ -5617,7 +5619,7 @@
 			      <0x19984000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <4>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>;
 			status = "disabled";
@@ -5632,7 +5634,7 @@
 			      <0x19985000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <5>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>;
 			status = "disabled";
@@ -5647,7 +5649,7 @@
 			      <0x19986000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <6>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf0>;
 			status = "disabled";
@@ -5662,7 +5664,7 @@
 			      <0x19d80000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <7>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf1>;
 			status = "disabled";
@@ -5677,7 +5679,7 @@
 			      <0x19d81000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <8>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf1>;
 			status = "disabled";
@@ -5692,7 +5694,7 @@
 			      <0x19d82000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <9>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf1>;
 			status = "disabled";
@@ -5707,7 +5709,7 @@
 			      <0x19d83000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <10>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf1>;
 			status = "disabled";
@@ -5722,7 +5724,7 @@
 			      <0x19d84000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <11>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf1>;
 			status = "disabled";
@@ -5737,7 +5739,7 @@
 			      <0x19d85000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <12>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf1>;
 			status = "disabled";
@@ -5752,7 +5754,7 @@
 			      <0x19d86000 0x1000>;
 			reg-names = "dpp", "scl-coef", "sramc", "hdr-comm", "hdr";
 			dpp,id = <13>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_DECON0_ACLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
 			clock-names = "aclk";
 			power-domains = <&pd_dpuf1>;
 			status = "disabled";
@@ -5772,7 +5774,7 @@
 			      <0x19460000 0x100>;	/* dphy-extra  */
 			reg-names = "dsi", "dphy", "dphy-extra";
 			interrupts = <GIC_SPI 252 IRQ_TYPE_LEVEL_HIGH 0>;
-			clocks = <&cmu_dpu CLK_GOUT_DPU_PCLK>;
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_CMU_DPUB_PCLK>;
 			clock-names = "bus_clk";
 			power-domains = <&pd_dpuf0>;
 			/* DPU SYSREG: DCPHY reset control for cold link bring-up */
