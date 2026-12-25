@@ -14,7 +14,22 @@
 #include "fwil_types.h"
 #include "scan_param.h"
 
-static void brcmf_scan_param_set_defaults(u8 *bssid,
+#define BRCMF_SCAN_HOME_TIME_MS		45
+
+/* without a connection, a scan with a home time never ends */
+static __le32 brcmf_scan_param_home_time(struct brcmf_cfg80211_info *cfg)
+{
+	struct brcmf_if *ifp = brcmf_get_ifp(cfg->pub, 0);
+
+	if (cfg->pub->fw_self_configured && ifp && ifp->vif &&
+	    test_bit(BRCMF_VIF_STATUS_CONNECTED, &ifp->vif->sme_state))
+		return cpu_to_le32(BRCMF_SCAN_HOME_TIME_MS);
+
+	return cpu_to_le32(-1);
+}
+
+static void brcmf_scan_param_set_defaults(struct brcmf_cfg80211_info *cfg,
+					  u8 *bssid,
 					  s8 *bss_type, __le32 *channel_num,
 					  __le32 *nprobes,
 					  __le32 *active_time,
@@ -27,7 +42,7 @@ static void brcmf_scan_param_set_defaults(u8 *bssid,
 	*nprobes = cpu_to_le32(-1);
 	*active_time = cpu_to_le32(-1);
 	*passive_time = cpu_to_le32(-1);
-	*home_time = cpu_to_le32(-1);
+	*home_time = brcmf_scan_param_home_time(cfg);
 }
 
 static void brcmf_scan_param_copy_chanspecs(struct brcmf_cfg80211_info *cfg,
@@ -109,7 +124,7 @@ brcmf_scan_param_get_prepped_struct_v1(struct brcmf_cfg80211_info *cfg,
 	if (!params_le)
 		return NULL;
 
-	brcmf_scan_param_set_defaults(params_le->bssid,
+	brcmf_scan_param_set_defaults(cfg, params_le->bssid,
 				      &params_le->bss_type,
 				      &params_le->channel_num,
 				      &params_le->nprobes,
@@ -181,7 +196,7 @@ brcmf_scan_param_get_prepped_struct_v2(struct brcmf_cfg80211_info *cfg,
 		return NULL;
 
 	params_le->version = cpu_to_le16(BRCMF_SCAN_PARAMS_VERSION_V2);
-	brcmf_scan_param_set_defaults(params_le->bssid,
+	brcmf_scan_param_set_defaults(cfg, params_le->bssid,
 				      &params_le->bss_type,
 				      &params_le->channel_num,
 				      &params_le->nprobes,
@@ -254,7 +269,7 @@ brcmf_scan_param_get_prepped_struct_v3(struct brcmf_cfg80211_info *cfg,
 		return NULL;
 
 	params_le->version = cpu_to_le16(BRCMF_SCAN_PARAMS_VERSION_V3);
-	brcmf_scan_param_set_defaults(params_le->bssid,
+	brcmf_scan_param_set_defaults(cfg, params_le->bssid,
 				      &params_le->bss_type,
 				      &params_le->channel_num,
 				      &params_le->nprobes,
@@ -329,7 +344,7 @@ brcmf_scan_param_get_prepped_struct_v4(struct brcmf_cfg80211_info *cfg,
 		return NULL;
 
 	params_le->version = cpu_to_le16(BRCMF_SCAN_PARAMS_VERSION_V4);
-	brcmf_scan_param_set_defaults(params_le->bssid,
+	brcmf_scan_param_set_defaults(cfg, params_le->bssid,
 				      &params_le->bss_type,
 				      &params_le->channel_num,
 				      &params_le->nprobes,
