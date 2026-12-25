@@ -3617,6 +3617,12 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_RX_BYTES);
 			sinfo->rx_bytes = le64_to_cpu(sta_info_le.rx_tot_bytes);
 		}
+		if (struct_ver >= 5) {
+			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_RETRIES);
+			sinfo->tx_retries =
+				le32_to_cpu(sta_info_le.tx_pkts_retries);
+		}
+
 		for (i = 0; i < BRCMF_ANT_MAX; i++) {
 			if (sta_info_le.rssi[i] == 0 ||
 			    sta_info_le.rx_lastpkt_rssi[i] == 0)
@@ -3679,6 +3685,13 @@ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
 			brcmf_fil_iovar_int_get(ifp, "nrate", &nrate);
 			brcmf_convert_ratespec_to_rateinfo(nrate,
 							   &sinfo->txrate);
+		}
+
+		if (info_len >= offsetofend(struct brcmf_sta_info_le,
+					    v7.rx_dur_total)) {
+			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_RX_DURATION);
+			sinfo->rx_duration =
+				le32_to_cpu(sta_info_le.v7.rx_dur_total);
 		}
 	}
 done:
