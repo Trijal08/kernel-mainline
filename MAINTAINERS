@@ -5369,6 +5369,15 @@ F:	Documentation/devicetree/bindings/mips/brcm/
 F:	arch/mips/bcm47xx/*
 F:	arch/mips/include/asm/mach-bcm47xx/*
 
+BROADCOM BCM4390 WIRELESS SUPPORT
+M:	Trijal Saha <trijalsaha2012@gmail.com>
+M:	Luka Gejak <luka.gejak@linux.dev>
+M:	Marcus Ramberg <marcus@means.no>
+L:	linux-wireless@vger.kernel.org
+L:	brcm80211@lists.linux.dev
+S:	Maintained
+K:	(?i)\b(bcm4390|brcmfmac4390\w*|brcm_(cc|pcie)_4390_\w+)\b
+
 BROADCOM BCM4908 ETHERNET DRIVER
 M:	Rafał Miłecki <rafal@milecki.pl>
 R:	Broadcom internal kernel review list <bcm-kernel-feedback-list@broadcom.com>
