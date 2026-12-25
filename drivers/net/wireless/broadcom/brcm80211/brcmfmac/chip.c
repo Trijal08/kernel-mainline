@@ -809,6 +809,8 @@ static u32 brcmf_chip_tcm_rambase(struct brcmf_chip_priv *ci)
 		return 0x352000;
 	case BRCM_CC_4387_CHIP_ID:
 		return 0x740000;
+	case BRCM_CC_4390_CHIP_ID:
+		return 0x2a0000;
 	default:
 		brcmf_err("unknown chip: %s\n", ci->pub.name);
 		break;
@@ -843,6 +845,9 @@ int brcmf_chip_get_raminfo(struct brcmf_chip *pub)
 				brcmf_err("RAM base not provided with ARM CA7 core\n");
 				return -EINVAL;
 			}
+			/* RAM bank descriptors do not cover all RAM */
+			if (ci->pub.chip == BRCM_CC_4390_CHIP_ID)
+				ci->pub.ramsize = 0x320000;
 		} else {
 			mem = brcmf_chip_get_core(&ci->pub,
 						  BCMA_CORE_INTERNAL_MEM);
