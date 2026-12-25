@@ -8492,6 +8492,9 @@ static void brcmf_free_wiphy(struct wiphy *wiphy)
 	if (!wiphy)
 		return;
 
+	/* BSS entries point to the channels freed below */
+	cfg80211_bss_flush(wiphy);
+
 	if (wiphy->iface_combinations) {
 		for (i = 0; i < wiphy->n_iface_combinations; i++)
 			kfree(wiphy->iface_combinations[i].limits);
