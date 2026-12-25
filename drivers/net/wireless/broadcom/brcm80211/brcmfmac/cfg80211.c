@@ -1037,6 +1037,9 @@ void brcmf_set_mpc(struct brcmf_if *ifp, int mpc)
 	struct brcmf_pub *drvr = ifp->drvr;
 	s32 err = 0;
 
+	if (drvr->fw_self_configured)
+		return;
+
 	if (check_vif_up(ifp->vif)) {
 		err = brcmf_fil_iovar_int_set(ifp, "mpc", mpc);
 		if (err) {
@@ -1180,6 +1183,7 @@ int brcmf_cfg80211_del_iface(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
 	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
 	struct net_device *ndev = wdev->netdev;
+	struct brcmf_if *ifp;
 
 	if (ndev && ndev == cfg_to_ndev(cfg))
 		return -ENOTSUPP;
@@ -1189,12 +1193,13 @@ int brcmf_cfg80211_del_iface(struct wiphy *wiphy, struct wireless_dev *wdev)
 		return -EBUSY;
 
 	if (ndev) {
+		ifp = netdev_priv(ndev);
 		if (test_bit(BRCMF_SCAN_STATUS_BUSY, &cfg->scan_status) &&
-		    cfg->escan_info.ifp == netdev_priv(ndev))
-			brcmf_notify_escan_complete(cfg, netdev_priv(ndev),
-						    true, true);
+		    cfg->escan_info.ifp == ifp)
+			brcmf_notify_escan_complete(cfg, ifp, true, true);
 
-		brcmf_fil_iovar_int_set(netdev_priv(ndev), "mpc", 1);
+		if (!ifp->drvr->fw_self_configured)
+			brcmf_fil_iovar_int_set(ifp, "mpc", 1);
 	}
 
 	switch (wdev->iftype) {
@@ -3372,6 +3377,11 @@ brcmf_cfg80211_set_power_mgmt(struct wiphy *wiphy, struct net_device *ndev,
 		goto done;
 	}
 
+	if (drvr->fw_self_configured) {
+		brcmf_dbg(INFO, "power save configured by firmware\n");
+		goto done;
+	}
+
 	pm = enabled ? PM_FAST : PM_OFF;
 	/* Do not enable the power save after assoc if it is a p2p interface */
 	if (ifp->vif->wdev.iftype == NL80211_IFTYPE_P2P_CLIENT) {
@@ -4251,8 +4261,9 @@ static s32 brcmf_cfg80211_resume(struct wiphy *wiphy)
 		brcmf_config_wowl_pattern(ifp, "clr", NULL, 0, NULL, 0);
 		if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_WOWL_ARP_ND))
 			brcmf_configure_arp_nd_offload(ifp, true);
-		brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM,
-				      cfg->wowl.pre_pmmode);
+		if (!cfg->pub->fw_self_configured)
+			brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM,
+					      cfg->wowl.pre_pmmode);
 		cfg->wowl.active = false;
 		if (cfg->wowl.nd_enabled) {
 			brcmf_cfg80211_sched_scan_stop(cfg->wiphy, ifp->ndev, 0);
@@ -4277,8 +4288,11 @@ static void brcmf_configure_wowl(struct brcmf_cfg80211_info *cfg,
 
 	if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_WOWL_ARP_ND))
 		brcmf_configure_arp_nd_offload(ifp, false);
-	brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_PM, &cfg->wowl.pre_pmmode);
-	brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM, PM_MAX);
+	if (!cfg->pub->fw_self_configured) {
+		brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_PM,
+				      &cfg->wowl.pre_pmmode);
+		brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM, PM_MAX);
+	}
 
 	wowl_config = 0;
 	if (wowl->disconnect)
@@ -8072,12 +8086,14 @@ static s32 brcmf_config_dongle(struct brcmf_cfg80211_info *cfg)
 
 	brcmf_dongle_scantime(ifp);
 
-	power_mode = cfg->pwr_save ? PM_FAST : PM_OFF;
-	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM, power_mode);
-	if (err)
-		goto default_conf_out;
-	brcmf_dbg(INFO, "power save set to %s\n",
-		  (power_mode ? "enabled" : "disabled"));
+	if (!drvr->fw_self_configured) {
+		power_mode = cfg->pwr_save ? PM_FAST : PM_OFF;
+		err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_PM, power_mode);
+		if (err)
+			goto default_conf_out;
+		brcmf_dbg(INFO, "power save set to %s\n",
+			  (power_mode ? "enabled" : "disabled"));
+	}
 
 	err = brcmf_dongle_roam(ifp);
 	if (err)

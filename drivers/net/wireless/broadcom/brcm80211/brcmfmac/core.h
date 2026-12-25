@@ -147,6 +147,7 @@ struct brcmf_pub {
 
 	u32 feat_flags;
 	u32 chip_quirks;
+	bool fw_self_configured;	/* firmware configured itself at boot */
 
 	struct brcmf_rev_info revinfo;
 #ifdef DEBUG

@@ -8,6 +8,9 @@
 
 #include "debug.h"
 
+/* firmware error code when an iovar is not supported */
+#define BRCMF_FW_UNSUPPORTED			23
+
 /*******************************************************************************
  * Dongle command codes that are interpreted by firmware
  ******************************************************************************/
