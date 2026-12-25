@@ -3,6 +3,7 @@
  * Copyright (c) 2014 Broadcom Corporation
  */
 
+#include <linux/bitfield.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/firmware.h>
@@ -222,8 +223,10 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 						 BRCMF_PCIE_64_MB_INT_D2H7_DB1)
 
 #define BRCMF_PCIE_SHARED_VERSION_7		7
+#define BRCMF_PCIE_SHARED_VERSION_8		8
+#define BRCMF_PCIE_SHARED_VERSION_9		9
 #define BRCMF_PCIE_MIN_SHARED_VERSION		5
-#define BRCMF_PCIE_MAX_SHARED_VERSION		BRCMF_PCIE_SHARED_VERSION_7
+#define BRCMF_PCIE_MAX_SHARED_VERSION		BRCMF_PCIE_SHARED_VERSION_9
 #define BRCMF_PCIE_SHARED_VERSION_MASK		0x00FF
 #define BRCMF_PCIE_SHARED_DMA_INDEX		0x10000
 #define BRCMF_PCIE_SHARED_DMA_2B_IDX		0x100000
@@ -251,6 +254,7 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 #define BRCMF_SHARED_DMA_RINGUPD_ADDR_OFFSET	68
 #define BRCMF_SHARED_HOST_CAP_OFFSET		84
 #define BRCMF_SHARED_HOST_CAP2_OFFSET		112
+#define BRCMF_SHARED_HOST_CAP3_OFFSET		116
 
 #define BRCMF_RING_H2D_RING_COUNT_OFFSET	0
 #define BRCMF_RING_D2H_RING_COUNT_OFFSET	1
@@ -281,6 +285,15 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 #define BRCMF_H2D_HOST_DS_ACK			0x00000002
 #define BRCMF_H2D_HOST_D0_INFORM_IN_USE		0x00000008
 #define BRCMF_H2D_HOST_D0_INFORM		0x00000010
+
+#define BRCMF_H2D_DB_IDX			GENMASK(15, 0)
+#define BRCMF_H2D_DB_RING			GENMASK(23, 16)
+/*
+ * The high byte of a version 9 doorbell selects the index: 0xdd for the
+ * read index and 0xff for the write index.
+ */
+#define BRCMF_H2D_DB_RD_IDX			0xdd000000
+#define BRCMF_H2D_DB_WR_IDX			0xff000000
 
 #define BRCMF_PCIE_MBDATA_TIMEOUT		msecs_to_jiffies(2000)
 
@@ -397,7 +410,7 @@ struct brcmf_pcie_ringbuf {
 	u32 w_idx_addr;
 	u32 r_idx_addr;
 	struct brcmf_pciedev_info *devinfo;
-	u8 id;
+	u16 id;
 };
 
 /**
@@ -1242,6 +1255,40 @@ static void brcmf_pcie_release_irq(struct brcmf_pciedev_info *devinfo)
 }
 
 
+static bool brcmf_pcie_db_has_index(struct brcmf_pciedev_info *devinfo)
+{
+	return devinfo->shared.version >= BRCMF_PCIE_SHARED_VERSION_9 &&
+	       devinfo->dma_idx_sz;
+}
+
+static bool brcmf_pcie_is_d2h_ring(struct brcmf_pcie_ringbuf *ring)
+{
+	return ring->id >= BRCMF_NROF_H2D_COMMON_MSGRINGS &&
+	       ring->id < BRCMF_NROF_COMMON_MSGRINGS;
+}
+
+static void brcmf_pcie_ring_doorbell(struct brcmf_pciedev_info *devinfo,
+				     u32 value)
+{
+	u32 reg = BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_0;
+
+	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_DAR)
+		reg = BRCMF_PCIE_64_PCIE2REG_H2D_MAILBOX_0;
+
+	/* iowrite32() orders this after the index in host memory */
+	brcmf_pcie_write_pcie32(devinfo, reg, value);
+}
+
+static void brcmf_pcie_ring_index_doorbell(struct brcmf_pcie_ringbuf *ring,
+					   u32 type, u16 index)
+{
+	u32 value = type;
+
+	value |= FIELD_PREP(BRCMF_H2D_DB_RING, ring->id);
+	value |= FIELD_PREP(BRCMF_H2D_DB_IDX, index);
+	brcmf_pcie_ring_doorbell(ring->devinfo, value);
+}
+
 static int brcmf_pcie_ring_mb_write_rptr(void *ctx)
 {
 	struct brcmf_pcie_ringbuf *ring = (struct brcmf_pcie_ringbuf *)ctx;
@@ -1251,10 +1298,14 @@ static int brcmf_pcie_ring_mb_write_rptr(void *ctx)
 	if (devinfo->state != BRCMFMAC_PCIE_STATE_UP)
 		return -EIO;
 
-	brcmf_dbg(PCIE, "W r_ptr %d (%d), ring %d\n", commonring->r_ptr,
-		  commonring->w_ptr, ring->id);
+	brcmf_dbg(PCIE, "ring %u W r_ptr %u (w_ptr %u)\n", ring->id,
+		  commonring->r_ptr, commonring->w_ptr);
 
 	devinfo->write_ptr(devinfo, ring->r_idx_addr, commonring->r_ptr);
+
+	if (brcmf_pcie_db_has_index(devinfo) && brcmf_pcie_is_d2h_ring(ring))
+		brcmf_pcie_ring_index_doorbell(ring, BRCMF_H2D_DB_RD_IDX,
+					       commonring->r_ptr);
 
 	return 0;
 }
@@ -1269,8 +1320,8 @@ static int brcmf_pcie_ring_mb_write_wptr(void *ctx)
 	if (devinfo->state != BRCMFMAC_PCIE_STATE_UP)
 		return -EIO;
 
-	brcmf_dbg(PCIE, "W w_ptr %d (%d), ring %d\n", commonring->w_ptr,
-		  commonring->r_ptr, ring->id);
+	brcmf_dbg(PCIE, "ring %u W w_ptr %u (r_ptr %u)\n", ring->id,
+		  commonring->w_ptr, commonring->r_ptr);
 
 	devinfo->write_ptr(devinfo, ring->w_idx_addr, commonring->w_ptr);
 
@@ -1282,17 +1333,18 @@ static int brcmf_pcie_ring_mb_ring_bell(void *ctx)
 {
 	struct brcmf_pcie_ringbuf *ring = (struct brcmf_pcie_ringbuf *)ctx;
 	struct brcmf_pciedev_info *devinfo = ring->devinfo;
-	u32 reg;
 
 	if (devinfo->state != BRCMFMAC_PCIE_STATE_UP)
 		return -EIO;
 
-	brcmf_dbg(PCIE, "RING !\n");
-	reg = devinfo->shared.flags & BRCMF_PCIE_SHARED_DAR ?
-		BRCMF_PCIE_64_PCIE2REG_H2D_MAILBOX_0 :
-		BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_0;
-	/* Any arbitrary value will do, lets use 1 */
-	brcmf_pcie_write_pcie32(devinfo, reg, 1);
+	brcmf_dbg(PCIE, "ring %u ring bell\n", ring->id);
+	if (brcmf_pcie_db_has_index(devinfo)) {
+		brcmf_pcie_ring_index_doorbell(ring, BRCMF_H2D_DB_WR_IDX,
+					       ring->commonring.w_ptr);
+	} else {
+		/* Any arbitrary value will do, lets use 1 */
+		brcmf_pcie_ring_doorbell(devinfo, 1);
+	}
 
 	return 0;
 }
@@ -1309,8 +1361,8 @@ static int brcmf_pcie_ring_mb_update_rptr(void *ctx)
 
 	commonring->r_ptr = devinfo->read_ptr(devinfo, ring->r_idx_addr);
 
-	brcmf_dbg(PCIE, "R r_ptr %d (%d), ring %d\n", commonring->r_ptr,
-		  commonring->w_ptr, ring->id);
+	brcmf_dbg(PCIE, "ring %u R r_ptr %u (w_ptr %u)\n", ring->id,
+		  commonring->r_ptr, commonring->w_ptr);
 
 	return 0;
 }
@@ -1327,8 +1379,8 @@ static int brcmf_pcie_ring_mb_update_wptr(void *ctx)
 
 	commonring->w_ptr = devinfo->read_ptr(devinfo, ring->w_idx_addr);
 
-	brcmf_dbg(PCIE, "R w_ptr %d (%d), ring %d\n", commonring->w_ptr,
-		  commonring->r_ptr, ring->id);
+	brcmf_dbg(PCIE, "ring %u R w_ptr %u (r_ptr %u)\n", ring->id,
+		  commonring->w_ptr, commonring->r_ptr);
 
 	return 0;
 }
@@ -1476,7 +1528,15 @@ static int brcmf_pcie_init_ringbuffers(struct brcmf_pciedev_info *devinfo)
 		max_completionrings = BRCMF_NROF_D2H_COMMON_MSGRINGS;
 	}
 	if (max_flowrings > 512) {
-		brcmf_err(bus, "invalid max_flowrings(%d)\n", max_flowrings);
+		brcmf_err(bus, "invalid max_flowrings(%u)\n", max_flowrings);
+		return -EIO;
+	}
+
+	if (brcmf_pcie_db_has_index(devinfo) &&
+	    max_flowrings + BRCMF_NROF_COMMON_MSGRINGS - 1 >
+	    FIELD_MAX(BRCMF_H2D_DB_RING)) {
+		brcmf_err(bus, "too many flowrings for the doorbell (%u)\n",
+			  max_flowrings);
 		return -EIO;
 	}
 
@@ -1585,7 +1645,7 @@ static int brcmf_pcie_init_ringbuffers(struct brcmf_pciedev_info *devinfo)
 	for (i = 0; i < max_flowrings; i++) {
 		ring = &rings[i];
 		ring->devinfo = devinfo;
-		ring->id = i + BRCMF_H2D_MSGRING_FLOWRING_IDSTART;
+		ring->id = i + BRCMF_NROF_COMMON_MSGRINGS;
 		brcmf_commonring_register_cb(&ring->commonring,
 					     brcmf_pcie_ring_mb_ring_bell,
 					     brcmf_pcie_ring_mb_update_rptr,
@@ -1912,6 +1972,9 @@ brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
 		brcmf_pcie_write_tcm32(devinfo, sharedram_addr +
 				       BRCMF_SHARED_HOST_CAP2_OFFSET, 0);
 	}
+	if (shared->version >= BRCMF_PCIE_SHARED_VERSION_8)
+		brcmf_pcie_write_tcm32(devinfo, sharedram_addr +
+				       BRCMF_SHARED_HOST_CAP3_OFFSET, 0);
 
 	brcmf_dbg(PCIE, "max rx buf post %d, rx dataoffset %d\n",
 		  shared->max_rxbufpost, shared->rx_dataoffset);
