@@ -257,6 +257,9 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 #define BRCMF_SHARED_HOST_CAP2_OFFSET		112
 #define BRCMF_SHARED_HOST_CAP3_OFFSET		116
 
+#define BRCMF_CHIPCREG_POWERCONTROL		0x1e8
+#define BRCMF_POWERCONTROL_REQ_ALL_DOMAINS	GENMASK(14, 8)
+
 #define BRCMF_RING_H2D_RING_COUNT_OFFSET	0
 #define BRCMF_RING_D2H_RING_COUNT_OFFSET	1
 #define BRCMF_RING_H2D_RING_MEM_OFFSET		4
@@ -284,6 +287,7 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 
 #define BRCMF_H2D_HOST_D3_INFORM		0x00000001
 #define BRCMF_H2D_HOST_DS_ACK			0x00000002
+#define BRCMF_H2D_HOST_DS_NAK			0x00000004
 #define BRCMF_H2D_HOST_D0_INFORM_IN_USE		0x00000008
 #define BRCMF_H2D_HOST_D0_INFORM		0x00000010
 
@@ -538,6 +542,11 @@ brcmf_pcie_use_pcie2_bar0_window(struct brcmf_pciedev_info *devinfo)
 
 	core = brcmf_chip_get_core(devinfo->ci, BCMA_CORE_PCIE2);
 	return core && core->rev >= 64;
+}
+
+static bool brcmf_pcie_is_4390(const struct pci_dev *pdev)
+{
+	return pdev->device == BRCM_PCIE_4390_DEVICE_ID;
 }
 
 static u32
@@ -1004,8 +1013,13 @@ static void brcmf_pcie_handle_mb_data(struct brcmf_pciedev_info *devinfo,
 	brcmf_dbg(PCIE, "D2H_MB_DATA: 0x%04x\n", dtoh_mb_data);
 	if (dtoh_mb_data & BRCMF_D2H_DEV_DS_ENTER_REQ)  {
 		brcmf_dbg(PCIE, "D2H_MB_DATA: DEEP SLEEP REQ\n");
-		brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_DS_ACK);
-		brcmf_dbg(PCIE, "D2H_MB_DATA: sent DEEP SLEEP ACK\n");
+		if (brcmf_pcie_is_4390(devinfo->pdev)) {
+			brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_DS_NAK);
+			brcmf_dbg(PCIE, "D2H_MB_DATA: sent DEEP SLEEP NAK\n");
+		} else {
+			brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_DS_ACK);
+			brcmf_dbg(PCIE, "D2H_MB_DATA: sent DEEP SLEEP ACK\n");
+		}
 	}
 	if (dtoh_mb_data & BRCMF_D2H_DEV_DS_EXIT_NOTE)
 		brcmf_dbg(PCIE, "D2H_MB_DATA: DEEP SLEEP EXIT\n");
@@ -1746,15 +1760,33 @@ static void brcmf_pcie_down(struct device *dev)
 	brcmf_pcie_fwcon_timer(devinfo, false);
 }
 
+/* the BCM4390 firmware turns domains off during voltage changes */
+static void brcmf_pcie_request_power_domains(struct brcmf_pciedev_info *devinfo)
+{
+	u32 val;
+
+	if (!brcmf_pcie_is_4390(devinfo->pdev))
+		return;
+
+	/* request all power domains through the power control bitfield */
+	brcmf_pcie_select_core(devinfo, BCMA_CORE_CHIPCOMMON);
+	val = brcmf_pcie_read_reg32(devinfo, BRCMF_CHIPCREG_POWERCONTROL);
+	brcmf_pcie_write_reg32(devinfo, BRCMF_CHIPCREG_POWERCONTROL,
+			       val | BRCMF_POWERCONTROL_REQ_ALL_DOMAINS);
+	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
+}
+
 static int brcmf_pcie_preinit(struct device *dev)
 {
 	struct brcmf_bus *bus_if = dev_get_drvdata(dev);
 	struct brcmf_pciedev *buspub = bus_if->bus_priv.pcie;
+	struct brcmf_pciedev_info *devinfo = buspub->devinfo;
 
 	brcmf_dbg(PCIE, "Enter\n");
 
-	brcmf_pcie_intr_enable(buspub->devinfo);
-	brcmf_pcie_hostready(buspub->devinfo);
+	brcmf_pcie_request_power_domains(devinfo);
+	brcmf_pcie_intr_enable(devinfo);
+	brcmf_pcie_hostready(devinfo);
 
 	return 0;
 }
@@ -2362,7 +2394,7 @@ static int brcmf_pcie_get_resource(struct brcmf_pciedev_info *devinfo)
 
 	pci_set_master(pdev);
 
-	if (pdev->device == BRCM_PCIE_4390_DEVICE_ID) {
+	if (brcmf_pcie_is_4390(pdev)) {
 		err = pci_reset_function_locked(pdev);
 		if (err) {
 			brcmf_err(bus, "function reset failed err=%d\n", err);
@@ -3328,6 +3360,7 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 
 		/* the BAR1 window does not survive the link going down */
 		brcmf_pcie_init_tcm_window(devinfo);
+		brcmf_pcie_request_power_domains(devinfo);
 		devinfo->state = BRCMFMAC_PCIE_STATE_UP;
 		if (brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_D0_INFORM))
 			goto cleanup;
