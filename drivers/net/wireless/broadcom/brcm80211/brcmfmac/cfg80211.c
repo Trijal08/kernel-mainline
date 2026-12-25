@@ -8231,7 +8231,7 @@ int brcmf_cfg80211_wait_vif_event(struct brcmf_cfg80211_info *cfg,
 				  vif_event_equals(event, action), timeout);
 }
 
-static bool brmcf_use_iso3166_ccode_fallback(struct brcmf_pub *drvr)
+static bool brcmf_use_iso3166_ccode_fallback(struct brcmf_pub *drvr)
 {
 	if (drvr->settings->trivial_ccode_map)
 		return true;
@@ -8265,7 +8265,7 @@ static s32 brcmf_translate_country_code(struct brcmf_pub *drvr, char alpha2[2],
 
 	country_codes = drvr->settings->country_codes;
 	if (!country_codes) {
-		if (brmcf_use_iso3166_ccode_fallback(drvr)) {
+		if (brcmf_use_iso3166_ccode_fallback(drvr)) {
 			brcmf_dbg(TRACE, "No country codes configured for device, using ISO3166 code and 0 rev\n");
 			memset(ccreq, 0, sizeof(*ccreq));
 			ccreq->country_abbrev[0] = alpha2[0];
