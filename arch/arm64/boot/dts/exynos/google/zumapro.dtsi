@@ -21,6 +21,7 @@
 		pinctrl1 = &pinctrl_gpio_custom_alive;
 		pinctrl2 = &pinctrl_far_alive;
 		pinctrl8 = &pinctrl_peric0;
+		pinctrl9 = &pinctrl_peric1;
 	};
 
 	ext_24_5m: clock-1 {
@@ -354,6 +355,31 @@
 
 				status = "disabled";
 			};
+		};
+
+		cmu_peric1: clock-controller@10c00000 {
+			compatible = "google,zumapro-cmu-peric1";
+			reg = <0x10c00000 0x10000>;
+			#clock-cells = <1>;
+			clocks = <&ext_24_5m>,
+				 <&cmu_top CLK_DOUT_CMU_PERIC1_NOC>,
+				 <&cmu_top CLK_DOUT_CMU_PERIC1_IP>;
+			clock-names = "oscclk", "bus", "ip";
+			samsung,sysreg = <&sysreg_peric1>;
+		};
+
+		sysreg_peric1: syscon@10c20000 {
+			compatible = "google,zumapro-peric1-sysreg", "syscon";
+			reg = <0x10c20000 0x10000>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_SYSREG_PERIC1_PCLK>;
+		};
+
+		pinctrl_peric1: pinctrl@10c40000 {
+			compatible = "google,zumapro-pinctrl";
+			reg = <0x10c40000 0x00001000>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_GPIO_PERIC1_PCLK>;
+			clock-names = "pclk";
+			interrupts = <GIC_SPI 649 IRQ_TYPE_LEVEL_HIGH 0>;
 		};
 
 		pinctrl_gpio_custom_alive: pinctrl@15060000 {
