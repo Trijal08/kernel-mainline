@@ -398,9 +398,20 @@ void brcmf_feat_attach(struct brcmf_pub *drvr)
 	struct brcmf_pno_macaddr_le pfn_mac;
 	struct brcmf_gscan_config gscan_cfg;
 	u32 wowl_cap;
+	u32 monitor;
 	s32 err;
 
 	brcmf_feat_firmware_capabilities(ifp);
+
+	/* newer firmware only reports the monitor format when asked */
+	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MONITOR) &&
+	    !brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MONITOR_FMT_RADIOTAP) &&
+	    !brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MONITOR_FMT_HW_RX_HDR) &&
+	    !brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_MONITOR, &monitor) &&
+	    !(monitor & BRCMF_MONITOR_HOST_RADIOTAP)) {
+		brcmf_dbg(INFO, "enabling feature: MONITOR_FMT_RADIOTAP\n");
+		ifp->drvr->feat_flags |= BIT(BRCMF_FEAT_MONITOR_FMT_RADIOTAP);
+	}
 	memset(&gscan_cfg, 0, sizeof(gscan_cfg));
 	if (drvr->bus_if->chip != BRCM_CC_43430_CHIP_ID &&
 	    drvr->bus_if->chip != BRCM_CC_4345_CHIP_ID &&

@@ -56,6 +56,8 @@
 #define BRCMF_C_GET_REVINFO			98
 #define BRCMF_C_GET_MONITOR			107
 #define BRCMF_C_SET_MONITOR			108
+/* in the reply to BRCMF_C_GET_MONITOR: host has to add the radiotap header */
+#define BRCMF_MONITOR_HOST_RADIOTAP		BIT(31)
 #define BRCMF_C_GET_CURR_RATESET		114
 #define BRCMF_C_GET_AP				117
 #define BRCMF_C_SET_AP				118
