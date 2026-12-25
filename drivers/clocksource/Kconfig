@@ -469,6 +469,16 @@ config CLKSRC_EXYNOS_MCT
 	help
 	  Support for Multi Core Timer controller on Exynos SoCs.
 
+config CLKSRC_EXYNOS_MCT_V3
+	bool "Exynos multi core timer v3 driver" if COMPILE_TEST
+	depends on ARM64
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	default ARCH_EXYNOS
+	help
+	  Support for version 3 of the Multi Core Timer, which is in the
+	  Google Tensor G4. It wakes up the CPUs from idle states in which
+	  the timers of the CPUs stop.
+
 config CLKSRC_SAMSUNG_PWM
 	bool "PWM timer driver for Samsung S3C, S5P" if COMPILE_TEST
 	depends on HAS_IOMEM
