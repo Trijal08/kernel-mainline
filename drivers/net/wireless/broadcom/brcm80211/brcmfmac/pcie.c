@@ -121,6 +121,7 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
 };
 
 #define BRCMF_PCIE_FW_UP_TIMEOUT		5000 /* msec */
+#define BRCMF_PCIE_FW_UP_POLL_MS		50 /* msec */
 
 #define BRCMF_PCIE_REG_MAP_SIZE			(32 * 1024)
 
@@ -2176,6 +2177,57 @@ static void brcmf_pcie_init_tcm_window(struct brcmf_pciedev_info *devinfo)
 		  ramend);
 }
 
+static bool brcmf_pcie_is_ram_range(struct brcmf_pciedev_info *devinfo,
+				    u32 addr, u32 len)
+{
+	u32 offset;
+
+	if (addr < devinfo->ci->rambase)
+		return false;
+
+	offset = addr - devinfo->ci->rambase;
+
+	return offset < devinfo->ci->ramsize &&
+	       len <= devinfo->ci->ramsize - offset;
+}
+
+/* Newer firmware publishes a structure without ring info first */
+static bool brcmf_pcie_shared_ready(struct brcmf_pciedev_info *devinfo,
+				    u32 sharedram_addr)
+{
+	u32 addr;
+	u32 flags;
+	u32 size;
+
+	if (!brcmf_pcie_is_ram_range(devinfo, sharedram_addr, sizeof(flags)))
+		return false;
+
+	flags = brcmf_pcie_read_tcm32(devinfo, sharedram_addr);
+	switch (flags & BRCMF_PCIE_SHARED_VERSION_MASK) {
+	case 5:
+		size = BRCMF_SHARED_RING_INFO_ADDR_OFFSET + sizeof(u32);
+		break;
+	case 6:
+	case 7:
+		size = BRCMF_SHARED_HOST_CAP2_OFFSET + sizeof(u32);
+		break;
+	case 8:
+	case 9:
+		size = BRCMF_SHARED_HOST_CAP3_OFFSET + sizeof(u32);
+		break;
+	default:
+		return false;
+	}
+	if (!brcmf_pcie_is_ram_range(devinfo, sharedram_addr, size))
+		return false;
+
+	addr = sharedram_addr + BRCMF_SHARED_RING_INFO_ADDR_OFFSET;
+	addr = brcmf_pcie_read_tcm32(devinfo, addr);
+
+	return brcmf_pcie_is_ram_range(devinfo, addr,
+				       sizeof(struct brcmf_pcie_dhi_ringinfo));
+}
+
 static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
 					const struct firmware *fw,
 					const struct firmware *fwsig,
@@ -2251,9 +2303,15 @@ static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
 
 	brcmf_dbg(PCIE, "Wait for FW init\n");
 	sharedram_addr = sharedram_addr_written;
-	loop_counter = BRCMF_PCIE_FW_UP_TIMEOUT / 50;
-	while ((sharedram_addr == sharedram_addr_written) && (loop_counter)) {
-		msleep(50);
+	/*
+	 * Re-read the address marker at ramsize - 4 on every iteration: the
+	 * firmware updates it when it publishes the shared structure.
+	 */
+	loop_counter = BRCMF_PCIE_FW_UP_TIMEOUT / BRCMF_PCIE_FW_UP_POLL_MS;
+	while (loop_counter &&
+	       (sharedram_addr == sharedram_addr_written ||
+		!brcmf_pcie_shared_ready(devinfo, sharedram_addr))) {
+		msleep(BRCMF_PCIE_FW_UP_POLL_MS);
 		sharedram_addr = brcmf_pcie_read_ram32(devinfo,
 						       devinfo->ci->ramsize -
 						       4);
@@ -2264,9 +2322,14 @@ static int brcmf_pcie_download_fw_nvram(struct brcmf_pciedev_info *devinfo,
 		err = -ENODEV;
 		goto fail;
 	}
-	if (sharedram_addr < devinfo->ci->rambase ||
-	    sharedram_addr >= devinfo->ci->rambase + devinfo->ci->ramsize) {
+	if (!brcmf_pcie_is_ram_range(devinfo, sharedram_addr, sizeof(u32))) {
 		brcmf_err(bus, "Invalid shared RAM address 0x%08x\n",
+			  sharedram_addr);
+		err = -ENODEV;
+		goto fail;
+	}
+	if (!brcmf_pcie_shared_ready(devinfo, sharedram_addr)) {
+		brcmf_err(bus, "Shared structure at 0x%08x has no ring info\n",
 			  sharedram_addr);
 		err = -ENODEV;
 		goto fail;
