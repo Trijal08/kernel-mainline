@@ -24,6 +24,7 @@ brcmfmac-objs += \
 		feature.o \
 		btcoex.o \
 		ftm.o \
+		nan.o \
 		vendor.o \
 		pno.o \
 		interface_create.o \
