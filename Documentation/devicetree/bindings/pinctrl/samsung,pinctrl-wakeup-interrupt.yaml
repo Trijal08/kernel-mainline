@@ -30,6 +30,7 @@ properties:
   compatible:
     oneOf:
       - enum:
+          - google,gs301-wakeup-eint
           - samsung,s3c64xx-wakeup-eint
           - samsung,s5pv210-wakeup-eint
           - samsung,exynos4210-wakeup-eint
@@ -56,6 +57,9 @@ properties:
               - samsung,exynosautov9-wakeup-eint
           - const: samsung,exynos850-wakeup-eint
           - const: samsung,exynos7-wakeup-eint
+      - items:
+          - const: google,gs401-wakeup-eint
+          - const: google,gs301-wakeup-eint
 
   interrupts:
     description:
@@ -109,6 +113,7 @@ allOf:
         compatible:
           contains:
             enum:
+              - google,gs301-wakeup-eint
               - samsung,exynos850-wakeup-eint
               - samsung,exynosautov920-wakeup-eint
     then:
