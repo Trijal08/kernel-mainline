@@ -51,7 +51,9 @@
 #define MSGBUF_TYPE_D2H_MAILBOX_DATA		0x24
 
 #define NR_TX_PKTIDS				2048
-#define NR_RX_PKTIDS				2048
+/* control and event messages get 1024 ids, received data up to 8192 */
+#define NR_RX_CTRL_PKTIDS			1024
+#define NR_RXDATA_PKTIDS_MAX			8192
 
 #define BRCMF_IOCTL_REQ_PKTID			0xFFFE
 
@@ -279,6 +281,7 @@ struct brcmf_msgbuf {
 
 	struct brcmf_msgbuf_pktids *tx_pktids;
 	struct brcmf_msgbuf_pktids *rx_pktids;
+	struct brcmf_msgbuf_pktids *rxdata_pktids;
 	struct brcmf_flowring *flow;
 
 	struct workqueue_struct *txflow_wq;
@@ -316,13 +319,13 @@ brcmf_msgbuf_init_pktids(u32 nr_array_entries,
 	struct brcmf_msgbuf_pktid *array;
 	struct brcmf_msgbuf_pktids *pktids;
 
-	array = kzalloc_objs(*array, nr_array_entries);
+	array = kvcalloc(nr_array_entries, sizeof(*array), GFP_KERNEL);
 	if (!array)
 		return NULL;
 
 	pktids = kzalloc_obj(*pktids);
 	if (!pktids) {
-		kfree(array);
+		kvfree(array);
 		return NULL;
 	}
 	pktids->array = array;
@@ -356,8 +359,9 @@ brcmf_msgbuf_alloc_pktid(struct device *dev,
 	count = 0;
 	do {
 		(*idx)++;
+		/* the firmware takes packet id 0 for an invalid one */
 		if (*idx == pktids->array_size)
-			*idx = 0;
+			*idx = 1;
 		if (array[*idx].allocated.counter == 0)
 			if (atomic_cmpxchg(&array[*idx].allocated, 0, 1) == 0)
 				break;
@@ -429,7 +433,7 @@ brcmf_msgbuf_release_array(struct device *dev,
 		count++;
 	} while (count < pktids->array_size);
 
-	kfree(array);
+	kvfree(array);
 	kfree(pktids);
 }
 
@@ -439,6 +443,9 @@ static void brcmf_msgbuf_release_pktids(struct brcmf_msgbuf *msgbuf)
 	if (msgbuf->rx_pktids)
 		brcmf_msgbuf_release_array(msgbuf->drvr->bus_if->dev,
 					   msgbuf->rx_pktids);
+	if (msgbuf->rxdata_pktids)
+		brcmf_msgbuf_release_array(msgbuf->drvr->bus_if->dev,
+					   msgbuf->rxdata_pktids);
 	if (msgbuf->tx_pktids)
 		brcmf_msgbuf_release_array(msgbuf->drvr->bus_if->dev,
 					   msgbuf->tx_pktids);
@@ -1008,7 +1015,7 @@ static u32 brcmf_msgbuf_rxbuf_data_post(struct brcmf_msgbuf *msgbuf, u32 count)
 
 		pktlen = skb->len;
 		if (brcmf_msgbuf_alloc_pktid(msgbuf->drvr->bus_if->dev,
-					     msgbuf->rx_pktids, skb, 0,
+					     msgbuf->rxdata_pktids, skb, 0,
 					     &physaddr, &pktid)) {
 			dev_kfree_skb_any(skb);
 			bphy_err(drvr, "No PKTID available !!\n");
@@ -1070,9 +1077,12 @@ brcmf_msgbuf_rxbuf_data_fill(struct brcmf_msgbuf *msgbuf)
 static void
 brcmf_msgbuf_update_rxbufpost_count(struct brcmf_msgbuf *msgbuf, u16 rxcnt)
 {
+	/* keep the threshold within the pool so a small pool still refills */
+	u32 threshold = min(msgbuf->max_rxbufpost,
+			    BRCMF_MSGBUF_RXBUFPOST_THRESHOLD);
+
 	msgbuf->rxbufpost -= rxcnt;
-	if (msgbuf->rxbufpost <= (msgbuf->max_rxbufpost -
-				  BRCMF_MSGBUF_RXBUFPOST_THRESHOLD))
+	if (msgbuf->rxbufpost <= msgbuf->max_rxbufpost - threshold)
 		brcmf_msgbuf_rxbuf_data_fill(msgbuf);
 }
 
@@ -1226,8 +1236,6 @@ brcmf_msgbuf_process_rx_complete(struct brcmf_msgbuf *msgbuf, void *buf)
 	u32 idx;
 	struct brcmf_if *ifp;
 
-	brcmf_msgbuf_update_rxbufpost_count(msgbuf, 1);
-
 	rx_complete = (struct msgbuf_rx_complete *)buf;
 	data_offset = le16_to_cpu(rx_complete->data_offset);
 	buflen = le16_to_cpu(rx_complete->data_len);
@@ -1235,7 +1243,8 @@ brcmf_msgbuf_process_rx_complete(struct brcmf_msgbuf *msgbuf, void *buf)
 	flags = le16_to_cpu(rx_complete->flags);
 
 	skb = brcmf_msgbuf_get_pktid(msgbuf->drvr->bus_if->dev,
-				     msgbuf->rx_pktids, idx);
+				     msgbuf->rxdata_pktids, idx);
+	brcmf_msgbuf_update_rxbufpost_count(msgbuf, 1);
 	if (!skb)
 		return;
 
@@ -1717,7 +1726,8 @@ int brcmf_proto_msgbuf_attach(struct brcmf_pub *drvr)
 		goto fail;
 
 	msgbuf->rx_dataoffset = if_msgbuf->rx_dataoffset;
-	msgbuf->max_rxbufpost = if_msgbuf->max_rxbufpost;
+	msgbuf->max_rxbufpost = min(if_msgbuf->max_rxbufpost,
+				    NR_RXDATA_PKTIDS_MAX - 1);
 
 	msgbuf->max_ioctlrespbuf = BRCMF_MSGBUF_MAX_IOCTLRESPBUF_POST;
 	msgbuf->max_eventbuf = BRCMF_MSGBUF_MAX_EVENTBUF_POST;
@@ -1726,9 +1736,15 @@ int brcmf_proto_msgbuf_attach(struct brcmf_pub *drvr)
 						     DMA_TO_DEVICE);
 	if (!msgbuf->tx_pktids)
 		goto fail;
-	msgbuf->rx_pktids = brcmf_msgbuf_init_pktids(NR_RX_PKTIDS,
+	msgbuf->rx_pktids = brcmf_msgbuf_init_pktids(NR_RX_CTRL_PKTIDS,
 						     DMA_BIDIRECTIONAL);
 	if (!msgbuf->rx_pktids)
+		goto fail;
+
+	msgbuf->rxdata_pktids =
+		brcmf_msgbuf_init_pktids(msgbuf->max_rxbufpost + 1,
+					 DMA_FROM_DEVICE);
+	if (!msgbuf->rxdata_pktids)
 		goto fail;
 
 	msgbuf->flow = brcmf_flowring_attach(drvr->bus_if->dev,
