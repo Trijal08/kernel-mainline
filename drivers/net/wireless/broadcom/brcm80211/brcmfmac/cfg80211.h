@@ -46,7 +46,9 @@
  * problematic on some systems and should be avoided.
  */
 #define BRCMF_ESCAN_BUF_SIZE		65000
-#define BRCMF_ESCAN_TIMER_INTERVAL_MS	10000	/* E-Scan timeout */
+/* the firmware retries a scan every second while it is busy */
+#define BRCMF_ESCAN_TIMER_INTERVAL_MS	14000
+#define BRCMF_ESCAN_TIMER_INTERVAL_6G_MS	6000
 
 #define WL_ESCAN_ACTION_START		1
 #define WL_ESCAN_ACTION_CONTINUE	2

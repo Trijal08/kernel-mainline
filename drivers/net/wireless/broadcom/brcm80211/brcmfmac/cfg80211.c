@@ -1215,6 +1215,16 @@ brcmf_do_escan(struct brcmf_if *ifp, struct cfg80211_scan_request *request)
 	return err;
 }
 
+static unsigned int brcmf_escan_timeout_ms(struct brcmf_cfg80211_info *cfg)
+{
+	unsigned int timeout = BRCMF_ESCAN_TIMER_INTERVAL_MS;
+
+	if (cfg_to_wiphy(cfg)->bands[NL80211_BAND_6GHZ])
+		timeout += BRCMF_ESCAN_TIMER_INTERVAL_6G_MS;
+
+	return timeout;
+}
+
 static s32
 brcmf_cfg80211_scan(struct wiphy *wiphy, struct cfg80211_scan_request *request)
 {
@@ -1273,7 +1283,7 @@ brcmf_cfg80211_scan(struct wiphy *wiphy, struct cfg80211_scan_request *request)
 
 	/* Arm scan timeout timer */
 	mod_timer(&cfg->escan_timeout,
-		  jiffies + msecs_to_jiffies(BRCMF_ESCAN_TIMER_INTERVAL_MS));
+		  jiffies + msecs_to_jiffies(brcmf_escan_timeout_ms(cfg)));
 
 	return 0;
 
