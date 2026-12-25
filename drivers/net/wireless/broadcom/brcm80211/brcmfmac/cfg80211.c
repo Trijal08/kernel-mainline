@@ -2546,6 +2546,82 @@ static int brcmf_join_v3(struct brcmf_if *ifp,
 	return err;
 }
 
+/* 802.11be permits multi-link only with SAE H2E, OWE or 802.1X */
+static bool brcmf_mlo_allowed(struct cfg80211_connect_params *params)
+{
+	if (!(params->flags & CONNECT_REQ_MLO_SUPPORT))
+		return false;
+
+	if (!params->crypto.n_akm_suites)
+		return true;
+
+	switch (params->crypto.akm_suites[0]) {
+	case WLAN_AKM_SUITE_SAE:
+	case WLAN_AKM_SUITE_FT_OVER_SAE:
+		return params->crypto.sae_pwe != NL80211_SAE_PWE_HUNT_AND_PECK;
+	case WLAN_AKM_SUITE_OWE:
+	case WLAN_AKM_SUITE_8021X:
+	case WLAN_AKM_SUITE_8021X_SHA256:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* the firmware uses a single link without the addresses */
+static int brcmf_mlo_config(struct brcmf_cfg80211_info *cfg,
+			    struct brcmf_if *ifp, bool enable)
+{
+	struct brcmf_mlo_config_le *mlo;
+	u8 links = cfg->mlo_max_links;
+	size_t len;
+	int err;
+	int i;
+
+	if (!links)
+		return 0;
+
+	len = sizeof(*mlo) + links * sizeof(mlo->link_config[0]);
+	mlo = kzalloc(len, GFP_KERNEL);
+	if (!mlo)
+		return -ENOMEM;
+
+	mlo->version = cpu_to_le16(BRCMF_MLO_CONFIG_VER_1);
+	mlo->length = cpu_to_le16(len);
+
+	if (!enable) {
+		mlo->num_links = 0;
+		mlo->mode = BRCMF_MLO_MODE_INVALID;
+	} else {
+		mlo->num_links = links;
+		mlo->mode = BRCMF_MLO_MODE_AUTO;
+		memcpy(mlo->mld_addr, ifp->ndev->dev_addr, ETH_ALEN);
+
+		for (i = 0; i < links; i++) {
+			u8 *addr = mlo->link_config[i].link_addr;
+
+			memcpy(addr, mlo->mld_addr, ETH_ALEN);
+			/* one link shares the MLD address, the rest count up */
+			if (links > 1)
+				addr[ETH_ALEN - 1] =
+					(mlo->mld_addr[ETH_ALEN - 1] + i + 1) %
+					256;
+		}
+	}
+
+	err = brcmf_fil_xtlv_data_set(ifp, "mlo", BRCMF_MLO_CMD_CONFIG,
+				      mlo, len);
+	if (err)
+		brcmf_dbg(CONN, "MLO config (%s) failed: %d\n",
+			  enable ? "on" : "off", err);
+	else
+		brcmf_dbg(CONN, "MLO config: mode %u, %u link(s)\n",
+			  mlo->mode, mlo->num_links);
+
+	kfree(mlo);
+	return err;
+}
+
 /* the firmware keeps this setting for later connections */
 static void brcmf_eht_config(struct brcmf_cfg80211_info *cfg,
 			     struct brcmf_if *ifp, bool enable)
@@ -2648,6 +2724,7 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	/* the firmware builds the association from these */
 	eht = !(sme->flags & ASSOC_REQ_DISABLE_EHT);
 	brcmf_eht_config(cfg, ifp, eht);
+	brcmf_mlo_config(cfg, ifp, eht && brcmf_mlo_allowed(sme));
 
 	if (chan) {
 		cfg->channel =
@@ -2859,6 +2936,9 @@ brcmf_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 				     &scbval, sizeof(scbval));
 	if (err)
 		bphy_err(drvr, "error (%d)\n", err);
+
+	/* the firmware only takes this without an association */
+	brcmf_mlo_config(cfg, ifp, false);
 
 	brcmf_dbg(TRACE, "Exit\n");
 	return err;
@@ -8056,6 +8136,7 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 	u32 txbf_bfr_cap = 0;
 	u8 he_enable = 0;
 	u8 eht_enable = 0;
+	struct brcmf_mlo_cap_le mlo_cap;
 	u32 ldpc_cap = 0;
 	u32 stbc_rx = 0;
 	u32 stbc_tx = 0;
@@ -8071,6 +8152,11 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 					    &eht_enable))
 			eht_enable = 0;
 		cfg->eht = eht_enable != 0;
+
+		if (eht_enable &&
+		    !brcmf_fil_xtlv_data_get(ifp, "mlo", BRCMF_MLO_CMD_CAP,
+					     &mlo_cap, sizeof(mlo_cap)))
+			cfg->mlo_max_links = mlo_cap.max_mlo_links;
 	}
 	err = brcmf_fil_iovar_int_get(ifp, "nmode", &nmode);
 	if (err)
@@ -8078,10 +8164,10 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 	else
 		brcmf_get_bwcap(ifp, bw_cap, he_enable);
 	brcmf_dbg(INFO,
-		  "nmode=%d, vhtmode=%d, bw_cap=(%d, %d, %d), he=%d, eht=%d\n",
+		  "nmode=%d, vhtmode=%d, bw_cap=(%d, %d, %d), he=%d, eht=%d, mlo_links=%u\n",
 		  nmode, vhtmode, bw_cap[NL80211_BAND_2GHZ],
 		  bw_cap[NL80211_BAND_5GHZ], bw_cap[NL80211_BAND_6GHZ],
-		  he_enable, eht_enable);
+		  he_enable, eht_enable, cfg->mlo_max_links);
 
 	err = brcmf_fil_iovar_int_get(ifp, "rxchain", &rxchain);
 	if (err) {
