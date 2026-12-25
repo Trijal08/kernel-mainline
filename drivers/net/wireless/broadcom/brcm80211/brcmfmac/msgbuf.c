@@ -1518,6 +1518,9 @@ int brcmf_proto_msgbuf_rx_trigger(struct device *dev)
 			brcmf_msgbuf_schedule_txdata(msgbuf, flowid, true);
 	}
 
+	/* without buffers the firmware sends no completions that post more */
+	brcmf_msgbuf_rxbuf_data_fill(msgbuf);
+
 	return 0;
 }
 
