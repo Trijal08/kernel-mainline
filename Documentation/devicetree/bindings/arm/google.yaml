@@ -14,8 +14,10 @@ description: |
   devices.
 
   Currently upstream this is devices using gs101 SoC which is found in Pixel
-  6, Pixel 6 Pro and Pixel 6a and Laguna SoC canonically referred to as lga
-  found in Pixel 10, Pixel 10 Pro and Pixel 10 Pro XL.
+  6, Pixel 6 Pro and Pixel 6a, zumapro SoC which is found in Pixel 9, Pixel 9
+  Pro, Pixel 9 Pro XL, Pixel 9 Pro Fold and Pixel 9a, and Laguna SoC
+  canonically referred to as lga found in Pixel 10, Pixel 10 Pro and Pixel 10
+  Pro XL.
 
 properties:
   $nodename:
@@ -29,6 +31,19 @@ properties:
               - google,gs101-oriole
               - google,gs101-raven
           - const: google,gs101
+
+      # Google Tensor G4 AKA zumapro SoC and boards
+      - description:
+          Google Pixel 9, 9 Pro, 9 Pro XL, 9 Pro Fold, 9a (Tokay, Caiman,
+          Komodo, Comet, Tegu).
+        items:
+          - enum:
+              - google,zumapro-caiman
+              - google,zumapro-comet
+              - google,zumapro-komodo
+              - google,zumapro-tegu
+              - google,zumapro-tokay
+          - const: google,zumapro
 
       # Google Tensor G5 AKA lga (laguna) SoC and boards
       - description:
@@ -53,7 +68,9 @@ allOf:
       properties:
         compatible:
           contains:
-            const: google,gs101
+            enum:
+              - google,gs101
+              - google,zumapro
     then:
       required:
         - ect
