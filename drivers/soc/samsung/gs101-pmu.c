@@ -329,6 +329,43 @@ const struct exynos_pmu_data gs101_pmu_data = {
 	.wr_table = &gs101_pmu_wr_table,
 };
 
+static const struct regmap_range gs301_pmu_registers[] = {
+	regmap_reg_range(GS101_SYSIP_DAT(0), GS101_SYSIP_DAT(0)),
+	regmap_reg_range(GS101_CLUSTER_NONCPU_OUT(0),
+			 GS101_CLUSTER_NONCPU_OUT(0)),
+	regmap_reg_range(GS101_CLUSTER_NONCPU_INT_EN(0),
+			 GS101_CLUSTER_NONCPU_INT_EN(0)),
+	regmap_reg_range(GS301_CLUSTER1_NONCPU_OUT, GS301_CLUSTER1_NONCPU_OUT),
+	regmap_reg_range(GS301_CLUSTER1_NONCPU_INT_EN,
+			 GS301_CLUSTER1_NONCPU_INT_EN),
+	regmap_reg_range(GS101_EINT_WAKEUP_MASK, GS101_EINT_WAKEUP_MASK2),
+	regmap_reg_range(GS101_RST_STAT, GS101_RST_STAT),
+	regmap_reg_range(GS101_PHY_CTRL_USB20, GS101_PHY_CTRL_UFS),
+};
+
+static const struct regmap_range gs301_pmu_ro_registers[] = {
+	regmap_reg_range(GS101_RST_STAT, GS101_RST_STAT),
+};
+
+static const struct regmap_access_table gs301_pmu_rd_table = {
+	.yes_ranges = gs301_pmu_registers,
+	.n_yes_ranges = ARRAY_SIZE(gs301_pmu_registers),
+};
+
+static const struct regmap_access_table gs301_pmu_wr_table = {
+	.yes_ranges = gs301_pmu_registers,
+	.n_yes_ranges = ARRAY_SIZE(gs301_pmu_registers),
+	.no_ranges = gs301_pmu_ro_registers,
+	.n_no_ranges = ARRAY_SIZE(gs301_pmu_ro_registers),
+};
+
+const struct exynos_pmu_data gs301_pmu_data = {
+	.pmu_secure = true,
+	.no_clkout = true,
+	.rd_table = &gs301_pmu_rd_table,
+	.wr_table = &gs301_pmu_wr_table,
+};
+
 /*
  * Tensor SoCs are configured so that PMU_ALIVE registers can only be written
  * from EL3, but are still read accessible. As Linux needs to write some of
