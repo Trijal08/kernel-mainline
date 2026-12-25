@@ -644,7 +644,16 @@ static int brcmf_netdev_open(struct net_device *ndev)
 	return 0;
 }
 
+static void brcmf_netdev_uninit(struct net_device *ndev)
+{
+	struct brcmf_if *ifp = netdev_priv(ndev);
+
+	cancel_work_sync(&ifp->multicast_work);
+	cancel_work_sync(&ifp->ndoffload_work);
+}
+
 static const struct net_device_ops brcmf_netdev_ops_pri = {
+	.ndo_uninit = brcmf_netdev_uninit,
 	.ndo_open = brcmf_netdev_open,
 	.ndo_stop = brcmf_netdev_stop,
 	.ndo_start_xmit = brcmf_netdev_start_xmit,
