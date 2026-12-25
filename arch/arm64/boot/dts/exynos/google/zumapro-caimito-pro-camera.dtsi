@@ -33,10 +33,10 @@
 		sony,optics-vflip;
 		reg = <0x33>;
 		reset-gpios = <&gpp2 2 GPIO_ACTIVE_HIGH>;
-		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK2>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK2>;
 		clock-names = "mclk";
-		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK2>;
-		assigned-clock-rates = <24000000>;
+		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK2>;
+		assigned-clock-rates = <24576000>;
 		pinctrl-0 = <&sensor_mclk3_fn>;
 		pinctrl-1 = <&sensor_mclk3_out>;
 		pinctrl-names = "default", "sleep";
@@ -80,10 +80,10 @@
 		rotation = <90>;
 		reg = <0x1a>;
 		reset-gpios = <&gpp6 2 GPIO_ACTIVE_HIGH>;
-		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK1>;
 		clock-names = "mclk";
-		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
-		assigned-clock-rates = <24000000>;
+		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK1>;
+		assigned-clock-rates = <24576000>;
 		pinctrl-0 = <&sensor_mclk2_fn>;
 		pinctrl-1 = <&sensor_mclk2_out>;
 		pinctrl-names = "default", "sleep";

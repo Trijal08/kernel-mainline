@@ -152,10 +152,10 @@
 		rotation = <270>;
 		reg = <0x1a>;
 		reset-gpios = <&gpp4 2 GPIO_ACTIVE_HIGH>;
-		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
 		clock-names = "mclk";
-		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
-		assigned-clock-rates = <24000000>;
+		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
+		assigned-clock-rates = <24576000>;
 		pinctrl-0 = <&sensor_mclk1_fn>;
 		pinctrl-1 = <&sensor_mclk1_out>;
 		pinctrl-names = "default", "sleep";
@@ -236,10 +236,10 @@
 		rotation = <90>;
 		reg = <0x3d>;
 		reset-gpios = <&gpp10 2 GPIO_ACTIVE_HIGH>;
-		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK3>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK3>;
 		clock-names = "mclk";
-		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK3>;
-		assigned-clock-rates = <24000000>;
+		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK3>;
+		assigned-clock-rates = <24576000>;
 		pinctrl-0 = <&sensor_mclk4_fn>;
 		pinctrl-1 = <&sensor_mclk4_out>;
 		pinctrl-names = "default", "sleep";
