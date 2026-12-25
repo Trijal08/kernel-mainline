@@ -19,6 +19,7 @@
 /* NOTE: Must be equal to the last clock ID increased by one */
 #define CLKS_NR_TOP	(CLK_GOUT_CMU_TPU_TPUCTL + 1)
 #define CLKS_NR_APM	(CLK_APM_PLL_DIV16_APM + 1)
+#define CLKS_NR_HSI0	(CLK_GOUT_HSI0_USI4 + 1)
 #define CLKS_NR_HSI2	(CLK_GOUT_HSI2_SR_HCI_SW_RST_PULSE_CLK + 1)
 #define CLKS_NR_MISC	(CLK_GOUT_MISC_XIU_D0_MISC_ACLK + 1)
 #define CLKS_NR_PERIC0	(CLK_GOUT_PERIC0_SYSREG_PERIC0_PCLK + 1)
@@ -27,6 +28,11 @@
 #define ZUMAPRO_GATE_DBG_OFFSET	0x4000
 #define ZUMAPRO_DRCG_EN_OFFSET	0x0104
 #define ZUMAPRO_MEMCLK_OFFSET	0x0108
+
+static const unsigned long dcrg_memclk_sysreg[] __initconst = {
+	ZUMAPRO_DRCG_EN_OFFSET,
+	ZUMAPRO_MEMCLK_OFFSET,
+};
 
 /* Register Offset definitions for CMU_TOP (0x26040000) */
 #define PLL_LOCKTIME_PLL_LF_MIF				0x0000
@@ -1927,6 +1933,694 @@ static const struct samsung_cmu_info apm_cmu_info __initconst = {
 	.memclk_offset		= ZUMAPRO_MEMCLK_OFFSET,
 };
 
+/* Register Offset definitions for CMU_HSI0 (0x11000000) */
+#define PLL_LOCKTIME_PLL_USB								0x0000
+#define PLL_LOCKTIME_REG_PLL_USB							0x0080
+#define PLL_CON0_PLL_USB								0x0100
+#define PLL_CON1_PLL_USB								0x0104
+#define PLL_CON2_PLL_USB								0x0108
+#define PLL_CON3_PLL_USB								0x010c
+#define PLL_CON4_PLL_USB								0x0110
+#define PLL_CON5_PLL_USB								0x0114
+#define PLL_CON6_PLL_USB								0x0118
+#define PLL_CON7_PLL_USB								0x011c
+#define PLL_CON8_PLL_USB								0x0120
+#define PLL_CON0_MUX_CLKCMU_HSI0_ALT_USER						0x0600
+#define PLL_CON0_MUX_CLKCMU_HSI0_DPGTC_USER						0x0610
+#define PLL_CON0_MUX_CLKCMU_HSI0_NOC_USER						0x0620
+#define PLL_CON0_MUX_CLKCMU_HSI0_TCXO_USER						0x0630
+#define PLL_CON0_MUX_CLKCMU_HSI0_USB20_USER						0x0640
+#define PLL_CON0_MUX_CLKCMU_HSI0_USB32DRD_USER						0x0650
+#define PLL_CON0_MUX_CLKCMU_HSI0_USPDPDBG_USER						0x0660
+#define PLL_CON0_MUX_CLKCMU_HSI0_DPOSC_USER						0x0670
+#define PLL_CON0_MUX_CLKCMU_HSI0_PERI_USER						0x0680
+#define HSI0_CMU_HSI0_CONTROLLER_OPTION							0x0800
+#define CLK_CON_MUX_MUX_CLK_HSI0_NOC							0x1000
+#define CLK_CON_MUX_MUX_CLK_HSI0_USB20_REF						0x1004
+#define CLK_CON_MUX_MUX_CLK_HSI0_USB32DRD						0x1008
+#define CLK_CON_MUX_MUX_CLK_HSI0_I3C							0x100c
+#define CLK_CON_MUX_MUX_CLK_HSI0_RTCCLK							0x1010
+#define CLK_CON_MUX_MUX_CLK_HSI0_USI0							0x1014
+#define CLK_CON_MUX_MUX_CLK_HSI0_USI1							0x1018
+#define CLK_CON_MUX_MUX_CLK_HSI0_USI2							0x101c
+#define CLK_CON_MUX_MUX_CLK_HSI0_USI3							0x1020
+#define CLK_CON_MUX_MUX_CLK_HSI0_USI4							0x1024
+#define CLK_CON_DIV_DIV_CLK_HSI0_NOC_LH							0x1800
+#define CLK_CON_DIV_DIV_CLK_HSI0_USB							0x1804
+#define CLK_CON_DIV_DIV_CLK_HSI0_USB32DRD						0x1808
+#define CLK_CON_DIV_DIV_CLK_HSI0_EUSB							0x180c
+#define CLK_CON_DIV_DIV_CLK_HSI0_I3C							0x1810
+#define CLK_CON_DIV_DIV_CLK_HSI0_USI0							0x1814
+#define CLK_CON_DIV_DIV_CLK_HSI0_USI1							0x1818
+#define CLK_CON_DIV_DIV_CLK_HSI0_USI2							0x181c
+#define CLK_CON_DIV_DIV_CLK_HSI0_USI3							0x1820
+#define CLK_CON_DIV_DIV_CLK_HSI0_USI4							0x1824
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_HSI0_CMU_HSI0_IPCLKPORT_PCLK			0x2000
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_AD_APB_EUSBPHY_HSI0_IPCLKPORT_PCLKM		0x2004
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_MI_LG_ETR_HSI0_CU_IPCLKPORT_I_CLK		0x2008
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_MI_LP_AOC_HSI0_CU_IPCLKPORT_I_CLK		0x200c
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_MI_P_HSI0_CU_IPCLKPORT_I_CLK		0x2010
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_SI_LG_ETR_HSI0_CU_IPCLKPORT_I_CLK		0x2014
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_SI_LP_AOC_HSI0_CU_IPCLKPORT_I_CLK		0x2018
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_SI_P_HSI0_CU_IPCLKPORT_I_CLK		0x201c
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_BLK_HSI0_FRC_OTP_DESERIAL_IPCLKPORT_I_CLK		0x2020
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_SR_CLK_HSI0_NOC_IPCLKPORT_CLK		0x2024
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_SR_CLK_HSI0_NOC_LH_IPCLKPORT_CLK		0x2028
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_SLH_AXI_MI_LG_ETR_HSI0_IPCLKPORT_I_CLK		0x202c
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_SLH_AXI_MI_LP_AOC_HSI0_IPCLKPORT_I_CLK		0x2030
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_SLH_AXI_MI_P_HSI0_IPCLKPORT_I_CLK			0x2034
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_SYSMMU_S0_HSI0_IPCLKPORT_CLK			0x2038
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_SYSMMU_S0_PMMU0_HSI0_IPCLKPORT_CLK			0x203c
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_DP_LINK_IPCLKPORT_I_DP_OSC_CLK			0x2040
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_I3C2_HSI0_IPCLKPORT_I_PCLK				0x2044
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_I3C2_HSI0_IPCLKPORT_I_SCLK				0x2048
+#define CLK_CON_GAT_CLK_HSI0_ALT							0x204c
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_DP_LINK_IPCLKPORT_I_DP_GTC_CLK			0x2050
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_DP_LINK_IPCLKPORT_I_PCLK				0x2054
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_D_TZPC_HSI0_IPCLKPORT_PCLK			0x2058
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_ETR_MIU_IPCLKPORT_I_ACLK				0x205c
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_ETR_MIU_IPCLKPORT_I_PCLK				0x2060
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_GPC_HSI0_IPCLKPORT_PCLK				0x2064
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_LH_ACEL_SI_D_HSI0_IPCLKPORT_I_CLK			0x2068
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_LH_AXI_SI_LD_HSI0_AOC_IPCLKPORT_I_CLK		0x206c
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_PPMU_HSI0_IPCLKPORT_ACLK				0x2070
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_PPMU_HSI0_IPCLKPORT_PCLK				0x2074
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_I3C3_HSI0_IPCLKPORT_I_PCLK				0x2078
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_I3C3_HSI0_IPCLKPORT_I_SCLK				0x207c
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_NOC_IPCLKPORT_CLK		0x2080
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_SSMT_HSI0_IPCLKPORT_ACLK				0x2084
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_SSMT_HSI0_IPCLKPORT_PCLK				0x2088
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_SYSREG_HSI0_IPCLKPORT_PCLK			0x208c
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_EUSB_IPCLKPORT_CLK		0x2090
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_I3C_IPCLKPORT_CLK		0x2094
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_UASC_HSI0_LINK_IPCLKPORT_ACLK			0x2098
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_UASC_HSI0_LINK_IPCLKPORT_PCLK			0x209c
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USBSUBCTL_APB_PCLK		0x20a0
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USBLINK_ACLK			0x20a4
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI0_IPCLKPORT_CLK		0x20a8
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USB32DRD_REF_CLK_40		0x20ac
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI1_IPCLKPORT_CLK		0x20b0
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USBDPPHY_CTRL_PCLK		0x20b4
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_CTRL_PCLK		0x20b8
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI2_IPCLKPORT_CLK		0x20bc
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USBDPPHY_TCA_APB_CLK		0x20c0
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_XIU_D0_HSI0_IPCLKPORT_ACLK			0x20c4
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_XIU_D2_HSI0_IPCLKPORT_ACLK			0x20c8
+#define CLK_CON_GAT_GOUT_BLK_HSI0_UID_XIU_P_HSI0_IPCLKPORT_ACLK				0x20cc
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI3_IPCLKPORT_CLK		0x20d0
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI4_IPCLKPORT_CLK		0x20d4
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_APB_CLK			0x20d8
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_PHY_REFCLK_26		0x20dc
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_RTC_CLK_HSI0__ALV		0x20e0
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USB32DRD_SUSPEND_CLK_26	0x20e4
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USB32DRD_U3REWA_ALV_CLK	0x20e8
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI0_HSI0_IPCLKPORT_IPCLK				0x20ec
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI0_HSI0_IPCLKPORT_PCLK				0x20f0
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI1_HSI0_IPCLKPORT_IPCLK				0x20f4
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI1_HSI0_IPCLKPORT_PCLK				0x20f8
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI2_HSI0_IPCLKPORT_IPCLK				0x20fc
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI2_HSI0_IPCLKPORT_PCLK				0x2100
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI3_HSI0_IPCLKPORT_IPCLK				0x2104
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI3_HSI0_IPCLKPORT_PCLK				0x2108
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI4_HSI0_IPCLKPORT_IPCLK				0x210c
+#define CLK_CON_GAT_CLK_BLK_HSI0_UID_USI4_HSI0_IPCLKPORT_PCLK				0x2110
+#define CLK_CON_GAT_GATE_CLK_HSI0_I3C							0x2114
+#define CLK_CON_GAT_GATE_CLK_HSI0_USI0							0x2118
+#define CLK_CON_GAT_GATE_CLK_HSI0_USI1							0x211c
+#define CLK_CON_GAT_GATE_CLK_HSI0_USI2							0x2120
+#define CLK_CON_GAT_GATE_CLK_HSI0_USI3							0x2124
+#define CLK_CON_GAT_GATE_CLK_HSI0_USI4							0x2128
+#define DMYQCH_CON_USB32DRD_QCH_REF							0x3000
+#define DMYQCH_CON_I3C2_HSI0_QCH_SCLK							0x3004
+#define QCH_CON_DP_LINK_QCH_GTC_CLK							0x3038
+#define QCH_CON_DP_LINK_QCH_PCLK							0x303c
+#define QCH_CON_D_TZPC_HSI0_QCH								0x3040
+#define QCH_CON_ETR_MIU_QCH_ACLK							0x3044
+#define QCH_CON_ETR_MIU_QCH_PCLK							0x3048
+#define QCH_CON_GPC_HSI0_QCH								0x304c
+#define QCH_CON_HSI0_CMU_HSI0_QCH							0x3050
+#define QCH_CON_LH_ACEL_SI_D_HSI0_QCH							0x3054
+#define QCH_CON_LH_AXI_MI_LG_ETR_HSI0_CU_QCH						0x305c
+#define QCH_CON_LH_AXI_MI_LP_AOC_HSI0_CU_QCH						0x3060
+#define QCH_CON_LH_AXI_MI_P_HSI0_CU_QCH							0x3064
+#define QCH_CON_LH_AXI_SI_LD_HSI0_AOC_QCH						0x3068
+#define QCH_CON_LH_AXI_SI_LG_ETR_HSI0_CU_QCH						0x306c
+#define QCH_CON_LH_AXI_SI_LP_AOC_HSI0_CU_QCH						0x3070
+#define QCH_CON_LH_AXI_SI_P_HSI0_CU_QCH							0x3074
+#define QCH_CON_PPMU_HSI0_QCH								0x3078
+#define DMYQCH_CON_I3C3_HSI0_QCH_SCLK							0x307c
+#define QCH_CON_SLH_AXI_MI_LG_ETR_HSI0_QCH						0x3080
+#define QCH_CON_SLH_AXI_MI_LP_AOC_HSI0_QCH						0x3084
+#define QCH_CON_SLH_AXI_MI_P_HSI0_QCH							0x3088
+#define QCH_CON_SSMT_HSI0_QCH								0x308c
+#define QCH_CON_SYSMMU_S0_HSI0_QCH_S0							0x3090
+#define QCH_CON_DP_LINK_QCH_OSC_CLK							0x3094
+#define QCH_CON_SYSMMU_S0_PMMU0_HSI0_QCH_S0						0x3098
+#define QCH_CON_I3C2_HSI0_QCH_PCLK							0x309c
+#define QCH_CON_I3C3_HSI0_QCH_PCLK							0x30a0
+#define QCH_CON_SYSREG_HSI0_QCH								0x30a4
+#define QCH_CON_USB32DRD_QCH_EUSBPHY							0x30a8
+#define QCH_CON_UASC_HSI0_LINK_QCH							0x30ac
+#define QCH_CON_USB32DRD_QCH_USBDPPHY_CTRL						0x30b0
+#define QCH_CON_USB32DRD_QCH_USBDPPHY_TCA						0x30b4
+#define QCH_CON_USB32DRD_QCH_EUSBCTL							0x30b8
+#define QCH_CON_USB32DRD_QCH_SUBCTL							0x30bc
+#define QCH_CON_USB32DRD_QCH_LINK							0x30c0
+#define QCH_CON_USI0_HSI0_QCH								0x30c4
+#define QCH_CON_USI1_HSI0_QCH								0x30c8
+#define QCH_CON_USI2_HSI0_QCH								0x30cc
+#define QCH_CON_USI3_HSI0_QCH								0x30d0
+#define QCH_CON_USI4_HSI0_QCH								0x30d4
+
+/*
+ * Lost while the power domain is off. The gates are not here, because the
+ * hardware controls them.
+ */
+static const unsigned long hsi0_clk_regs[] __initconst = {
+	PLL_LOCKTIME_PLL_USB,
+	PLL_LOCKTIME_REG_PLL_USB,
+	PLL_CON2_PLL_USB,
+	PLL_CON4_PLL_USB,
+	PLL_CON5_PLL_USB,
+	PLL_CON6_PLL_USB,
+	PLL_CON7_PLL_USB,
+	PLL_CON8_PLL_USB,
+	PLL_CON3_PLL_USB,
+	CLK_CON_DIV_DIV_CLK_HSI0_NOC_LH,
+	CLK_CON_DIV_DIV_CLK_HSI0_USB,
+	CLK_CON_DIV_DIV_CLK_HSI0_USB32DRD,
+	CLK_CON_DIV_DIV_CLK_HSI0_EUSB,
+	CLK_CON_DIV_DIV_CLK_HSI0_I3C,
+	CLK_CON_DIV_DIV_CLK_HSI0_USI0,
+	CLK_CON_DIV_DIV_CLK_HSI0_USI1,
+	CLK_CON_DIV_DIV_CLK_HSI0_USI2,
+	CLK_CON_DIV_DIV_CLK_HSI0_USI3,
+	CLK_CON_DIV_DIV_CLK_HSI0_USI4,
+	CLK_CON_MUX_MUX_CLK_HSI0_NOC,
+	CLK_CON_MUX_MUX_CLK_HSI0_USB20_REF,
+	CLK_CON_MUX_MUX_CLK_HSI0_USB32DRD,
+	CLK_CON_MUX_MUX_CLK_HSI0_I3C,
+	CLK_CON_MUX_MUX_CLK_HSI0_RTCCLK,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI0,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI1,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI2,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI3,
+	CLK_CON_MUX_MUX_CLK_HSI0_USI4,
+	PLL_CON0_MUX_CLKCMU_HSI0_ALT_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_DPGTC_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_NOC_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_TCXO_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_USB20_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_USB32DRD_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_USPDPDBG_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_DPOSC_USER,
+	PLL_CON0_MUX_CLKCMU_HSI0_PERI_USER,
+	PLL_CON0_PLL_USB,
+	PLL_CON1_PLL_USB,
+	DMYQCH_CON_USB32DRD_QCH_REF,
+	DMYQCH_CON_I3C2_HSI0_QCH_SCLK,
+	QCH_CON_DP_LINK_QCH_GTC_CLK,
+	QCH_CON_DP_LINK_QCH_PCLK,
+	QCH_CON_D_TZPC_HSI0_QCH,
+	QCH_CON_ETR_MIU_QCH_ACLK,
+	QCH_CON_ETR_MIU_QCH_PCLK,
+	QCH_CON_GPC_HSI0_QCH,
+	QCH_CON_HSI0_CMU_HSI0_QCH,
+	QCH_CON_LH_ACEL_SI_D_HSI0_QCH,
+	QCH_CON_LH_AXI_MI_LG_ETR_HSI0_CU_QCH,
+	QCH_CON_LH_AXI_MI_LP_AOC_HSI0_CU_QCH,
+	QCH_CON_LH_AXI_MI_P_HSI0_CU_QCH,
+	QCH_CON_LH_AXI_SI_LD_HSI0_AOC_QCH,
+	QCH_CON_LH_AXI_SI_LG_ETR_HSI0_CU_QCH,
+	QCH_CON_LH_AXI_SI_LP_AOC_HSI0_CU_QCH,
+	QCH_CON_LH_AXI_SI_P_HSI0_CU_QCH,
+	QCH_CON_PPMU_HSI0_QCH,
+	DMYQCH_CON_I3C3_HSI0_QCH_SCLK,
+	QCH_CON_SLH_AXI_MI_LG_ETR_HSI0_QCH,
+	QCH_CON_SLH_AXI_MI_LP_AOC_HSI0_QCH,
+	QCH_CON_SLH_AXI_MI_P_HSI0_QCH,
+	QCH_CON_SSMT_HSI0_QCH,
+	QCH_CON_SYSMMU_S0_HSI0_QCH_S0,
+	QCH_CON_DP_LINK_QCH_OSC_CLK,
+	QCH_CON_SYSMMU_S0_PMMU0_HSI0_QCH_S0,
+	QCH_CON_I3C2_HSI0_QCH_PCLK,
+	QCH_CON_I3C3_HSI0_QCH_PCLK,
+	QCH_CON_SYSREG_HSI0_QCH,
+	QCH_CON_USB32DRD_QCH_EUSBPHY,
+	QCH_CON_UASC_HSI0_LINK_QCH,
+	QCH_CON_USB32DRD_QCH_USBDPPHY_CTRL,
+	QCH_CON_USB32DRD_QCH_USBDPPHY_TCA,
+	QCH_CON_USB32DRD_QCH_EUSBCTL,
+	QCH_CON_USB32DRD_QCH_SUBCTL,
+	QCH_CON_USB32DRD_QCH_LINK,
+	QCH_CON_USI0_HSI0_QCH,
+	QCH_CON_USI1_HSI0_QCH,
+	QCH_CON_USI2_HSI0_QCH,
+	QCH_CON_USI3_HSI0_QCH,
+	QCH_CON_USI4_HSI0_QCH,
+	HSI0_CMU_HSI0_CONTROLLER_OPTION,
+};
+
+/* List of parent clocks for Muxes in CMU_HSI0 */
+PNAME(mout_pll_usb_p)			= { "oscclk", "fout_usb_pll" };
+PNAME(mout_hsi0_alt_user_p)		= { "oscclk",
+					    "gout_hsi0_clk_hsi0_alt" };
+PNAME(mout_hsi0_dpgtc_user_p)		= { "oscclk", "dout_cmu_hsi0_dpgtc" };
+PNAME(mout_hsi0_noc_user_p)		= { "oscclk", "dout_cmu_hsi0_noc" };
+PNAME(mout_hsi0_tcxo_user_p)		= { "oscclk", "tcxo_hsi1_hsi0" };
+PNAME(mout_hsi0_usb20_user_p)		= { "oscclk", "usb20phy_phy_clock" };
+PNAME(mout_hsi0_usb32drd_user_p)	= { "oscclk",
+					    "dout_cmu_hsi0_usb32drd" };
+PNAME(mout_hsi0_usbdpdbg_user_p)	= { "oscclk",
+					    "dout_cmu_hsi0_usbdpdbg" };
+PNAME(mout_hsi0_dposc_user_p)		= { "oscclk", "dout_cmu_hsi0_dposc" };
+PNAME(mout_hsi0_peri_user_p)		= { "oscclk", "dout_cmu_hsi0_peri" };
+PNAME(mout_hsi0_noc_p)			= { "mout_hsi0_noc_user",
+					    "mout_hsi0_alt_user" };
+PNAME(mout_hsi0_usb20_ref_p)		= { "dout_hsi0_usb",
+					    "mout_hsi0_tcxo_user" };
+PNAME(mout_hsi0_usb32drd_p)		= { "dout_hsi0_usb",
+					    "mout_hsi0_tcxo_user",
+					    "mout_hsi0_usb32drd_user",
+					    "dout_hsi0_usb32drd" };
+PNAME(mout_hsi0_i3c_p)			= { "mout_hsi0_peri_user",
+					    "mout_hsi0_alt_user",
+					    "oscclk",
+					    "oscclk" };
+PNAME(mout_hsi0_rtcclk_p)		= { "rtcclk_hsi0",
+					    "mout_hsi0_tcxo_user" };
+PNAME(mout_hsi0_usi_p)			= { "mout_hsi0_peri_user", "oscclk" };
+
+static const struct samsung_pll_rate_table hsi0_usb_pll_rates[] __initconst = {
+	/* The only rate that the vendor's sources use */
+	PLL_35XX_RATE(24576000, 614400000, 200, 4, 1),
+	{ /* sentinel */ }
+};
+
+static const struct samsung_pll_clock hsi0_pll_clks[] __initconst = {
+	PLL(pll_0518x, CLK_FOUT_USB_PLL, "fout_usb_pll", "oscclk",
+	    PLL_LOCKTIME_PLL_USB, PLL_CON3_PLL_USB,
+	    hsi0_usb_pll_rates),
+};
+
+static const struct samsung_fixed_rate_clock hsi0_fixed_clks[] __initconst = {
+	FRATE(0, "tcxo_hsi1_hsi0", NULL, 0, 26000000),
+	FRATE(0, "usb20phy_phy_clock", NULL, 0, 120000000),
+	/* until we implement APMGSA */
+	FRATE(0, "ioclk_clk_hsi0_alt", NULL, 0, 213000000),
+};
+
+static const struct samsung_mux_clock hsi0_mux_clks[] __initconst = {
+	MUX(CLK_MOUT_PLL_USB, "mout_pll_usb", mout_pll_usb_p, PLL_CON0_PLL_USB,
+	    4, 1),
+	MUX(CLK_MOUT_HSI0_ALT_USER, "mout_hsi0_alt_user", mout_hsi0_alt_user_p,
+	    PLL_CON0_MUX_CLKCMU_HSI0_ALT_USER, 4, 1),
+	MUX(CLK_MOUT_HSI0_DPGTC_USER, "mout_hsi0_dpgtc_user",
+	    mout_hsi0_dpgtc_user_p, PLL_CON0_MUX_CLKCMU_HSI0_DPGTC_USER, 4, 1),
+	MUX(CLK_MOUT_HSI0_NOC_USER, "mout_hsi0_noc_user", mout_hsi0_noc_user_p,
+	    PLL_CON0_MUX_CLKCMU_HSI0_NOC_USER, 4, 1),
+	MUX(CLK_MOUT_HSI0_TCXO_USER, "mout_hsi0_tcxo_user",
+	    mout_hsi0_tcxo_user_p, PLL_CON0_MUX_CLKCMU_HSI0_TCXO_USER, 4, 1),
+	MUX(CLK_MOUT_HSI0_USB20_USER, "mout_hsi0_usb20_user",
+	    mout_hsi0_usb20_user_p, PLL_CON0_MUX_CLKCMU_HSI0_USB20_USER, 4, 1),
+	MUX(CLK_MOUT_HSI0_USB32DRD_USER, "mout_hsi0_usb32drd_user",
+	    mout_hsi0_usb32drd_user_p, PLL_CON0_MUX_CLKCMU_HSI0_USB32DRD_USER,
+	    4, 1),
+	MUX(CLK_MOUT_HSI0_USBDPDBG_USER, "mout_hsi0_usbdpdbg_user",
+	    mout_hsi0_usbdpdbg_user_p, PLL_CON0_MUX_CLKCMU_HSI0_USPDPDBG_USER,
+	    4, 1),
+	MUX(CLK_MOUT_HSI0_DPOSC_USER, "mout_hsi0_dposc_user",
+	    mout_hsi0_dposc_user_p, PLL_CON0_MUX_CLKCMU_HSI0_DPOSC_USER, 4, 1),
+	MUX(CLK_MOUT_HSI0_PERI_USER, "mout_hsi0_peri_user",
+	    mout_hsi0_peri_user_p, PLL_CON0_MUX_CLKCMU_HSI0_PERI_USER, 4, 1),
+	MUX(CLK_MOUT_HSI0_NOC, "mout_hsi0_noc", mout_hsi0_noc_p,
+	    CLK_CON_MUX_MUX_CLK_HSI0_NOC, 0, 1),
+	MUX(CLK_MOUT_HSI0_USB20_REF, "mout_hsi0_usb20_ref",
+	    mout_hsi0_usb20_ref_p, CLK_CON_MUX_MUX_CLK_HSI0_USB20_REF, 0, 1),
+	MUX(CLK_MOUT_HSI0_USB32DRD, "mout_hsi0_usb32drd", mout_hsi0_usb32drd_p,
+	    CLK_CON_MUX_MUX_CLK_HSI0_USB32DRD, 0, 2),
+	MUX(CLK_MOUT_HSI0_I3C, "mout_hsi0_i3c", mout_hsi0_i3c_p,
+	    CLK_CON_MUX_MUX_CLK_HSI0_I3C, 0, 2),
+	MUX(CLK_MOUT_HSI0_RTCCLK, "mout_hsi0_rtcclk", mout_hsi0_rtcclk_p,
+	    CLK_CON_MUX_MUX_CLK_HSI0_RTCCLK, 0, 1),
+	nMUX(CLK_MOUT_HSI0_USI0, "mout_hsi0_usi0", mout_hsi0_usi_p,
+	     CLK_CON_MUX_MUX_CLK_HSI0_USI0, 0, 1),
+	nMUX(CLK_MOUT_HSI0_USI1, "mout_hsi0_usi1", mout_hsi0_usi_p,
+	     CLK_CON_MUX_MUX_CLK_HSI0_USI1, 0, 1),
+	nMUX(CLK_MOUT_HSI0_USI2, "mout_hsi0_usi2", mout_hsi0_usi_p,
+	     CLK_CON_MUX_MUX_CLK_HSI0_USI2, 0, 1),
+	nMUX(CLK_MOUT_HSI0_USI3, "mout_hsi0_usi3", mout_hsi0_usi_p,
+	     CLK_CON_MUX_MUX_CLK_HSI0_USI3, 0, 1),
+	nMUX(CLK_MOUT_HSI0_USI4, "mout_hsi0_usi4", mout_hsi0_usi_p,
+	     CLK_CON_MUX_MUX_CLK_HSI0_USI4, 0, 1),
+};
+
+static const struct samsung_div_clock hsi0_div_clks[] __initconst = {
+	DIV(CLK_DOUT_HSI0_NOC_LH, "dout_hsi0_noc_lh", "mout_hsi0_noc",
+	    CLK_CON_DIV_DIV_CLK_HSI0_NOC_LH, 0, 2),
+	DIV(CLK_DOUT_HSI0_USB, "dout_hsi0_usb", "mout_pll_usb",
+	    CLK_CON_DIV_DIV_CLK_HSI0_USB, 0, 6),
+	DIV(CLK_DOUT_HSI0_USB32DRD, "dout_hsi0_usb32drd",
+	    "mout_hsi0_usb20_user", CLK_CON_DIV_DIV_CLK_HSI0_USB32DRD, 0, 3),
+	DIV(CLK_DOUT_HSI0_EUSB, "dout_hsi0_eusb", "mout_hsi0_noc",
+	    CLK_CON_DIV_DIV_CLK_HSI0_EUSB, 0, 2),
+	DIV(CLK_DOUT_HSI0_I3C, "dout_hsi0_i3c", "gout_hsi0_i3c",
+	    CLK_CON_DIV_DIV_CLK_HSI0_I3C, 0, 4),
+	DIV_F(CLK_DOUT_HSI0_USI0, "dout_hsi0_usi0", "gout_hsi0_usi0",
+	      CLK_CON_DIV_DIV_CLK_HSI0_USI0, 0, 4, CLK_SET_RATE_PARENT, 0),
+	DIV_F(CLK_DOUT_HSI0_USI1, "dout_hsi0_usi1", "gout_hsi0_usi1",
+	      CLK_CON_DIV_DIV_CLK_HSI0_USI1, 0, 4, CLK_SET_RATE_PARENT, 0),
+	DIV_F(CLK_DOUT_HSI0_USI2, "dout_hsi0_usi2", "gout_hsi0_usi2",
+	      CLK_CON_DIV_DIV_CLK_HSI0_USI2, 0, 4, CLK_SET_RATE_PARENT, 0),
+	DIV_F(CLK_DOUT_HSI0_USI3, "dout_hsi0_usi3", "gout_hsi0_usi3",
+	      CLK_CON_DIV_DIV_CLK_HSI0_USI3, 0, 4, CLK_SET_RATE_PARENT, 0),
+	DIV_F(CLK_DOUT_HSI0_USI4, "dout_hsi0_usi4", "gout_hsi0_usi4",
+	      CLK_CON_DIV_DIV_CLK_HSI0_USI4, 0, 4, CLK_SET_RATE_PARENT, 0),
+};
+
+static const struct samsung_gate_clock hsi0_gate_clks[] __initconst = {
+	GATE(CLK_GOUT_HSI0_HSI0_CMU_HSI0_PCLK, "gout_hsi0_hsi0_cmu_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_HSI0_CMU_HSI0_IPCLKPORT_PCLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_AD_APB_EUSBPHY_HSI0_PCLKM,
+	     "gout_hsi0_ad_apb_eusbphy_hsi0_pclkm", "dout_hsi0_eusb",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_AD_APB_EUSBPHY_HSI0_IPCLKPORT_PCLKM,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_LH_AXI_MI_LG_ETR_HSI0_CU_I_CLK,
+	     "gout_hsi0_lh_axi_mi_lg_etr_hsi0_cu_i_clk", "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_MI_LG_ETR_HSI0_CU_IPCLKPORT_I_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_LH_AXI_MI_LP_AOC_HSI0_CU_I_CLK,
+	     "gout_hsi0_lh_axi_mi_lp_aoc_hsi0_cu_i_clk", "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_MI_LP_AOC_HSI0_CU_IPCLKPORT_I_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_LH_AXI_MI_P_HSI0_CU_I_CLK,
+	     "gout_hsi0_lh_axi_mi_p_hsi0_cu_i_clk", "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_MI_P_HSI0_CU_IPCLKPORT_I_CLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_LH_AXI_SI_LG_ETR_HSI0_CU_I_CLK,
+	     "gout_hsi0_lh_axi_si_lg_etr_hsi0_cu_i_clk", "dout_hsi0_noc_lh",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_SI_LG_ETR_HSI0_CU_IPCLKPORT_I_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_LH_AXI_SI_LP_AOC_HSI0_CU_I_CLK,
+	     "gout_hsi0_lh_axi_si_lp_aoc_hsi0_cu_i_clk", "dout_hsi0_noc_lh",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_SI_LP_AOC_HSI0_CU_IPCLKPORT_I_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_LH_AXI_SI_P_HSI0_CU_I_CLK,
+	     "gout_hsi0_lh_axi_si_p_hsi0_cu_i_clk", "dout_hsi0_noc_lh",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_LH_AXI_SI_P_HSI0_CU_IPCLKPORT_I_CLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_BLK_HSI0_FRC_OTP_DESERIAL_I_CLK,
+	     "gout_hsi0_blk_hsi0_frc_otp_deserial_i_clk", "oscclk",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_BLK_HSI0_FRC_OTP_DESERIAL_IPCLKPORT_I_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_SR_CLK_HSI0_NOC_CLK, "gout_hsi0_sr_clk_hsi0_noc_clk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_SR_CLK_HSI0_NOC_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_SR_CLK_HSI0_NOC_LH_CLK,
+	     "gout_hsi0_sr_clk_hsi0_noc_lh_clk", "dout_hsi0_noc_lh",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_SR_CLK_HSI0_NOC_LH_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_SLH_AXI_MI_LG_ETR_HSI0_I_CLK,
+	     "gout_hsi0_slh_axi_mi_lg_etr_hsi0_i_clk", "dout_hsi0_noc_lh",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_SLH_AXI_MI_LG_ETR_HSI0_IPCLKPORT_I_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_SLH_AXI_MI_LP_AOC_HSI0_I_CLK,
+	     "gout_hsi0_slh_axi_mi_lp_aoc_hsi0_i_clk", "dout_hsi0_noc_lh",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_SLH_AXI_MI_LP_AOC_HSI0_IPCLKPORT_I_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_SLH_AXI_MI_P_HSI0_I_CLK,
+	     "gout_hsi0_slh_axi_mi_p_hsi0_i_clk", "dout_hsi0_noc_lh",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_SLH_AXI_MI_P_HSI0_IPCLKPORT_I_CLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_SYSMMU_S0_HSI0_CLK, "gout_hsi0_sysmmu_s0_hsi0_clk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_SYSMMU_S0_HSI0_IPCLKPORT_CLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_SYSMMU_S0_PMMU0_HSI0_CLK,
+	     "gout_hsi0_sysmmu_s0_pmmu0_hsi0_clk", "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_SYSMMU_S0_PMMU0_HSI0_IPCLKPORT_CLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_DP_LINK_I_DP_OSC_CLK,
+	     "gout_hsi0_dp_link_i_dp_osc_clk", "mout_hsi0_dposc_user",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_DP_LINK_IPCLKPORT_I_DP_OSC_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_I3C2_HSI0_I_PCLK, "gout_hsi0_i3c2_hsi0_i_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_I3C2_HSI0_IPCLKPORT_I_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_I3C2_HSI0_I_SCLK, "gout_hsi0_i3c2_hsi0_i_sclk",
+	     "dout_hsi0_i3c",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_I3C2_HSI0_IPCLKPORT_I_SCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_CLK_HSI0_ALT, "gout_hsi0_clk_hsi0_alt",
+	     "ioclk_clk_hsi0_alt",
+	     CLK_CON_GAT_CLK_HSI0_ALT,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_DP_LINK_I_DP_GTC_CLK,
+	     "gout_hsi0_dp_link_i_dp_gtc_clk", "mout_hsi0_dpgtc_user",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_DP_LINK_IPCLKPORT_I_DP_GTC_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_DP_LINK_I_PCLK, "gout_hsi0_dp_link_i_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_DP_LINK_IPCLKPORT_I_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_D_TZPC_HSI0_PCLK, "gout_hsi0_d_tzpc_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_D_TZPC_HSI0_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_ETR_MIU_I_ACLK, "gout_hsi0_etr_miu_i_aclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_ETR_MIU_IPCLKPORT_I_ACLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_ETR_MIU_I_PCLK, "gout_hsi0_etr_miu_i_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_ETR_MIU_IPCLKPORT_I_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_GPC_HSI0_PCLK, "gout_hsi0_gpc_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_GPC_HSI0_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_LH_ACEL_SI_D_HSI0_I_CLK,
+	     "gout_hsi0_lh_acel_si_d_hsi0_i_clk", "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_LH_ACEL_SI_D_HSI0_IPCLKPORT_I_CLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_LH_AXI_SI_LD_HSI0_AOC_I_CLK,
+	     "gout_hsi0_lh_axi_si_ld_hsi0_aoc_i_clk", "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_LH_AXI_SI_LD_HSI0_AOC_IPCLKPORT_I_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_PPMU_HSI0_ACLK, "gout_hsi0_ppmu_hsi0_aclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_PPMU_HSI0_IPCLKPORT_ACLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_PPMU_HSI0_PCLK, "gout_hsi0_ppmu_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_PPMU_HSI0_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_I3C3_HSI0_I_PCLK, "gout_hsi0_i3c3_hsi0_i_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_I3C3_HSI0_IPCLKPORT_I_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_I3C3_HSI0_I_SCLK, "gout_hsi0_i3c3_hsi0_i_sclk",
+	     "dout_hsi0_i3c",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_I3C3_HSI0_IPCLKPORT_I_SCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_CLK_HSI0_NOC_CLK, "gout_hsi0_clk_hsi0_noc_clk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_NOC_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_SSMT_HSI0_ACLK, "gout_hsi0_ssmt_hsi0_aclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_SSMT_HSI0_IPCLKPORT_ACLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_SSMT_HSI0_PCLK, "gout_hsi0_ssmt_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_SSMT_HSI0_IPCLKPORT_PCLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_SYSREG_HSI0_PCLK, "gout_hsi0_sysreg_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_SYSREG_HSI0_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_CLK_HSI0_EUSB_CLK, "gout_hsi0_clk_hsi0_eusb_clk",
+	     "dout_hsi0_eusb",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_EUSB_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_CLK_HSI0_I3C_CLK, "gout_hsi0_clk_hsi0_i3c_clk",
+	     "dout_hsi0_i3c",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_I3C_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_UASC_HSI0_LINK_ACLK, "gout_hsi0_uasc_hsi0_link_aclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_UASC_HSI0_LINK_IPCLKPORT_ACLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_UASC_HSI0_LINK_PCLK, "gout_hsi0_uasc_hsi0_link_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_UASC_HSI0_LINK_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_USBSUBCTL_APB_PCLK,
+	     "gout_hsi0_usb32drd_i_usbsubctl_apb_pclk", "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USBSUBCTL_APB_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_USBLINK_ACLK,
+	     "gout_hsi0_usb32drd_i_usblink_aclk", "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USBLINK_ACLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_CLK_HSI0_USI0_CLK, "gout_hsi0_clk_hsi0_usi0_clk",
+	     "dout_hsi0_usi0",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI0_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_USB32DRD_REF_CLK_40,
+	     "gout_hsi0_usb32drd_i_usb32drd_ref_clk_40", "mout_hsi0_usb32drd",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USB32DRD_REF_CLK_40,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_CLK_HSI0_USI1_CLK, "gout_hsi0_clk_hsi0_usi1_clk",
+	     "dout_hsi0_usi1",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI1_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_CTRL_PCLK,
+	     "gout_hsi0_usb32drd_i_usbdpphy_ctrl_pclk", "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USBDPPHY_CTRL_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_EUSB_CTRL_PCLK,
+	     "gout_hsi0_usb32drd_i_eusb_ctrl_pclk", "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_CTRL_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_CLK_HSI0_USI2_CLK, "gout_hsi0_clk_hsi0_usi2_clk",
+	     "dout_hsi0_usi2",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI2_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_TCA_APB_CLK,
+	     "gout_hsi0_usb32drd_i_usbdpphy_tca_apb_clk", "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USBDPPHY_TCA_APB_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_XIU_D0_HSI0_ACLK, "gout_hsi0_xiu_d0_hsi0_aclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_XIU_D0_HSI0_IPCLKPORT_ACLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_XIU_D2_HSI0_ACLK, "gout_hsi0_xiu_d2_hsi0_aclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_XIU_D2_HSI0_IPCLKPORT_ACLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_XIU_P_HSI0_ACLK, "gout_hsi0_xiu_p_hsi0_aclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_XIU_P_HSI0_IPCLKPORT_ACLK,
+	     21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_HSI0_CLK_HSI0_USI3_CLK, "gout_hsi0_clk_hsi0_usi3_clk",
+	     "dout_hsi0_usi3",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI3_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_CLK_HSI0_USI4_CLK, "gout_hsi0_clk_hsi0_usi4_clk",
+	     "dout_hsi0_usi4",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_USI4_IPCLKPORT_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_EUSB_APB_CLK,
+	     "gout_hsi0_usb32drd_i_eusb_apb_clk", "dout_hsi0_eusb",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_APB_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_EUSB_PHY_REFCLK_26,
+	     "gout_hsi0_usb32drd_i_eusb_phy_refclk_26", "mout_hsi0_usb20_ref",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_EUSB_PHY_REFCLK_26,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_RTC_CLK_HSI0__ALV,
+	     "gout_hsi0_usb32drd_i_rtc_clk_hsi0__alv", "mout_hsi0_rtcclk",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_RTC_CLK_HSI0__ALV,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_USB32DRD_SUSPEND_CLK_26,
+	     "gout_hsi0_usb32drd_i_usb32drd_suspend_clk_26",
+	     "mout_hsi0_usb20_ref",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USB32DRD_SUSPEND_CLK_26,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USB32DRD_I_USB32DRD_U3REWA_ALV_CLK,
+	     "gout_hsi0_usb32drd_i_usb32drd_u3rewa_alv_clk",
+	     "mout_hsi0_usb32drd",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USB32DRD_IPCLKPORT_I_USB32DRD_U3REWA_ALV_CLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USI0_HSI0_IPCLK, "gout_hsi0_usi0_hsi0_ipclk",
+	     "dout_hsi0_usi0",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI0_HSI0_IPCLKPORT_IPCLK,
+	     21, CLK_SET_RATE_PARENT, 0),
+	GATE(CLK_GOUT_HSI0_USI0_HSI0_PCLK, "gout_hsi0_usi0_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI0_HSI0_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USI1_HSI0_IPCLK, "gout_hsi0_usi1_hsi0_ipclk",
+	     "dout_hsi0_usi1",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI1_HSI0_IPCLKPORT_IPCLK,
+	     21, CLK_SET_RATE_PARENT, 0),
+	GATE(CLK_GOUT_HSI0_USI1_HSI0_PCLK, "gout_hsi0_usi1_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI1_HSI0_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USI2_HSI0_IPCLK, "gout_hsi0_usi2_hsi0_ipclk",
+	     "dout_hsi0_usi2",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI2_HSI0_IPCLKPORT_IPCLK,
+	     21, CLK_SET_RATE_PARENT, 0),
+	GATE(CLK_GOUT_HSI0_USI2_HSI0_PCLK, "gout_hsi0_usi2_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI2_HSI0_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USI3_HSI0_IPCLK, "gout_hsi0_usi3_hsi0_ipclk",
+	     "dout_hsi0_usi3",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI3_HSI0_IPCLKPORT_IPCLK,
+	     21, CLK_SET_RATE_PARENT, 0),
+	GATE(CLK_GOUT_HSI0_USI3_HSI0_PCLK, "gout_hsi0_usi3_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI3_HSI0_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USI4_HSI0_IPCLK, "gout_hsi0_usi4_hsi0_ipclk",
+	     "dout_hsi0_usi4",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI4_HSI0_IPCLKPORT_IPCLK,
+	     21, CLK_SET_RATE_PARENT, 0),
+	GATE(CLK_GOUT_HSI0_USI4_HSI0_PCLK, "gout_hsi0_usi4_hsi0_pclk",
+	     "mout_hsi0_noc",
+	     CLK_CON_GAT_CLK_BLK_HSI0_UID_USI4_HSI0_IPCLKPORT_PCLK,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_I3C, "gout_hsi0_i3c", "mout_hsi0_i3c",
+	     CLK_CON_GAT_GATE_CLK_HSI0_I3C,
+	     21, 0, 0),
+	GATE(CLK_GOUT_HSI0_USI0, "gout_hsi0_usi0", "mout_hsi0_usi0",
+	     CLK_CON_GAT_GATE_CLK_HSI0_USI0,
+	     21, CLK_SET_RATE_PARENT, 0),
+	GATE(CLK_GOUT_HSI0_USI1, "gout_hsi0_usi1", "mout_hsi0_usi1",
+	     CLK_CON_GAT_GATE_CLK_HSI0_USI1,
+	     21, CLK_SET_RATE_PARENT, 0),
+	GATE(CLK_GOUT_HSI0_USI2, "gout_hsi0_usi2", "mout_hsi0_usi2",
+	     CLK_CON_GAT_GATE_CLK_HSI0_USI2,
+	     21, CLK_SET_RATE_PARENT, 0),
+	GATE(CLK_GOUT_HSI0_USI3, "gout_hsi0_usi3", "mout_hsi0_usi3",
+	     CLK_CON_GAT_GATE_CLK_HSI0_USI3,
+	     21, CLK_SET_RATE_PARENT, 0),
+	GATE(CLK_GOUT_HSI0_USI4, "gout_hsi0_usi4", "mout_hsi0_usi4",
+	     CLK_CON_GAT_GATE_CLK_HSI0_USI4,
+	     21, CLK_SET_RATE_PARENT, 0),
+};
+
+static const struct samsung_cmu_info hsi0_cmu_info __initconst = {
+	.pll_clks		= hsi0_pll_clks,
+	.nr_pll_clks		= ARRAY_SIZE(hsi0_pll_clks),
+	.mux_clks		= hsi0_mux_clks,
+	.nr_mux_clks		= ARRAY_SIZE(hsi0_mux_clks),
+	.div_clks		= hsi0_div_clks,
+	.nr_div_clks		= ARRAY_SIZE(hsi0_div_clks),
+	.gate_clks		= hsi0_gate_clks,
+	.nr_gate_clks		= ARRAY_SIZE(hsi0_gate_clks),
+	.fixed_clks		= hsi0_fixed_clks,
+	.nr_fixed_clks		= ARRAY_SIZE(hsi0_fixed_clks),
+	.nr_clk_ids		= CLKS_NR_HSI0,
+	.clk_regs		= hsi0_clk_regs,
+	.nr_clk_regs		= ARRAY_SIZE(hsi0_clk_regs),
+	.sysreg_clk_regs	= dcrg_memclk_sysreg,
+	.nr_sysreg_clk_regs	= ARRAY_SIZE(dcrg_memclk_sysreg),
+	.clk_name		= "bus",
+	.auto_clock_gate	= true,
+	.gate_dbg_offset	= ZUMAPRO_GATE_DBG_OFFSET,
+	.option_offset		= HSI0_CMU_HSI0_CONTROLLER_OPTION,
+	.drcg_offset		= ZUMAPRO_DRCG_EN_OFFSET,
+	.memclk_offset		= ZUMAPRO_MEMCLK_OFFSET,
+};
+
 /* Register Offset definitions for CMU_HSI2 (0x13000000) */
 #define PLL_CON0_MUX_CLKCMU_HSI2_MMC_CARD_USER						0x0600
 #define PLL_CON0_MUX_CLKCMU_HSI2_NOC_USER						0x0610
@@ -3537,6 +4231,9 @@ static const struct of_device_id zumapro_cmu_of_match[] = {
 	{
 		.compatible = "google,zumapro-cmu-apm",
 		.data = &apm_cmu_info,
+	}, {
+		.compatible = "google,zumapro-cmu-hsi0",
+		.data = &hsi0_cmu_info,
 	}, {
 		.compatible = "google,zumapro-cmu-hsi2",
 		.data = &hsi2_cmu_info,
