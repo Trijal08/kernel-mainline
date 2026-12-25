@@ -3635,6 +3635,7 @@ static s32 brcmf_inform_single_bss(struct brcmf_cfg80211_info *cfg,
 	u16 notify_interval;
 	u8 *notify_ie;
 	size_t notify_ielen;
+	enum cfg80211_bss_frame_type ftype;
 	struct cfg80211_inform_bss bss_data = {};
 
 	if (le32_to_cpu(bi->length) > WL_BSS_INFO_MAX) {
@@ -3669,8 +3670,10 @@ static s32 brcmf_inform_single_bss(struct brcmf_cfg80211_info *cfg,
 	brcmf_dbg(CONN, "Beacon interval: %d\n", notify_interval);
 	brcmf_dbg(CONN, "Signal: %d\n", bss_data.signal);
 
-	bss = cfg80211_inform_bss_data(wiphy, &bss_data,
-				       CFG80211_BSS_FTYPE_UNKNOWN,
+	ftype = bi->flags & BRCMF_BSS_FLAGS_FROM_BEACON ?
+		CFG80211_BSS_FTYPE_BEACON : CFG80211_BSS_FTYPE_PRESP;
+
+	bss = cfg80211_inform_bss_data(wiphy, &bss_data, ftype,
 				       (const u8 *)bi->BSSID,
 				       0, notify_capability,
 				       notify_interval, notify_ie,
@@ -4013,8 +4016,14 @@ brcmf_cfg80211_escan_handler(struct brcmf_if *ifp,
 				((unsigned char *)bss +
 				le32_to_cpu(bss->length)) : list->bss_info_le;
 			if (brcmf_compare_update_same_bss(cfg, bss,
-							  bss_info_le))
+							  bss_info_le)) {
+				/* beacons carry other elements */
+				if ((bss->flags ^ bss_info_le->flags) &
+				    BRCMF_BSS_FLAGS_FROM_BEACON)
+					brcmf_inform_single_bss(cfg,
+								bss_info_le);
 				goto exit;
+			}
 		}
 		memcpy(&cfg->escan_info.escan_buf[list->buflen], bss_info_le,
 		       bi_length);

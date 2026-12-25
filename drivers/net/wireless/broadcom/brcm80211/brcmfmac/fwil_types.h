@@ -320,6 +320,9 @@ struct brcmf_pkt_filter_enable_le {
 	__le32 enable;		/* Enable/disable bool */
 };
 
+/* flags reported alongside a BSS: where the firmware heard it from */
+#define BRCMF_BSS_FLAGS_FROM_BEACON	BIT(0)
+
 /* BSS info structure
  * Applications MUST CHECK ie_offset field and length field to access IEs and
  * next bss_info structure in a vector (in struct brcmf_scan_results)
