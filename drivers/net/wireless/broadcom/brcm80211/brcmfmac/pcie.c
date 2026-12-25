@@ -1471,6 +1471,19 @@ brcmf_pcie_init_dmabuffer_for_device(struct brcmf_pciedev_info *devinfo,
 }
 
 
+static u32 brcmf_pcie_ring_max_item(struct brcmf_pciedev_info *devinfo,
+				    u32 ring_id)
+{
+	u32 max_item = brcmf_ring_max_item[ring_id];
+
+	if (ring_id == BRCMF_H2D_MSGRING_RXPOST_SUBMIT ||
+	    ring_id == BRCMF_D2H_MSGRING_RX_COMPLETE)
+		return max(max_item,
+			   roundup_pow_of_two(devinfo->shared.max_rxbufpost));
+
+	return max_item;
+}
+
 static struct brcmf_pcie_ringbuf *
 brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
 			      u32 tcm_ring_phys_addr)
@@ -1487,7 +1500,8 @@ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
 	else
 		ring_itemsize_array = brcmf_ring_itemsize;
 
-	size = brcmf_ring_max_item[ring_id] * ring_itemsize_array[ring_id];
+	size = brcmf_pcie_ring_max_item(devinfo, ring_id) *
+	       ring_itemsize_array[ring_id];
 	dma_buf = brcmf_pcie_init_dmabuffer_for_device(devinfo, size,
 			tcm_ring_phys_addr + BRCMF_RING_MEM_BASE_ADDR_OFFSET,
 			&dma_handle);
@@ -1495,7 +1509,8 @@ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
 		return NULL;
 
 	addr = tcm_ring_phys_addr + BRCMF_RING_MAX_ITEM_OFFSET;
-	brcmf_pcie_write_tcm16(devinfo, addr, brcmf_ring_max_item[ring_id]);
+	brcmf_pcie_write_tcm16(devinfo, addr,
+			       brcmf_pcie_ring_max_item(devinfo, ring_id));
 	addr = tcm_ring_phys_addr + BRCMF_RING_LEN_ITEMS_OFFSET;
 	brcmf_pcie_write_tcm16(devinfo, addr, ring_itemsize_array[ring_id]);
 
@@ -1505,7 +1520,8 @@ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
 				  dma_handle);
 		return NULL;
 	}
-	brcmf_commonring_config(&ring->commonring, brcmf_ring_max_item[ring_id],
+	brcmf_commonring_config(&ring->commonring,
+				brcmf_pcie_ring_max_item(devinfo, ring_id),
 				ring_itemsize_array[ring_id], dma_buf);
 	ring->dma_handle = dma_handle;
 	ring->devinfo = devinfo;
