@@ -22,6 +22,8 @@
 		pinctrl2 = &pinctrl_far_alive;
 		pinctrl8 = &pinctrl_peric0;
 		pinctrl9 = &pinctrl_peric1;
+		pinctrl11 = &pinctrl_hsi2;
+		pinctrl12 = &pinctrl_hsi2ufs;
 	};
 
 	ext_24_5m: clock-1 {
@@ -380,6 +382,41 @@
 			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_GPIO_PERIC1_PCLK>;
 			clock-names = "pclk";
 			interrupts = <GIC_SPI 649 IRQ_TYPE_LEVEL_HIGH 0>;
+		};
+
+		cmu_hsi2: clock-controller@13000000 {
+			compatible = "google,zumapro-cmu-hsi2";
+			reg = <0x13000000 0x10000>;
+			#clock-cells = <1>;
+			clocks = <&ext_24_5m>,
+				 <&cmu_top CLK_DOUT_CMU_HSI2_NOC>,
+				 <&cmu_top CLK_DOUT_CMU_HSI2_PCIE>,
+				 <&cmu_top CLK_DOUT_CMU_HSI2_UFS_EMBD>,
+				 <&cmu_top CLK_DOUT_CMU_HSI2_MMC_CARD>;
+			clock-names = "oscclk", "bus", "pcie", "ufs", "mmc";
+			samsung,sysreg = <&sysreg_hsi2>;
+		};
+
+		sysreg_hsi2: syscon@13020000 {
+			compatible = "google,zumapro-hsi2-sysreg", "syscon";
+			reg = <0x13020000 0x10000>;
+			clocks = <&cmu_hsi2 CLK_GOUT_HSI2_SYSREG_HSI2_PCLK>;
+		};
+
+		pinctrl_hsi2: pinctrl@13040000 {
+			compatible = "google,zumapro-pinctrl";
+			reg = <0x13040000 0x00001000>;
+			clocks = <&cmu_hsi2 CLK_GOUT_HSI2_GPIO_HSI2_PCLK>;
+			clock-names = "pclk";
+			interrupts = <GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH 0>;
+		};
+
+		pinctrl_hsi2ufs: pinctrl@13060000 {
+			compatible = "google,zumapro-pinctrl";
+			reg = <0x13060000 0x00001000>;
+			clocks = <&cmu_hsi2 CLK_GOUT_HSI2_GPIO_HSI2UFS_PCLK>;
+			clock-names = "pclk";
+			interrupts = <GIC_SPI 433 IRQ_TYPE_LEVEL_HIGH 0>;
 		};
 
 		pinctrl_gpio_custom_alive: pinctrl@15060000 {
