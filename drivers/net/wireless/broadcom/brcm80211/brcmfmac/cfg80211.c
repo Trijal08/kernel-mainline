@@ -2546,6 +2546,36 @@ static int brcmf_join_v3(struct brcmf_if *ifp,
 	return err;
 }
 
+/* the firmware keeps this setting for later connections */
+static void brcmf_eht_config(struct brcmf_cfg80211_info *cfg,
+			     struct brcmf_if *ifp, bool enable)
+{
+	u32 features = 0;
+	u32 wanted;
+
+	if (!cfg->eht)
+		return;
+
+	if (brcmf_fil_xtlv_int_get(ifp, "eht", BRCMF_EHT_CMD_FEATURES,
+				   &features))
+		return;
+
+	wanted = features;
+	if (enable)
+		wanted &= ~BRCMF_EHT_FEATURE_STA_DISABLE;
+	else
+		wanted |= BRCMF_EHT_FEATURE_STA_DISABLE;
+
+	if (wanted == features)
+		return;
+
+	if (brcmf_fil_xtlv_int_set(ifp, "eht", BRCMF_EHT_CMD_FEATURES, wanted))
+		brcmf_dbg(CONN, "EHT features 0x%08x not taken\n", wanted);
+	else
+		brcmf_dbg(CONN, "EHT features 0x%08x -> 0x%08x\n", features,
+			  wanted);
+}
+
 static s32
 brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 		       struct cfg80211_connect_params *sme)
@@ -2561,6 +2591,7 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 	const struct brcmf_vs_tlv *wpa_ie;
 	const void *ie;
 	u32 ie_len;
+	bool eht;
 	struct brcmf_ext_join_params_le *ext_join_params;
 	u16 chanspec;
 	s32 err = 0;
@@ -2613,6 +2644,10 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 		brcmf_dbg(TRACE, "Applied Vndr IEs for Assoc request\n");
 
 	set_bit(BRCMF_VIF_STATUS_CONNECTING, &ifp->vif->sme_state);
+
+	/* the firmware builds the association from these */
+	eht = !(sme->flags & ASSOC_REQ_DISABLE_EHT);
+	brcmf_eht_config(cfg, ifp, eht);
 
 	if (chan) {
 		cfg->channel =
@@ -7895,6 +7930,106 @@ static void brcmf_update_he_cap(struct ieee80211_supported_band *band,
 	}
 }
 
+static bool brcmf_band_has_320mhz(struct ieee80211_supported_band *band)
+{
+	int i;
+
+	for (i = 0; i < band->n_channels; i++)
+		if (!(band->channels[i].flags & (IEEE80211_CHAN_DISABLED |
+						 IEEE80211_CHAN_NO_320MHZ)))
+			return true;
+
+	return false;
+}
+
+/* There is no way to ask the firmware for these */
+#define BRCMF_EHT_BFE_SS_80MHZ		7
+#define BRCMF_EHT_BFE_SS_160MHZ		7
+#define BRCMF_EHT_MAX_NC		1
+#define BRCMF_EHT_MAX_LTF		9
+
+static void brcmf_update_eht_cap(struct ieee80211_supported_band *band,
+				 struct ieee80211_sband_iftype_data *data,
+				 const u32 *bw_cap, u32 nss)
+{
+	struct ieee80211_sta_eht_cap *eht_cap = &data->eht_cap;
+	struct ieee80211_eht_cap_elem_fixed *elem = &eht_cap->eht_cap_elem;
+	struct ieee80211_eht_mcs_nss_supp *mcs = &eht_cap->eht_mcs_nss_supp;
+	const u8 he_widths =
+		IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_40MHZ_IN_2G |
+		IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_40MHZ_80MHZ_IN_5G |
+		IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_160MHZ_IN_5G;
+	u8 rx_tx_nss;
+
+	eht_cap->has_eht = true;
+
+	elem->mac_cap_info[0] = IEEE80211_EHT_MAC_CAP0_OM_CONTROL;
+
+	elem->phy_cap_info[0] =
+		IEEE80211_EHT_PHY_CAP0_242_TONE_RU_GT20MHZ |
+		IEEE80211_EHT_PHY_CAP0_NDP_4_EHT_LFT_32_GI |
+		IEEE80211_EHT_PHY_CAP0_SU_BEAMFORMEE |
+		FIELD_PREP(IEEE80211_EHT_PHY_CAP0_BEAMFORMEE_SS_80MHZ_MASK,
+			   BRCMF_EHT_BFE_SS_80MHZ & 0x1);
+
+	if (band->band == NL80211_BAND_6GHZ && brcmf_band_has_320mhz(band))
+		elem->phy_cap_info[0] |= IEEE80211_EHT_PHY_CAP0_320MHZ_IN_6GHZ;
+
+	elem->phy_cap_info[1] =
+		FIELD_PREP(IEEE80211_EHT_PHY_CAP1_BEAMFORMEE_SS_80MHZ_MASK,
+			   BRCMF_EHT_BFE_SS_80MHZ >> 1) |
+		FIELD_PREP(IEEE80211_EHT_PHY_CAP1_BEAMFORMEE_SS_160MHZ_MASK,
+			   BRCMF_EHT_BFE_SS_160MHZ);
+
+	elem->phy_cap_info[3] = IEEE80211_EHT_PHY_CAP3_NG_16_SU_FEEDBACK |
+				IEEE80211_EHT_PHY_CAP3_NG_16_MU_FEEDBACK |
+				IEEE80211_EHT_PHY_CAP3_CODEBOOK_4_2_SU_FDBK |
+				IEEE80211_EHT_PHY_CAP3_CODEBOOK_7_5_MU_FDBK |
+				IEEE80211_EHT_PHY_CAP3_TRIG_SU_BF_FDBK |
+				IEEE80211_EHT_PHY_CAP3_TRIG_MU_BF_PART_BW_FDBK |
+				IEEE80211_EHT_PHY_CAP3_TRIG_CQI_FDBK;
+
+	elem->phy_cap_info[4] =
+		FIELD_PREP(IEEE80211_EHT_PHY_CAP4_MAX_NC_MASK,
+			   BRCMF_EHT_MAX_NC);
+
+	elem->phy_cap_info[5] =
+		IEEE80211_EHT_PHY_CAP5_NON_TRIG_CQI_FEEDBACK |
+		IEEE80211_EHT_PHY_CAP5_TX_LESS_242_TONE_RU_SUPP |
+		IEEE80211_EHT_PHY_CAP5_RX_LESS_242_TONE_RU_SUPP |
+		FIELD_PREP(IEEE80211_EHT_PHY_CAP5_COMMON_NOMINAL_PKT_PAD_MASK,
+			   IEEE80211_EHT_PHY_CAP5_COMMON_NOMINAL_PKT_PAD_16US) |
+		FIELD_PREP(IEEE80211_EHT_PHY_CAP5_MAX_NUM_SUPP_EHT_LTF_MASK,
+			   BRCMF_EHT_MAX_LTF & 0x3);
+
+	elem->phy_cap_info[6] =
+		FIELD_PREP(IEEE80211_EHT_PHY_CAP6_MAX_NUM_SUPP_EHT_LTF_MASK,
+			   BRCMF_EHT_MAX_LTF >> 2);
+
+	elem->phy_cap_info[7] =
+		IEEE80211_EHT_PHY_CAP7_20MHZ_STA_RX_NDP_WIDER_BW;
+
+	nss = clamp_t(u32, nss, 1, 8);
+	rx_tx_nss = nss | (nss << 4);
+
+	/* the element has a different map if there is only 20 MHz */
+	if (!(data->he_cap.he_cap_elem.phy_cap_info[0] & he_widths) &&
+	    !(elem->phy_cap_info[0] & IEEE80211_EHT_PHY_CAP0_320MHZ_IN_6GHZ)) {
+		memset(mcs->only_20mhz.rx_tx_max_nss, rx_tx_nss,
+		       sizeof(mcs->only_20mhz.rx_tx_max_nss));
+		return;
+	}
+
+	memset(mcs->bw._80.rx_tx_max_nss, rx_tx_nss,
+	       sizeof(mcs->bw._80.rx_tx_max_nss));
+	if (bw_cap[band->band] & WLC_BW_160MHZ_BIT)
+		memset(mcs->bw._160.rx_tx_max_nss, rx_tx_nss,
+		       sizeof(mcs->bw._160.rx_tx_max_nss));
+	if (elem->phy_cap_info[0] & IEEE80211_EHT_PHY_CAP0_320MHZ_IN_6GHZ)
+		memset(mcs->bw._320.rx_tx_max_nss, rx_tx_nss,
+		       sizeof(mcs->bw._320.rx_tx_max_nss));
+}
+
 static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 {
 	struct brcmf_pub *drvr = cfg->pub;
@@ -7920,6 +8055,7 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 	u32 txbf_bfe_cap = 0;
 	u32 txbf_bfr_cap = 0;
 	u8 he_enable = 0;
+	u8 eht_enable = 0;
 	u32 ldpc_cap = 0;
 	u32 stbc_rx = 0;
 	u32 stbc_tx = 0;
@@ -7930,18 +8066,22 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 	(void)brcmf_fil_iovar_int_get(ifp, "stbc_tx", &stbc_tx);
 	err = brcmf_fil_xtlv_int8_get(ifp, "he", BRCMF_HE_CMD_ENABLE,
 				      &he_enable);
-	if (err)
-		he_enable = 0;
+	if (!err && he_enable) {
+		if (brcmf_fil_xtlv_int8_get(ifp, "eht", BRCMF_EHT_CMD_ENABLE,
+					    &eht_enable))
+			eht_enable = 0;
+		cfg->eht = eht_enable != 0;
+	}
 	err = brcmf_fil_iovar_int_get(ifp, "nmode", &nmode);
 	if (err)
 		bphy_err(drvr, "nmode error (%d)\n", err);
 	else
 		brcmf_get_bwcap(ifp, bw_cap, he_enable);
 	brcmf_dbg(INFO,
-		  "nmode=%d, vhtmode=%d, bw_cap=(%d, %d, %d), he=%d\n",
+		  "nmode=%d, vhtmode=%d, bw_cap=(%d, %d, %d), he=%d, eht=%d\n",
 		  nmode, vhtmode, bw_cap[NL80211_BAND_2GHZ],
 		  bw_cap[NL80211_BAND_5GHZ], bw_cap[NL80211_BAND_6GHZ],
-		  he_enable);
+		  he_enable, eht_enable);
 
 	err = brcmf_fil_iovar_int_get(ifp, "rxchain", &rxchain);
 	if (err) {
@@ -8001,7 +8141,11 @@ static int brcmf_setup_wiphybands(struct brcmf_cfg80211_info *cfg)
 			data = cfg->iftype_data[i];
 			brcmf_update_he_cap(band, data, bw_cap, ntxchain,
 					    nrxchain);
+			if (eht_enable)
+				brcmf_update_eht_cap(band, data, bw_cap,
+						     nrxchain);
 
+			/* cfg80211 wants one entry for each mode with EHT */
 			data[1] = data[0];
 			data[1].types_mask = BIT(NL80211_IFTYPE_AP);
 			ieee80211_set_sband_iftype_data(band,

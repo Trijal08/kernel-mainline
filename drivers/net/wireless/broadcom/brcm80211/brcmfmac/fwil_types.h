@@ -1445,4 +1445,9 @@ struct brcmf_wsec_info {
 
 #define BRCMF_HE_CMD_ENABLE		0
 
+#define BRCMF_EHT_CMD_ENABLE		0
+#define BRCMF_EHT_CMD_FEATURES		2
+
+#define BRCMF_EHT_FEATURE_STA_DISABLE	BIT(2)
+
 #endif /* FWIL_TYPES_H_ */
