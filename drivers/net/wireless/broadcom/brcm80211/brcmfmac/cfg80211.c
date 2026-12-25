@@ -344,6 +344,27 @@ static u8 nl80211_band_to_chanspec_band(enum nl80211_band band)
 	}
 }
 
+enum nl80211_band brcmf_chan_band_to_nl80211(u8 band)
+{
+	switch (band) {
+	case BRCMU_CHAN_BAND_2G:
+		return NL80211_BAND_2GHZ;
+	case BRCMU_CHAN_BAND_6G:
+		return NL80211_BAND_6GHZ;
+	default:
+		return NL80211_BAND_5GHZ;
+	}
+}
+
+static struct ieee80211_channel *
+brcmf_get_control_channel(struct wiphy *wiphy, const struct brcmu_chan *ch)
+{
+	enum nl80211_band band = brcmf_chan_band_to_nl80211(ch->band);
+	int freq = ieee80211_channel_to_frequency(ch->control_ch_num, band);
+
+	return ieee80211_get_channel(wiphy, freq);
+}
+
 static u16 chandef_to_chanspec(struct brcmu_d11inf *d11inf,
 			       struct cfg80211_chan_def *ch)
 {
@@ -3437,10 +3458,7 @@ static s32 brcmf_inform_single_bss(struct brcmf_cfg80211_info *cfg,
 	struct wiphy *wiphy = cfg_to_wiphy(cfg);
 	struct brcmf_pub *drvr = cfg->pub;
 	struct cfg80211_bss *bss;
-	enum nl80211_band band;
 	struct brcmu_chan ch;
-	u16 channel;
-	u32 freq;
 	u16 notify_capability;
 	u16 notify_interval;
 	u8 *notify_ie;
@@ -3452,23 +3470,18 @@ static s32 brcmf_inform_single_bss(struct brcmf_cfg80211_info *cfg,
 		return -EINVAL;
 	}
 
-	if (!brcmf_chanspec_supported(cfg, le16_to_cpu(bi->chanspec)))
+	ch.chspec = le16_to_cpu(bi->chanspec);
+	cfg->d11inf.decchspec(&ch);
+	if (bi->ctl_ch)
+		ch.control_ch_num = bi->ctl_ch;
+
+	bss_data.chan = brcmf_get_control_channel(wiphy, &ch);
+	if (!bss_data.chan) {
+		/* leave out this one but keep the rest of the results */
+		brcmf_dbg(CONN, "unknown channel %u, chanspec 0x%04x\n",
+			  ch.control_ch_num, ch.chspec);
 		return 0;
-
-	if (!bi->ctl_ch) {
-		ch.chspec = le16_to_cpu(bi->chanspec);
-		cfg->d11inf.decchspec(&ch);
-		bi->ctl_ch = ch.control_ch_num;
 	}
-	channel = bi->ctl_ch;
-
-	if (channel <= CH_MAX_2G_CHANNEL)
-		band = NL80211_BAND_2GHZ;
-	else
-		band = NL80211_BAND_5GHZ;
-
-	freq = ieee80211_channel_to_frequency(channel, band);
-	bss_data.chan = ieee80211_get_channel(wiphy, freq);
 	bss_data.boottime_ns = ktime_to_ns(ktime_get_boottime());
 
 	notify_capability = le16_to_cpu(bi->capability);
@@ -3478,7 +3491,8 @@ static s32 brcmf_inform_single_bss(struct brcmf_cfg80211_info *cfg,
 	bss_data.signal = (s16)le16_to_cpu(bi->RSSI) * 100;
 
 	brcmf_dbg(CONN, "bssid: %pM\n", bi->BSSID);
-	brcmf_dbg(CONN, "Channel: %d(%d)\n", channel, freq);
+	brcmf_dbg(CONN, "Channel: %d(%d)\n", ch.control_ch_num,
+		  bss_data.chan->center_freq);
 	brcmf_dbg(CONN, "Capability: %X\n", notify_capability);
 	brcmf_dbg(CONN, "Beacon interval: %d\n", notify_interval);
 	brcmf_dbg(CONN, "Signal: %d\n", bss_data.signal);
@@ -3540,12 +3554,10 @@ static s32 brcmf_inform_ibss(struct brcmf_cfg80211_info *cfg,
 	struct brcmf_pub *drvr = cfg->pub;
 	struct ieee80211_channel *notify_channel;
 	struct brcmf_bss_info_le *bi = NULL;
-	struct ieee80211_supported_band *band;
 	struct cfg80211_bss *bss;
 	struct brcmu_chan ch;
 	u8 *buf = NULL;
 	s32 err = 0;
-	u32 freq;
 	u16 notify_capability;
 	u16 notify_interval;
 	u8 *notify_ie;
@@ -3574,14 +3586,14 @@ static s32 brcmf_inform_ibss(struct brcmf_cfg80211_info *cfg,
 	ch.chspec = le16_to_cpu(bi->chanspec);
 	cfg->d11inf.decchspec(&ch);
 
-	if (ch.band == BRCMU_CHAN_BAND_2G)
-		band = wiphy->bands[NL80211_BAND_2GHZ];
-	else
-		band = wiphy->bands[NL80211_BAND_5GHZ];
-
-	freq = ieee80211_channel_to_frequency(ch.control_ch_num, band->band);
-	cfg->channel = freq;
-	notify_channel = ieee80211_get_channel(wiphy, freq);
+	notify_channel = brcmf_get_control_channel(wiphy, &ch);
+	if (!notify_channel) {
+		bphy_err(drvr, "unknown channel %u, chanspec 0x%04x\n",
+			 ch.control_ch_num, ch.chspec);
+		err = -EINVAL;
+		goto CleanUp;
+	}
+	cfg->channel = notify_channel->center_freq;
 
 	notify_capability = le16_to_cpu(bi->capability);
 	notify_interval = le16_to_cpu(bi->beacon_period);
@@ -3589,7 +3601,8 @@ static s32 brcmf_inform_ibss(struct brcmf_cfg80211_info *cfg,
 	notify_ielen = le32_to_cpu(bi->ie_length);
 	notify_signal = (s16)le16_to_cpu(bi->RSSI) * 100;
 
-	brcmf_dbg(CONN, "channel: %d(%d)\n", ch.control_ch_num, freq);
+	brcmf_dbg(CONN, "channel: %d(%d)\n", ch.control_ch_num,
+		  notify_channel->center_freq);
 	brcmf_dbg(CONN, "capability: %X\n", notify_capability);
 	brcmf_dbg(CONN, "beacon interval: %d\n", notify_interval);
 	brcmf_dbg(CONN, "signal: %d\n", notify_signal);
@@ -5904,10 +5917,10 @@ static int brcmf_cfg80211_get_channel(struct wiphy *wiphy,
 	struct net_device *ndev = wdev->netdev;
 	struct brcmf_pub *drvr = cfg->pub;
 	struct brcmu_chan ch;
-	enum nl80211_band band = 0;
+	enum nl80211_band band;
 	enum nl80211_chan_width width = 0;
 	u32 chanspec;
-	int freq, err;
+	int err;
 
 	if (!ndev || drvr->bus_if->state != BRCMF_BUS_UP)
 		return -ENODEV;
@@ -5920,15 +5933,6 @@ static int brcmf_cfg80211_get_channel(struct wiphy *wiphy,
 
 	ch.chspec = chanspec;
 	cfg->d11inf.decchspec(&ch);
-
-	switch (ch.band) {
-	case BRCMU_CHAN_BAND_2G:
-		band = NL80211_BAND_2GHZ;
-		break;
-	case BRCMU_CHAN_BAND_5G:
-		band = NL80211_BAND_5GHZ;
-		break;
-	}
 
 	switch (ch.bw) {
 	case BRCMU_CHAN_BW_80:
@@ -5951,10 +5955,15 @@ static int brcmf_cfg80211_get_channel(struct wiphy *wiphy,
 		break;
 	}
 
-	freq = ieee80211_channel_to_frequency(ch.control_ch_num, band);
-	chandef->chan = ieee80211_get_channel(wiphy, freq);
+	band = brcmf_chan_band_to_nl80211(ch.band);
+	chandef->chan = brcmf_get_control_channel(wiphy, &ch);
 	chandef->width = width;
 	chandef->center_freq1 = ieee80211_channel_to_frequency(ch.chnum, band);
+	if (!chandef->chan || !chandef->center_freq1) {
+		bphy_err(drvr, "unknown channel %u, chanspec 0x%04x\n",
+			 ch.control_ch_num, ch.chspec);
+		return -EINVAL;
+	}
 	chandef->center_freq2 = 0;
 
 	return 0;
@@ -6655,12 +6664,10 @@ brcmf_bss_roaming_done(struct brcmf_cfg80211_info *cfg,
 	struct brcmf_cfg80211_connect_info *conn_info = cfg_to_conn(cfg);
 	struct wiphy *wiphy = cfg_to_wiphy(cfg);
 	struct ieee80211_channel *notify_channel = NULL;
-	struct ieee80211_supported_band *band;
 	struct brcmf_bss_info_le *bi;
 	struct brcmu_chan ch;
 	struct cfg80211_roam_info roam_info = {};
 	bool authorized = false;
-	u32 freq;
 	s32 err = 0;
 	u8 *buf;
 
@@ -6688,13 +6695,7 @@ brcmf_bss_roaming_done(struct brcmf_cfg80211_info *cfg,
 	ch.chspec = le16_to_cpu(bi->chanspec);
 	cfg->d11inf.decchspec(&ch);
 
-	if (ch.band == BRCMU_CHAN_BAND_2G)
-		band = wiphy->bands[NL80211_BAND_2GHZ];
-	else
-		band = wiphy->bands[NL80211_BAND_5GHZ];
-
-	freq = ieee80211_channel_to_frequency(ch.control_ch_num, band->band);
-	notify_channel = ieee80211_get_channel(wiphy, freq);
+	notify_channel = brcmf_get_control_channel(wiphy, &ch);
 
 done:
 	kfree(buf);
