@@ -32,6 +32,7 @@ properties:
           - google,zumapro-cmu-apm
           - google,zumapro-cmu-misc
           - google,zumapro-cmu-peric0
+          - google,zumapro-cmu-peric1
       - items:
           - const: google,zuma-cmu-top
           - const: google,zumapro-cmu-top
@@ -44,6 +45,9 @@ properties:
       - items:
           - const: google,zuma-cmu-peric0
           - const: google,zumapro-cmu-peric0
+      - items:
+          - const: google,zuma-cmu-peric1
+          - const: google,zumapro-cmu-peric1
 
   clocks:
     minItems: 1
@@ -116,6 +120,7 @@ allOf:
           contains:
             enum:
               - google,zumapro-cmu-peric0
+              - google,zumapro-cmu-peric1
 
     then:
       properties:
