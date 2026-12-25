@@ -21,6 +21,10 @@ properties:
               - google,gs101-misc-sysreg
               - google,gs101-peric0-sysreg
               - google,gs101-peric1-sysreg
+              - google,gs301-apm-sysreg
+              - google,gs301-misc-sysreg
+              - google,gs301-peric0-sysreg
+              - google,gs301-peric1-sysreg
               - samsung,exynos2200-cmgp-sysreg
               - samsung,exynos2200-peric0-sysreg
               - samsung,exynos2200-peric1-sysreg
@@ -49,6 +53,22 @@ properties:
               - tesla,fsd-fsys0-sysreg
               - tesla,fsd-fsys1-sysreg
               - tesla,fsd-peric-sysreg
+          - const: syscon
+      - items:
+          - const: google,gs401-apm-sysreg
+          - const: google,gs301-apm-sysreg
+          - const: syscon
+      - items:
+          - const: google,gs401-misc-sysreg
+          - const: google,gs301-misc-sysreg
+          - const: syscon
+      - items:
+          - const: google,gs401-peric0-sysreg
+          - const: google,gs301-peric0-sysreg
+          - const: syscon
+      - items:
+          - const: google,gs401-peric1-sysreg
+          - const: google,gs301-peric1-sysreg
           - const: syscon
       - items:
           - enum:
@@ -104,6 +124,9 @@ allOf:
               - google,gs101-misc-sysreg
               - google,gs101-peric0-sysreg
               - google,gs101-peric1-sysreg
+              - google,gs301-misc-sysreg
+              - google,gs301-peric0-sysreg
+              - google,gs301-peric1-sysreg
               - samsung,exynos850-cmgp-sysreg
               - samsung,exynos850-peri-sysreg
               - samsung,exynos850-sysreg
