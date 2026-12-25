@@ -6424,6 +6424,45 @@ brcmf_cfg80211_update_ft_ies(struct wiphy *wiphy, struct net_device *ndev,
 	return 0;
 }
 
+struct brcmf_ampdu_tid_ctl_le {
+	u8 tid;
+	u8 enable;
+};
+
+static int brcmf_cfg80211_set_tid_config(struct wiphy *wiphy,
+					 struct net_device *ndev,
+					 struct cfg80211_tid_config *tid_conf)
+{
+	struct brcmf_if *ifp = netdev_priv(ndev);
+	struct brcmf_pub *drvr = ifp->drvr;
+	struct brcmf_ampdu_tid_ctl_le ctl;
+	unsigned int i;
+	int tid;
+	int err;
+
+	for (i = 0; i < tid_conf->n_tid_conf; i++) {
+		const struct cfg80211_tid_cfg *tc = &tid_conf->tid_conf[i];
+
+		if (!(tc->mask & BIT(NL80211_TID_CONFIG_ATTR_AMPDU_CTRL)))
+			continue;
+
+		for (tid = 0; tid < 8; tid++) {
+			if (!(tc->tids & BIT(tid)))
+				continue;
+			ctl.tid = tid;
+			ctl.enable = tc->ampdu == NL80211_TID_CONFIG_ENABLE;
+			err = brcmf_fil_iovar_data_set(ifp, "ampdu_tid", &ctl,
+						       sizeof(ctl));
+			if (err) {
+				bphy_err(drvr, "ampdu_tid %d failed (%d)\n",
+					 tid, err);
+				return err;
+			}
+		}
+	}
+	return 0;
+}
+
 static int brcmf_cfg80211_crit_proto_start(struct wiphy *wiphy,
 					   struct wireless_dev *wdev,
 					   enum nl80211_crit_proto_id proto,
@@ -6651,6 +6690,7 @@ static struct cfg80211_ops brcmf_cfg80211_ops = {
 	.get_antenna = brcmf_cfg80211_get_antenna,
 	.set_bitrate_mask = brcmf_cfg80211_set_bitrate_mask,
 	.update_ft_ies = brcmf_cfg80211_update_ft_ies,
+	.set_tid_config = brcmf_cfg80211_set_tid_config,
 	.set_wiphy_params = brcmf_cfg80211_set_wiphy_params,
 	.join_ibss = brcmf_cfg80211_join_ibss,
 	.leave_ibss = brcmf_cfg80211_leave_ibss,
@@ -8929,6 +8969,10 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 				      NL80211_EXT_FEATURE_LOW_SPAN_SCAN);
 		wiphy->features |= NL80211_FEATURE_LOW_PRIORITY_SCAN;
 	}
+
+	wiphy->tid_config_support.vif = BIT(NL80211_TID_CONFIG_ATTR_AMPDU_CTRL);
+	wiphy->tid_config_support.peer =
+		BIT(NL80211_TID_CONFIG_ATTR_AMPDU_CTRL);
 
 	wiphy->mgmt_stypes = brcmf_txrx_stypes;
 	wiphy->max_remain_on_channel_duration = 5000;
