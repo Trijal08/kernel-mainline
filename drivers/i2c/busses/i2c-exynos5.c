@@ -165,6 +165,9 @@
 
 #define EXYNOS5_I2C_TIMEOUT (msecs_to_jiffies(100))
 
+/* Eight data bits and the acknowledge bit */
+#define HSI2C_CLKS_PER_BYTE			9
+
 enum i2c_type_exynos {
 	I2C_TYPE_EXYNOS5,
 	I2C_TYPE_EXYNOS7,
@@ -783,10 +786,21 @@ static bool exynos5_i2c_poll_irqs_timeout(struct exynos5_i2c *i2c,
 	return time_before(jiffies, time_left);
 }
 
+static unsigned long exynos5_i2c_xfer_timeout(struct exynos5_i2c *i2c, u16 len)
+{
+	unsigned int xfer_ms;
+
+	xfer_ms = DIV_ROUND_UP(len * HSI2C_CLKS_PER_BYTE * MSEC_PER_SEC,
+			       i2c->op_clock);
+
+	return EXYNOS5_I2C_TIMEOUT + msecs_to_jiffies(xfer_ms);
+}
+
 static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 			      struct i2c_msg *msgs, int stop)
 {
 	unsigned long time_left;
+	unsigned long timeout;
 	int ret;
 
 	i2c->msg = msgs;
@@ -795,14 +809,15 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
 
 	reinit_completion(&i2c->msg_complete);
 
+	timeout = exynos5_i2c_xfer_timeout(i2c, msgs->len);
+
 	exynos5_i2c_message_start(i2c, stop);
 
 	if (!i2c->atomic)
 		time_left = wait_for_completion_timeout(&i2c->msg_complete,
-							EXYNOS5_I2C_TIMEOUT);
+							timeout);
 	else
-		time_left = exynos5_i2c_poll_irqs_timeout(i2c,
-							  EXYNOS5_I2C_TIMEOUT);
+		time_left = exynos5_i2c_poll_irqs_timeout(i2c, timeout);
 
 	if (time_left == 0)
 		ret = -ETIMEDOUT;
