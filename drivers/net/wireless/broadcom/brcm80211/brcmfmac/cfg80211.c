@@ -1169,7 +1169,10 @@ brcmf_run_escan(struct brcmf_cfg80211_info *cfg, struct brcmf_if *ifp,
 	params->version = cpu_to_le32(drvr->scan_param_handler.version);
 
 	params->action = cpu_to_le16(WL_ESCAN_ACTION_START);
-	params->sync_id = cpu_to_le16(0x1234);
+	/* a scan with the id of an aborted one may never complete */
+	if (++cfg->escan_info.sync_id == 0)
+		cfg->escan_info.sync_id = 1;
+	params->sync_id = cpu_to_le16(cfg->escan_info.sync_id);
 
 	err = brcmf_fil_iovar_data_set(ifp, "escan", params, params_size);
 	if (err) {
@@ -3851,6 +3854,15 @@ brcmf_cfg80211_escan_handler(struct brcmf_if *ifp,
 			bphy_err(drvr, "Invalid escan result (NULL pointer)\n");
 			goto exit;
 		}
+		/* left over from the scan before this one */
+		if (le16_to_cpu(escan_result_le->sync_id) !=
+		    cfg->escan_info.sync_id) {
+			brcmf_dbg(SCAN, "stale result, sync_id %u want %u\n",
+				  le16_to_cpu(escan_result_le->sync_id),
+				  cfg->escan_info.sync_id);
+			goto exit;
+		}
+
 		escan_buflen = le32_to_cpu(escan_result_le->buflen);
 		if (escan_buflen > BRCMF_ESCAN_BUF_SIZE ||
 		    escan_buflen > e->datalen ||
