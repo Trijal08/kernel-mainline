@@ -141,7 +141,7 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 	bool last = cfg & S5XXX_FRAME_LAST;
 	struct sk_buff *msg = *slot;
 
-	if (!msg && !last) {
+	if (!msg) {
 		msg = alloc_skb((FIELD_GET(S5XXX_FRAME_LEFT, cfg) + 1) *
 				max_t(u32, skb->len, S5XXX_FRAG_SIZE),
 				GFP_KERNEL);
@@ -149,7 +149,7 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 			msg = ERR_PTR(-ENOMEM);
 	}
 
-	if (!IS_ERR_OR_NULL(msg)) {
+	if (!IS_ERR(msg)) {
 		if (skb->len <= skb_tailroom(msg)) {
 			skb_put_data(msg, skb->data, skb->len);
 		} else {
@@ -165,7 +165,7 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 	}
 	*slot = NULL;
 
-	if (IS_ERR_OR_NULL(msg)) {
+	if (IS_ERR(msg)) {
 		dev_warn_ratelimited(port->sm->dev,
 				     "dropped a message on channel %#x\n",
 				     port->conf->ch);
