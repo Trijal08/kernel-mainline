@@ -57,10 +57,18 @@ int s5xxx_link_reset(struct s5xxx_modem *sm)
 	if (ret)
 		return ret;
 
+	if (!pci_device_is_present(sm->pdev))
+		return -ENOTCONN;
+
+	/* The PCI core only restores the MSI registers of a device in D0 */
+	ret = pci_set_power_state(sm->pdev, PCI_D0);
+	if (ret)
+		return ret;
+
 	pci_load_saved_state(sm->pdev, sm->pdev_cfg);
 	pci_restore_state(sm->pdev);
 
-	return pci_device_is_present(sm->pdev) ? 0 : -ENOTCONN;
+	return 0;
 }
 
 /*
@@ -379,6 +387,7 @@ static int s5xxx_pm_suspend(struct device *dev)
 {
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
 	bool idle;
+	int ret;
 
 	if (!s5xxx_is_ready(sm))
 		return 0;
@@ -390,6 +399,12 @@ static int s5xxx_pm_suspend(struct device *dev)
 		return -EBUSY;
 	}
 
+	pci_save_state(sm->pdev);
+	ret = pci_set_power_state(sm->pdev, PCI_D3hot);
+	if (ret)
+		return ret;
+
+	s5xxx_link_put(sm);
 	s5xxx_publish_time(sm);
 	gpiod_set_value_cansleep(sm->ap2cp_active, 0);
 
@@ -406,13 +421,22 @@ static int s5xxx_pm_suspend_noirq(struct device *dev)
 {
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
 
-	if (s5xxx_is_ready(sm) && gpiod_get_value(sm->cp2ap_wakeup))
+	if (!s5xxx_is_ready(sm))
+		return 0;
+
+	if (gpiod_get_value(sm->cp2ap_wakeup))
 		return -EBUSY;
+
+	/* Keep the PCI core from restoring it before the modem can be reached */
+	sm->pdev->state_saved = false;
 
 	return 0;
 }
 
-/* The PCI core could not reach the modem, which needs @ap2cp_wakeup for that */
+/*
+ * The PCI core has left the modem suspended, because it does not answer before
+ * it has seen @ap2cp_wakeup.
+ */
 static int s5xxx_pm_resume(struct device *dev)
 {
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
@@ -423,6 +447,9 @@ static int s5xxx_pm_resume(struct device *dev)
 	s5xxx_publish_time(sm);
 	gpiod_set_value_cansleep(sm->ap2cp_active, 1);
 	gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1);
+
+	if (pm_runtime_suspended(dev))
+		pci_load_saved_state(sm->pdev, sm->pdev_cfg);
 
 	/* If this fails, s5xxx_pm_work() tries it again */
 	s5xxx_link_wake(sm);

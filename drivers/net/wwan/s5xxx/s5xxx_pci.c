@@ -407,6 +407,8 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		goto err_net_exit;
 	}
 
+	/* Only s5xxx_pm_resume() can get the link back after a system sleep */
+	dev_pm_set_driver_flags(dev, DPM_FLAG_MAY_SKIP_RESUME);
 	pm_runtime_allow(dev);
 
 	/* This takes several seconds */
