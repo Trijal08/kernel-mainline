@@ -16,7 +16,6 @@
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/firmware.h>
-#include <linux/gpio/consumer.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/jiffies.h>
@@ -272,26 +271,6 @@ static int s5xxx_load_bootloader(struct s5xxx_modem *sm,
 				   S5XXX_BOOT_STAGE_DONE);
 }
 
-/* The bootloader wants this before it reads or writes the shared memory */
-static int s5xxx_renew_link(struct s5xxx_modem *sm)
-{
-	int ret, wakeup;
-
-	writel(0, sm->boot + S5XXX_BOOT_STAGE);
-
-	ret = read_poll_timeout(gpiod_get_value_cansleep, wakeup, wakeup > 0,
-				BOOT_POLL_US, BOOT_TIMEOUT_US, false,
-				sm->cp2ap_wakeup);
-	if (ret)
-		return ret;
-
-	ret = s5xxx_link_reset(sm);
-	if (ret)
-		return ret;
-
-	return s5xxx_ring_doorbell(sm, S5XXX_DB_LINK_ACK);
-}
-
 /* Read a part of a section, and fill up what an optional file does not have */
 static int s5xxx_read_section(struct s5xxx_modem *sm,
 			      const struct s5xxx_section *section, void *data,
@@ -419,7 +398,9 @@ int s5xxx_boot(struct s5xxx_modem *sm)
 		return ret;
 	}
 
-	ret = s5xxx_renew_link(sm);
+	writel(0, sm->boot + S5XXX_BOOT_STAGE);
+
+	ret = s5xxx_link_renew(sm);
 	if (ret) {
 		dev_err(sm->dev, "failed to renew the link: %d\n", ret);
 		return ret;
