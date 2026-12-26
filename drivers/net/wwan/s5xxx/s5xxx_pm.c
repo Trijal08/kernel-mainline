@@ -38,6 +38,13 @@
 #define LINK_RETRY_MS		100
 #define LINK_MAX_ERRORS		10
 
+/* The modem samples @ap2cp_wakeup around a change of the link */
+#define WAKEUP_DELAY_US		(5 * USEC_PER_MSEC)
+
+#define LINK_POLL_US		USEC_PER_MSEC
+#define LINK_OFF_TIMEOUT_US	USEC_PER_SEC
+#define LINK_RENEW_TIMEOUT_US	(4 * USEC_PER_SEC)
+
 /* The modem usually has something to say when user space prepares to sleep */
 #define SLEEP_TIMEOUT_US	(2 * USEC_PER_SEC)
 
@@ -110,6 +117,42 @@ static void s5xxx_link_put(struct s5xxx_modem *sm)
 	sm->link_ref = false;
 	pm_runtime_mark_last_busy(sm->dev);
 	pm_runtime_put_autosuspend(sm->dev);
+}
+
+/*
+ * The bootloader wants a new link before it uses the shared memory. It may only
+ * ask for it once the old one is down, so a reset of the link is not enough.
+ */
+int s5xxx_link_renew(struct s5xxx_modem *sm)
+{
+	struct device *pcie = pci_find_host_bridge(sm->pdev->bus)->dev.parent;
+	bool suspended;
+	int wakeup;
+	int ret;
+
+	gpiod_set_value_cansleep(sm->ap2cp_wakeup, 0);
+	fsleep(WAKEUP_DELAY_US);
+	s5xxx_link_put(sm);
+
+	ret = read_poll_timeout(pm_runtime_suspended, suspended, suspended,
+				LINK_POLL_US, LINK_OFF_TIMEOUT_US, false, pcie);
+	if (ret)
+		return ret;
+
+	ret = read_poll_timeout(gpiod_get_value_cansleep, wakeup, wakeup > 0,
+				LINK_POLL_US, LINK_RENEW_TIMEOUT_US, false,
+				sm->cp2ap_wakeup);
+	if (ret)
+		return ret;
+
+	gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1);
+	fsleep(WAKEUP_DELAY_US);
+
+	ret = s5xxx_link_get(sm);
+	if (ret)
+		return ret;
+
+	return s5xxx_ring_doorbell(sm, S5XXX_DB_LINK_ACK);
 }
 
 /*
