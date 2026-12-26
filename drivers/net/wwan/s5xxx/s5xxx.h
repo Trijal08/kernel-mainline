@@ -384,6 +384,7 @@ int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 extern const struct dev_pm_ops s5xxx_pm_ops;
 
 int s5xxx_link_reset(struct s5xxx_modem *sm);
+int s5xxx_link_renew(struct s5xxx_modem *sm);
 void s5xxx_off(struct s5xxx_modem *sm);
 int s5xxx_reset(struct s5xxx_modem *sm);
 int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val);
