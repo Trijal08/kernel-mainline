@@ -498,7 +498,7 @@ void samsung_en_dyn_root_clk_gating(struct device_node *np,
 				    const struct samsung_cmu_info *cmu,
 				    bool cmu_has_pm)
 {
-	if (!ctx->auto_clock_gate)
+	if (!ctx->auto_clock_gate || !ctx->drcg_offset)
 		return;
 
 	ctx->sysreg = syscon_regmap_lookup_by_phandle(np, "samsung,sysreg");
