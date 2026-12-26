@@ -2234,35 +2234,35 @@ const struct samsung_pinctrl_of_match_data gs101_of_data __initconst = {
 
 /* pin banks of zuma pin-controller (ALIVE) */
 static const struct samsung_pin_bank_data zuma_pin_alive[] __initconst = {
-	GS101_PIN_BANK_EINTW(4, 0x0, "gpa0", 0x00, 0x00),
-	GS101_PIN_BANK_EINTW(6, 0x20, "gpa1", 0x04, 0x04),
-	GS101_PIN_BANK_EINTW(4, 0x40, "gpa2", 0x08, 0x0c),
-	GS101_PIN_BANK_EINTW(4, 0x60, "gpa3", 0x0c, 0x10),
-	GS101_PIN_BANK_EINTW(2, 0x80, "gpa4", 0x10, 0x14),
-	GS101_PIN_BANK_EINTW(6, 0xa0, "gpa6", 0x14, 0x18),
-	GS101_PIN_BANK_EINTW(8, 0xc0, "gpa7", 0x18, 0x20),
-	GS101_PIN_BANK_EINTW(4, 0xe0, "gpa8", 0x1c, 0x28),
-	GS101_PIN_BANK_EINTW(7, 0x100, "gpa9", 0x20, 0x2c),
-	GS101_PIN_BANK_EINTW(5, 0x120, "gpa10", 0x24, 0x34),
+	ZUMAPRO_PIN_BANK_EINTW(4, 0x0, "gpa0", 0x00, 0x00, 0),
+	ZUMAPRO_PIN_BANK_EINTW(6, 0x20, "gpa1", 0x04, 0x04, 4),
+	ZUMAPRO_PIN_BANK_EINTW(4, 0x40, "gpa2", 0x08, 0x0c, 10),
+	ZUMAPRO_PIN_BANK_EINTW(4, 0x60, "gpa3", 0x0c, 0x10, 14),
+	ZUMAPRO_PIN_BANK_EINTW(2, 0x80, "gpa4", 0x10, 0x14, 18),
+	ZUMAPRO_PIN_BANK_EINTW(6, 0xa0, "gpa6", 0x14, 0x18, 20),
+	ZUMAPRO_PIN_BANK_EINTW(8, 0xc0, "gpa7", 0x18, 0x20, 26),
+	ZUMAPRO_PIN_BANK_EINTW(4, 0xe0, "gpa8", 0x1c, 0x28, 34),
+	ZUMAPRO_PIN_BANK_EINTW(7, 0x100, "gpa9", 0x20, 0x2c, 38),
+	ZUMAPRO_PIN_BANK_EINTW(5, 0x120, "gpa10", 0x24, 0x34, 45),
 };
 
 /* pin banks of zuma pin-controller (CUSTOM_ALIVE) */
 static const struct samsung_pin_bank_data zuma_pin_custom[] __initconst = {
-	GS101_PIN_BANK_EINTW(1, 0x0, "gpn0", 0x00, 0x00),
-	GS101_PIN_BANK_EINTW(1, 0x20, "gpn1", 0x04, 0x04),
-	GS101_PIN_BANK_EINTW(1, 0x40, "gpn2", 0x08, 0x08),
-	GS101_PIN_BANK_EINTW(1, 0x60, "gpn3", 0x0c, 0x0c),
-	GS101_PIN_BANK_EINTW(1, 0x80, "gpn4", 0x10, 0x10),
-	GS101_PIN_BANK_EINTW(1, 0xa0, "gpn5", 0x14, 0x14),
-	GS101_PIN_BANK_EINTW(1, 0xc0, "gpn6", 0x18, 0x18),
-	GS101_PIN_BANK_EINTW(1, 0xe0, "gpn7", 0x1c, 0x1c),
-	GS101_PIN_BANK_EINTW(1, 0x100, "gpn8", 0x20, 0x20),
-	GS101_PIN_BANK_EINTW(1, 0x120, "gpn9", 0x24, 0x24),
+	ZUMAPRO_PIN_BANK_EINTW(1, 0x0, "gpn0", 0x00, 0x00, 192),
+	ZUMAPRO_PIN_BANK_EINTW(1, 0x20, "gpn1", 0x04, 0x04, 193),
+	ZUMAPRO_PIN_BANK_EINTW(1, 0x40, "gpn2", 0x08, 0x08, 194),
+	ZUMAPRO_PIN_BANK_EINTW(1, 0x60, "gpn3", 0x0c, 0x0c, 195),
+	ZUMAPRO_PIN_BANK_EINTW(1, 0x80, "gpn4", 0x10, 0x10, 196),
+	ZUMAPRO_PIN_BANK_EINTW(1, 0xa0, "gpn5", 0x14, 0x14, 197),
+	ZUMAPRO_PIN_BANK_EINTW(1, 0xc0, "gpn6", 0x18, 0x18, 198),
+	ZUMAPRO_PIN_BANK_EINTW(1, 0xe0, "gpn7", 0x1c, 0x1c, 199),
+	ZUMAPRO_PIN_BANK_EINTW(1, 0x100, "gpn8", 0x20, 0x20, 200),
+	ZUMAPRO_PIN_BANK_EINTW(1, 0x120, "gpn9", 0x24, 0x24, 201),
 };
 
 /* pin banks of zuma pin-controller (FAR_ALIVE) */
 static const struct samsung_pin_bank_data zuma_pin_far[] __initconst = {
-	GS101_PIN_BANK_EINTW(8, 0x0, "gpa5", 0x00, 0x00),
+	ZUMAPRO_PIN_BANK_EINTW(8, 0x0, "gpa5", 0x00, 0x00, 50),
 };
 
 /* pin banks of zuma pin-controller (GSACORE0) */
