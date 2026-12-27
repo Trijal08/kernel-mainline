@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Thermistors for the caimito boards -- caiman, komodo and tokay.
+ * Thermistors for the caimito boards -- caiman, komodo and tokay -- and tegu.
  *
  * The S2MPG15's meter block drives eight NTC channels, and which thermistor
  * sits on which channel is a property of the board rather than of the SoC:
- * channel 1 is skin here, the RF front end on comet and a modem die sensor on
- * tegu. So this belongs per-board, and these assignments are caimito's.
+ * channel 1 is skin here and the RF front end on comet. So this belongs
+ * per-board, and these assignments are those of caimito and tegu.
  *
  * Only the skin zone throttles anything. The rest are here to be read: the
  * vendor hands every one of them to its userspace thermal HAL ("user_space"

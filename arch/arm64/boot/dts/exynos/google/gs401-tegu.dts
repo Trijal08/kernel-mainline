@@ -8,37 +8,330 @@
 /dts-v1/;
 
 #include "gs401-pixel-common.dtsi"
+#include "gs401-tegu-bcm4383.dtsi"
+#include "gs401-tegu-s5300.dtsi"
+#include "gs401-caimito-cs40l26.dtsi"
+#include "gs401-caimito-thermal.dtsi"
 
 / {
 	model = "Pixel 9a";
 	compatible = "google,tegu", "google,gs401-tegu", "google,gs401";
+
+	/*
+	 * No speakers here. Their protection runs in the AOC, which needs a
+	 * tuning and the calibration of each phone that nothing loads yet, and
+	 * without it they can be damaged.
+	 */
+	aoc_sound: aoc-sound {
+		compatible = "google,aoc-sound";
+		aoc = <&aoc>;
+	};
+
+	/* The negotiation with the AOC goes over its com.google.tbn_service */
+	tbn: tbn {
+		compatible = "touch_bus_negotiator";
+		google,aoc = <&aoc>;
+		tbn,mode = <2>;
+		tbn,max_devices = <1>;
+	};
+
+	aoc_usf: aoc-usf {
+		compatible = "google,aoc-usf";
+		google,aoc = <&aoc>;
+	};
+
+	aoc-gesture-wake {
+		compatible = "google,aoc-gesture-wake";
+		google,aoc = <&aoc>;
+		panel = <&panel0>;
+	};
+
+	disp_vddd: regulator-disp-vddd {
+		compatible = "regulator-fixed";
+		regulator-name = "disp_vddd";
+		gpio = <&gpp21 4 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		/* The bootloader leaves the panel on */
+		regulator-boot-on;
+	};
 };
 
-/* Board identity the AOC firmware reads at boot. */
+&acpm_ipc {
+	pmic-1 {
+		regulators {
+			m_ldo14_reg: ldo14m {
+				regulator-name = "L14M_DISP_VCI";
+				regulator-min-microvolt = <3100000>;
+				regulator-max-microvolt = <3100000>;
+				regulator-boot-on;
+			};
+		};
+	};
+};
+
+&s_ldo16_reg {
+	regulator-name = "L16S_SPARE";
+};
+
+&s_ldo17_reg {
+	regulator-name = "L17S_SPARE";
+};
+
 &aoc {
+	/* Board identity the AOC firmware reads at boot */
 	aoc-board-id = <0x60b02>;
 	aoc-board-rev = <0x10000>;
+
+	/* L7S_SENSORS and L5S_PROX, the AOC does not switch them itself */
+	sensor_1v8-supply = <&s_ldo7_reg>;
+	sensor_3v3-supply = <&s_ldo5_reg>;
+
+	/*
+	 * The scripts of the other board stages exclude themselves. The common
+	 * script defines the devices, so it has to come first.
+	 */
+	google,usf-registry = "google/usf/tegu/tegu_common.reg",
+			      "google/usf/tegu/tegu_proto.reg",
+			      "google/usf/tegu/tegu_dev.reg",
+			      "google/usf/tegu/tegu_evt.reg",
+			      "google/usf/tegu/tegu_dvt.reg",
+			      "google/usf/tegu/append/motion_state.reg",
+			      "google/usf/tegu/append/power.reg";
 };
 
-&decon_autorefresh_bit {
+/*
+ * ATL cell, battery id 1. The temperature limits are in 0.1 degrees Celsius,
+ * and each row of the currents is one band of them, in percent of the capacity.
+ */
+&battery {
+	charge-full-design-microamp-hours = <5000000>;
+	constant-charge-voltage-max-microvolt = <4500000>;
+	constant-charge-current-max-microamp = <5000000>;
+
+	google,chg-cv-limits = <4200000 4250000 4300000 4350000 4500000>;
+	google,chg-temp-limits = <0 100 200 440 460 480 550>;
+	google,chg-cc-limits = <
+		 30   10   10    0    0
+		 50   30   30   30   30
+		100  100  100  100   50
+		 90   90   90   90   50
+		 50   50   50    0    0
+		 30    0    0    0    0
+	>;
+};
+
+&fuel_gauge {
+	maxim,fg-model = /bits/ 16 <
+		0x9620 0xad30 0xb8a0 0xb8e0 0xb920 0xbb30 0xbd70 0xbe40
+		0xbf60 0xc020 0xc260 0xc6c0 0xca60 0xd150 0xd9a0 0xdf10
+		0x0080 0x0170 0x3320 0x32e0 0x0e00 0x0f20 0x1540 0x0e10
+		0x1b70 0x0cb0 0x0770 0x07c0 0x06b0 0x06d0 0x0690 0x0690
+	>;
+
+	maxim,fg-params = /bits/ 16 <
+		0x00c0 0xc1b0 0x00b6 0x083b 0x009f 0x660e 0x000c 0x4207
+		0x00ab 0x0081 0x00bc 0x5f00 0x00a9 0x07fc 0x00b3 0x07fc
+		0x0046 0x0c80 0x00a5 0x07fc 0x00c6 0xa55a 0x00a0 0x3600
+		0x00a1 0x1880 0x00a2 0x0a01 0x00a3 0x0784 0x00a6 0x05d0
+		0x00a7 0x1c02 0x009c 0x0280 0x00b2 0x3870 0x009e 0x0400
+		0x00ca 0xc8ff 0x009d 0xcea4
+	>;
+};
+
+&max77759tcpc {
+	connector {
+		sink-pdos = <PDO_FIXED(5000, 3000,
+				       (PDO_FIXED_DATA_SWAP
+					| PDO_FIXED_USB_COMM
+					| PDO_FIXED_HIGHER_CAP
+					| PDO_FIXED_DUAL_ROLE))
+			     PDO_FIXED(9000, 3000, 0)
+			     PDO_PPS_APDO(5000, 21000, 3000)>;
+	};
+};
+
+&eusb_repeater {
+	samsung,tune-param = <0x50 0x0a>,
+			     <0x70 0x4f>,
+			     <0x71 0x3c>,
+			     <0x72 0x92>,
+			     <0x73 0x86>,
+			     <0x77 0x00>,
+			     <0x78 0x0b>,
+			     <0x79 0x60>;
+};
+
+&usbdrd31_dwc3 {
+	maximum-speed = "super-speed";
+};
+
+&{/thermal-zones/north-thermal} {
+	trips {
+		north-critical {
+			temperature = <64700>;
+			hysteresis = <1000>;
+			type = "critical";
+		};
+
+		north-hot {
+			temperature = <66700>;
+			hysteresis = <1000>;
+			type = "hot";
+		};
+	};
+};
+
+/* There is no UWB */
+/delete-node/ &uwb;
+
+&spi_18 {
+	status = "disabled";
+};
+
+&usi23 {
+	status = "disabled";
+};
+
+/* The amplifiers are on I2C, so nothing uses this. */
+&spi_19 {
+	status = "disabled";
+};
+
+&usi24 {
+	status = "disabled";
+};
+
+&spi_22 {
+	status = "disabled";
+};
+
+&usi22 {
+	samsung,mode = <USI_MODE_I2C>;
+};
+
+&hsi2c_19 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	/* Disabled, see the sound card */
+	speaker_amp_l: amplifier@48 {
+		compatible = "ti,tas2572";
+		reg = <0x48>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "L";
+		interrupts-extended = <&gpa5 5 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&gpp6 3 GPIO_ACTIVE_HIGH>;
+		status = "disabled";
+	};
+
+	speaker_amp_r: amplifier@49 {
+		compatible = "ti,tas2572";
+		reg = <0x49>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "R";
+		interrupts-extended = <&gpa7 2 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&gph2 1 GPIO_ACTIVE_HIGH>;
+		status = "disabled";
+	};
+};
+
+&spitouch {
+	panel = <&panel0>;
+};
+
+&decon0 {
 	status = "okay";
 };
 
-&cont_splash_mem {
-	// reg = <0x0 0xfac00000 (1440 * 3120 * 4)>;
-	reg = <0x0 0xfac00000 (1080 * 2424 * 4)>;
-
+&dpu_dma {
 	status = "okay";
 };
 
-&framebuffer0 {
-	// width = <1440>;
-	// height = <3120>;
-	// stride = <(1440 * 4)>;
-	width = <1080>;
-	height = <2424>;
-	stride = <(1080 * 4)>;
-	format = "a8r8g8b8";
-
+&writeback0 {
 	status = "okay";
+};
+
+&dpp_l0 {
+	status = "okay";
+};
+
+&dpp_l1 {
+	status = "okay";
+};
+
+&dpp_l2 {
+	status = "okay";
+};
+
+&dpp_l3 {
+	status = "okay";
+};
+
+&dpp_l4 {
+	status = "okay";
+};
+
+&dpp_l5 {
+	status = "okay";
+};
+
+&dpp_l6 {
+	status = "okay";
+};
+
+&dpp_l7 {
+	status = "okay";
+};
+
+&dpp_l8 {
+	status = "okay";
+};
+
+&dpp_l9 {
+	status = "okay";
+};
+
+&dpp_l10 {
+	status = "okay";
+};
+
+&dpp_l11 {
+	status = "okay";
+};
+
+&dpp_l12 {
+	status = "okay";
+};
+
+&dpp_l13 {
+	status = "okay";
+};
+
+&dsim0 {
+	status = "okay";
+
+	panel0: panel@0 {
+		compatible = "google,gs-tg4c";
+		reg = <0>;
+		reset-gpios = <&gpp0 0 GPIO_ACTIVE_LOW>;
+		vddi-supply = <&s_bucka_reg>;
+		vci-supply = <&m_ldo14_reg>;
+		vddd-supply = <&disp_vddd>;
+
+		port {
+			panel0_in: endpoint {
+				remote-endpoint = <&dsim0_out>;
+			};
+		};
+	};
+
+	ports {
+		port@1 {
+			reg = <1>;
+
+			dsim0_out: endpoint {
+				remote-endpoint = <&panel0_in>;
+			};
+		};
+	};
 };
