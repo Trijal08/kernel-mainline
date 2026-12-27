@@ -936,6 +936,7 @@ static int exynos_bts_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id exynos_bts_of_match[] = {
+	{ .compatible = "google,gs301-bts" },
 	{ .compatible = "google,gs401-bts" },
 	{ }
 };
