@@ -568,7 +568,11 @@ static int s5xxx_pm_suspend_noirq(struct device *dev)
 	return 0;
 }
 
-/* The PCI core has left the modem suspended, as it needs @ap2cp_wakeup first */
+/*
+ * The modem needs @ap2cp_wakeup first. The PCI core leaves it suspended, unless
+ * its wakeup is disabled. The attempt to resume it then fails, and the reset of
+ * the link in s5xxx_link_wake() is what gets it back.
+ */
 static int s5xxx_pm_resume(struct device *dev)
 {
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
