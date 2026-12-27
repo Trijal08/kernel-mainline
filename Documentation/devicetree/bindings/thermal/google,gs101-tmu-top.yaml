@@ -23,14 +23,16 @@ description: >
   - are handled by the ACPM firmware. The AP coordinates these
   operations through the ACPM IPC protocol.
 
-  gs401 instantiates the block twice. The TOP instance covers the three
-  CPU clusters, the SUB instance the GPU, ISP, TPU and AUR zones. Each
+  gs301 and gs401 instantiate the block twice. The TOP instance covers the
+  three CPU clusters, the SUB instance the GPU, ISP, TPU and AUR zones. Each
   instance numbers its thermal-sensor cells from zero.
 
 properties:
   compatible:
     enum:
       - google,gs101-tmu-top
+      - google,gs301-tmu-top
+      - google,gs301-tmu-sub
       - google,gs401-tmu-top
       - google,gs401-tmu-sub
 
