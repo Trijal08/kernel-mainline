@@ -24,6 +24,7 @@
 #include <linux/pm.h>
 #include <linux/pm_runtime.h>
 #include <linux/pm_wakeirq.h>
+#include <linux/pm_wakeup.h>
 #include <linux/reset.h>
 #include <linux/suspend.h>
 #include <linux/timekeeping.h>
@@ -48,6 +49,9 @@
 
 /* The modem usually has something to say when user space prepares to sleep */
 #define SLEEP_TIMEOUT_US	(2 * USEC_PER_SEC)
+
+/* A modem 5400 crashed when it was suspended 3 seconds after its boot */
+#define POST_BOOT_SUSPEND_DELAY_MS	(30 * MSEC_PER_SEC)
 
 #define DOORBELL_TRIES		10
 #define DOORBELL_DELAY_US	100
@@ -410,9 +414,17 @@ int s5xxx_pm_start(struct s5xxx_modem *sm)
 	return 0;
 }
 
+/* The wakeup event is for autosleep, s5xxx_pm_prepare() stops the others */
+void s5xxx_pm_delay_suspend(struct s5xxx_modem *sm)
+{
+	sm->online_since = jiffies;
+	pm_wakeup_dev_event(sm->dev, POST_BOOT_SUSPEND_DELAY_MS, false);
+}
+
 /* Called when s5xxx_is_ready() is no longer true, which stops the work */
 void s5xxx_pm_stop(struct s5xxx_modem *sm)
 {
+	pm_relax(sm->dev);
 	disable_irq(sm->wakeup_irq);
 	cancel_delayed_work_sync(&sm->pm_work);
 	if (sm->wake_masked) {
@@ -455,6 +467,10 @@ static int s5xxx_pm_prepare(struct device *dev)
 	case S5XXX_STATE_OFF:
 		return 0;
 	case S5XXX_STATE_ONLINE:
+		if (time_before(jiffies, sm->online_since +
+				msecs_to_jiffies(POST_BOOT_SUSPEND_DELAY_MS)))
+			return -EBUSY;
+
 		ret = s5xxx_link_wake(sm);
 
 		/* This runs when the system is awake again */
@@ -472,6 +488,10 @@ static int s5xxx_pm_suspend(struct device *dev)
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
 	bool idle;
 	int ret;
+
+	/* The modem can only be booted again when the system is awake */
+	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED)
+		return -EBUSY;
 
 	if (!s5xxx_is_ready(sm))
 		return 0;
@@ -520,6 +540,9 @@ static int s5xxx_pm_suspend_noirq(struct device *dev)
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
 	int wakeup;
 
+	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED)
+		return -EBUSY;
+
 	if (!s5xxx_is_ready(sm))
 		return 0;
 
@@ -538,12 +561,13 @@ static int s5xxx_pm_resume(struct device *dev)
 {
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
 
-	if (!s5xxx_is_ready(sm))
-		return 0;
-
 	s5xxx_publish_time(sm);
 	if (gpiod_set_value_cansleep(sm->ap2cp_active, 1))
 		dev_warn(dev, "Failed to signal resume\n");
+
+	if (!s5xxx_is_ready(sm))
+		return 0;
+
 	if (gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1))
 		dev_warn(dev, "Failed to request link\n");
 

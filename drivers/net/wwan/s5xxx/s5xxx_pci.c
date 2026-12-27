@@ -178,7 +178,7 @@ static int s5xxx_online(struct s5xxx_modem *sm)
 	wait_for_completion_timeout(&sm->opened,
 				    msecs_to_jiffies(OPEN_TIMEOUT_MS));
 
-	sm->online_since = jiffies;
+	s5xxx_pm_delay_suspend(sm);
 	WRITE_ONCE(sm->state, S5XXX_STATE_ONLINE);
 	s5xxx_send_msg(sm,
 		       S5XXX_MSG_VALID | S5XXX_MSG_CMD | S5XXX_CMD_INIT_END);

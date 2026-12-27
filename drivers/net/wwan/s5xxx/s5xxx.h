@@ -409,6 +409,7 @@ void s5xxx_mark_busy(struct s5xxx_modem *sm);
 void s5xxx_pm_enable(struct s5xxx_modem *sm);
 int s5xxx_pm_init(struct s5xxx_modem *sm);
 int s5xxx_pm_start(struct s5xxx_modem *sm);
+void s5xxx_pm_delay_suspend(struct s5xxx_modem *sm);
 void s5xxx_pm_stop(struct s5xxx_modem *sm);
 void s5xxx_pm_reset(struct s5xxx_modem *sm);
 
