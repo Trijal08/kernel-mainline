@@ -89,6 +89,8 @@ static irqreturn_t s5xxx_irq(int irq, void *data)
 
 static void s5xxx_handle_init_start(struct s5xxx_modem *sm)
 {
+	/* The firmware has started over, and waits for a new handshake */
+	s5xxx_crashed(sm, "INIT_START");
 	if (READ_ONCE(sm->state) != S5XXX_STATE_BOOT)
 		return;
 
