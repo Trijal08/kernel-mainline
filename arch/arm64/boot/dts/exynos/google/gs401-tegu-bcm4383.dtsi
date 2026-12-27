@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Device tree for the Broadcom BCM4383 Wi-Fi and Bluetooth chip on tegu
+ *
+ * Copyright 2026 Trijal Saha - <trijalsaha2012@gmail.com>
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+/ {
+	wlan_reg_on: regulator-wlan-reg-on {
+		compatible = "regulator-fixed";
+		regulator-name = "wlan-reg-on";
+		gpio = <&gph3 4 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <200000>;
+		off-on-delay-us = <100000>;
+	};
+};
+
+&pcie_1_phy {
+	status = "okay";
+};
+
+&pcie_1 {
+	pinctrl-0 = <&pcie1_clkreq &pcie1_perst>;
+	pinctrl-names = "default";
+	reset-gpios = <&gph3 0 GPIO_ACTIVE_LOW>;
+	max-link-speed = <2>;
+	supports-clkreq;
+	status = "okay";
+
+	pcie@0 {
+		compatible = "pciclass,0604";
+		device_type = "pci";
+		reg = <0x0 0x0 0x0 0x0 0x0>;
+		bus-range = <0x01 0xff>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+		vpcie3v3-supply = <&wlan_reg_on>;
+
+		wifi@0,0 {
+			compatible = "pci14e4,4449", "brcm,bcm4329-fmac";
+			reg = <0x10000 0x0 0x0 0x0 0x0>;
+		};
+	};
+};
+
+/* Unlike on caimito the AP and not the AOC drives the Bluetooth UART. */
+&serial_18 {
+	/delete-property/ samsung,no-auto-flow-control;
+	uart-has-rtscts;
+
+	bluetooth {
+		compatible = "brcm,bcm4383-bt";
+		shutdown-gpios = <&gpn8 0 GPIO_ACTIVE_HIGH>;
+		reg-on-latch-gpios = <&gpp24 3 GPIO_ACTIVE_HIGH>;
+		device-wakeup-gpios = <&gpn9 0 GPIO_ACTIVE_HIGH>;
+		interrupts-extended = <&gpa5 6 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "host-wakeup";
+		max-speed = <3000000>;
+		pinctrl-0 = <&bt_host_wake>;
+		pinctrl-names = "default";
+	};
+};
+
+&uart18_bus {
+	samsung,pins = "gpa3-0", "gpa3-1", "gpa3-2", "gpa3-3";
+};
+
+&pinctrl_far_alive {
+	bt_host_wake: bt-host-wake-pins {
+		samsung,pins = "gpa5-6";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_DOWN>;
+	};
+};
