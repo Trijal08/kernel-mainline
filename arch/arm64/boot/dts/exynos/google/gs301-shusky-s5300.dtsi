@@ -33,7 +33,7 @@
 
 	s5300_pmu: s5300-pmu {
 		compatible = "samsung,s5300-pmu";
-		#reset-cells = <0>;
+		#reset-cells = <1>;
 		vsys-supply = <&s5300_vsys>;
 		enable-gpios = <&gph1 2 GPIO_ACTIVE_HIGH>;
 		reset-gpios = <&gph1 7 GPIO_ACTIVE_LOW>;
@@ -117,7 +117,7 @@
 				     &modem_wakeup_out>;
 			pinctrl-names = "default";
 
-			resets = <&s5300_pmu>;
+			resets = <&s5300_pmu 0>;
 			#reset-cells = <0>;
 
 			ap2cp-active-gpios = <&gph1 0 GPIO_ACTIVE_HIGH>;

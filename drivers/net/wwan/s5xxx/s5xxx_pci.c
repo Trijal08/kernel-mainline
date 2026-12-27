@@ -242,7 +242,7 @@ static int s5xxx_boot_once(struct s5xxx_modem *sm)
 
 	/* The modem was powered on when the bus was scanned */
 	if (sm->boot_tried) {
-		ret = s5xxx_reset(sm);
+		ret = s5xxx_reset(sm, sm->modem_reset);
 		if (ret)
 			return ret;
 	}
@@ -264,6 +264,22 @@ static int s5xxx_boot_once(struct s5xxx_modem *sm)
 	return ret;
 }
 
+static void s5xxx_report_crash(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	if (!IS_ENABLED(CONFIG_DEV_COREDUMP) || !sm->dump_reset)
+		return;
+
+	/* The warm reset does not bring back a link that was down */
+	if (!sm->link_ref)
+		return;
+
+	ret = s5xxx_coredump(sm);
+	if (ret)
+		dev_warn(sm->dev, "no crash report: %d\n", ret);
+}
+
 static void s5xxx_boot_work(struct work_struct *work)
 {
 	struct s5xxx_modem *sm = container_of(to_delayed_work(work),
@@ -275,9 +291,10 @@ static void s5xxx_boot_work(struct work_struct *work)
 				  msecs_to_jiffies(STABLE_BOOT_MS)))
 			sm->retry_delay = 0;
 		s5xxx_stop(sm);
+		s5xxx_report_crash(sm);
 		if (sm->retry_delay) {
 			/* The reset after a system sleep needs the link before */
-			ret = s5xxx_reset(sm);
+			ret = s5xxx_reset(sm, sm->modem_reset);
 			if (ret)
 				dev_warn(sm->dev, "Failed to reset the modem: %d\n",
 					 ret);
@@ -357,6 +374,11 @@ static int s5xxx_get_resources(struct s5xxx_modem *sm)
 	if (IS_ERR(sm->modem_reset))
 		return dev_err_probe(dev, PTR_ERR(sm->modem_reset),
 				     "failed to get modem reset\n");
+
+	sm->dump_reset = devm_reset_control_get_optional_exclusive(dev, "dump");
+	if (IS_ERR(sm->dump_reset))
+		return dev_err_probe(dev, PTR_ERR(sm->dump_reset),
+				     "failed to get dump reset\n");
 
 	sm->ap2cp_wakeup = devm_gpiod_get(dev, "ap2cp-wakeup", GPIOD_OUT_HIGH);
 	if (IS_ERR(sm->ap2cp_wakeup))
@@ -556,7 +578,7 @@ static void s5xxx_remove(struct pci_dev *pdev)
 	s5xxx_shutdown(pdev);
 
 	/* Leave the modem in its boot ROM and with the link, as it was found */
-	if (s5xxx_reset(sm))
+	if (s5xxx_reset(sm, sm->modem_reset))
 		dev_warn(sm->dev, "Failed to return to boot ROM\n");
 	pdev->d3cold_delay = sm->d3cold_delay;
 	pm_runtime_forbid(sm->dev);

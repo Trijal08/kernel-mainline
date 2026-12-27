@@ -15,6 +15,7 @@
 #include <linux/array_size.h>
 #include <linux/cleanup.h>
 #include <linux/device.h>
+#include <linux/devcoredump.h>
 #include <linux/err.h>
 #include <linux/firmware.h>
 #include <linux/io.h>
@@ -25,6 +26,7 @@
 #include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/string.h>
+#include <linux/vmalloc.h>
 
 #include "s5xxx.h"
 
@@ -45,8 +47,12 @@
 #define DL_VERIFY_REPLY		0xc300
 
 #define DL_CHUNK_SIZE		0xc000
+#define DL_READ_SIZE		(85 * DL_CHUNK_SIZE)
 
 #define TOC_MAX_SIZE		SZ_4K
+
+#define CRASH_POLL_US		(10 * USEC_PER_MSEC)
+#define CRASH_TIMEOUT_US	USEC_PER_SEC
 
 /* Header of the frames with DL_SECTION_DATA, not all of @len is the data */
 struct s5xxx_dl_data {
@@ -71,6 +77,13 @@ struct s5xxx_toc_entry {
 	__le32 size;
 	__le32 crc;
 	__le32 misc;
+} __packed;
+
+/* The bootloader writes this, followed by @len bytes of text */
+struct s5xxx_crash_hdr {
+	char magic[8];
+	__le32 reserved[2];
+	__le32 len;
 } __packed;
 
 static const struct s5xxx_section s5300_sections[] = {
@@ -198,12 +211,17 @@ static int s5xxx_write_handover(struct s5xxx_modem *sm)
 	return 0;
 }
 
-/* The memory still has what was there before the modem was reset */
-static int s5xxx_init_memory(struct s5xxx_modem *sm)
+static void s5xxx_clear_boot_status(struct s5xxx_modem *sm)
 {
 	writel(0, sm->boot + S5XXX_BOOT_STAGE);
 	memset_io(sm->boot + S5XXX_BOOT_STATUS_START, 0,
 		  S5XXX_BOOT_STATUS_END - S5XXX_BOOT_STATUS_START);
+}
+
+/* The memory still has what was there before the modem was reset */
+static int s5xxx_init_memory(struct s5xxx_modem *sm)
+{
+	s5xxx_clear_boot_status(sm);
 
 	writel(S5XXX_IPC_SRINFO, sm->ipc + S5XXX_IPC_SRINFO_OFFSET);
 	writel(S5XXX_IPC_CAP, sm->ipc + S5XXX_IPC_CAP_OFFSET);
@@ -321,12 +339,18 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 	u32 size = le32_to_cpu(entry->size);
 	size_t base = 0;
 	u32 offset;
+	u32 pos;
 	u32 len;
 	int ret;
 
 	struct s5xxx_dl_data *chunk __free(kfree) =
 		kmalloc_flex(*chunk, data, DL_CHUNK_SIZE);
 	if (!chunk)
+		return -ENOMEM;
+
+	void *buf __free(kvfree) = kvmalloc(min(size, DL_READ_SIZE),
+					    GFP_KERNEL);
+	if (!buf)
 		return -ENOMEM;
 
 	if (section->file == S5XXX_FILE_MODEM)
@@ -342,16 +366,23 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 
 	for (offset = 0; offset < size; offset += len) {
 		len = min_t(u32, size - offset, DL_CHUNK_SIZE);
+		pos = offset % DL_READ_SIZE;
+
+		if (!pos) {
+			ret = s5xxx_read_section(sm, section, buf,
+						 min(size - offset,
+						     DL_READ_SIZE),
+						 base + offset);
+			if (ret)
+				return ret;
+		}
 
 		chunk->cmd = cpu_to_le16(data_cmd);
 		chunk->len = cpu_to_le16(len + sizeof(chunk->total) +
 					 sizeof(chunk->offset));
 		chunk->total = cpu_to_le32(size);
 		chunk->offset = cpu_to_le32(offset);
-		ret = s5xxx_read_section(sm, section, chunk->data, len,
-					 base + offset);
-		if (ret)
-			return ret;
+		memcpy(chunk->data, buf + pos, len);
 
 		ret = s5xxx_ring_send_boot(ring, &sm->boot_seq, chunk,
 					   struct_size(chunk, data, len),
@@ -398,6 +429,68 @@ static int s5xxx_load_firmware(struct s5xxx_modem *sm,
 
 	return s5xxx_ring_send_boot(ring, &sm->boot_seq, &finish,
 				    sizeof(finish), DL_REPLY(DL_FINISH), true);
+}
+
+static int s5xxx_read_crash(struct s5xxx_modem *sm)
+{
+	void __iomem *base = sm->ipc + S5XXX_IPC_SRINFO;
+	struct s5xxx_crash_hdr hdr;
+	void *data;
+	u32 magic;
+	u32 len;
+	int ret;
+
+	ret = readl_poll_timeout(base, magic, magic, CRASH_POLL_US,
+				 CRASH_TIMEOUT_US);
+	if (ret)
+		return ret;
+
+	memcpy_fromio(&hdr, base, sizeof(hdr));
+	len = le32_to_cpu(hdr.len);
+	if (strncmp(hdr.magic, "SRINFO", sizeof(hdr.magic)) || !len ||
+	    len > S5XXX_IPC_GNSS - S5XXX_IPC_SRINFO - sizeof(hdr))
+		return -EINVAL;
+
+	data = vmalloc(len);
+	if (!data)
+		return -ENOMEM;
+	memcpy_fromio(data, base + sizeof(hdr), len);
+	dev_coredumpv(sm->dev, data, len, GFP_KERNEL);
+
+	return 0;
+}
+
+/*
+ * After the warm reset the bootloader decodes the state of the crashed firmware
+ * instead of asking for a new one. The modem has to be reset once more then.
+ */
+int s5xxx_coredump(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	struct s5xxx_toc_entry *toc __free(kfree) = s5xxx_read_toc(sm);
+	if (IS_ERR(toc))
+		return PTR_ERR(toc);
+
+	ret = s5xxx_reset(sm, sm->dump_reset);
+	if (ret)
+		return ret;
+
+	s5xxx_clear_boot_status(sm);
+	memset_io(sm->ipc + S5XXX_IPC_SRINFO, 0,
+		  sizeof(struct s5xxx_crash_hdr));
+	writel(S5XXX_IPC_MAGIC_BOOT, sm->ipc + S5XXX_IPC_MAGIC);
+
+	ret = s5xxx_load_bootloader(sm, toc);
+	if (ret)
+		return ret;
+	writel(0, sm->boot + S5XXX_BOOT_STAGE);
+
+	ret = s5xxx_link_renew(sm);
+	if (ret)
+		return ret;
+
+	return s5xxx_read_crash(sm);
 }
 
 /* Boot a modem that has been reset, up to the command PHONE_START */

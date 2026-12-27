@@ -61,8 +61,16 @@ properties:
       - description: Configuration of the RF part, only for the modem 5400
 
   resets:
-    maxItems: 1
-    description: Power cycle of the modem
+    minItems: 1
+    items:
+      - description: Power cycle of the modem
+      - description: Warm reset, after which the bootloader reports a crash
+
+  reset-names:
+    minItems: 1
+    items:
+      - const: power
+      - const: dump
 
   "#reset-cells":
     const: 0
@@ -143,7 +151,8 @@ examples:
                             "google/s5400/kepler_config.bin",
                             "google/s5400/rf_cfg.bin";
             #reset-cells = <0>;
-            resets = <&modem_power>;
+            resets = <&modem_pmu 0>, <&modem_pmu 1>;
+            reset-names = "power", "dump";
             ap2cp-active-gpios = <&gpp16 2 GPIO_ACTIVE_HIGH>;
             ap2cp-wakeup-gpios = <&gpp16 0 GPIO_ACTIVE_HIGH>;
             cp2ap-active-gpios = <&gpa5 2 GPIO_ACTIVE_HIGH>;
