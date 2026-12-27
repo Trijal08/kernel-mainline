@@ -48,6 +48,9 @@
 /* The modem usually has something to say when user space prepares to sleep */
 #define SLEEP_TIMEOUT_US	(2 * USEC_PER_SEC)
 
+/* The modem crashes if the system sleeps that soon after it has booted */
+#define SETTLE_MS		(30 * MSEC_PER_SEC)
+
 #define DOORBELL_TRIES		10
 #define DOORBELL_DELAY_US	100
 
@@ -398,6 +401,10 @@ static int s5xxx_pm_prepare(struct device *dev)
 	case S5XXX_STATE_OFF:
 		return 0;
 	case S5XXX_STATE_ONLINE:
+		if (time_before(jiffies, sm->online_since +
+				msecs_to_jiffies(SETTLE_MS)))
+			return -EBUSY;
+
 		ret = s5xxx_link_wake(sm);
 
 		/* This runs when the system is awake again */
