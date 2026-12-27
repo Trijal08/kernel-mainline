@@ -45,6 +45,7 @@
 #define DL_VERIFY_REPLY		0xc300
 
 #define DL_CHUNK_SIZE		0xc000
+#define DL_READ_SIZE		(85 * DL_CHUNK_SIZE)
 
 #define TOC_MAX_SIZE		SZ_4K
 
@@ -321,12 +322,18 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 	u32 size = le32_to_cpu(entry->size);
 	size_t base = 0;
 	u32 offset;
+	u32 pos;
 	u32 len;
 	int ret;
 
 	struct s5xxx_dl_data *chunk __free(kfree) =
 		kmalloc_flex(*chunk, data, DL_CHUNK_SIZE);
 	if (!chunk)
+		return -ENOMEM;
+
+	void *buf __free(kvfree) = kvmalloc(min(size, DL_READ_SIZE),
+					    GFP_KERNEL);
+	if (!buf)
 		return -ENOMEM;
 
 	if (section->file == S5XXX_FILE_MODEM)
@@ -342,16 +349,23 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 
 	for (offset = 0; offset < size; offset += len) {
 		len = min_t(u32, size - offset, DL_CHUNK_SIZE);
+		pos = offset % DL_READ_SIZE;
+
+		if (!pos) {
+			ret = s5xxx_read_section(sm, section, buf,
+						 min(size - offset,
+						     DL_READ_SIZE),
+						 base + offset);
+			if (ret)
+				return ret;
+		}
 
 		chunk->cmd = cpu_to_le16(data_cmd);
 		chunk->len = cpu_to_le16(len + sizeof(chunk->total) +
 					 sizeof(chunk->offset));
 		chunk->total = cpu_to_le32(size);
 		chunk->offset = cpu_to_le32(offset);
-		ret = s5xxx_read_section(sm, section, chunk->data, len,
-					 base + offset);
-		if (ret)
-			return ret;
+		memcpy(chunk->data, buf + pos, len);
 
 		ret = s5xxx_ring_send_boot(ring, &sm->boot_seq, chunk,
 					   struct_size(chunk, data, len),
