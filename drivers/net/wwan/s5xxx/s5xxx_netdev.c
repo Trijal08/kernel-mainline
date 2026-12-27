@@ -2,7 +2,8 @@
 /*
  * Samsung Exynos Modem 5300/5400 network interfaces
  *
- * Copyright (c) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  *
  * The modem has a channel for each PDP context, and these are the links of the
  * WWAN device. The packets of all of them share a few queues in memory, whose
@@ -210,11 +211,21 @@ int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
 		return -ENODEV;
 	dev = link->netdev;
 
+	if (!netif_running(dev)) {
+		local_bh_disable();
+		dev_dstats_rx_dropped(dev);
+		local_bh_enable();
+		kfree_skb(skb);
+		return 0;
+	}
+
 	skb->dev = dev;
 	skb->protocol = skb->data[0] >> 4 == 6 ? htons(ETH_P_IPV6) :
 						   htons(ETH_P_IP);
 	skb_reset_mac_header(skb);
+	local_bh_disable();
 	dev_dstats_rx_add(dev, skb->len);
+	local_bh_enable();
 
 	if (napi)
 		napi_gro_receive(napi, skb);
@@ -288,8 +299,21 @@ static int s5xxx_dl_poll(struct napi_struct *napi, int budget)
 	unsigned int q;
 	int done = 0;
 
-	for (q = 0; q < S5XXX_NUM_DL_QUEUES && done < budget; q++)
-		done += s5xxx_dl_poll_queue(sm, napi, q, budget - done);
+	for (q = 0; q < S5XXX_NUM_DL_QUEUES && done < budget; q++) {
+		done += s5xxx_dl_poll_queue(sm, napi, sm->dl_next, budget - done);
+		sm->dl_next = (sm->dl_next + 1) % S5XXX_NUM_DL_QUEUES;
+	}
+
+	if (done && done < budget) {
+		/* Publish FORE before checking for packets that raced the poll. */
+		mb();
+		for (q = 0; q < S5XXX_NUM_DL_QUEUES; q++) {
+			u32 rear = readl(sm->pktproc + DL_QUEUE(q) + QUEUE_REAR);
+
+			if (rear < DL_NUM_DESC && rear != sm->dl_pos[q])
+				return budget;
+		}
+	}
 
 	if (done < budget)
 		napi_complete_done(napi, done);
@@ -334,6 +358,7 @@ static int s5xxx_ul_queue(struct s5xxx_modem *sm, u8 ch,
 		return -ENOSPC;
 
 	memcpy_toio(sm->pktproc + buf, skb->data, skb->len);
+	memset_io(sm->pktproc + buf + skb->len, 0, UL_PADDING);
 	memset_io(desc, 0, UL_DESC_SIZE);
 	writel(len, desc + UL_DESC_LEN);
 	writel(len, desc + UL_DESC_TOTAL_LEN);
@@ -410,12 +435,14 @@ static int s5xxx_link_newlink(void *ctxt, struct net_device *dev, u32 if_id,
 	int ret;
 
 	if (if_id >= S5XXX_NUM_LINKS) {
-		NL_SET_ERR_MSG(extack, "Link id is out of range");
+		NL_SET_ERR_MSG(extack, "Link ID is out of range");
 		return -EINVAL;
 	}
 
-	if (rtnl_dereference(sm->links[if_id]))
+	if (rtnl_dereference(sm->links[if_id])) {
+		NL_SET_ERR_MSG(extack, "Link ID is already in use");
 		return -EBUSY;
+	}
 
 	link->sm = sm;
 	link->netdev = dev;

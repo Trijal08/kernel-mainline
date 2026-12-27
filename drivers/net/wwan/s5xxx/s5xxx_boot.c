@@ -3,7 +3,8 @@
  * Samsung Exynos Modem 5300/5400 boot
  *
  * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
- * Copyright (c) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  *
  * The boot ROM loads the bootloader from the shared memory. The bootloader then
  * wants the link to be taken down once, and gets the rest of the firmware
@@ -38,6 +39,10 @@
 #define DL_SECTION_VERIFY	0xa301
 #define DL_FINISH		0xa400
 #define DL_CMD(cmd, num)	((cmd) | ((num) << 4))
+
+/* Replies of the bootloader */
+#define DL_REPLY(cmd)		((cmd) + 0x2000)
+#define DL_VERIFY_REPLY		0xc300
 
 #define DL_CHUNK_SIZE		0xc000
 
@@ -119,10 +124,17 @@ int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 	if (ret)
 		return ret;
 
-	ret = request_partial_firmware_into_buf(&fw, name, sm->dev, buf, size,
-						offset);
-	if (ret)
+	if (file == S5XXX_FILE_GNSS || file == S5XXX_FILE_GNSS_CONFIG)
+		ret = request_firmware_into_buf(&fw, name, sm->dev, buf, size);
+	else
+		ret = request_partial_firmware_into_buf(&fw, name, sm->dev, buf,
+							size, offset);
+	if (ret) {
+		if (ret != -ENOENT || (file != S5XXX_FILE_REPLAY &&
+				       file != S5XXX_FILE_GNSS_CONFIG))
+			dev_err(sm->dev, "Cannot read %s at %zu: %d\n", name, offset, ret);
 		return ret;
+	}
 
 	ret = fw->size;
 	release_firmware(fw);
@@ -241,8 +253,10 @@ static int s5xxx_load_bootloader(struct s5xxx_modem *sm,
 	u32 size;
 	int ret;
 
-	if (!entry)
+	if (!entry) {
+		dev_err(sm->dev, "Missing BOOT section\n");
 		return -ENOENT;
+	}
 
 	size = le32_to_cpu(entry->size);
 	if (size <= bl1_size ||
@@ -276,7 +290,7 @@ static int s5xxx_load_bootloader(struct s5xxx_modem *sm,
 /* Read a part of a section, and fill up what an optional file does not have */
 static int s5xxx_read_section(struct s5xxx_modem *sm,
 			      const struct s5xxx_section *section, void *data,
-			      u32 len, u32 offset)
+			      u32 len, size_t offset)
 {
 	int ret;
 
@@ -303,8 +317,9 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 	};
 	__le32 start = cpu_to_le32(DL_CMD(DL_SECTION_START, num));
 	__le32 end = cpu_to_le32(DL_CMD(DL_SECTION_END, num));
+	u32 data_cmd = DL_CMD(DL_SECTION_DATA, num);
 	u32 size = le32_to_cpu(entry->size);
-	u32 base = 0;
+	size_t base = 0;
 	u32 offset;
 	u32 len;
 	int ret;
@@ -316,8 +331,11 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 
 	if (section->file == S5XXX_FILE_MODEM)
 		base = le32_to_cpu(entry->offset);
+	if (size > SIZE_MAX - base)
+		return -EOVERFLOW;
 
 	ret = s5xxx_ring_send_boot(ring, &sm->boot_seq, &start, sizeof(start),
+				   DL_REPLY(DL_CMD(DL_SECTION_START, num)),
 				   false);
 	if (ret)
 		return ret;
@@ -325,7 +343,7 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 	for (offset = 0; offset < size; offset += len) {
 		len = min_t(u32, size - offset, DL_CHUNK_SIZE);
 
-		chunk->cmd = cpu_to_le16(DL_CMD(DL_SECTION_DATA, num));
+		chunk->cmd = cpu_to_le16(data_cmd);
 		chunk->len = cpu_to_le16(len + sizeof(chunk->total) +
 					 sizeof(chunk->offset));
 		chunk->total = cpu_to_le32(size);
@@ -337,19 +355,22 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 
 		ret = s5xxx_ring_send_boot(ring, &sm->boot_seq, chunk,
 					   struct_size(chunk, data, len),
-					   false);
+					   DL_REPLY(data_cmd), false);
 		if (ret)
 			return ret;
 	}
 
 	if (section->verify) {
 		ret = s5xxx_ring_send_boot(ring, &sm->boot_seq, &cmd_verify,
-					   sizeof(cmd_verify), false);
+					   sizeof(cmd_verify),
+					   DL_CMD(DL_VERIFY_REPLY, num),
+					   false);
 		if (ret)
 			return ret;
 	}
 
 	return s5xxx_ring_send_boot(ring, &sm->boot_seq, &end, sizeof(end),
+				    DL_REPLY(DL_CMD(DL_SECTION_END, num)),
 				    false);
 }
 
@@ -376,7 +397,7 @@ static int s5xxx_load_firmware(struct s5xxx_modem *sm,
 	}
 
 	return s5xxx_ring_send_boot(ring, &sm->boot_seq, &finish,
-				    sizeof(finish), true);
+				    sizeof(finish), DL_REPLY(DL_FINISH), true);
 }
 
 /* Boot a modem that has been reset, up to the command PHONE_START */

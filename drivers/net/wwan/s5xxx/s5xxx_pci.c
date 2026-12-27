@@ -3,7 +3,8 @@
  * Samsung Exynos Modem 5300/5400 PCIe driver
  *
  * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
- * Copyright (c) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  */
 
 #include <linux/bitfield.h>
@@ -14,6 +15,7 @@
 #include <linux/io.h>
 #include <linux/ioport.h>
 #include <linux/jiffies.h>
+#include <linux/minmax.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
@@ -30,7 +32,13 @@
 /* Time for user space to open a port before the modem starts to ask for it */
 #define OPEN_TIMEOUT_MS		2000
 
-/* The modem is of no use any more, boot it again. Can be called anywhere. */
+/* A crash before this delays the next boot */
+#define STABLE_BOOT_MS		(60 * MSEC_PER_SEC)
+
+/* The first retry is immediate, then the delay doubles up to the maximum */
+#define BOOT_RETRY_MIN_MS	(30 * MSEC_PER_SEC)
+#define BOOT_RETRY_MAX_MS	(960 * MSEC_PER_SEC)
+
 void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 {
 	if (cmpxchg(&sm->state, S5XXX_STATE_ONLINE,
@@ -39,15 +47,18 @@ void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 
 	dev_err(sm->dev, "modem crashed (%s), error %#x\n", reason,
 		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
-	queue_work(system_long_wq, &sm->boot_work);
+	queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
 }
 
 static irqreturn_t s5xxx_active_irq(int irq, void *data)
 {
 	struct s5xxx_modem *sm = data;
+	int active = gpiod_get_value(sm->cp2ap_active);
 
-	if (!gpiod_get_value(sm->cp2ap_active))
-		s5xxx_crashed(sm, "not active");
+	if (active < 0)
+		dev_err_ratelimited(sm->dev, "Failed to read active: %d\n", active);
+	else if (!active)
+		s5xxx_crashed(sm, "CP2AP_ACTIVE interrupt");
 
 	return IRQ_HANDLED;
 }
@@ -78,6 +89,11 @@ static irqreturn_t s5xxx_irq(int irq, void *data)
 
 static void s5xxx_handle_init_start(struct s5xxx_modem *sm)
 {
+	/* The firmware has started over, and waits for a new handshake */
+	s5xxx_crashed(sm, "INIT_START");
+	if (READ_ONCE(sm->state) != S5XXX_STATE_BOOT)
+		return;
+
 	s5xxx_net_publish_rings(sm);
 
 	/* The modem does not use the rings without S5XXX_CAP_UL_PKTPROC */
@@ -87,6 +103,7 @@ static void s5xxx_handle_init_start(struct s5xxx_modem *sm)
 		       S5XXX_CMD_PIF_INIT_DONE);
 }
 
+/* The modem repeats PHONE_START every 100 ms until it gets INIT_END */
 static void s5xxx_handle_phone_start(struct s5xxx_modem *sm)
 {
 	if (READ_ONCE(sm->state) == S5XXX_STATE_ONLINE) {
@@ -111,9 +128,9 @@ static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 	if (test_and_clear_bit(S5XXX_CMD_PHONE_START, sm->irq_cmds))
 		s5xxx_handle_phone_start(sm);
 	if (test_and_clear_bit(S5XXX_CMD_CRASH_RESET, sm->irq_cmds))
-		s5xxx_crashed(sm, "reset message");
+		s5xxx_crashed(sm, "CRASH_RESET");
 	if (test_and_clear_bit(S5XXX_CMD_CRASH_EXIT, sm->irq_cmds))
-		s5xxx_crashed(sm, "exit message");
+		s5xxx_crashed(sm, "CRASH_EXIT");
 
 	if (msgs && s5xxx_is_ready(sm)) {
 		s5xxx_ring_rx(&sm->rings[S5XXX_RING_RAW], msgs);
@@ -128,6 +145,7 @@ static void s5xxx_stop_boot(struct s5xxx_modem *sm)
 	disable_irq(pci_irq_vector(sm->pdev, 0));
 	s5xxx_rings_stop(sm);
 	s5xxx_net_stop(sm);
+	cancel_delayed_work_sync(&sm->pm_work);
 }
 
 /* Boot the modem, but do not let it run yet */
@@ -141,6 +159,12 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 	bitmap_zero(sm->irq_cmds, S5XXX_MSG_CMD_MASK + 1);
 	atomic_set(&sm->irq_msgs, 0);
 	s5xxx_pm_reset(sm);
+
+	/* An interrupt from before the reset must not find an old command */
+	writel(0, sm->ipc + S5XXX_IPC_CP2AP_MSG);
+
+	/* The handler can run on another CPU at once */
+	wmb();
 	enable_irq(pci_irq_vector(sm->pdev, 0));
 
 	ret = s5xxx_boot(sm);
@@ -150,24 +174,37 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 	return ret;
 }
 
-static void s5xxx_online(struct s5xxx_modem *sm)
+static int s5xxx_online(struct s5xxx_modem *sm)
 {
-	s5xxx_ports_register(sm);
-	s5xxx_net_register(sm);
-	s5xxx_pm_start(sm);
+	int ret;
+
+	ret = s5xxx_ports_register(sm);
+	if (ret)
+		return ret;
+	ret = s5xxx_net_register(sm);
+	if (ret)
+		return ret;
+	ret = s5xxx_pm_start(sm);
+	if (ret)
+		return ret;
 
 	/* The modem asks for its configuration once, so wait for a daemon */
 	wait_for_completion_timeout(&sm->opened,
 				    msecs_to_jiffies(OPEN_TIMEOUT_MS));
 
-	sm->online_since = jiffies;
+	s5xxx_pm_delay_suspend(sm);
 	WRITE_ONCE(sm->state, S5XXX_STATE_ONLINE);
 	s5xxx_send_msg(sm,
 		       S5XXX_MSG_VALID | S5XXX_MSG_CMD | S5XXX_CMD_INIT_END);
 
 	/* The interrupt is ignored before the modem is online */
-	if (!gpiod_get_value_cansleep(sm->cp2ap_active))
-		s5xxx_crashed(sm, "not active");
+	ret = gpiod_get_value_cansleep(sm->cp2ap_active);
+	if (ret < 0)
+		dev_err(sm->dev, "Failed to read active: %d\n", ret);
+	else if (!ret)
+		s5xxx_crashed(sm, "CP2AP_ACTIVE low after INIT_END");
+
+	return 0;
 }
 
 /* Undo s5xxx_online() and s5xxx_start_boot(), after a change of the state */
@@ -183,35 +220,83 @@ static void s5xxx_stop(struct s5xxx_modem *sm)
 	s5xxx_rings_stop(sm);
 }
 
+/* The modem is off until then, so the system can sleep in the meantime */
+static void s5xxx_retry_boot(struct s5xxx_modem *sm)
+{
+	unsigned int delay = sm->retry_delay;
+
+	sm->retry_delay = clamp(2 * delay, BOOT_RETRY_MIN_MS,
+				BOOT_RETRY_MAX_MS);
+	if (delay)
+		dev_warn(sm->dev, "booting the modem again in %lu s\n",
+			 delay / MSEC_PER_SEC);
+
+	WRITE_ONCE(sm->state, S5XXX_STATE_OFF);
+	queue_delayed_work(system_freezable_wq, &sm->boot_work,
+			   msecs_to_jiffies(delay));
+}
+
+static int s5xxx_boot_once(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	/* The modem was powered on when the bus was scanned */
+	if (sm->boot_tried) {
+		ret = s5xxx_reset(sm);
+		if (ret)
+			return ret;
+	}
+	sm->boot_tried = true;
+
+	ret = s5xxx_start_boot(sm);
+	if (ret)
+		return ret;
+
+	ret = s5xxx_online(sm);
+	if (ret) {
+		WRITE_ONCE(sm->state, S5XXX_STATE_OFF);
+		s5xxx_stop_boot(sm);
+		s5xxx_net_unregister(sm);
+		s5xxx_ports_unregister(sm);
+		s5xxx_rings_stop(sm);
+	}
+
+	return ret;
+}
+
 static void s5xxx_boot_work(struct work_struct *work)
 {
-	struct s5xxx_modem *sm = container_of(work, struct s5xxx_modem,
-					      boot_work);
-	int ret = -EIO;
+	struct s5xxx_modem *sm = container_of(to_delayed_work(work),
+					      struct s5xxx_modem, boot_work);
+	int ret;
 
 	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED) {
+		if (time_after_eq(jiffies, sm->online_since +
+				  msecs_to_jiffies(STABLE_BOOT_MS)))
+			sm->retry_delay = 0;
 		s5xxx_stop(sm);
-	} else {
-		/* The modem was powered on when the bus was scanned */
-		ret = s5xxx_start_boot(sm);
-	}
-
-	if (ret) {
-		ret = s5xxx_reset(sm);
-		if (!ret)
-			ret = s5xxx_start_boot(sm);
-		if (ret) {
-			dev_err(sm->dev, "failed to boot the modem: %d\n", ret);
-			goto err_off;
+		if (sm->retry_delay) {
+			/* The reset after a system sleep needs the link before */
+			ret = s5xxx_reset(sm);
+			if (ret)
+				dev_warn(sm->dev, "Failed to reset the modem: %d\n",
+					 ret);
+			s5xxx_retry_boot(sm);
+			return;
 		}
+
+		/* The system stays awake until this boot is done */
+		sm->retry_delay = BOOT_RETRY_MIN_MS;
 	}
 
-	s5xxx_online(sm);
+	ret = s5xxx_boot_once(sm);
+	if (ret) {
+		dev_err(sm->dev, "failed to boot the modem: %d\n", ret);
+		s5xxx_retry_boot(sm);
+		return;
+	}
 
-	return;
-
-err_off:
-	s5xxx_off(sm);
+	s5xxx_gnss_restart(sm);
 }
 
 static void __iomem *s5xxx_map_memory(struct s5xxx_modem *sm, const char *name,
@@ -249,6 +334,8 @@ static int s5xxx_map_memories(struct s5xxx_modem *sm)
 	if (IS_ERR(sm->boot))
 		return dev_err_probe(dev, PTR_ERR(sm->boot),
 				     "failed to map memory for boot status\n");
+	if (resource_size(&res) < S5XXX_BOOT_STATUS_END)
+		return dev_err_probe(dev, -EINVAL, "Boot status region too small\n");
 
 	sm->pktproc = s5xxx_map_memory(sm, "pktproc", &res);
 	if (IS_ERR(sm->pktproc))
@@ -291,6 +378,10 @@ static int s5xxx_get_resources(struct s5xxx_modem *sm)
 		return dev_err_probe(dev, PTR_ERR(sm->cp2ap_active),
 				     "failed to get cp2ap-active GPIO\n");
 
+	if (gpiod_cansleep(sm->ap2cp_wakeup) || gpiod_cansleep(sm->cp2ap_wakeup) ||
+	    gpiod_cansleep(sm->cp2ap_active))
+		return dev_err_probe(dev, -EINVAL, "Link GPIOs must support atomic access\n");
+
 	/* The firmware resets itself when this is asserted */
 	gpio = devm_gpiod_get_optional(dev, "partial-reset", GPIOD_OUT_LOW);
 	if (IS_ERR(gpio))
@@ -303,6 +394,7 @@ static int s5xxx_get_resources(struct s5xxx_modem *sm)
 static int s5xxx_request_irqs(struct s5xxx_modem *sm)
 {
 	struct device *dev = sm->dev;
+	unsigned long trigger;
 	int irq;
 	int ret;
 
@@ -322,11 +414,36 @@ static int s5xxx_request_irqs(struct s5xxx_modem *sm)
 		return dev_err_probe(dev, irq,
 				     "failed to get crash interrupt\n");
 
-	ret = devm_request_irq(dev, irq, s5xxx_active_irq, IRQF_TRIGGER_FALLING,
+	trigger = gpiod_is_active_low(sm->cp2ap_active) ?
+		  IRQF_TRIGGER_RISING : IRQF_TRIGGER_FALLING;
+	ret = devm_request_irq(dev, irq, s5xxx_active_irq, trigger,
 			       "s5xxx-active", sm);
 	if (ret)
 		return dev_err_probe(dev, ret,
 				     "failed to request crash interrupt\n");
+
+	return 0;
+}
+
+static int s5xxx_save_config(struct s5xxx_modem *sm)
+{
+	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
+	int ret;
+
+	ret = pci_save_state(bridge);
+	if (ret)
+		return ret;
+	ret = pci_save_state(sm->pdev);
+	if (ret)
+		return ret;
+
+	sm->bridge_cfg = pci_store_saved_state(bridge);
+	sm->pdev_cfg = pci_store_saved_state(sm->pdev);
+	if (!sm->bridge_cfg || !sm->pdev_cfg) {
+		kfree(sm->bridge_cfg);
+		kfree(sm->pdev_cfg);
+		return -ENOMEM;
+	}
 
 	return 0;
 }
@@ -352,7 +469,7 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	sm->dev = dev;
 	sm->pdev = pdev;
-	INIT_WORK(&sm->boot_work, s5xxx_boot_work);
+	INIT_DELAYED_WORK(&sm->boot_work, s5xxx_boot_work);
 	init_completion(&sm->started);
 	init_completion(&sm->opened);
 	s5xxx_rings_init(sm);
@@ -373,8 +490,10 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		return dev_err_probe(dev, ret, "failed to enable device\n");
 	pci_set_master(pdev);
 
-	/* The link goes down altogether when the modem is idle */
-	pci_disable_link_state(pdev, PCIE_LINK_STATE_ALL);
+	/* Disabling ASPM is best effort. Runtime PM takes the link down. */
+	ret = pci_disable_link_state(pdev, PCIE_LINK_STATE_ALL);
+	if (ret)
+		dev_dbg(dev, "Could not disable ASPM: %d\n", ret);
 
 	sm->doorbell = pcim_iomap_region(pdev, S5XXX_BAR_DOORBELL, "s5xxx");
 	if (IS_ERR(sm->doorbell))
@@ -398,21 +517,19 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (ret)
 		goto err_net_exit;
 
-	/* For after a reset, the boot ROM answers as soon as the link is up */
-	pdev->d3cold_delay = 0;
-	pci_save_state(pdev);
-	sm->pdev_cfg = pci_store_saved_state(pdev);
-	if (!sm->pdev_cfg) {
-		ret = -ENOMEM;
+	ret = s5xxx_save_config(sm);
+	if (ret)
 		goto err_net_exit;
-	}
 
-	/* Only s5xxx_pm_resume() can get the link back after a system sleep */
+	sm->d3cold_delay = pdev->d3cold_delay;
+	pdev->d3cold_delay = 0;
+	s5xxx_pm_enable(sm);
+
 	dev_pm_set_driver_flags(dev, DPM_FLAG_MAY_SKIP_RESUME);
 	pm_runtime_allow(dev);
 
 	/* This takes several seconds */
-	queue_work(system_long_wq, &sm->boot_work);
+	queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
 
 	return 0;
 
@@ -426,9 +543,10 @@ static void s5xxx_shutdown(struct pci_dev *pdev)
 {
 	struct s5xxx_modem *sm = pci_get_drvdata(pdev);
 
-	disable_work_sync(&sm->boot_work);
+	disable_delayed_work_sync(&sm->boot_work);
 	if (xchg(&sm->state, S5XXX_STATE_OFF) != S5XXX_STATE_OFF)
 		s5xxx_stop(sm);
+	cancel_delayed_work_sync(&sm->pm_work);
 }
 
 static void s5xxx_remove(struct pci_dev *pdev)
@@ -438,12 +556,15 @@ static void s5xxx_remove(struct pci_dev *pdev)
 	s5xxx_shutdown(pdev);
 
 	/* Leave the modem in its boot ROM and with the link, as it was found */
-	s5xxx_reset(sm);
+	if (s5xxx_reset(sm))
+		dev_warn(sm->dev, "Failed to return to boot ROM\n");
+	pdev->d3cold_delay = sm->d3cold_delay;
 	pm_runtime_forbid(sm->dev);
 	pm_runtime_dont_use_autosuspend(sm->dev);
 	if (!sm->link_ref)
 		pm_runtime_get_noresume(sm->dev);
 
+	kfree(sm->bridge_cfg);
 	kfree(sm->pdev_cfg);
 	s5xxx_net_exit(sm);
 }
@@ -475,5 +596,6 @@ static struct pci_driver s5xxx_driver = {
 module_pci_driver(s5xxx_driver);
 
 MODULE_AUTHOR("Trijal Saha <trijalsaha2012@gmail.com>");
+MODULE_AUTHOR("Luka Gejak <luka.gejak@linux.dev>");
 MODULE_DESCRIPTION("Samsung Exynos Modem 5300/5400 PCIe driver");
 MODULE_LICENSE("GPL");

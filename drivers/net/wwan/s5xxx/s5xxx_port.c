@@ -3,7 +3,8 @@
  * Samsung Exynos Modem 5300/5400 WWAN ports
  *
  * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
- * Copyright (c) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  */
 
 #include <linux/bitfield.h>
@@ -14,13 +15,10 @@
 
 #include "s5xxx.h"
 
-/* Messages of a port that can wait before user space has to */
 #define PORT_TX_QUEUE_LEN	16
-
-/* Messages to keep for a port that is not open */
 #define PORT_RX_BACKLOG		64
 
-/* The FMT ring limits the frames. One frame of it can fill it. */
+/* Leave space to distinguish a full ring from an empty one. */
 #define FMT_FRAME_SIZE		(SZ_4K - sizeof(struct s5xxx_frame_hdr) - \
 				 S5XXX_FRAME_ALIGN)
 
@@ -38,10 +36,6 @@ struct s5xxx_port_conf {
 	u16 frame_size;
 };
 
-/*
- * SIT messages must only have fragments if they are longer than the ring, OEM
- * messages always
- */
 static const struct s5xxx_port_conf s5xxx_port_confs[S5XXX_NUM_PORTS] = {
 	{ S5XXX_CH_AT, WWAN_PORT_AT, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
 	{ S5XXX_CH_SIT0, WWAN_PORT_SIT, S5XXX_RING_FMT, FMT_FRAME_SIZE },
@@ -54,6 +48,24 @@ static const struct s5xxx_port_conf s5xxx_port_confs[S5XXX_NUM_PORTS] = {
 	  S5XXX_FRAG_SIZE },
 	{ S5XXX_CH_OEM0 + 3, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
 	  S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_OEM0 + 4, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
+	  S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_OEM0 + 5, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
+	  S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_OEM0 + 6, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
+	  S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_OEM0 + 7, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
+	  S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_OEM_TEST, WWAN_PORT_OEM_IPC, S5XXX_RING_RAW,
+	  S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_DM, WWAN_PORT_DM, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_LOOPBACK, WWAN_PORT_LOOPBACK, S5XXX_RING_RAW,
+	  S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_RCS0, WWAN_PORT_RCS, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_RCS0 + 1, WWAN_PORT_RCS, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_WFC0, WWAN_PORT_WFC, S5XXX_RING_FMT, S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_WFC0 + 1, WWAN_PORT_WFC, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_GNSS, WWAN_PORT_GNSS, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
 };
 
 struct s5xxx_port *s5xxx_port_find(struct s5xxx_modem *sm, u8 ch)
@@ -81,9 +93,9 @@ static int s5xxx_port_start(struct wwan_port *wwan)
 {
 	struct s5xxx_port *port = wwan_port_get_drvdata(wwan);
 
-	/* This can come before wwan_create_port() has returned */
+	guard(mutex)(&port->lock);
 	port->wwan = wwan;
-	WRITE_ONCE(port->opened, true);
+	port->opened = true;
 	if (port->conf->type == WWAN_PORT_RFS)
 		complete_all(&port->sm->opened);
 
@@ -94,8 +106,9 @@ static void s5xxx_port_stop(struct wwan_port *wwan)
 {
 	struct s5xxx_port *port = wwan_port_get_drvdata(wwan);
 
+	guard(mutex)(&port->lock);
 	port->backlog = 0;
-	WRITE_ONCE(port->opened, false);
+	port->opened = false;
 }
 
 static int s5xxx_port_tx(struct wwan_port *wwan, struct sk_buff *skb)
@@ -109,8 +122,12 @@ static int s5xxx_port_tx(struct wwan_port *wwan, struct sk_buff *skb)
 	if (!skb->len || skb->len > max)
 		return -EMSGSIZE;
 
-	if (atomic_inc_return(&port->tx_queued) >= PORT_TX_QUEUE_LEN)
-		wwan_port_txoff(wwan);
+	scoped_guard(mutex, &port->lock) {
+		if (port->tx_queued == PORT_TX_QUEUE_LEN)
+			return -EAGAIN;
+		if (++port->tx_queued == PORT_TX_QUEUE_LEN)
+			wwan_port_txoff(wwan);
+	}
 
 	ret = s5xxx_ring_queue(&port->sm->rings[port->conf->ring], port, skb);
 	if (ret)
@@ -121,7 +138,8 @@ static int s5xxx_port_tx(struct wwan_port *wwan, struct sk_buff *skb)
 
 void s5xxx_port_tx_done(struct s5xxx_port *port)
 {
-	if (atomic_dec_return(&port->tx_queued) < PORT_TX_QUEUE_LEN)
+	guard(mutex)(&port->lock);
+	if (port->tx_queued-- == PORT_TX_QUEUE_LEN)
 		wwan_port_txon(port->wwan);
 }
 
@@ -132,18 +150,32 @@ static const struct wwan_port_ops s5xxx_port_ops = {
 };
 
 /*
- * The first fragment has the number of the others. An error pointer drops the
+ * Each fragment has the number of those that follow. An error pointer drops the
  * rest of a message.
  */
 static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 					  struct sk_buff *skb)
 {
-	struct sk_buff **slot = &port->rx_frags[FIELD_GET(S5XXX_FRAME_ID, cfg)];
+	unsigned int left = FIELD_GET(S5XXX_FRAME_LEFT, cfg);
+	unsigned int id = FIELD_GET(S5XXX_FRAME_ID, cfg);
+	struct sk_buff **slot = &port->rx_frags[id];
 	bool last = cfg & S5XXX_FRAME_LAST;
 	struct sk_buff *msg = *slot;
 
-	if (!msg) {
-		msg = alloc_skb((FIELD_GET(S5XXX_FRAME_LEFT, cfg) + 1) *
+	/* Start over, or drop the rest if the start or a part is missing */
+	if (!msg || left + 1 != port->rx_left[id]) {
+		if (!IS_ERR(msg))
+			kfree_skb(msg);
+		msg = cfg & S5XXX_FRAME_FIRST ? NULL : ERR_PTR(-EPROTO);
+	}
+	port->rx_left[id] = left;
+
+	if (!skb) {
+		if (!IS_ERR(msg))
+			kfree_skb(msg);
+		msg = ERR_PTR(-ENOMEM);
+	} else if (!msg) {
+		msg = alloc_skb((left + 1) *
 				max_t(u32, skb->len, S5XXX_FRAG_SIZE),
 				GFP_KERNEL);
 		if (!msg)
@@ -183,22 +215,24 @@ void s5xxx_port_rx(struct s5xxx_port *port, u16 cfg, struct sk_buff *skb)
 		s5xxx_mark_busy(port->sm);
 
 	if (port->conf->ring == S5XXX_RING_FMT &&
-	    (cfg & S5XXX_FRAME_SINGLE) != S5XXX_FRAME_SINGLE) {
+	    (cfg & S5XXX_FRAME_SINGLE) != S5XXX_FRAME_SINGLE)
 		skb = s5xxx_port_rx_frag(port, cfg, skb);
-		if (!skb)
-			return;
-	}
 
-	if (!port->wwan ||
-	    (!READ_ONCE(port->opened) && port->backlog++ >= PORT_RX_BACKLOG)) {
+	if (!skb)
+		return;
+
+	guard(mutex)(&port->lock);
+	if (!port->wwan || (!port->opened && port->backlog == PORT_RX_BACKLOG)) {
 		kfree_skb(skb);
 		return;
 	}
 
+	if (!port->opened)
+		port->backlog++;
 	wwan_port_rx(port->wwan, skb);
 }
 
-void s5xxx_ports_register(struct s5xxx_modem *sm)
+int s5xxx_ports_register(struct s5xxx_modem *sm)
 {
 	int i;
 
@@ -212,10 +246,14 @@ void s5xxx_ports_register(struct s5xxx_modem *sm)
 			dev_err(sm->dev,
 				"failed to create port for channel %#x: %pe\n",
 				port->conf->ch, wwan);
-			continue;
+			return PTR_ERR(wwan);
 		}
+
+		guard(mutex)(&port->lock);
 		port->wwan = wwan;
 	}
+
+	return 0;
 }
 
 /* Called with the interrupt disabled and the work of the rings stopped */
@@ -233,7 +271,7 @@ void s5xxx_ports_unregister(struct s5xxx_modem *sm)
 		port->seq = 0;
 		port->backlog = 0;
 		port->opened = false;
-		atomic_set(&port->tx_queued, 0);
+		port->tx_queued = 0;
 
 		for (id = 0; id < S5XXX_FRAG_IDS; id++) {
 			if (!IS_ERR(port->rx_frags[id]))
@@ -248,6 +286,7 @@ void s5xxx_ports_init(struct s5xxx_modem *sm)
 	int i;
 
 	for (i = 0; i < S5XXX_NUM_PORTS; i++) {
+		mutex_init(&sm->ports[i].lock);
 		sm->ports[i].sm = sm;
 		sm->ports[i].conf = &s5xxx_port_confs[i];
 	}

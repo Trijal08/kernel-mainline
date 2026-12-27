@@ -4,27 +4,33 @@
 Samsung Exynos Modem 5300/5400 driver
 =====================================
 
-The s5xxx_modem driver supports the Samsung Exynos Modem 5300 and 5400, which
-are connected over PCIe in phones with the Google Tensor SoCs. It boots the
-modem, and boots it again after a crash. It does not implement any of the
-control protocols, which is the job of a user space application like
-ModemManager.
+The s5xxx_modem driver boots the Samsung Exynos Modem 5300 and 5400 over
+PCIe. User space handles the control protocols.
+
+The host controller must support PCI power control and runtime suspend.
+Connect the root port to the modem PMU through the device tree graph.
+Enable PCI_PWRCTRL_GENERIC for the root port and provide the PMU supply,
+clock buffer and reset. The bootloader needs the host link to go down
+within a second. Other users of the same host can prevent this.
 
 Firmware
 ========
-The modem has no storage, and the driver loads all its files. The property
-``firmware-name`` of the devicetree has their names, in this order. Most of the
-files depend on the board or on the device, so user space has to provide them,
-and only the main image can come from a package.
 
-The driver reads the files in parts, so they must not be compressed.
+Provide the uncompressed files before the driver binds. Most of them are
+specific to the board or device. Keep the names in ``firmware-name`` in
+the following order, including names for optional files.
+
+If the boot fails or the modem crashes, the driver resets the modem and
+boots it again at once. If this happens again before the modem was online
+for a minute, the driver waits 30 seconds, and then twice as long each
+time, up to 16 minutes. The system can sleep while the driver waits.
 
 Main image
   firmware of the modem, with a table of contents
 
 Handover block
-  161 bytes that tell the firmware which device it runs on. All numbers are 32-bit
-  little endian::
+  The driver copies these 161 bytes as supplied. Numeric fields are
+  little endian 32 bit values::
 
     offset  size
     0       4     version of the format, 1
@@ -33,7 +39,7 @@ Handover block
     12      8     major and minor version of the board
     20      8     modem SKU and modem hardware
     28      12    flags, 0
-    40      8     RF sub-ID and RF configuration
+    40      8     RF sub ID and RF configuration
     48      16    product, stage and variant of the board, and 0
     64      32    IMEIs for both SIM cards, each padded with zeros to 16 bytes
     96      65    signature of the IMEIs, a string with 64 hexadecimal digits
@@ -44,39 +50,64 @@ Normal and protected settings
 Replay region (optional)
   state of the firmware from an earlier boot
 
-GNSS firmware (optional)
-  firmware of the GNSS receiver
+GNSS firmware
+  Required only to start the receiver. The image must fit in the 4 MiB
+  shared memory region reserved for GNSS.
 
 GNSS configuration (optional)
-  configuration of the GNSS receiver, which replaces the one in its firmware
+  This replaces the configuration in the image. Its size must match the
+  original, including the four bytes that hold the size.
 
 RF configuration (5400 only)
   configuration of the RF part
 
 Control ports
 =============
-The driver creates these WWAN ports:
 
-- ``at0``: AT commands
-- ``sit0`` and ``sit1``: the main control protocol, for each of the SIM cards
-- ``rfs0``: the modem reads and writes files of the host
-- ``oemipc0`` to ``oemipc3``: requests to the vendor of the device
+For modem ``wwan0`` the port names and sysfs types are as follows.
 
-A read returns one message, and a write sends one.
+============================  ========  =============================
+Port                          Type      Use
+============================  ========  =============================
+wwan0at0                      AT        AT commands
+wwan0sit0 and wwan0sit1       SIT       Control for the two SIM cards
+wwan0rfs0                     RFS       File requests from the modem
+wwan0oemipc0 to wwan0oemipc7  OEM-IPC   Vendor requests
+wwan0oemipc8                  OEM-IPC   Test of the vendor requests
+wwan0dm0                      DM        Diagnostic log
+wwan0loopback0                LOOPBACK  Loopback test
+wwan0rcs0 and wwan0rcs1       RCS       Rich Communication Services
+wwan0wfc0 and wwan0wfc1       WFC       Wi-Fi calling
+wwan0gnss0                    GNSS      Dump of the GNSS receiver
+============================  ========  =============================
 
-The modem asks for its configuration only once, through ``rfs0``. The driver
-waits up to two seconds for an application to open that port before it lets the
-modem continue to boot.
+Each read returns at most one message. A short read leaves the rest for
+the next read. Each write queues one message. Transmission can still time
+out after the write returns. The maximum write size is 521216 bytes for
+``wwan0sit*``, ``wwan0oemipc0`` to ``wwan0oemipc7`` and ``wwan0wfc0``,
+4096 for ``wwan0rfs0`` and 2036 for the others.
+
+Only the AT port takes AT commands. Applications that probe ports must
+skip the types they do not know, as the firmware of the modem 5400
+crashes some seconds after it got an AT command on ``wwan0wfc1``.
+
+The modem asks for its configuration once. The driver waits up to two
+seconds for an application to open ``wwan0rfs0`` before continuing boot.
 
 Network interfaces
 ==================
-There can be up to 30 network interfaces with raw IP packets. The link ID is the
-number of the PDP context minus one. The interface with link ID 0 always exists.
-Others can be created with the ip tool::
+
+There can be up to 31 interfaces carrying raw IP packets. The link ID
+is the PDP context number minus one. The WWAN core tries to create
+link 0 by default. Use ip to add a link for the second context::
 
   ip link add dev wwan0.1 parentdev wwan0 type wwan linkid 1
 
-Tracing
-=======
-The trace events ``s5xxx:s5xxx_tx`` and ``s5xxx:s5xxx_rx`` have the messages of all
-control ports.
+Message tracing
+===============
+
+The ``s5xxx:s5xxx_tx`` and ``s5xxx:s5xxx_rx`` events record the channel,
+flags, payload length and up to 256 payload bytes per frame. RX tracing
+runs before channel selection. Payloads can include file data, receiver
+traffic and IP packets on the RAW ring. TX tracing records a queued
+frame before notification. It excludes bootloader transfers.
