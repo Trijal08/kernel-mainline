@@ -329,6 +329,8 @@ const struct exynos_pmu_data gs101_pmu_data = {
 	.wr_table = &gs101_pmu_wr_table,
 };
 
+static const u8 zumapro_cpu_cluster[] = { 0, 0, 0, 0, 1, 1, 1, 2 };
+
 /*
  * Zumapro (Tensor G4) shares gs101's EL3-protected PMU_ALIVE: writes must go
  * through the same TENSOR_SMC_PMU_SEC_REG SMC interface, so pmu_secure reuses
@@ -347,6 +349,19 @@ const struct exynos_pmu_data gs101_pmu_data = {
 const struct exynos_pmu_data zumapro_pmu_data = {
 	.pmu_secure = true,
 	.pmu_cpu_inform_hints = true,
+	.pmu_cpu_cluster = zumapro_cpu_cluster,
+	.pmu_num_cpus = ARRAY_SIZE(zumapro_cpu_cluster),
+	.pmu_sleep_wakeup_mask = { 0x1d0bf, 0x1f0 },
+};
+
+static const u8 zuma_cpu_cluster[] = { 0, 0, 0, 0, 1, 1, 1, 1, 2 };
+
+const struct exynos_pmu_data zuma_pmu_data = {
+	.pmu_secure = true,
+	.pmu_cpu_inform_hints = true,
+	.pmu_cpu_cluster = zuma_cpu_cluster,
+	.pmu_num_cpus = ARRAY_SIZE(zuma_cpu_cluster),
+	.pmu_sleep_wakeup_mask = { 0x1f0bf, 0x1f0 },
 };
 
 /*
