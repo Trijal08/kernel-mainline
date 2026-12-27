@@ -189,9 +189,16 @@ int s5xxx_reset(struct s5xxx_modem *sm)
 {
 	int ret;
 
-	ret = s5xxx_link_get(sm);
-	if (ret && sm->link_ref)
-		return ret;
+	/* A crashed modem only answers after the reset, but looks at this then */
+	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED) {
+		ret = gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1);
+		if (ret)
+			return ret;
+	} else {
+		ret = s5xxx_link_get(sm);
+		if (ret && sm->link_ref)
+			return ret;
+	}
 
 	ret = reset_control_reset(sm->modem_reset);
 	if (ret)
