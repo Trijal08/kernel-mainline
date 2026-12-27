@@ -450,6 +450,17 @@ config DRM_PANEL_GOOGLE_KOMODO
 	  the active refresh rate (60 or 120 Hz), and exposes DCS brightness
 	  control, so the exynos9 DECON can take over scanning out.
 
+config DRM_PANEL_GOOGLE_TEGU
+	tristate "Google Pixel 9a (tegu) TG4C panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here to enable the TG4C MIPI-DSI command mode panel of the
+	  Google Pixel 9a (tegu). The driver supports 60 and 120 Hz with
+	  switching between them on the fly, high brightness, and HDR and
+	  wide colour through the display controller.
+
 config DRM_PANEL_GOOGLE_TOKAY
 	tristate "Google Pixel 9 (tokay) TK4C panel"
 	depends on OF
