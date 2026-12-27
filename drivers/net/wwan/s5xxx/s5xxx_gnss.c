@@ -238,6 +238,10 @@ static int s5xxx_gnss_boot_locked(struct s5xxx_modem *sm, bool force)
 		return ret;
 
 	ret = s5xxx_gnss_start(sm, data, ret);
+
+	/* The modem can crash after the last reply */
+	if (!ret && READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
+		ret = -EAGAIN;
 	sm->gnss_booted = !ret;
 
 	return ret;
@@ -278,9 +282,23 @@ static int s5xxx_gnss_rcdev_deassert(struct reset_controller_dev *rcdev,
 					    gnss_rcdev), false);
 }
 
+/* Asserted means that the receiver has to be booted, not the line level */
+static int s5xxx_gnss_rcdev_status(struct reset_controller_dev *rcdev,
+				   unsigned long id)
+{
+	struct s5xxx_modem *sm = container_of(rcdev, struct s5xxx_modem,
+					      gnss_rcdev);
+
+	guard(mutex)(&sm->gnss_lock);
+
+	/* @gnss_booted is only cleared once the crashed modem is stopped */
+	return READ_ONCE(sm->state) != S5XXX_STATE_ONLINE || !sm->gnss_booted;
+}
+
 static const struct reset_control_ops s5xxx_gnss_reset_ops = {
 	.reset = s5xxx_gnss_rcdev_reset,
 	.deassert = s5xxx_gnss_rcdev_deassert,
+	.status = s5xxx_gnss_rcdev_status,
 };
 
 static int s5xxx_gnss_rcdev_xlate(struct reset_controller_dev *rcdev,
