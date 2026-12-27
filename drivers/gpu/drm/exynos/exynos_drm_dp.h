@@ -33,7 +33,8 @@
 
 static inline bool exynos_dp_use_uncompressed_policy(void)
 {
-	return of_machine_is_compatible("google,zumapro");
+	return of_machine_is_compatible("google,zuma") ||
+	       of_machine_is_compatible("google,zumapro");
 }
 
 enum dpu_pixel_format {
