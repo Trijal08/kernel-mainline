@@ -81,6 +81,7 @@ static const struct s5xxx_section s5300_sections[] = {
 const struct s5xxx_variant s5300_variant = {
 	.sections = s5300_sections,
 	.num_sections = ARRAY_SIZE(s5300_sections),
+	.doorbell = 0x60000,
 };
 
 static const struct s5xxx_section s5400_sections[] = {
@@ -103,9 +104,8 @@ const struct s5xxx_variant s5400_variant = {
 };
 
 /*
- * Read a part of a file, and return how much there was. The image is large, so
- * don't keep it in memory. A partial read also is not repeated by the firmware
- * loader before each system sleep, in which the modem keeps running.
+ * The image is large, so read it in parts. The firmware loader does not cache
+ * these for a system sleep.
  */
 int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 		    size_t size, size_t offset)
@@ -152,7 +152,8 @@ static struct s5xxx_toc_entry *s5xxx_read_toc(struct s5xxx_modem *sm)
 static const struct s5xxx_toc_entry *
 s5xxx_find_section(const struct s5xxx_toc_entry *toc, const char *name)
 {
-	u32 i, num = le32_to_cpu(toc->size) / sizeof(*toc);
+	u32 num = le32_to_cpu(toc->size) / sizeof(*toc);
+	u32 i;
 
 	if (!name)
 		return toc;
@@ -164,7 +165,7 @@ s5xxx_find_section(const struct s5xxx_toc_entry *toc, const char *name)
 	return NULL;
 }
 
-/* What the firmware has to know about the device, the driver doesn't use it */
+/* What the firmware has to know about the device, the driver does not use it */
 static int s5xxx_write_handover(struct s5xxx_modem *sm)
 {
 	u8 handover[S5XXX_IPC_HANDOVER_SIZE];
@@ -175,7 +176,8 @@ static int s5xxx_write_handover(struct s5xxx_modem *sm)
 	if (ret >= 0 && ret < sizeof(handover))
 		ret = -EINVAL;
 	if (ret < 0) {
-		dev_err(sm->dev, "failed to load the handover block: %d\n", ret);
+		dev_err(sm->dev, "failed to load the handover block: %d\n",
+			ret);
 		return ret;
 	}
 
@@ -302,7 +304,9 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 	__le32 start = cpu_to_le32(DL_CMD(DL_SECTION_START, num));
 	__le32 end = cpu_to_le32(DL_CMD(DL_SECTION_END, num));
 	u32 size = le32_to_cpu(entry->size);
-	u32 base = 0, offset, len;
+	u32 base = 0;
+	u32 offset;
+	u32 len;
 	int ret;
 
 	struct s5xxx_dl_data *chunk __free(kfree) =
@@ -332,7 +336,8 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 			return ret;
 
 		ret = s5xxx_ring_send_boot(ring, &sm->boot_seq, chunk,
-					   struct_size(chunk, data, len), false);
+					   struct_size(chunk, data, len),
+					   false);
 		if (ret)
 			return ret;
 	}

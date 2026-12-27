@@ -39,7 +39,7 @@ properties:
       - const: pktproc
 
   firmware-name:
-    minItems: 7
+    minItems: 5
     items:
       - description: Main image with a table of contents
       - description:
@@ -47,7 +47,8 @@ properties:
       - description: Settings of the device that the firmware can change
       - description: Settings and calibration from the factory
       - description: State of the firmware from an earlier boot
-      - description: Firmware of the GNSS receiver
+      - description:
+          Firmware of the GNSS receiver, if the modem has one
       - description: Configuration of the GNSS receiver on this board
       - description: Configuration of the RF part, only for the modem 5400
 

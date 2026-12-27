@@ -5,9 +5,9 @@
  * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
  * Copyright (c) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
  *
- * The modem doesn't use ASPM L1. While it is idle, it is suspended with runtime
- * PM, and then the root port takes the PCIe link down and asserts PERST#. Both
- * sides use a GPIO to ask for the link.
+ * The modem does not use ASPM L1. While it is idle, it is suspended with
+ * runtime PM, and then the root port takes the PCIe link down and asserts
+ * PERST#. Both sides use a GPIO to ask for the link.
  */
 
 #include <linux/bitfield.h>
@@ -32,7 +32,7 @@
 /* Time for the modem to change its mind before the link goes down */
 #define AUTOSUSPEND_DELAY_MS	30
 
-/* Keep the link that long after traffic that usually isn't the last */
+/* Keep the link that long after traffic that usually is not the last */
 #define LINK_BUSY_MS		500
 
 #define LINK_RETRY_MS		100
@@ -48,10 +48,12 @@
 /* The modem usually has something to say when user space prepares to sleep */
 #define SLEEP_TIMEOUT_US	(2 * USEC_PER_SEC)
 
+#define DOORBELL_TRIES		10
+#define DOORBELL_DELAY_US	100
+
 /*
- * Take the link down and up again. The modem has lost its config space then, and
- * after a crash or a power cycle it can't be read before that. So don't use
- * pci_reset_bus(), which would save it.
+ * Do not use pci_reset_bus(), which would save the config space, as the modem
+ * has lost it
  */
 int s5xxx_link_reset(struct s5xxx_modem *sm)
 {
@@ -79,9 +81,8 @@ int s5xxx_link_reset(struct s5xxx_modem *sm)
 }
 
 /*
- * Keep the link for the modem or while it boots. The modem does not answer
- * before it has seen @ap2cp_wakeup, so that comes first. After a system sleep
- * the root port and the modem are active for the PCI core, but without a link.
+ * The modem only answers after @ap2cp_wakeup. After a system sleep, the PCI
+ * core sees active devices without a link.
  */
 static int s5xxx_link_get(struct s5xxx_modem *sm)
 {
@@ -156,9 +157,8 @@ int s5xxx_link_renew(struct s5xxx_modem *sm)
 }
 
 /*
- * Power cycle the modem, which breaks the link and leaves it in its boot ROM.
- * That only copes with a single reset of the link, and getting the link may be
- * one. So get it before, unless the modem no longer answers.
+ * The boot ROM only copes with one reset of the link, so resume it before the
+ * power cycle
  */
 int s5xxx_reset(struct s5xxx_modem *sm)
 {
@@ -184,22 +184,19 @@ int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val)
 {
 	int i;
 
-	for (i = 0; i < 10; i++) {
+	for (i = 0; i < DOORBELL_TRIES; i++) {
 		writel(val, sm->doorbell);
 		if (!PCI_POSSIBLE_ERROR(readl(sm->doorbell)))
 			return 0;
 		if (!pci_device_is_present(sm->pdev))
 			break;
-		udelay(100);
+		udelay(DOORBELL_DELAY_US);
 	}
 
 	return -ENOTCONN;
 }
 
-/*
- * Send a message, or ask the modem for the link if it is down. The modem agrees
- * through its own GPIO, before that the link can't come up.
- */
+/* Without a link, ask the modem for it, which agrees through its GPIO */
 void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg)
 {
 	spin_lock_bh(&sm->db_lock);
@@ -222,8 +219,7 @@ void s5xxx_mark_busy(struct s5xxx_modem *sm)
 }
 
 /*
- * The modem only starts to read the rings when the link comes back for the
- * first time, so until then nothing may keep the link up.
+ * The modem reads the rings after the link was down once, so do not keep it up
  */
 static bool s5xxx_link_is_busy(struct s5xxx_modem *sm)
 {
@@ -240,8 +236,8 @@ static bool s5xxx_link_is_busy(struct s5xxx_modem *sm)
 }
 
 /*
- * Tell the modem that the link goes down, unless one of the sides needs it. With
- * @sleep, the latency of the next message does not matter.
+ * Tell the modem that the link goes down. With @sleep, the latency does not
+ * matter.
  */
 static bool s5xxx_link_release(struct s5xxx_modem *sm, bool sleep)
 {
@@ -266,6 +262,7 @@ static int s5xxx_link_ready(struct s5xxx_modem *sm)
 	int ret;
 
 	spin_lock_bh(&sm->db_lock);
+
 	/* Without this the modem keeps what it wanted to send */
 	ret = s5xxx_ring_doorbell(sm, S5XXX_DB_LINK_ACK);
 	if (!ret) {
@@ -289,7 +286,7 @@ static int s5xxx_link_wake(struct s5xxx_modem *sm)
 	if (ret || READ_ONCE(sm->link_up))
 		return ret;
 
-	/* The link was lost since. The modem does not cope with a needless reset. */
+	/* The modem does not cope with another reset */
 	if (!pci_device_is_present(sm->pdev)) {
 		ret = s5xxx_link_reset(sm);
 		if (ret)
@@ -299,10 +296,7 @@ static int s5xxx_link_wake(struct s5xxx_modem *sm)
 	return s5xxx_link_ready(sm);
 }
 
-/*
- * Follow what the modem wants. This is freezable because the interrupt can come
- * before the memory that the modem would access has been resumed.
- */
+/* Freezable, because the modem can only access the memory after the resume */
 static void s5xxx_pm_work(struct work_struct *work)
 {
 	struct s5xxx_modem *sm = container_of(to_delayed_work(work),
@@ -334,9 +328,8 @@ static void s5xxx_pm_work(struct work_struct *work)
 }
 
 /*
- * This is a level interrupt whose polarity always is the level that the GPIO
- * does not have. With an edge interrupt, a request of the modem from before the
- * interrupt was enabled would be lost, and it does not repeat it.
+ * Use the level that the GPIO does not have, since an edge could be lost before
+ * the interrupt is enabled
  */
 static void s5xxx_wakeup_irq_set_type(struct s5xxx_modem *sm)
 {
@@ -372,10 +365,7 @@ void s5xxx_pm_stop(struct s5xxx_modem *sm)
 	cancel_delayed_work_sync(&sm->pm_work);
 }
 
-/*
- * Called before the modem boots, with the link up. A message that could not be
- * sent to the modem that ran before must not keep this one from getting any.
- */
+/* A message for the modem that ran before must not block those for this one */
 void s5xxx_pm_reset(struct s5xxx_modem *sm)
 {
 	spin_lock_bh(&sm->db_lock);
@@ -398,10 +388,7 @@ static void s5xxx_publish_time(struct s5xxx_modem *sm)
 	       sm->ipc + S5XXX_IPC_AP2CP_TIME);
 }
 
-/*
- * The PCI core resumes the device before it suspends it, and can't do that
- * without @ap2cp_wakeup.
- */
+/* The PCI core resumes the device first, which needs @ap2cp_wakeup */
 static int s5xxx_pm_prepare(struct device *dev)
 {
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
@@ -412,6 +399,7 @@ static int s5xxx_pm_prepare(struct device *dev)
 		return 0;
 	case S5XXX_STATE_ONLINE:
 		ret = s5xxx_link_wake(sm);
+
 		/* This runs when the system is awake again */
 		if (ret)
 			mod_delayed_work(system_freezable_wq, &sm->pm_work, 0);
@@ -421,11 +409,7 @@ static int s5xxx_pm_prepare(struct device *dev)
 	}
 }
 
-/*
- * If the link went down during a transfer, the modem would ask for it again at
- * once and wake up the system. So wait until it is idle, and otherwise do not
- * sleep.
- */
+/* The modem would wake the system up at once if a transfer was not complete */
 static int s5xxx_pm_suspend(struct device *dev)
 {
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
@@ -455,10 +439,8 @@ static int s5xxx_pm_suspend(struct device *dev)
 }
 
 /*
- * The work has been frozen since before s5xxx_pm_prepare(). If the modem has
- * asked for the link since s5xxx_pm_suspend(), the interrupt now waits for it
- * to let go of the link again, and the request would only be seen after the
- * sleep. From here on a request is a wakeup event.
+ * The interrupt does not see a request from after s5xxx_pm_suspend(), and the
+ * work is frozen. From here on, a request is a wakeup event.
  */
 static int s5xxx_pm_suspend_noirq(struct device *dev)
 {
@@ -470,16 +452,13 @@ static int s5xxx_pm_suspend_noirq(struct device *dev)
 	if (gpiod_get_value(sm->cp2ap_wakeup))
 		return -EBUSY;
 
-	/* Keep the PCI core from restoring it before the modem can be reached */
+	/* The PCI core must not restore it before the modem can be reached */
 	sm->pdev->state_saved = false;
 
 	return 0;
 }
 
-/*
- * The PCI core has left the modem suspended, because it does not answer before
- * it has seen @ap2cp_wakeup.
- */
+/* The PCI core has left the modem suspended, as it needs @ap2cp_wakeup first */
 static int s5xxx_pm_resume(struct device *dev)
 {
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
@@ -547,6 +526,7 @@ int s5xxx_pm_init(struct s5xxx_modem *sm)
 
 	spin_lock_init(&sm->db_lock);
 	INIT_DELAYED_WORK(&sm->pm_work, s5xxx_pm_work);
+
 	/* From the PCI core, for the probe */
 	sm->link_ref = true;
 

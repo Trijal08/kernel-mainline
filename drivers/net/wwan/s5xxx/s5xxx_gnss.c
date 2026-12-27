@@ -21,7 +21,9 @@
 
 #include "s5xxx.h"
 
-#define GNSS_REPLY_TIMEOUT_MS	2000
+#define GNSS_REPLY_TIMEOUT	msecs_to_jiffies(2000)
+
+#define GNSS_INIT_COUNT		3
 
 #define GNSS_CMD_INIT		0x0201
 #define GNSS_CMD_POWER_ON	0x0202
@@ -73,8 +75,7 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 	if (ret)
 		return ret;
 
-	if (!wait_for_completion_timeout(&sm->gnss_reply,
-					 msecs_to_jiffies(GNSS_REPLY_TIMEOUT_MS)))
+	if (!wait_for_completion_timeout(&sm->gnss_reply, GNSS_REPLY_TIMEOUT))
 		return -ETIMEDOUT;
 
 	return 0;
@@ -110,15 +111,13 @@ static int s5xxx_gnss_control(struct s5xxx_modem *sm, u32 arg0, u32 arg1)
 	return s5xxx_gnss_send(sm, &msg, sizeof(msg));
 }
 
-/*
- * Bring the receiver into reset. Powering it on when it already is in reset
- * makes it unusable until the modem is reset, so ask for its state first.
- */
+/* The receiver must not be powered on again while it is in reset */
 static int s5xxx_gnss_reset(struct s5xxx_modem *sm)
 {
-	int i, ret;
+	int ret;
+	int i;
 
-	for (i = 0; i < 3; i++) {
+	for (i = 0; i < GNSS_INIT_COUNT; i++) {
 		ret = s5xxx_gnss_cmd(sm, GNSS_CMD_INIT);
 		if (ret)
 			return ret;
@@ -148,7 +147,8 @@ static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 {
 	struct s5xxx_gnss_image *image = data;
 	u32 config_size;
-	int i, ret;
+	int ret;
+	int i;
 
 	if (size < sizeof(*image))
 		return -EINVAL;
@@ -213,7 +213,8 @@ static int s5xxx_gnss_boot(struct s5xxx_modem *sm, bool force)
 
 	sm->gnss_booted = false;
 
-	ret = s5xxx_read_file(sm, S5XXX_FILE_GNSS, data, S5XXX_IPC_GNSS_SIZE, 0);
+	ret = s5xxx_read_file(sm, S5XXX_FILE_GNSS, data, S5XXX_IPC_GNSS_SIZE,
+			      0);
 	if (ret < 0)
 		return ret;
 

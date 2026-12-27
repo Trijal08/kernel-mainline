@@ -99,9 +99,10 @@ struct s5xxx_link {
 static void s5xxx_dl_arm(struct s5xxx_modem *sm, unsigned int q, u32 pos)
 {
 	u32 slot = q * DL_NUM_DESC + pos;
-	void __iomem *desc = sm->pktproc + DL_DESCS + slot * DL_DESC_SIZE;
+	void __iomem *desc;
 	u32 ctrl = 0;
 
+	desc = sm->pktproc + DL_DESCS + slot * DL_DESC_SIZE;
 	if (pos == 0)
 		ctrl |= DL_DESC_RING_START;
 	if (pos == DL_NUM_DESC - 1)
@@ -227,8 +228,8 @@ static void s5xxx_dl_packet(struct s5xxx_modem *sm, struct napi_struct *napi,
 			    u32 slot)
 {
 	void __iomem *desc = sm->pktproc + DL_DESCS + slot * DL_DESC_SIZE;
-	u16 len = readw(desc + DL_DESC_LEN);
 	u8 ch = readb(desc + DL_DESC_CHANNEL);
+	u16 len = readw(desc + DL_DESC_LEN);
 	struct sk_buff *skb;
 
 	if (!len || len > DL_MAX_PACKET) {
@@ -259,6 +260,7 @@ static int s5xxx_dl_poll_queue(struct s5xxx_modem *sm, struct napi_struct *napi,
 				    rear);
 		return 0;
 	}
+
 	/* Read the descriptors after the pointer */
 	rmb();
 
@@ -270,6 +272,7 @@ static int s5xxx_dl_poll_queue(struct s5xxx_modem *sm, struct napi_struct *napi,
 
 	if (done) {
 		sm->dl_pos[q] = pos;
+
 		/* The modem must see the descriptors before the pointer */
 		wmb();
 		writel((pos + DL_NUM_DESC - 1) % DL_NUM_DESC,
@@ -297,8 +300,8 @@ static int s5xxx_dl_poll(struct napi_struct *napi, int budget)
 /* Pass all packets to the modem that have been queued so far */
 static void s5xxx_ul_flush(struct s5xxx_modem *sm)
 {
-	void __iomem *queue = sm->pktproc + UL_QUEUE(1);
 	u32 last = (sm->ul_pos + UL_NUM_DESC - 1) % UL_NUM_DESC;
+	void __iomem *queue = sm->pktproc + UL_QUEUE(1);
 
 	lockdep_assert_held(&sm->ul_lock);
 
@@ -308,6 +311,7 @@ static void s5xxx_ul_flush(struct s5xxx_modem *sm)
 	if (sm->ul_end_bit)
 		writel(1, sm->pktproc + UL_QUEUE_DESCS + last * UL_DESC_SIZE +
 		       UL_DESC_END);
+
 	/* The modem must see the descriptors before the pointer */
 	wmb();
 	writel(sm->ul_pos, queue + QUEUE_FORE);
@@ -341,10 +345,7 @@ static int s5xxx_ul_queue(struct s5xxx_modem *sm, u8 ch,
 	return 0;
 }
 
-/*
- * The modem doesn't tell when it has read packets, so there is nothing that
- * could wake a stopped queue. Drop packets when there is no space.
- */
+/* Nothing would wake a stopped queue, so drop packets when it is full */
 static netdev_tx_t s5xxx_link_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct s5xxx_link *link = wwan_netdev_drvpriv(dev);
@@ -435,6 +436,7 @@ static void s5xxx_link_dellink(void *ctxt, struct net_device *dev,
 	struct s5xxx_link *link = wwan_netdev_drvpriv(dev);
 
 	RCU_INIT_POINTER(link->sm->links[link->id], NULL);
+
 	/* This includes synchronize_net() */
 	unregister_netdevice_queue(dev, head);
 }

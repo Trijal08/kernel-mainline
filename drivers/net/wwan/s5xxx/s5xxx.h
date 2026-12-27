@@ -185,11 +185,13 @@ struct s5xxx_section {
  * @num_sections:	number of @sections
  * @bl1_size:		size of the first of the two images that the boot ROM
  *			loads, or 0 if it loads only one
+ * @doorbell:		offset of the doorbell register in its BAR
  */
 struct s5xxx_variant {
 	const struct s5xxx_section *sections;
 	unsigned int num_sections;
 	size_t bl1_size;
+	u32 doorbell;
 };
 
 enum s5xxx_ring_id {
