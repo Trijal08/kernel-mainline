@@ -365,6 +365,26 @@ static const struct {
 		.name = "OEM-IPC",
 		.devsuf = "oemipc",
 	},
+	[WWAN_PORT_DM] = {
+		.name = "DM",
+		.devsuf = "dm",
+	},
+	[WWAN_PORT_LOOPBACK] = {
+		.name = "LOOPBACK",
+		.devsuf = "loopback",
+	},
+	[WWAN_PORT_RCS] = {
+		.name = "RCS",
+		.devsuf = "rcs",
+	},
+	[WWAN_PORT_WFC] = {
+		.name = "WFC",
+		.devsuf = "wfc",
+	},
+	[WWAN_PORT_GNSS] = {
+		.name = "GNSS",
+		.devsuf = "gnss",
+	},
 };
 
 static ssize_t type_show(struct device *dev, struct device_attribute *attr,
