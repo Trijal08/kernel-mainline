@@ -67,7 +67,8 @@ config GNSS_USB
 
 config GNSS_KEPLER
 	tristate "Samsung KEPLER GNSS receiver support"
-	depends on SPI
+	depends on SPI && RESET_CONTROLLER
+	depends on GPIOLIB || COMPILE_TEST
 	help
 	  Say Y here if you have a Samsung KEPLER GNSS receiver. It is in the
 	  package of the Samsung Exynos Modem 5400 and is connected over SPI.

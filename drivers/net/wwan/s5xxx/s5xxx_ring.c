@@ -3,7 +3,8 @@
  * Samsung Exynos Modem 5300/5400 message rings
  *
  * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
- * Copyright (c) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  *
  * The shared memory has two pairs of byte rings. "FMT" is small and carries the
  * control protocols, "RAW" carries everything else. Several channels share
@@ -134,8 +135,9 @@ static int s5xxx_ring_tx_pos(struct s5xxx_ring *ring, u32 len, u32 *pos)
 	u32 tail = s5xxx_ring_read_ptr(ring, TX_TAIL);
 	u32 size = ring->conf->tx_size;
 
-	if (head >= size || tail >= size ||
-	    s5xxx_ring_space(size, head, tail) < len)
+	if (head >= size || tail >= size)
+		return -EIO;
+	if (s5xxx_ring_space(size, head, tail) < len)
 		return -EAGAIN;
 
 	*pos = head;
@@ -147,7 +149,8 @@ static bool s5xxx_ring_has_space(struct s5xxx_ring *ring, u32 len)
 {
 	u32 pos;
 
-	return !s5xxx_ring_tx_pos(ring, len, &pos);
+	return !s5xxx_is_ready(ring->sm) ||
+	       s5xxx_ring_tx_pos(ring, len, &pos) != -EAGAIN;
 }
 
 static int s5xxx_ring_write(struct s5xxx_ring *ring, u8 ch, u8 ch_seq, u16 cfg,
@@ -197,23 +200,26 @@ int s5xxx_ring_send(struct s5xxx_ring *ring, u8 ch, u8 *seq, u16 cfg,
 	if (!ret)
 		trace_s5xxx_tx(ring->sm->dev, ch, cfg, data, len);
 
-	/* If it is full, the modem may have missed the previous message */
-	s5xxx_send_msg(ring->sm, S5XXX_MSG_VALID | ring->conf->send);
+	/* A full ring can mean that the modem missed the last message. */
+	if (!ret || ret == -EAGAIN)
+		s5xxx_send_msg(ring->sm, S5XXX_MSG_VALID | ring->conf->send);
 
 	return ret;
 }
 
-/*
- * The bootloader answers each frame but the last, and fails if the next one
- * comes before that
- */
+/* The bootloader answers each frame with @reply, or with an error */
 int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
-			 u32 len, bool doorbell)
+			 u32 len, u32 reply, bool doorbell)
 {
 	u32 tail = s5xxx_ring_read_ptr(ring, RX_HEAD);
+	struct s5xxx_frame_hdr hdr;
+	__le32 val;
 	u32 head;
+	u32 pos;
 	int ret;
 
+	if (tail >= ring->conf->rx_size)
+		return -EIO;
 	s5xxx_ring_write_ptr(ring, RX_TAIL, tail);
 
 	mutex_lock(&ring->tx_lock);
@@ -234,6 +240,17 @@ int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 				BOOT_ACK_TIMEOUT_US, false, ring, RX_HEAD);
 	if (ret)
 		return ret;
+
+	/* Read the data after the pointer */
+	rmb();
+	pos = s5xxx_ring_copy_from(ring, tail, &hdr, sizeof(hdr));
+	s5xxx_ring_copy_from(ring, pos, &val, sizeof(val));
+	if (le16_to_cpu(hdr.sync) != S5XXX_FRAME_SYNC ||
+	    hdr.ch != S5XXX_CH_BOOT || le32_to_cpu(val) != reply) {
+		dev_err(ring->sm->dev, "bootloader sent %#x instead of %#x\n",
+			le32_to_cpu(val), reply);
+		return -EPROTO;
+	}
 	s5xxx_ring_write_ptr(ring, RX_TAIL, head);
 
 	return 0;
@@ -362,11 +379,8 @@ static void s5xxx_ring_deliver(struct s5xxx_ring *ring,
 
 	trace_s5xxx_rx(sm->dev, hdr->ch, cfg, skb->data, skb->len);
 
-	switch (hdr->ch) {
-	case S5XXX_CH_GNSS_BOOT:
+	if (hdr->ch == S5XXX_CH_GNSS_BOOT) {
 		s5xxx_gnss_rx(sm, skb);
-		fallthrough;
-	case S5XXX_CH_GNSS_LOG:
 		consume_skb(skb);
 		return;
 	}
@@ -438,8 +452,13 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 			continue;
 
 		skb = alloc_skb(len, GFP_KERNEL);
-		if (!skb)
+		if (!skb) {
+			struct s5xxx_port *port = s5xxx_port_find(ring->sm, hdr.ch);
+
+			if (port)
+				s5xxx_port_rx(port, le16_to_cpu(hdr.cfg), NULL);
 			continue;
+		}
 
 		s5xxx_ring_copy_from(ring, pos, skb_put(skb, len), len);
 		s5xxx_ring_deliver(ring, &hdr, skb);

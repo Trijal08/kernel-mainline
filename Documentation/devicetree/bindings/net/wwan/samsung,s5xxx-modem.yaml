@@ -8,6 +8,7 @@ title: Samsung Exynos Modem 5300/5400
 
 maintainers:
   - Trijal Saha <trijalsaha2012@gmail.com>
+  - Luka Gejak <luka.gejak@linux.dev>
 
 description:
   The Samsung Exynos Modem 5300 and 5400 are cellular modems that are connected
@@ -27,10 +28,15 @@ properties:
     maxItems: 1
 
   memory-region:
+    description: |
+      Shared regions must allow write combining. Use no-map for RAM
+      reserved from the linear mapping. The boot image starts 64 KiB
+      into the first region. The modem sees the packet region at
+      0x20000000.
     items:
-      - description: Memory for the firmware and for messages
-      - description: Memory where the modem writes its boot status and its MSIs
-      - description: Memory for IP packets
+      - description: Memory for the firmware and for messages, at least 12 MiB
+      - description: Boot status and MSIs, at least 68 bytes
+      - description: Memory for IP packets, at least 32 MiB
 
   memory-region-names:
     items:
@@ -39,16 +45,18 @@ properties:
       - const: pktproc
 
   firmware-name:
-    minItems: 5
+    description: |
+      Keep the names in this order even if the replay or GNSS files
+      are absent. The GNSS firmware is needed to start the receiver.
+    minItems: 7
     items:
       - description: Main image with a table of contents
       - description:
-          Handover block, which tells the firmware on what device it runs
+          Handover block, which tells the firmware which device it runs on
       - description: Settings of the device that the firmware can change
       - description: Settings and calibration from the factory
       - description: State of the firmware from an earlier boot
-      - description:
-          Firmware of the GNSS receiver, if the modem has one
+      - description: Firmware of the GNSS receiver
       - description: Configuration of the GNSS receiver on this board
       - description: Configuration of the RF part, only for the modem 5400
 
@@ -59,7 +67,10 @@ properties:
   "#reset-cells":
     const: 0
     description:
-      Reset of the GNSS receiver, which also loads its firmware.
+      Reset of the GNSS receiver, which also loads its firmware. Its status
+      is asserted until the modem has booted the receiver, and again after
+      a failed boot or a crash of the modem. It does not tell the level of
+      the reset line.
 
   ap2cp-active-gpios:
     maxItems: 1
@@ -118,7 +129,7 @@ examples:
         #address-cells = <3>;
         #size-cells = <2>;
 
-        modem@0,0 {
+        modem: modem@0,0 {
             compatible = "samsung,s5400-modem", "pci144d,a5a5";
             reg = <0x0 0x0 0x0 0x0 0x0>;
             memory-region = <&modem_ipc>, <&modem_msi>, <&modem_pktproc>;
@@ -131,6 +142,7 @@ examples:
                             "google/s5400/kepler.bin",
                             "google/s5400/kepler_config.bin",
                             "google/s5400/rf_cfg.bin";
+            #reset-cells = <0>;
             resets = <&modem_power>;
             ap2cp-active-gpios = <&gpp16 2 GPIO_ACTIVE_HIGH>;
             ap2cp-wakeup-gpios = <&gpp16 0 GPIO_ACTIVE_HIGH>;

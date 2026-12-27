@@ -4,6 +4,7 @@
  *
  * Copyright (C) 2022 Samsung Electronics Co., Ltd.
  * Copyright (C) 2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  *
  * The receiver is on an SPI bus with a GPIO in each direction. gnss2ap is high
  * while the receiver has data or is ready for some, and ap2gnss while the host
@@ -13,6 +14,7 @@
 #include <linux/array_size.h>
 #include <linux/atomic.h>
 #include <linux/cache.h>
+#include <linux/cleanup.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/gnss.h>
@@ -59,18 +61,18 @@ static const char * const kepler_supply_names[] = { "core", "rf", "aux" };
  * @no_answer:		The receiver has to be reset when it is opened again.
  * @irq:		Interrupt of @gnss2ap.
  * @ready:		Completed when the receiver is ready for a write.
- * @wait_ready:		A write waits for @ready.
- * @tx_pending:		Number of writes that need the bus.
- * @rx_handover:	A read has left the bus to a write during a transfer.
+ * @wait_ready:		The next ready interrupt belongs to the writer.
+ * @tx_pending:		A writer needs the bus.
+ * @rx_handover:	The writer can use the current handshake.
  * @rx_active:		A read uses the bus.
- * @bus_lock:		Serializes reads and writes.
- * @tx_done:		Woken up when @tx_pending is 0.
- * @irq_lock:		Protects the fields up to @host_ready.
+ * @bus_lock:		Serializes SPI transfers and handshake handover.
+ * @tx_done:		Wait queue for the reader to regain the bus.
+ * @irq_lock:		Protects IRQ state, @wait_ready and @host_ready.
  * @running:		The interrupt may be enabled.
  * @irq_on:		The interrupt is enabled.
  * @host_ready:		Number of users of @ap2gnss.
  * @resume:		@running has to be set after a system sleep.
- * @ws:			Wakeup source for writes.
+ * @ws:			Wake event for the start of a write.
  * @rx_buf:		Buffer for reads.
  */
 struct kepler_gnss {
@@ -84,14 +86,14 @@ struct kepler_gnss {
 	int irq;
 
 	struct completion ready;
-	atomic_t wait_ready;
+	bool wait_ready;
 	atomic_t tx_pending;
-	atomic_t rx_handover;
+	bool rx_handover;
 	atomic_t rx_active;
-	struct mutex bus_lock; /* reads and writes */
+	struct mutex bus_lock; /* SPI transfers and handover */
 	wait_queue_head_t tx_done;
 
-	spinlock_t irq_lock; /* interrupt and @ap2gnss */
+	spinlock_t irq_lock; /* IRQ state, write handshake and host GPIO */
 	bool running;
 	bool irq_on;
 	unsigned int host_ready;
@@ -129,7 +131,7 @@ static void kepler_irq_disable(struct kepler_gnss *kp)
 static void kepler_start(struct kepler_gnss *kp)
 {
 	spin_lock_irq(&kp->irq_lock);
-	kp->running = true;
+	WRITE_ONCE(kp->running, true);
 	spin_unlock_irq(&kp->irq_lock);
 
 	kepler_irq_enable(kp);
@@ -139,58 +141,57 @@ static void kepler_start(struct kepler_gnss *kp)
 static void kepler_stop(struct kepler_gnss *kp)
 {
 	spin_lock_irq(&kp->irq_lock);
-	kp->running = false;
+	WRITE_ONCE(kp->running, false);
 	spin_unlock_irq(&kp->irq_lock);
 
 	kepler_irq_disable(kp);
 	synchronize_irq(kp->irq);
+	kp->rx_handover = false;
 }
 
 /* Count the users, or a read would release the line during a write */
-static void kepler_host_ready_get(struct kepler_gnss *kp)
+static int kepler_host_ready_get(struct kepler_gnss *kp)
 {
-	unsigned long flags;
+	int ret;
 
-	spin_lock_irqsave(&kp->irq_lock, flags);
-	if (!kp->host_ready++)
-		gpiod_set_value(kp->ap2gnss, 1);
-	spin_unlock_irqrestore(&kp->irq_lock, flags);
+	guard(spinlock_irqsave)(&kp->irq_lock);
+	if (!kp->host_ready) {
+		ret = gpiod_set_value(kp->ap2gnss, 1);
+		if (ret)
+			return ret;
+	}
+	kp->host_ready++;
+
+	return 0;
 }
 
 static void kepler_host_ready_put(struct kepler_gnss *kp)
 {
-	unsigned long flags;
-
-	spin_lock_irqsave(&kp->irq_lock, flags);
-	if (!--kp->host_ready)
-		gpiod_set_value(kp->ap2gnss, 0);
-	spin_unlock_irqrestore(&kp->irq_lock, flags);
+	guard(spinlock_irqsave)(&kp->irq_lock);
+	if (!--kp->host_ready && gpiod_set_value(kp->ap2gnss, 0))
+		dev_err_ratelimited(&kp->spi->dev, "Failed to release host line\n");
 }
 
 /*
  * The receiver can miss the edge when it wakes up. Only do this for the last
  * user of the line.
  */
-static void kepler_host_ready_repulse(struct kepler_gnss *kp)
+static int kepler_host_ready_repulse(struct kepler_gnss *kp)
 {
-	unsigned long flags;
-	bool pulse;
+	int ret;
 
-	spin_lock_irqsave(&kp->irq_lock, flags);
-	pulse = kp->host_ready == 1;
-	if (pulse)
-		gpiod_set_value(kp->ap2gnss, 0);
-	spin_unlock_irqrestore(&kp->irq_lock, flags);
-
-	if (!pulse)
-		return;
+	scoped_guard(spinlock_irqsave, &kp->irq_lock) {
+		if (kp->host_ready != 1)
+			return 0;
+		ret = gpiod_set_value(kp->ap2gnss, 0);
+		if (ret)
+			return ret;
+	}
 
 	usleep_range(KEPLER_PULSE_US, 2 * KEPLER_PULSE_US);
 
-	spin_lock_irqsave(&kp->irq_lock, flags);
-	if (kp->host_ready)
-		gpiod_set_value(kp->ap2gnss, 1);
-	spin_unlock_irqrestore(&kp->irq_lock, flags);
+	guard(spinlock_irqsave)(&kp->irq_lock);
+	return gpiod_set_value(kp->ap2gnss, 1);
 }
 
 /* User space loses the framing if the FIFO is full */
@@ -206,28 +207,17 @@ static void kepler_rx_deliver(struct kepler_gnss *kp, const void *buf,
 				     len - inserted, len);
 }
 
-static int kepler_spi_xfer(struct kepler_gnss *kp, const void *tx, void *rx,
-			   unsigned int len)
-{
-	struct spi_transfer xfer = {
-		.tx_buf = tx,
-		.rx_buf = rx,
-		.len = len,
-	};
-
-	return spi_sync_transfer(kp->spi, &xfer, 1);
-}
-
 static irqreturn_t kepler_irq_hard(int irq, void *data)
 {
 	struct kepler_gnss *kp = data;
 
-	/* The line stays high until the data is read */
+	/* The line stays asserted until the data is read. */
 	kepler_irq_disable(kp);
 
-	if (atomic_read(&kp->wait_ready)) {
-		atomic_set(&kp->wait_ready, 0);
-		complete_all(&kp->ready);
+	guard(spinlock)(&kp->irq_lock);
+	if (kp->wait_ready && gpiod_get_value(kp->gnss2ap) > 0) {
+		kp->wait_ready = false;
+		complete(&kp->ready);
 		return IRQ_HANDLED;
 	}
 
@@ -242,11 +232,12 @@ static int kepler_wait_ready(struct kepler_gnss *kp)
 {
 	unsigned long deadline = jiffies + KEPLER_READY_TIMEOUT;
 	unsigned long repulse = jiffies + KEPLER_READY_REPULSE;
+	int ret;
 
 	for (;;) {
-		/* There is no interrupt if the line is high already */
-		if (gpiod_get_value(kp->gnss2ap))
-			return 0;
+		ret = gpiod_get_value(kp->gnss2ap);
+		if (ret)
+			return ret < 0 ? ret : 0;
 
 		if (wait_for_completion_timeout(&kp->ready, KEPLER_READY_POLL))
 			return 0;
@@ -257,7 +248,9 @@ static int kepler_wait_ready(struct kepler_gnss *kp)
 		kepler_irq_enable(kp);
 
 		if (time_after_eq(jiffies, repulse)) {
-			kepler_host_ready_repulse(kp);
+			ret = kepler_host_ready_repulse(kp);
+			if (ret)
+				return ret;
 			repulse = jiffies + KEPLER_READY_REPULSE;
 		}
 	}
@@ -267,24 +260,27 @@ static irqreturn_t kepler_irq_thread(int irq, void *data)
 {
 	struct kepler_gnss *kp = data;
 	unsigned int filled = 0;
-	int ret;
+	int ret = 0;
 
 	mutex_lock(&kp->bus_lock);
 	atomic_set(&kp->rx_active, 1);
 
-	do {
+	while (READ_ONCE(kp->running)) {
+		ret = gpiod_get_value(kp->gnss2ap);
+		if (ret <= 0)
+			break;
+
 		if (!filled) {
-			kepler_host_ready_get(kp);
+			ret = kepler_host_ready_get(kp);
+			if (ret)
+				break;
 			udelay(KEPLER_PULSE_US);
 			kepler_host_ready_put(kp);
 		}
 
 		ret = spi_read(kp->spi, kp->rx_buf + filled, KEPLER_RX_CHUNK);
-		if (ret) {
-			dev_err_ratelimited(&kp->spi->dev, "RX failed: %d\n",
-					    ret);
+		if (ret)
 			break;
-		}
 		filled += KEPLER_RX_CHUNK;
 
 		if (filled < KEPLER_RX_BUF_SIZE &&
@@ -296,7 +292,7 @@ static irqreturn_t kepler_irq_thread(int irq, void *data)
 
 		/* The receiver takes a write now, without another interrupt */
 		if (atomic_read(&kp->tx_pending)) {
-			atomic_set(&kp->rx_handover, 1);
+			kp->rx_handover = true;
 			atomic_set(&kp->rx_active, 0);
 			mutex_unlock(&kp->bus_lock);
 
@@ -307,9 +303,17 @@ static irqreturn_t kepler_irq_thread(int irq, void *data)
 						     "write has not released the bus\n");
 
 			mutex_lock(&kp->bus_lock);
+			kp->rx_handover = false;
 			atomic_set(&kp->rx_active, 1);
+		} else {
+			break;
 		}
-	} while (gpiod_get_value(kp->gnss2ap));
+	}
+
+	if (ret < 0) {
+		dev_err_ratelimited(&kp->spi->dev, "RX failed: %d\n", ret);
+		msleep(20);
+	}
 
 	if (filled)
 		kepler_rx_deliver(kp, kp->rx_buf, filled);
@@ -352,13 +356,17 @@ static int kepler_write_raw(struct gnss_device *gdev,
 			    const unsigned char *buf, size_t count)
 {
 	struct kepler_gnss *kp = gnss_get_drvdata(gdev);
+	struct spi_transfer xfer = { };
 	unsigned int len;
 	void *tx;
 	void *rx;
 	int ret;
 
-	/* The receiver goes off with the modem, and boots when it is opened */
-	if (reset_control_status(kp->reset) > 0)
+	/* Not every controller can tell the status */
+	ret = reset_control_status(kp->reset);
+	if (ret < 0 && ret != -ENOTSUPP)
+		return ret;
+	if (ret > 0)
 		return -EIO;
 
 	len = round_up(count, KEPLER_FRAME_ALIGN);
@@ -371,49 +379,50 @@ static int kepler_write_raw(struct gnss_device *gdev,
 	}
 
 	memcpy(tx, buf, count);
+	/* This event can expire before the ready timeout. */
 	__pm_wakeup_event(kp->ws, KEPLER_WAKE_MS);
 
-	/* This makes a read leave the bus */
-	atomic_inc(&kp->tx_pending);
-	kepler_host_ready_get(kp);
+	ret = kepler_host_ready_get(kp);
+	if (ret)
+		goto out_free;
 
+	atomic_set(&kp->tx_pending, 1);
 	mutex_lock(&kp->bus_lock);
-
-	if (atomic_xchg(&kp->rx_handover, 0)) {
-		ret = 0;
+	if (kp->rx_handover) {
+		kp->rx_handover = false;
 	} else {
-		reinit_completion(&kp->ready);
-		atomic_set(&kp->wait_ready, 1);
+		scoped_guard(spinlock_irq, &kp->irq_lock) {
+			reinit_completion(&kp->ready);
+			kp->wait_ready = true;
+		}
 		kepler_irq_enable(kp);
 
 		ret = kepler_wait_ready(kp);
-		atomic_set(&kp->wait_ready, 0);
+		scoped_guard(spinlock_irq, &kp->irq_lock)
+			kp->wait_ready = false;
+		if (ret) {
+			if (ret == -ETIMEDOUT)
+				WRITE_ONCE(kp->no_answer, true);
+			goto out_unlock;
+		}
 	}
 
-	if (ret) {
-		WRITE_ONCE(kp->no_answer, true);
-		dev_err_ratelimited(&kp->spi->dev,
-				    "timed out waiting for the receiver\n");
+	xfer.tx_buf = tx;
+	xfer.rx_buf = rx;
+	xfer.len = len;
+	ret = spi_sync_transfer(kp->spi, &xfer, 1);
+	if (ret)
 		goto out_unlock;
-	}
 
-	ret = kepler_spi_xfer(kp, tx, rx, len);
-	if (ret) {
-		dev_err(&kp->spi->dev, "TX failed: %d\n", ret);
-		goto out_unlock;
-	}
-
-	/* The receiver can send data at the same time */
+	WRITE_ONCE(kp->no_answer, false);
 	kepler_rx_deliver(kp, rx, len);
 	ret = count;
 
 out_unlock:
-	mutex_unlock(&kp->bus_lock);
 	kepler_host_ready_put(kp);
-
-	if (atomic_dec_and_test(&kp->tx_pending))
-		wake_up(&kp->tx_done);
-
+	atomic_set(&kp->tx_pending, 0);
+	mutex_unlock(&kp->bus_lock);
+	wake_up(&kp->tx_done);
 	kepler_irq_enable(kp);
 out_free:
 	kfree(tx);
@@ -433,6 +442,7 @@ static int kepler_probe(struct spi_device *spi)
 	struct device *dev = &spi->dev;
 	struct gnss_device *gdev;
 	struct kepler_gnss *kp;
+	unsigned long trigger;
 	int ret;
 
 	kp = devm_kzalloc(dev, sizeof(*kp), GFP_KERNEL);
@@ -456,14 +466,17 @@ static int kepler_probe(struct spi_device *spi)
 	kp->gnss2ap = devm_gpiod_get(dev, "gnss2ap", GPIOD_IN);
 	if (IS_ERR(kp->gnss2ap))
 		return dev_err_probe(dev, PTR_ERR(kp->gnss2ap),
-				     "failed to get gnss2ap gpio\n");
+				     "failed to get gnss2ap GPIO\n");
 
 	kp->ap2gnss = devm_gpiod_get(dev, "ap2gnss", GPIOD_OUT_LOW);
 	if (IS_ERR(kp->ap2gnss))
 		return dev_err_probe(dev, PTR_ERR(kp->ap2gnss),
-				     "failed to get ap2gnss gpio\n");
+				     "failed to get ap2gnss GPIO\n");
 
-	kp->reset = devm_reset_control_get_optional_exclusive(dev, NULL);
+	if (gpiod_cansleep(kp->gnss2ap) || gpiod_cansleep(kp->ap2gnss))
+		return dev_err_probe(dev, -EINVAL, "Handshake GPIOs must support atomic access\n");
+
+	kp->reset = devm_reset_control_get_exclusive(dev, NULL);
 	if (IS_ERR(kp->reset))
 		return dev_err_probe(dev, PTR_ERR(kp->reset),
 				     "failed to get reset\n");
@@ -473,12 +486,12 @@ static int kepler_probe(struct spi_device *spi)
 		return dev_err_probe(dev, kp->irq, "no IRQ for gnss2ap\n");
 
 	kp->ws = wakeup_source_register(dev, "gnss-kepler");
-	if (!kp->ws)
+	if (IS_ENABLED(CONFIG_PM_SLEEP) && !kp->ws)
 		return -ENOMEM;
 
+	trigger = gpiod_is_active_low(kp->gnss2ap) ? IRQF_TRIGGER_LOW : IRQF_TRIGGER_HIGH;
 	ret = devm_request_threaded_irq(dev, kp->irq, kepler_irq_hard,
-					kepler_irq_thread,
-					IRQF_TRIGGER_HIGH | IRQF_NO_AUTOEN,
+					kepler_irq_thread, trigger | IRQF_NO_AUTOEN,
 					"gnss-kepler", kp);
 	if (ret) {
 		dev_err_probe(dev, ret, "failed to request IRQ\n");
@@ -493,14 +506,13 @@ static int kepler_probe(struct spi_device *spi)
 		goto err_ws;
 	}
 
-	gdev = gnss_allocate_device(dev);
+	gdev = gnss_allocate_device_with_fifo(dev, SZ_32K);
 	if (!gdev) {
 		ret = -ENOMEM;
 		goto err_ws;
 	}
 
-	/* There is no type for a proprietary protocol */
-	gdev->type = GNSS_TYPE_NMEA;
+	gdev->type = GNSS_TYPE_KEPLER;
 	gdev->ops = &kepler_gnss_ops;
 	gnss_set_drvdata(gdev, kp);
 	kp->gdev = gdev;
@@ -558,7 +570,7 @@ static const struct of_device_id kepler_of_match[] = {
 MODULE_DEVICE_TABLE(of, kepler_of_match);
 
 static const struct spi_device_id kepler_spi_id[] = {
-	{ "kepler" },
+	{ .name = "kepler" },
 	{ }
 };
 MODULE_DEVICE_TABLE(spi, kepler_spi_id);
@@ -576,5 +588,6 @@ static struct spi_driver kepler_driver = {
 module_spi_driver(kepler_driver);
 
 MODULE_AUTHOR("Trijal Saha <trijalsaha2012@gmail.com>");
+MODULE_AUTHOR("Luka Gejak <luka.gejak@linux.dev>");
 MODULE_DESCRIPTION("Samsung KEPLER GNSS receiver driver");
 MODULE_LICENSE("GPL");

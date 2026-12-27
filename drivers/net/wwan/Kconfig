@@ -123,9 +123,9 @@ config MTK_T7XX
 
 config S5XXX_MODEM
 	tristate "Samsung Exynos Modem 5300/5400 PCIe WWAN modem driver"
-	depends on PCI && OF
-	depends on GPIOLIB || COMPILE_TEST
+	depends on PCI_MSI && OF && PM
 	depends on RESET_CONTROLLER
+	depends on GPIOLIB || COMPILE_TEST
 	select FW_LOADER
 	help
 	  Enables support for the Samsung Exynos Modem 5300 and 5400, which are
