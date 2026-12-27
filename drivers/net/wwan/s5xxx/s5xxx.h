@@ -280,6 +280,7 @@ struct s5xxx_link;
  * @boot:		shared memory with the boot status
  * @pktproc:		shared memory for IP packets
  * @d3cold_delay:	original PCI delay
+ * @bridge_cfg:		config space of the root port
  * @pdev_cfg:		config space of the modem, which it loses with the link
  * @state:		see enum s5xxx_state
  * @boot_work:		boots the modem, also after a crash
@@ -341,6 +342,7 @@ struct s5xxx_modem {
 	void __iomem *pktproc;
 
 	unsigned int d3cold_delay;
+	struct pci_saved_state *bridge_cfg;
 	struct pci_saved_state *pdev_cfg;
 
 	enum s5xxx_state state;

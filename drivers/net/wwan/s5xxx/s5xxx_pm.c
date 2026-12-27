@@ -56,6 +56,19 @@
 #define DOORBELL_TRIES		10
 #define DOORBELL_DELAY_US	100
 
+/* The PCI core can have saved either device while the link was dead */
+static int s5xxx_load_config(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	ret = pci_load_saved_state(pci_upstream_bridge(sm->pdev),
+				   sm->bridge_cfg);
+	if (ret)
+		return ret;
+
+	return pci_load_saved_state(sm->pdev, sm->pdev_cfg);
+}
+
 /*
  * Do not use pci_reset_bus(), which would save the config space, as the modem
  * has lost it
@@ -181,6 +194,11 @@ int s5xxx_reset(struct s5xxx_modem *sm)
 		return ret;
 
 	ret = reset_control_reset(sm->modem_reset);
+	if (ret)
+		return ret;
+
+	/* The boot ROM reads the memory as soon as it has the link */
+	ret = s5xxx_load_config(sm);
 	if (ret)
 		return ret;
 

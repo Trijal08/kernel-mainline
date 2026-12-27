@@ -416,6 +416,29 @@ static int s5xxx_request_irqs(struct s5xxx_modem *sm)
 	return 0;
 }
 
+static int s5xxx_save_config(struct s5xxx_modem *sm)
+{
+	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
+	int ret;
+
+	ret = pci_save_state(bridge);
+	if (ret)
+		return ret;
+	ret = pci_save_state(sm->pdev);
+	if (ret)
+		return ret;
+
+	sm->bridge_cfg = pci_store_saved_state(bridge);
+	sm->pdev_cfg = pci_store_saved_state(sm->pdev);
+	if (!sm->bridge_cfg || !sm->pdev_cfg) {
+		kfree(sm->bridge_cfg);
+		kfree(sm->pdev_cfg);
+		return -ENOMEM;
+	}
+
+	return 0;
+}
+
 static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
 	struct device *dev = &pdev->dev;
@@ -485,14 +508,9 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (ret)
 		goto err_net_exit;
 
-	ret = pci_save_state(pdev);
+	ret = s5xxx_save_config(sm);
 	if (ret)
 		goto err_net_exit;
-	sm->pdev_cfg = pci_store_saved_state(pdev);
-	if (!sm->pdev_cfg) {
-		ret = -ENOMEM;
-		goto err_net_exit;
-	}
 
 	sm->d3cold_delay = pdev->d3cold_delay;
 	pdev->d3cold_delay = 0;
@@ -537,6 +555,7 @@ static void s5xxx_remove(struct pci_dev *pdev)
 	if (!sm->link_ref)
 		pm_runtime_get_noresume(sm->dev);
 
+	kfree(sm->bridge_cfg);
 	kfree(sm->pdev_cfg);
 	s5xxx_net_exit(sm);
 }
