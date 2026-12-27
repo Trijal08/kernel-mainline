@@ -329,9 +329,7 @@ const struct exynos_pmu_data gs101_pmu_data = {
 	.wr_table = &gs101_pmu_wr_table,
 };
 
-const struct exynos_pmu_data gs301_pmu_data = {
-	.pmu_secure = true,
-};
+static const u8 gs401_cpu_cluster[] = { 0, 0, 0, 0, 1, 1, 1, 2 };
 
 /*
  * GS401 (Tensor G4) shares gs101's EL3-protected PMU_ALIVE: writes must go
@@ -351,6 +349,19 @@ const struct exynos_pmu_data gs301_pmu_data = {
 const struct exynos_pmu_data gs401_pmu_data = {
 	.pmu_secure = true,
 	.pmu_cpu_inform_hints = true,
+	.pmu_cpu_cluster = gs401_cpu_cluster,
+	.pmu_num_cpus = ARRAY_SIZE(gs401_cpu_cluster),
+	.pmu_sleep_wakeup_mask = { 0x1d0bf, 0x1f0 },
+};
+
+static const u8 gs301_cpu_cluster[] = { 0, 0, 0, 0, 1, 1, 1, 1, 2 };
+
+const struct exynos_pmu_data gs301_pmu_data = {
+	.pmu_secure = true,
+	.pmu_cpu_inform_hints = true,
+	.pmu_cpu_cluster = gs301_cpu_cluster,
+	.pmu_num_cpus = ARRAY_SIZE(gs301_cpu_cluster),
+	.pmu_sleep_wakeup_mask = { 0x1f0bf, 0x1f0 },
 };
 
 /*
