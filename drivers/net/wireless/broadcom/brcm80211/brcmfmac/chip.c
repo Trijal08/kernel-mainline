@@ -770,6 +770,8 @@ static u32 brcmf_chip_tcm_rambase(struct brcmf_chip_priv *ci)
 		return 0x170000;
 	case BRCM_CC_4378_CHIP_ID:
 		return 0x352000;
+	case BRCM_CC_4383_CHIP_ID:
+		return 0x6e0000;
 	case BRCM_CC_4387_CHIP_ID:
 		return 0x740000;
 	case BRCM_CC_4390_CHIP_ID:
