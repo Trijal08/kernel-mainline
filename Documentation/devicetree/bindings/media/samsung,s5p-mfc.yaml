@@ -18,6 +18,7 @@ properties:
   compatible:
     oneOf:
       - enum:
+          - google,zuma-mfc               # Google Tensor G3
           - google,zumapro-mfc            # Google Tensor G4
           - samsung,exynos5433-mfc        # Exynos5433
           - samsung,mfc-v5                # Exynos4
@@ -83,7 +84,9 @@ allOf:
       properties:
         compatible:
           contains:
-            const: google,zumapro-mfc
+            enum:
+              - google,zuma-mfc
+              - google,zumapro-mfc
     then:
       properties:
         clocks:
