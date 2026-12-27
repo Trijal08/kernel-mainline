@@ -362,6 +362,13 @@ static int kepler_write_raw(struct gnss_device *gdev,
 	void *rx;
 	int ret;
 
+	/* Not every controller can tell the status */
+	ret = reset_control_status(kp->reset);
+	if (ret < 0 && ret != -ENOTSUPP)
+		return ret;
+	if (ret > 0)
+		return -EIO;
+
 	len = round_up(count, KEPLER_FRAME_ALIGN);
 
 	tx = kzalloc(len, GFP_KERNEL);
