@@ -7,6 +7,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/skbuff.h>
 #include <linux/firmware.h>
@@ -78,6 +79,8 @@ struct bcm_device_data {
  *	power up or power down Bluetooth device internal regulators
  * @reset: BT_RST_N pin,
  *	active low resets the Bluetooth logic core
+ * @reg_on_latch: clock of the flip-flop that passes BT_REG_ON on to the
+ *	controller on some boards
  * @set_device_wakeup: callback to toggle BT_WAKE pin
  *	either by accessing @device_wakeup or by calling @btlp
  * @set_shutdown: callback to toggle BT_REG_ON pin
@@ -120,6 +123,7 @@ struct bcm_device {
 	struct gpio_desc	*device_wakeup;
 	struct gpio_desc	*shutdown;
 	struct gpio_desc	*reset;
+	struct gpio_desc	*reg_on_latch;
 	int			(*set_device_wakeup)(struct bcm_device *, bool);
 	int			(*set_shutdown)(struct bcm_device *, bool);
 #ifdef CONFIG_ACPI
@@ -1056,6 +1060,14 @@ static int bcm_gpio_set_shutdown(struct bcm_device *dev, bool powered)
 		 * description.
 		 */
 		gpiod_set_value_cansleep(dev->reset, !powered);
+
+	if (dev->reg_on_latch) {
+		udelay(1);
+		gpiod_set_value_cansleep(dev->reg_on_latch, 1);
+		udelay(1);
+		gpiod_set_value_cansleep(dev->reg_on_latch, 0);
+	}
+
 	return 0;
 }
 
@@ -1117,6 +1129,11 @@ static int bcm_get_resources(struct bcm_device *dev)
 					     GPIOD_OUT_LOW);
 	if (IS_ERR(dev->reset))
 		return PTR_ERR(dev->reset);
+
+	dev->reg_on_latch = devm_gpiod_get_optional(dev->dev, "reg-on-latch",
+						    GPIOD_OUT_LOW);
+	if (IS_ERR(dev->reg_on_latch))
+		return PTR_ERR(dev->reg_on_latch);
 
 	dev->set_device_wakeup = bcm_gpio_set_device_wakeup;
 	dev->set_shutdown = bcm_gpio_set_shutdown;
@@ -1594,6 +1611,7 @@ static const struct of_device_id bcm_bluetooth_of_match[] = {
 	{ .compatible = "brcm,bcm4349-bt", .data = &bcm43438_device_data },
 	{ .compatible = "brcm,bcm43540-bt", .data = &bcm4354_device_data },
 	{ .compatible = "brcm,bcm4335a0" },
+	{ .compatible = "brcm,bcm4383-bt" },
 	{ .compatible = "brcm,bcm4384-bt" },
 	{ .compatible = "cypress,cyw4373a0-bt", .data = &cyw4373a0_device_data },
 	{ .compatible = "infineon,cyw55572-bt", .data = &cyw55572_device_data },
