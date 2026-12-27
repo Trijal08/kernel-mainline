@@ -568,7 +568,6 @@ static const struct {
 	unsigned int stat_reg;
 	unsigned int en_reg;
 	u32 sicd_mask;
-	u32 sleep_mask;
 } gs401_wakeup_mask[] = {
 	/*
 	 * System idle (SICD) keeps the GIC alive, so the per-core
@@ -579,11 +578,10 @@ static const struct {
 	 * wake nothing; the sources are the aggregates the PMU itself latches
 	 * -- RTC/TRTC alarm and tick (bits 0-3), the external-interrupt
 	 * aggregate that carries the power button (bit 4), and the PCIe/USB
-	 * and timer bits above them.  Values are downstream's, from the
-	 * exynos-pm node's wakeup_int_en in research/dumped.dts:17683 and
-	 * confirmed live in research/tracing/downstream-sys-sleep-decoded.md.
+	 * and timer bits above them.  They differ between the SoCs, see
+	 * pmu_sleep_wakeup_mask.
 	 */
-	{ GS101_WAKEUP_STAT, GS101_TOP_INT_EN, 0xff00000, 0x1d0bf },
+	{ GS101_WAKEUP_STAT, GS101_TOP_INT_EN, 0xff00000 },
 	/*
 	 * The status register paired with GS101_WAKEUP2_INT_EN.  Spelled out
 	 * rather than using GS101_WAKEUP2_STAT, which the header puts at
@@ -591,16 +589,19 @@ static const struct {
 	 * TYPE, 0x396c DIR) and the downstream exynos-pm node's
 	 * wakeup_stat_offset in research/dumped.dts:17681 both say 0x3970.
 	 */
-	{ 0x3970, GS101_WAKEUP2_INT_EN, 0x0, 0x1f0 },
+	{ 0x3970, GS101_WAKEUP2_INT_EN, 0x0 },
 };
+
+static_assert(ARRAY_SIZE(gs401_wakeup_mask) == GS301_WAKEUP_MASKS);
 
 static void gs401_set_wakeup_mask(bool arm)
 {
+	const struct exynos_pmu_data *data = pmu_context->pmu_data;
 	bool deep = pm_suspend_target_state == PM_SUSPEND_MEM;
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(gs401_wakeup_mask); i++) {
-		u32 mask = deep ? gs401_wakeup_mask[i].sleep_mask
+		u32 mask = deep ? data->pmu_sleep_wakeup_mask[i]
 				: gs401_wakeup_mask[i].sicd_mask;
 
 		regmap_write(pmu_context->pmureg,
@@ -610,8 +611,8 @@ static void gs401_set_wakeup_mask(bool arm)
 	}
 }
 
-/* tegu cluster membership: cluster0 = {0-3}, cluster1 = {4-6}, cluster2 = {7} */
-static const u8 gs401_cpu_cluster[] = { 0, 0, 0, 0, 1, 1, 1, 2 };
+/* The most cores of all SoCs that publish idle hints */
+#define GS301_MAX_CPUS	9
 
 static struct cpumask gs401_idle_cpus;
 /* cpu currently asserting system idle (SICD), or -1 if none */
@@ -623,13 +624,13 @@ static int gs401_sicd_holder = -1;
  * it would not answer the question anyway: the firmware stamps its own
  * power-down acknowledgment into the same word.
  */
-static u8 gs401_cpu_hint[ARRAY_SIZE(gs401_cpu_cluster)];
+static u8 gs401_cpu_hint[GS301_MAX_CPUS];
 
 /*
  * When each idling core expects to be woken, sampled as it goes down and valid
  * while it is in gs401_idle_cpus.
  */
-static ktime_t gs401_cpu_wakeup[ARRAY_SIZE(gs401_cpu_cluster)];
+static ktime_t gs401_cpu_wakeup[GS301_MAX_CPUS];
 
 /*
  * How long a cluster has to stay down to be worth powering down, in
@@ -680,6 +681,7 @@ static u32 gs401_dbg_c2, gs401_dbg_cpd, gs401_dbg_sicd, gs401_dbg_fail;
 static u32 gs401_idle_hint(unsigned int cpu)
 	__must_hold(&pmu_context->cpupm_lock)
 {
+	const struct exynos_pmu_data *data = pmu_context->pmu_data;
 	ktime_t now = ktime_get();
 	unsigned int c;
 
@@ -692,15 +694,16 @@ static u32 gs401_idle_hint(unsigned int cpu)
 		return CPU_INFORM_C2;
 	}
 
-	if (!(GS401_CPD_CLUSTERS & BIT(gs401_cpu_cluster[cpu])))
+	if (!(GS401_CPD_CLUSTERS & BIT(data->pmu_cpu_cluster[cpu])))
 		return CPU_INFORM_C2;
 
 	if (ktime_to_us(ktime_sub(gs401_cpu_wakeup[cpu], now)) <
 	    GS401_CPD_RESIDENCY_US)
 		return CPU_INFORM_C2;
 
-	for (c = 0; c < ARRAY_SIZE(gs401_cpu_cluster); c++) {
-		if (c == cpu || gs401_cpu_cluster[c] != gs401_cpu_cluster[cpu])
+	for (c = 0; c < data->pmu_num_cpus; c++) {
+		if (c == cpu ||
+		    data->pmu_cpu_cluster[c] != data->pmu_cpu_cluster[cpu])
 			continue;
 
 		/* an offline core is already down and has no wakeup of its own */
@@ -747,7 +750,7 @@ static int gs401_cpu_pm_notify(struct notifier_block *self,
 	u32 hint;
 
 	/* the register holds one word per core, and so do the arrays above */
-	if (cpu >= ARRAY_SIZE(gs401_cpu_cluster))
+	if (cpu >= pmu_context->pmu_data->pmu_num_cpus)
 		return NOTIFY_OK;
 
 	raw_spin_lock(&pmu_context->cpupm_lock);
@@ -1166,15 +1169,16 @@ static struct syscore gs401_sys_sleep_syscore = {
  */
 static int gs401_cpuhp_sleep_hint_set(unsigned int cpu)
 {
+	const struct exynos_pmu_data *data = pmu_context->pmu_data;
 	bool cluster_last = true;
 	int c;
 
-	if (!gs401_in_sys_sleep || cpu >= ARRAY_SIZE(gs401_cpu_cluster))
+	if (!gs401_in_sys_sleep || cpu >= data->pmu_num_cpus)
 		return 0;
 
 	for_each_online_cpu(c) {
-		if (c != cpu && c < ARRAY_SIZE(gs401_cpu_cluster) &&
-		    gs401_cpu_cluster[c] == gs401_cpu_cluster[cpu]) {
+		if (c != cpu && c < data->pmu_num_cpus &&
+		    data->pmu_cpu_cluster[c] == data->pmu_cpu_cluster[cpu]) {
 			cluster_last = false;
 			break;
 		}
@@ -1187,7 +1191,7 @@ static int gs401_cpuhp_sleep_hint_set(unsigned int cpu)
 
 static int gs401_cpuhp_sleep_hint_clear(unsigned int cpu)
 {
-	if (gs401_in_sys_sleep && cpu < ARRAY_SIZE(gs401_cpu_cluster))
+	if (gs401_in_sys_sleep && cpu < pmu_context->pmu_data->pmu_num_cpus)
 		regmap_write(pmu_context->pmureg, GS101_CPU_INFORM(cpu),
 			     CPU_INFORM_CLEAR);
 	return 0;
@@ -1655,7 +1659,7 @@ static int exynos_cpupm_resume_noirq(struct device *dev)
 	 * offset is not CPU_INFORM at all.
 	 */
 	if (pmu_context->pmu_data && pmu_context->pmu_data->pmu_cpu_inform_hints) {
-		for (cpu = 0; cpu < ARRAY_SIZE(gs401_cpu_cluster); cpu++) {
+		for (cpu = 0; cpu < pmu_context->pmu_data->pmu_num_cpus; cpu++) {
 			if (cpu_online(cpu))
 				continue;
 
