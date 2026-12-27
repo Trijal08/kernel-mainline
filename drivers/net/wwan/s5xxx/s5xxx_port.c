@@ -39,8 +39,8 @@ struct s5xxx_port_conf {
 };
 
 /*
- * The modem rejects SIT messages in fragments unless they are longer than the
- * ring, but with OEM messages it requires them.
+ * SIT messages must only have fragments if they are longer than the ring, OEM
+ * messages always
  */
 static const struct s5xxx_port_conf s5xxx_port_confs[S5XXX_NUM_PORTS] = {
 	{ S5XXX_CH_AT, WWAN_PORT_AT, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
@@ -48,9 +48,12 @@ static const struct s5xxx_port_conf s5xxx_port_confs[S5XXX_NUM_PORTS] = {
 	{ S5XXX_CH_SIT0 + 1, WWAN_PORT_SIT, S5XXX_RING_FMT, FMT_FRAME_SIZE },
 	{ S5XXX_CH_RFS, WWAN_PORT_RFS, S5XXX_RING_RAW, SZ_4K },
 	{ S5XXX_CH_OEM0, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT, S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 1, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT, S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 2, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT, S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 3, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT, S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_OEM0 + 1, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
+	  S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_OEM0 + 2, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
+	  S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_OEM0 + 3, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
+	  S5XXX_FRAG_SIZE },
 };
 
 struct s5xxx_port *s5xxx_port_find(struct s5xxx_modem *sm, u8 ch)
@@ -129,10 +132,8 @@ static const struct wwan_port_ops s5xxx_port_ops = {
 };
 
 /*
- * Add a fragment to its message, and return the message when it is complete.
- *
- * The first fragment tells how many follow. If the message has to be dropped,
- * an error pointer takes its place until its last fragment has come.
+ * The first fragment has the number of the others. An error pointer drops the
+ * rest of a message.
  */
 static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 					  struct sk_buff *skb)
@@ -177,7 +178,7 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 
 void s5xxx_port_rx(struct s5xxx_port *port, u16 cfg, struct sk_buff *skb)
 {
-	/* These come in long bursts, don't let the link go down in between */
+	/* These come in long bursts, do not let the link go down in between */
 	if (port->conf->type == WWAN_PORT_OEM_IPC)
 		s5xxx_mark_busy(port->sm);
 
@@ -208,7 +209,8 @@ void s5xxx_ports_register(struct s5xxx_modem *sm)
 		wwan = wwan_create_port(sm->dev, port->conf->type,
 					&s5xxx_port_ops, NULL, port);
 		if (IS_ERR(wwan)) {
-			dev_err(sm->dev, "failed to create port for channel %#x: %pe\n",
+			dev_err(sm->dev,
+				"failed to create port for channel %#x: %pe\n",
 				port->conf->ch, wwan);
 			continue;
 		}
@@ -219,7 +221,8 @@ void s5xxx_ports_register(struct s5xxx_modem *sm)
 /* Called with the interrupt disabled and the work of the rings stopped */
 void s5xxx_ports_unregister(struct s5xxx_modem *sm)
 {
-	int i, id;
+	int id;
+	int i;
 
 	for (i = 0; i < S5XXX_NUM_PORTS; i++) {
 		struct s5xxx_port *port = &sm->ports[i];

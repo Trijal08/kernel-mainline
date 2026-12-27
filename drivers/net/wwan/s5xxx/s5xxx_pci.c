@@ -30,7 +30,7 @@
 /* Time for user space to open a port before the modem starts to ask for it */
 #define OPEN_TIMEOUT_MS		2000
 
-/* Don't boot a modem again that crashes that soon */
+/* Do not boot a modem again that crashes that soon */
 #define CRASH_LOOP_MS		(60 * MSEC_PER_SEC)
 
 /* The modem is of no use any more, boot it again. Can be called anywhere. */
@@ -63,7 +63,7 @@ static irqreturn_t s5xxx_irq(int irq, void *data)
 	if (READ_ONCE(sm->state) == S5XXX_STATE_OFF)
 		return IRQ_NONE;
 
-	/* Packets don't always come with a message */
+	/* Packets do not always come with a message */
 	if (READ_ONCE(sm->state) == S5XXX_STATE_ONLINE)
 		napi_schedule(&sm->napi);
 
@@ -82,7 +82,8 @@ static irqreturn_t s5xxx_irq(int irq, void *data)
 static void s5xxx_handle_init_start(struct s5xxx_modem *sm)
 {
 	s5xxx_net_publish_rings(sm);
-	/* The modem doesn't use the rings without S5XXX_CAP_UL_PKTPROC */
+
+	/* The modem does not use the rings without S5XXX_CAP_UL_PKTPROC */
 	writel(S5XXX_CAP_UL_PKTPROC | S5XXX_CAP_EXT_CHANNELS,
 	       sm->ipc + S5XXX_IPC_CAP);
 	s5xxx_send_msg(sm, S5XXX_MSG_VALID | S5XXX_MSG_CMD |
@@ -105,8 +106,9 @@ static void s5xxx_handle_phone_start(struct s5xxx_modem *sm)
 static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 {
 	struct s5xxx_modem *sm = data;
-	u32 msgs = atomic_xchg(&sm->irq_msgs, 0);
+	u32 msgs;
 
+	msgs = atomic_xchg(&sm->irq_msgs, 0);
 	if (test_and_clear_bit(S5XXX_CMD_INIT_START, sm->irq_cmds))
 		s5xxx_handle_init_start(sm);
 	if (test_and_clear_bit(S5XXX_CMD_PHONE_START, sm->irq_cmds))
@@ -130,7 +132,7 @@ static void s5xxx_stop_boot(struct s5xxx_modem *sm)
 	s5xxx_net_stop(sm);
 }
 
-/* Boot the modem, but don't let it run yet */
+/* Boot the modem, but do not let it run yet */
 static int s5xxx_start_boot(struct s5xxx_modem *sm)
 {
 	int ret;
@@ -156,17 +158,14 @@ static void s5xxx_online(struct s5xxx_modem *sm)
 	s5xxx_net_register(sm);
 	s5xxx_pm_start(sm);
 
-	/*
-	 * After INIT_END the modem asks for its configuration, and it does not
-	 * repeat that. So wait for a daemon, but only for a short time because
-	 * the modem has a timeout too.
-	 */
+	/* The modem asks for its configuration once, so wait for a daemon */
 	wait_for_completion_timeout(&sm->opened,
 				    msecs_to_jiffies(OPEN_TIMEOUT_MS));
 
 	sm->online_since = jiffies;
 	WRITE_ONCE(sm->state, S5XXX_STATE_ONLINE);
-	s5xxx_send_msg(sm, S5XXX_MSG_VALID | S5XXX_MSG_CMD | S5XXX_CMD_INIT_END);
+	s5xxx_send_msg(sm,
+		       S5XXX_MSG_VALID | S5XXX_MSG_CMD | S5XXX_CMD_INIT_END);
 
 	/* The interrupt is ignored before the modem is online */
 	if (!gpiod_get_value_cansleep(sm->cp2ap_active))
@@ -181,6 +180,7 @@ static void s5xxx_stop(struct s5xxx_modem *sm)
 	s5xxx_stop_boot(sm);
 	s5xxx_net_unregister(sm);
 	s5xxx_ports_unregister(sm);
+
 	/* A port can have queued a message after the rings were stopped */
 	s5xxx_rings_stop(sm);
 }
@@ -196,7 +196,8 @@ static void s5xxx_boot_work(struct work_struct *work)
 
 		if (time_before(jiffies, sm->online_since +
 				msecs_to_jiffies(CRASH_LOOP_MS))) {
-			dev_err(sm->dev, "not booting the modem again, it crashed too soon\n");
+			dev_err(sm->dev,
+				"not booting the modem again, it crashed too soon\n");
 			goto err_off;
 		}
 	} else {
@@ -311,7 +312,8 @@ static int s5xxx_get_resources(struct s5xxx_modem *sm)
 static int s5xxx_request_irqs(struct s5xxx_modem *sm)
 {
 	struct device *dev = sm->dev;
-	int irq, ret;
+	int irq;
+	int ret;
 
 	/* The boot ROM supports one */
 	ret = pci_alloc_irq_vectors(sm->pdev, 1, 1, PCI_IRQ_MSI);
@@ -326,7 +328,8 @@ static int s5xxx_request_irqs(struct s5xxx_modem *sm)
 
 	irq = gpiod_to_irq(sm->cp2ap_active);
 	if (irq < 0)
-		return dev_err_probe(dev, irq, "failed to get crash interrupt\n");
+		return dev_err_probe(dev, irq,
+				     "failed to get crash interrupt\n");
 
 	ret = devm_request_irq(dev, irq, s5xxx_active_irq, IRQF_TRIGGER_FALLING,
 			       "s5xxx-active", sm);
@@ -367,7 +370,8 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	ret = s5xxx_gnss_init(sm);
 	if (ret)
-		return dev_err_probe(dev, ret, "failed to register the reset\n");
+		return dev_err_probe(dev, ret,
+				     "failed to register the reset\n");
 
 	ret = s5xxx_get_resources(sm);
 	if (ret)
@@ -385,6 +389,11 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (IS_ERR(sm->doorbell))
 		return dev_err_probe(dev, PTR_ERR(sm->doorbell),
 				     "failed to map doorbell\n");
+
+	if (pci_resource_len(pdev, S5XXX_BAR_DOORBELL) <
+	    sm->variant->doorbell + sizeof(u32))
+		return dev_err_probe(dev, -ENODEV, "doorbell BAR too small\n");
+	sm->doorbell += sm->variant->doorbell;
 
 	ret = s5xxx_net_init(sm);
 	if (ret)
@@ -474,7 +483,6 @@ static struct pci_driver s5xxx_driver = {
 };
 module_pci_driver(s5xxx_driver);
 
-MODULE_AUTHOR("Steffen Deusch <steffen@deusch.me>");
 MODULE_AUTHOR("Trijal Saha <trijalsaha2012@gmail.com>");
 MODULE_DESCRIPTION("Samsung Exynos Modem 5300/5400 PCIe driver");
 MODULE_LICENSE("GPL");
