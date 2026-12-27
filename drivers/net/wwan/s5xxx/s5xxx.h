@@ -144,7 +144,7 @@ struct s5xxx_frame_hdr {
 #define S5XXX_FRAG_IDS			64
 
 enum s5xxx_state {
-	S5XXX_STATE_OFF,	/* did not boot, or crashed for good */
+	S5XXX_STATE_OFF,	/* did not boot */
 	S5XXX_STATE_BOOT,
 	S5XXX_STATE_READY,	/* waits for INIT_END, the rings are in use */
 	S5XXX_STATE_ONLINE,

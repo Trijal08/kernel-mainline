@@ -30,9 +30,6 @@
 /* Time for user space to open a port before the modem starts to ask for it */
 #define OPEN_TIMEOUT_MS		2000
 
-/* Do not boot a modem again that crashes that soon */
-#define CRASH_LOOP_MS		(60 * MSEC_PER_SEC)
-
 /* The modem is of no use any more, boot it again. Can be called anywhere. */
 void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 {
@@ -194,13 +191,6 @@ static void s5xxx_boot_work(struct work_struct *work)
 
 	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED) {
 		s5xxx_stop(sm);
-
-		if (time_before(jiffies, sm->online_since +
-				msecs_to_jiffies(CRASH_LOOP_MS))) {
-			dev_err(sm->dev,
-				"not booting the modem again, it crashed too soon\n");
-			goto err_off;
-		}
 	} else {
 		/* The modem was powered on when the bus was scanned */
 		ret = s5xxx_start_boot(sm);
