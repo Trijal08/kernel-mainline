@@ -95,15 +95,20 @@ struct wwan_port;
 /* Channels */
 #define S5XXX_CH_AT			0x15
 #define S5XXX_CH_RFS			0x29
+#define S5XXX_CH_DM			0x51
+#define S5XXX_CH_LOOPBACK		0x52
+#define S5XXX_CH_RCS0			0x5b
+#define S5XXX_CH_WFC0			0x5d
 #define S5XXX_CH_OEM0			0x81
+#define S5XXX_CH_OEM_TEST		0x89
 #define S5XXX_CH_PDP0			0xb5
-#define S5XXX_CH_GNSS_LOG		0xef
+#define S5XXX_CH_GNSS			0xef
 #define S5XXX_CH_GNSS_BOOT		0xf0
 #define S5XXX_CH_BOOT			0xf1
 #define S5XXX_CH_SIT0			0xf5
 
-#define S5XXX_NUM_PORTS			8
-#define S5XXX_NUM_LINKS			30
+#define S5XXX_NUM_PORTS			20
+#define S5XXX_NUM_LINKS			31
 #define S5XXX_NUM_DL_QUEUES		4
 
 /* Size of the shared memory for IP packets, the modem expects this layout */

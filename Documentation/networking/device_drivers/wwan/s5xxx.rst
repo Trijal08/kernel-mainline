@@ -66,19 +66,30 @@ Control ports
 
 For modem ``wwan0`` the port names and sysfs types are as follows.
 
-============================  =======  =============================
-Port                          Type     Use
-============================  =======  =============================
-wwan0at0                      AT       AT commands
-wwan0sit0 and wwan0sit1       SIT      Control for the two SIM cards
-wwan0rfs0                     RFS      File requests from the modem
-wwan0oemipc0 to wwan0oemipc3  OEM-IPC  Vendor requests
-============================  =======  =============================
+============================  ========  =============================
+Port                          Type      Use
+============================  ========  =============================
+wwan0at0                      AT        AT commands
+wwan0sit0 and wwan0sit1       SIT       Control for the two SIM cards
+wwan0rfs0                     RFS       File requests from the modem
+wwan0oemipc0 to wwan0oemipc7  OEM-IPC   Vendor requests
+wwan0oemipc8                  OEM-IPC   Test of the vendor requests
+wwan0dm0                      DM        Diagnostic log
+wwan0loopback0                LOOPBACK  Loopback test
+wwan0rcs0 and wwan0rcs1       RCS       Rich Communication Services
+wwan0wfc0 and wwan0wfc1       WFC       Wi-Fi calling
+wwan0gnss0                    GNSS      Dump of the GNSS receiver
+============================  ========  =============================
 
 Each read returns at most one message. A short read leaves the rest for
 the next read. Each write queues one message. Transmission can still time
-out after the write returns. The maximum write size is 2036 bytes for AT,
-4096 for RFS and 521216 for SIT and OEM IPC.
+out after the write returns. The maximum write size is 521216 bytes for
+``wwan0sit*``, ``wwan0oemipc0`` to ``wwan0oemipc7`` and ``wwan0wfc0``,
+4096 for ``wwan0rfs0`` and 2036 for the others.
+
+Only the AT port takes AT commands. Applications that probe ports must
+skip the types they do not know, as the firmware of the modem 5400
+crashes some seconds after it got an AT command on ``wwan0wfc1``.
 
 The modem asks for its configuration once. The driver waits up to two
 seconds for an application to open ``wwan0rfs0`` before continuing boot.
@@ -86,7 +97,7 @@ seconds for an application to open ``wwan0rfs0`` before continuing boot.
 Network interfaces
 ==================
 
-There can be up to 30 interfaces carrying raw IP packets. The link ID
+There can be up to 31 interfaces carrying raw IP packets. The link ID
 is the PDP context number minus one. The WWAN core tries to create
 link 0 by default. Use ip to add a link for the second context::
 
