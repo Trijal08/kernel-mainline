@@ -5115,6 +5115,19 @@
 			status = "disabled";
 			power-domains = <&pd_hsi0>;
 
+			hsi2c_19: i2c@111f0000 {
+				compatible = "google,zuma-hsi2c",
+					     "samsung,exynosautov9-hsi2c";
+				reg = <0x111f0000 0xc0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USI4_HSI0_IPCLK>,
+					 <&cmu_hsi0 CLK_GOUT_HSI0_USI4_HSI0_PCLK>;
+				clock-names = "hsi2c", "hsi2c_pclk";
+				interrupts = <GIC_SPI 410 IRQ_TYPE_LEVEL_HIGH 0>;
+				status = "disabled";
+			};
+
 			spi_22: spi@111f0000 {
 				compatible = "google,zuma-spi", "google,gs101-spi";
 				reg = <0x111f0000 0x30>;
