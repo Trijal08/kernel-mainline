@@ -202,6 +202,21 @@ static int exynos_usi_configure(struct exynos_usi *usi)
 {
 	int ret;
 
+	/* Releasing the reset in SPI mode would pull the chip select low */
+	if (usi->data->ver == USI_VER2 && usi->mode == USI_MODE_SPI) {
+		ret = regmap_update_bits(usi->sysreg, usi->sw_conf,
+					 usi->data->sw_conf_mask,
+					 USI_V2_SW_CONF_I2C);
+		if (ret)
+			return ret;
+
+		ret = exynos_usi_enable(usi);
+		if (ret)
+			return ret;
+
+		return exynos_usi_set_sw_conf(usi, usi->mode);
+	}
+
 	ret = exynos_usi_set_sw_conf(usi, usi->mode);
 	if (ret)
 		return ret;
