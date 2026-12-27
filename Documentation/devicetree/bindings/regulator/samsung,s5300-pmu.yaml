@@ -46,7 +46,8 @@ properties:
 
   samsung,clock-buffer:
     $ref: /schemas/types.yaml#/definitions/phandle
-    description: The buffer of the modem's reference clock
+    description: The buffer of the modem's reference clock, if its bus can
+      be used
 
   "#reset-cells":
     const: 1
@@ -66,9 +67,17 @@ required:
   - warm-reset-gpios
   - pmic-reset-gpios
   - dump-gpios
-  - samsung,clock-buffer
   - "#reset-cells"
   - port
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          const: samsung,s5400-pmu
+    then:
+      required:
+        - samsung,clock-buffer
 
 additionalProperties: false
 

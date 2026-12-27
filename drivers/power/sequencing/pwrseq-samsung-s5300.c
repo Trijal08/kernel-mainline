@@ -120,6 +120,9 @@ static void pwrseq_s5300_clkbuf_write_seq(struct pwrseq_s5300_ctx *ctx,
 	size_t i;
 	int ret;
 
+	if (!ctx->clkbuf)
+		return;
+
 	for (i = 0; i < num_regs; i++) {
 		ret = pwrseq_s5300_clkbuf_write(ctx->clkbuf, &seq[i]);
 		if (ret)
@@ -318,7 +321,7 @@ static struct regmap *pwrseq_s5300_get_regmap(struct device *dev,
 	int ret;
 
 	if (!np)
-		return ERR_PTR(-EINVAL);
+		return NULL;
 
 	sdev = spmi_find_device_by_of_node(np);
 	if (!sdev)
@@ -377,6 +380,8 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 	if (IS_ERR(ctx->clkbuf))
 		return dev_err_probe(dev, PTR_ERR(ctx->clkbuf),
 				     "Failed to get clock buffer\n");
+	if (!ctx->clkbuf && ctx->pdata->clkbuf_on_num_regs)
+		return dev_err_probe(dev, -EINVAL, "No clock buffer\n");
 
 	ctx->vsys = devm_regulator_get(dev, "vsys");
 	if (IS_ERR(ctx->vsys))
