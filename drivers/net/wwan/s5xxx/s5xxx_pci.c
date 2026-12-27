@@ -157,6 +157,12 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 	bitmap_zero(sm->irq_cmds, S5XXX_MSG_CMD_MASK + 1);
 	atomic_set(&sm->irq_msgs, 0);
 	s5xxx_pm_reset(sm);
+
+	/* An interrupt from before the reset must not find an old command */
+	writel(0, sm->ipc + S5XXX_IPC_CP2AP_MSG);
+
+	/* The handler can run on another CPU at once */
+	wmb();
 	enable_irq(pci_irq_vector(sm->pdev, 0));
 
 	ret = s5xxx_boot(sm);
