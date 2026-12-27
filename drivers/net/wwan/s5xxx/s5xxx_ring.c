@@ -23,7 +23,7 @@
 #include "s5xxx.h"
 #include "s5xxx_trace.h"
 
-/* The modem doesn't tell when it has read something, so look regularly */
+/* The modem does not tell when it has read something, so look regularly */
 #define TX_POLL_MS		20
 #define TX_TIMEOUT_MS		2000
 
@@ -79,10 +79,7 @@ static const struct s5xxx_ring_conf s5xxx_ring_confs[S5XXX_NUM_RINGS] = {
 	},
 };
 
-/*
- * The sizes are not all powers of two, so the helpers of linux/circ_buf.h can't
- * be used.
- */
+/* linux/circ_buf.h needs a power of two */
 u32 s5xxx_ring_space(u32 size, u32 head, u32 tail)
 {
 	return head >= tail ? size - (head - tail) - 1 : tail - head - 1;
@@ -105,7 +102,9 @@ static u32 s5xxx_ring_copy_to(struct s5xxx_ring *ring, u32 pos,
 {
 	void __iomem *base = ring->sm->ipc + ring->conf->tx;
 	u32 size = ring->conf->tx_size;
-	u32 first = min(len, size - pos);
+	u32 first;
+
+	first = min(len, size - pos);
 
 	memcpy_toio(base + pos, data, first);
 	memcpy_toio(base, data + first, len - first);
@@ -118,7 +117,9 @@ static u32 s5xxx_ring_copy_from(struct s5xxx_ring *ring, u32 pos, void *data,
 {
 	void __iomem *base = ring->sm->ipc + ring->conf->rx;
 	u32 size = ring->conf->rx_size;
-	u32 first = min(len, size - pos);
+	u32 first;
+
+	first = min(len, size - pos);
 
 	memcpy_fromio(data, base + pos, first);
 	memcpy_fromio(data + first, base, len - first);
@@ -126,15 +127,12 @@ static u32 s5xxx_ring_copy_from(struct s5xxx_ring *ring, u32 pos, void *data,
 	return (pos + len) % size;
 }
 
-/*
- * Get the position for a frame of @len bytes, or -EAGAIN if there is no space.
- * Only the tail is the modem's, but it can write to the head as well.
- */
+/* The modem can write to the head as well, so check both */
 static int s5xxx_ring_tx_pos(struct s5xxx_ring *ring, u32 len, u32 *pos)
 {
-	u32 size = ring->conf->tx_size;
 	u32 head = s5xxx_ring_read_ptr(ring, TX_HEAD);
 	u32 tail = s5xxx_ring_read_ptr(ring, TX_TAIL);
+	u32 size = ring->conf->tx_size;
 
 	if (head >= size || tail >= size ||
 	    s5xxx_ring_space(size, head, tail) < len)
@@ -206,8 +204,8 @@ int s5xxx_ring_send(struct s5xxx_ring *ring, u8 ch, u8 *seq, u16 cfg,
 }
 
 /*
- * The bootloader polls the ring, except for the last command. It answers each
- * frame, and fails if it gets the next one before that.
+ * The bootloader answers each frame but the last, and fails if the next one
+ * comes before that
  */
 int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 			 u32 len, bool doorbell)
@@ -269,7 +267,9 @@ static int s5xxx_ring_send_wait(struct s5xxx_ring *ring,
 static int s5xxx_ring_send_skb(struct s5xxx_ring *ring, struct s5xxx_port *port,
 			       const struct sk_buff *skb)
 {
-	unsigned int left, len, pos = 0;
+	unsigned int pos = 0;
+	unsigned int left;
+	unsigned int len;
 	u16 cfg;
 	int ret;
 
@@ -279,7 +279,8 @@ static int s5xxx_ring_send_skb(struct s5xxx_ring *ring, struct s5xxx_port *port,
 
 	port->frag_id = (port->frag_id + 1) % S5XXX_FRAG_IDS;
 
-	for (left = DIV_ROUND_UP(skb->len, S5XXX_FRAG_SIZE); left--; pos += len) {
+	for (left = DIV_ROUND_UP(skb->len, S5XXX_FRAG_SIZE); left--;
+	     pos += len) {
 		len = min_t(u32, skb->len - pos, S5XXX_FRAG_SIZE);
 		cfg = FIELD_PREP(S5XXX_FRAME_ID, port->frag_id) |
 		      FIELD_PREP(S5XXX_FRAME_LEFT, left) |
@@ -300,14 +301,11 @@ struct s5xxx_skb_cb {
 
 #define S5XXX_SKB_CB(skb)	((struct s5xxx_skb_cb *)(skb)->cb)
 
-/*
- * One message can fill the whole FMT ring, so they have to wait in line. If the
- * ports wrote to the ring by themselves, a long message would not get its turn
- * while the others send short ones.
- */
+/* A long message can fill the whole FMT ring, so send them in order */
 static void s5xxx_ring_tx_work(struct work_struct *work)
 {
-	struct s5xxx_ring *ring = container_of(work, struct s5xxx_ring, tx_work);
+	struct s5xxx_ring *ring =
+		container_of(work, struct s5xxx_ring, tx_work);
 	struct s5xxx_modem *sm = ring->sm;
 	struct s5xxx_port *port;
 	struct sk_buff *skb;
@@ -391,13 +389,15 @@ static void s5xxx_ring_deliver(struct s5xxx_ring *ring,
 /* Handle the messages S5XXX_MSG_SEND_* and S5XXX_MSG_REQ_ACK_* */
 void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 {
-	u32 size = ring->conf->rx_size;
 	u32 head = s5xxx_ring_read_ptr(ring, RX_HEAD);
 	u32 tail = s5xxx_ring_read_ptr(ring, RX_TAIL);
 	struct device *dev = ring->sm->dev;
+	u32 size = ring->conf->rx_size;
 	struct s5xxx_frame_hdr hdr;
 	struct sk_buff *skb;
-	u32 avail, len, pos;
+	u32 avail;
+	u32 len;
+	u32 pos;
 
 	wake_up_all(&ring->tx_wait);
 
@@ -406,6 +406,7 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 				    head, tail);
 		return;
 	}
+
 	/* Read the data after the pointer */
 	rmb();
 
@@ -416,11 +417,13 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 
 		pos = s5xxx_ring_copy_from(ring, tail, &hdr, sizeof(hdr));
 		len = le16_to_cpu(hdr.len);
-		/* Waiting for the rest of a frame that can't be would never end */
+
+		/* The rest of a frame with an impossible length never comes */
 		if (le16_to_cpu(hdr.sync) != S5XXX_FRAME_SYNC ||
 		    len < sizeof(hdr) ||
 		    ALIGN(len, S5XXX_FRAME_ALIGN) >= size) {
-			dev_err_ratelimited(dev, "invalid frame, dropping %u bytes\n",
+			dev_err_ratelimited(dev,
+					    "invalid frame, dropping %u bytes\n",
 					    avail);
 			tail = head;
 			break;
@@ -444,7 +447,7 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 
 	s5xxx_ring_write_ptr(ring, RX_TAIL, tail);
 
-	/* Even if there was no data, an earlier call can have read it already */
+	/* Without data, an earlier call can have read it already */
 	if (msgs & ring->conf->req_ack)
 		s5xxx_send_msg(ring->sm, S5XXX_MSG_VALID | ring->conf->res_ack);
 }
