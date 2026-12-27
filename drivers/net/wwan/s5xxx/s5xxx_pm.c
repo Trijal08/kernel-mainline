@@ -187,12 +187,6 @@ int s5xxx_reset(struct s5xxx_modem *sm)
 	return sm->link_ref ? s5xxx_link_reset(sm) : s5xxx_link_get(sm);
 }
 
-void s5xxx_off(struct s5xxx_modem *sm)
-{
-	WRITE_ONCE(sm->state, S5XXX_STATE_OFF);
-	s5xxx_link_put(sm);
-}
-
 /*
  * The modem may not answer as soon as the link comes up. Callers holding
  * db_lock can spend up to 1 ms per call in udelay() alone.

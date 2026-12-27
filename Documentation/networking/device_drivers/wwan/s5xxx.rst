@@ -20,10 +20,10 @@ Provide the uncompressed files before the driver binds. Most of them are
 specific to the board or device. Keep the names in ``firmware-name`` in
 the following order, including names for optional files.
 
-If the first boot fails, the driver resets the modem and tries again.
-If both attempts fail, check the files and bind the driver again.
-After a crash the driver restarts the modem only if it had been online
-for at least a minute.
+If the boot fails or the modem crashes, the driver resets the modem and
+boots it again at once. If this happens again before the modem was online
+for a minute, the driver waits 30 seconds, and then twice as long each
+time, up to 16 minutes. The system can sleep while the driver waits.
 
 Main image
   firmware of the modem, with a table of contents

@@ -15,6 +15,7 @@
 #include <linux/io.h>
 #include <linux/ioport.h>
 #include <linux/jiffies.h>
+#include <linux/minmax.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
@@ -31,8 +32,12 @@
 /* Time for user space to open a port before the modem starts to ask for it */
 #define OPEN_TIMEOUT_MS		2000
 
-/* Avoid a restart loop if the modem crashes soon after boot. */
-#define CRASH_LOOP_MS		(60 * MSEC_PER_SEC)
+/* A crash before this delays the next boot */
+#define STABLE_BOOT_MS		(60 * MSEC_PER_SEC)
+
+/* The first retry is immediate, then the delay doubles up to the maximum */
+#define BOOT_RETRY_MIN_MS	(30 * MSEC_PER_SEC)
+#define BOOT_RETRY_MAX_MS	(960 * MSEC_PER_SEC)
 
 void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 {
@@ -42,7 +47,7 @@ void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 
 	dev_err(sm->dev, "modem crashed (%s), error %#x\n", reason,
 		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
-	queue_work(system_freezable_wq, &sm->boot_work);
+	queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
 }
 
 static irqreturn_t s5xxx_active_irq(int irq, void *data)
@@ -206,52 +211,83 @@ static void s5xxx_stop(struct s5xxx_modem *sm)
 	s5xxx_rings_stop(sm);
 }
 
-static void s5xxx_boot_work(struct work_struct *work)
+/* The modem is off until then, so the system can sleep in the meantime */
+static void s5xxx_retry_boot(struct s5xxx_modem *sm)
 {
-	struct s5xxx_modem *sm = container_of(work, struct s5xxx_modem,
-					      boot_work);
-	int ret = -EIO;
+	unsigned int delay = sm->retry_delay;
 
-	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED) {
-		s5xxx_stop(sm);
+	sm->retry_delay = clamp(2 * delay, BOOT_RETRY_MIN_MS,
+				BOOT_RETRY_MAX_MS);
+	if (delay)
+		dev_warn(sm->dev, "booting the modem again in %lu s\n",
+			 delay / MSEC_PER_SEC);
 
-		if (time_before(jiffies, sm->online_since +
-				msecs_to_jiffies(CRASH_LOOP_MS))) {
-			dev_err(sm->dev,
-				"not booting the modem again, it crashed too soon\n");
-			goto err_off;
-		}
-	} else {
-		/* The modem was powered on when the bus was scanned */
-		ret = s5xxx_start_boot(sm);
-	}
+	WRITE_ONCE(sm->state, S5XXX_STATE_OFF);
+	queue_delayed_work(system_freezable_wq, &sm->boot_work,
+			   msecs_to_jiffies(delay));
+}
 
-	if (ret) {
+static int s5xxx_boot_once(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	/* The modem was powered on when the bus was scanned */
+	if (sm->boot_tried) {
 		ret = s5xxx_reset(sm);
-		if (!ret)
-			ret = s5xxx_start_boot(sm);
-		if (ret) {
-			dev_err(sm->dev, "failed to boot the modem: %d\n", ret);
-			goto err_off;
-		}
+		if (ret)
+			return ret;
 	}
+	sm->boot_tried = true;
+
+	ret = s5xxx_start_boot(sm);
+	if (ret)
+		return ret;
 
 	ret = s5xxx_online(sm);
 	if (ret) {
-		dev_err(sm->dev, "Failed to bring modem online: %d\n", ret);
 		WRITE_ONCE(sm->state, S5XXX_STATE_OFF);
 		s5xxx_stop_boot(sm);
 		s5xxx_net_unregister(sm);
 		s5xxx_ports_unregister(sm);
 		s5xxx_rings_stop(sm);
-		goto err_off;
 	}
+
+	return ret;
+}
+
+static void s5xxx_boot_work(struct work_struct *work)
+{
+	struct s5xxx_modem *sm = container_of(to_delayed_work(work),
+					      struct s5xxx_modem, boot_work);
+	int ret;
+
+	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED) {
+		if (time_after_eq(jiffies, sm->online_since +
+				  msecs_to_jiffies(STABLE_BOOT_MS)))
+			sm->retry_delay = 0;
+		s5xxx_stop(sm);
+		if (sm->retry_delay) {
+			/* The reset after a system sleep needs the link before */
+			ret = s5xxx_reset(sm);
+			if (ret)
+				dev_warn(sm->dev, "Failed to reset the modem: %d\n",
+					 ret);
+			s5xxx_retry_boot(sm);
+			return;
+		}
+
+		/* The system stays awake until this boot is done */
+		sm->retry_delay = BOOT_RETRY_MIN_MS;
+	}
+
+	ret = s5xxx_boot_once(sm);
+	if (ret) {
+		dev_err(sm->dev, "failed to boot the modem: %d\n", ret);
+		s5xxx_retry_boot(sm);
+		return;
+	}
+
 	s5xxx_gnss_restart(sm);
-
-	return;
-
-err_off:
-	s5xxx_off(sm);
 }
 
 static void __iomem *s5xxx_map_memory(struct s5xxx_modem *sm, const char *name,
@@ -401,7 +437,7 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	sm->dev = dev;
 	sm->pdev = pdev;
-	INIT_WORK(&sm->boot_work, s5xxx_boot_work);
+	INIT_DELAYED_WORK(&sm->boot_work, s5xxx_boot_work);
 	init_completion(&sm->started);
 	init_completion(&sm->opened);
 	s5xxx_rings_init(sm);
@@ -466,7 +502,7 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	pm_runtime_allow(dev);
 
 	/* This takes several seconds */
-	queue_work(system_freezable_wq, &sm->boot_work);
+	queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
 
 	return 0;
 
@@ -480,7 +516,7 @@ static void s5xxx_shutdown(struct pci_dev *pdev)
 {
 	struct s5xxx_modem *sm = pci_get_drvdata(pdev);
 
-	disable_work_sync(&sm->boot_work);
+	disable_delayed_work_sync(&sm->boot_work);
 	if (xchg(&sm->state, S5XXX_STATE_OFF) != S5XXX_STATE_OFF)
 		s5xxx_stop(sm);
 	cancel_delayed_work_sync(&sm->pm_work);

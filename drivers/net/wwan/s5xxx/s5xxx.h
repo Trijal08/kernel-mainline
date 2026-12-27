@@ -147,7 +147,7 @@ static_assert(sizeof(struct s5xxx_frame_hdr) == 12);
 #define S5XXX_FRAG_IDS			64
 
 enum s5xxx_state {
-	S5XXX_STATE_OFF,	/* did not boot, or crashed for good */
+	S5XXX_STATE_OFF,	/* not running */
 	S5XXX_STATE_BOOT,
 	S5XXX_STATE_READY,	/* waits for INIT_END, the rings are in use */
 	S5XXX_STATE_ONLINE,
@@ -276,6 +276,8 @@ struct s5xxx_link;
  * @pdev_cfg:		config space of the modem, which it loses with the link
  * @state:		see enum s5xxx_state
  * @boot_work:		boots the modem, also after a crash
+ * @boot_tried:		the modem has to be reset before the next boot
+ * @retry_delay:	delay of the next retry, in milliseconds
  * @boot_seq:		counter of the frames to the bootloader
  * @online_since:	when the modem came online, in jiffies
  * @started:		the modem has sent PHONE_START
@@ -334,7 +336,9 @@ struct s5xxx_modem {
 	struct pci_saved_state *pdev_cfg;
 
 	enum s5xxx_state state;
-	struct work_struct boot_work;
+	struct delayed_work boot_work;
+	bool boot_tried;
+	unsigned int retry_delay;
 	u8 boot_seq;
 	unsigned long online_since;
 	struct completion started;
@@ -401,7 +405,6 @@ extern const struct dev_pm_ops s5xxx_pm_ops;
 
 int s5xxx_link_reset(struct s5xxx_modem *sm);
 int s5xxx_link_renew(struct s5xxx_modem *sm);
-void s5xxx_off(struct s5xxx_modem *sm);
 int s5xxx_reset(struct s5xxx_modem *sm);
 int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val);
 void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg);
