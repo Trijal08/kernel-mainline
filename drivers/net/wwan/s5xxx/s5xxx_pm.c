@@ -190,7 +190,7 @@ int s5xxx_link_renew(struct s5xxx_modem *sm)
  * Resume first since the boot ROM only tolerates one link reset. If it misses
  * the link, it needs another reset itself.
  */
-int s5xxx_reset(struct s5xxx_modem *sm)
+int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset)
 {
 	int ret;
 	int i;
@@ -207,7 +207,7 @@ int s5xxx_reset(struct s5xxx_modem *sm)
 	}
 
 	for (i = 0; i < RESET_TRIES; i++) {
-		ret = reset_control_reset(sm->modem_reset);
+		ret = reset_control_reset(reset);
 		if (ret)
 			return ret;
 
@@ -220,7 +220,7 @@ int s5xxx_reset(struct s5xxx_modem *sm)
 			ret = s5xxx_link_reset(sm);
 		else
 			ret = s5xxx_link_get(sm);
-		if (!ret)
+		if (!ret || reset == sm->dump_reset)
 			break;
 	}
 

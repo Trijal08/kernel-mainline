@@ -108,6 +108,19 @@ link 0 by default. Use ip to add a link for the second context::
 
   ip link add dev wwan0.1 parentdev wwan0 type wwan linkid 1
 
+Crash reports
+=============
+
+If the device tree describes the ``dump`` reset, the driver asks the
+bootloader for a report before it boots a crashed modem again. The report
+is text with the cause of the crash, the call stack and registers. It is
+in ``/sys/class/devcoredump/devcd*/data`` for five minutes, or until
+something is written to that file. There is no report if the link was
+down when the modem crashed. To turn the reports off until the next boot
+of the system::
+
+  echo 1 > /sys/class/devcoredump/disabled
+
 Message tracing
 ===============
 
