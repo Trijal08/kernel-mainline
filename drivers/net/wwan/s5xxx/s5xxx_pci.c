@@ -34,13 +34,13 @@
 #define CRASH_LOOP_MS		(60 * MSEC_PER_SEC)
 
 /* The modem is of no use any more, boot it again. Can be called anywhere. */
-void s5xxx_crashed(struct s5xxx_modem *sm)
+void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 {
 	if (cmpxchg(&sm->state, S5XXX_STATE_ONLINE,
 		    S5XXX_STATE_CRASHED) != S5XXX_STATE_ONLINE)
 		return;
 
-	dev_err(sm->dev, "modem crashed, error %#x\n",
+	dev_err(sm->dev, "modem crashed (%s), error %#x\n", reason,
 		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
 	queue_work(system_long_wq, &sm->boot_work);
 }
@@ -50,7 +50,7 @@ static irqreturn_t s5xxx_active_irq(int irq, void *data)
 	struct s5xxx_modem *sm = data;
 
 	if (!gpiod_get_value(sm->cp2ap_active))
-		s5xxx_crashed(sm);
+		s5xxx_crashed(sm, "not active");
 
 	return IRQ_HANDLED;
 }
@@ -113,9 +113,10 @@ static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 		s5xxx_handle_init_start(sm);
 	if (test_and_clear_bit(S5XXX_CMD_PHONE_START, sm->irq_cmds))
 		s5xxx_handle_phone_start(sm);
-	if (test_and_clear_bit(S5XXX_CMD_CRASH_RESET, sm->irq_cmds) ||
-	    test_and_clear_bit(S5XXX_CMD_CRASH_EXIT, sm->irq_cmds))
-		s5xxx_crashed(sm);
+	if (test_and_clear_bit(S5XXX_CMD_CRASH_RESET, sm->irq_cmds))
+		s5xxx_crashed(sm, "reset message");
+	if (test_and_clear_bit(S5XXX_CMD_CRASH_EXIT, sm->irq_cmds))
+		s5xxx_crashed(sm, "exit message");
 
 	if (msgs && s5xxx_is_ready(sm)) {
 		s5xxx_ring_rx(&sm->rings[S5XXX_RING_RAW], msgs);
@@ -169,7 +170,7 @@ static void s5xxx_online(struct s5xxx_modem *sm)
 
 	/* The interrupt is ignored before the modem is online */
 	if (!gpiod_get_value_cansleep(sm->cp2ap_active))
-		s5xxx_crashed(sm);
+		s5xxx_crashed(sm, "not active");
 }
 
 /* Undo s5xxx_online() and s5xxx_start_boot(), after a change of the state */
