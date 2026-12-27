@@ -847,11 +847,8 @@ static int gs301_pcie_init(struct exynos_pcie *ep)
 
 static int gs301_pcie_suspend(struct exynos_pcie *ep)
 {
-	/* A link that is already down stays so until runtime PM needs it */
-	ep->resume_link = dw_pcie_link_up(&ep->pci);
-	if (!ep->resume_link)
-		return 0;
-
+	/* A controller that is already off stays so until runtime PM needs it */
+	ep->resume_link = !ep->link_off;
 	gs301_pcie_link_off(ep);
 
 	return phy_exit(ep->phy);
@@ -862,12 +859,13 @@ static int gs301_pcie_resume(struct exynos_pcie *ep)
 	struct dw_pcie *pci = &ep->pci;
 	int ret;
 
-	if (!ep->resume_link)
-		return 0;
-
+	/* The PHY does not work after the sleep without this */
 	ret = phy_init(ep->phy);
 	if (ret)
 		return ret;
+
+	if (!ep->resume_link)
+		return 0;
 
 	/*
 	 * With runtime PM, the endpoint may need a signal of its driver before
