@@ -127,6 +127,7 @@ config S5XXX_MODEM
 	depends on RESET_CONTROLLER
 	depends on GPIOLIB || COMPILE_TEST
 	select FW_LOADER
+	select WANT_DEV_COREDUMP
 	help
 	  Enables support for the Samsung Exynos Modem 5300 and 5400, which are
 	  connected over PCIe in phones with the Google Tensor SoCs.
