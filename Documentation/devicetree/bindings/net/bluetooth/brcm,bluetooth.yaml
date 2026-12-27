@@ -31,6 +31,7 @@ properties:
           - brcm,bcm43540-bt
           - brcm,bcm4335a0
           - brcm,bcm4349-bt
+          - brcm,bcm4383-bt
           - brcm,bcm4384-bt
           - brcm,bcm4390-bt
           - cypress,cyw4373a0-bt
@@ -40,6 +41,11 @@ properties:
     maxItems: 1
     description: GPIO specifier for the line BT_REG_ON used to
       power on the BT module
+
+  reg-on-latch-gpios:
+    maxItems: 1
+    description: Clock of the flip-flop that passes BT_REG_ON on to the
+      module, on boards that have one
 
   reset-gpios:
     maxItems: 1
