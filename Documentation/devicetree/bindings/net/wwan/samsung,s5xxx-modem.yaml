@@ -67,7 +67,10 @@ properties:
   "#reset-cells":
     const: 0
     description:
-      Reset of the GNSS receiver, which also loads its firmware.
+      Reset of the GNSS receiver, which also loads its firmware. Its status
+      is asserted until the modem has booted the receiver, and again after
+      a failed boot or a crash of the modem. It does not tell the level of
+      the reset line.
 
   ap2cp-active-gpios:
     maxItems: 1
