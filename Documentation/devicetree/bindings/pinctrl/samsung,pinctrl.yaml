@@ -152,6 +152,7 @@ allOf:
             contains:
               enum:
                 - google,gs101-pinctrl
+                - google,zuma-pinctrl
                 - google,zumapro-pinctrl
                 - samsung,exynos8890-pinctrl
     then:

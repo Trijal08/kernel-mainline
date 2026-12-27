@@ -729,6 +729,8 @@ static const struct exynos_irq_chip zumapro_wkup_irq_chip __initconst = {
 
 /* list of external wakeup controllers supported */
 static const struct of_device_id exynos_wkup_irq_ids[] = {
+	{ .compatible = "google,zuma-wakeup-eint",
+			.data = &zumapro_wkup_irq_chip },
 	{ .compatible = "google,zumapro-wakeup-eint",
 			.data = &zumapro_wkup_irq_chip },
 	{ .compatible = "google,gs101-wakeup-eint",
