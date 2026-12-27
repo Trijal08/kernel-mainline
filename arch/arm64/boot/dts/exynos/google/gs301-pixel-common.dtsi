@@ -1,0 +1,854 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Device Tree nodes common for all gs301-based Pixel phones
+ *
+ * Copyright 2021-2023 Google LLC
+ * Copyright 2023 Linaro Ltd - <peter.griffin@linaro.org>
+ * Copyright 2026 Trijal Saha - <trijalsaha2012@gmail.com>
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/regulator/samsung,s2mpg10-regulator.h>
+#include <dt-bindings/usb/pd.h>
+#include "gs301-pinctrl.h"
+#include "gs301.dtsi"
+
+/ {
+	aliases {
+		serial0 = &serial_0;
+	};
+
+	/* The cell is described by the board */
+	battery: battery {
+		compatible = "simple-battery";
+	};
+
+	chosen {
+		/* Bootloader expects bootargs specified otherwise it crashes */
+		bootargs = "earlycon=exynos4210,0x10870000";
+		stdout-path = &serial_0;
+
+		/* Use display framebuffer as setup by bootloader */
+		framebuffer0: framebuffer-0 {
+			compatible = "simple-framebuffer";
+			memory-region = <&cont_splash_mem>;
+			/* format properties to be added by actual board */
+
+			status = "disabled";
+		};
+	};
+
+	memory_1: memory@880000000 {
+		device_type = "memory";
+		reg = <0x08 0x80000000 0x80000000>;
+	};
+
+	memory_2: memory@900000000 {
+		device_type = "memory";
+		reg = <0x09 0x00 0x80000000>;
+	};
+
+	gpio_keys: gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&key_voldown>, <&key_volup>, <&key_power>;
+		pinctrl-names = "default";
+
+		button-vol-down {
+			label = "KEY_VOLUMEDOWN";
+			linux,code = <KEY_VOLUMEDOWN>;
+			gpios = <&gpa4 1 GPIO_ACTIVE_LOW>;
+			wakeup-source;
+		};
+
+		button-vol-up {
+			label = "KEY_VOLUMEUP";
+			linux,code = <KEY_VOLUMEUP>;
+			gpios = <&gpa6 2 GPIO_ACTIVE_LOW>;
+			wakeup-source;
+		};
+
+		button-power {
+			label = "KEY_POWER";
+			linux,code = <KEY_POWER>;
+			gpios = <&gpa4 0 GPIO_ACTIVE_LOW>;
+			wakeup-source;
+		};
+	};
+
+	reboot-mode {
+		compatible = "nvmem-reboot-mode";
+		nvmem-cells = <&nvmem_reboot_mode>;
+		nvmem-cell-names = "reboot-mode";
+		mode-bootloader = <0x800000fc>;
+		mode-charge = <0x8000000a>;
+		mode-dm-verity-device-corrupted = <0x80000050>;
+		mode-fastboot = <0x800000fa>;
+		mode-reboot-ab-update = <0x80000052>;
+		mode-recovery = <0x800000ff>;
+		mode-rescue = <0x800000f9>;
+		mode-shutdown-thermal = <0x80000051>;
+		mode-shutdown-thermal-battery = <0x80000051>;
+	};
+
+	/* TODO: Remove this once PMIC is implemented  */
+	reg_placeholder: regulator-0 {
+		compatible = "regulator-fixed";
+		regulator-name = "placeholder_reg";
+	};
+
+	/* TODO: Remove this once S2MPG11 slave PMIC is implemented  */
+	ufs_0_fixed_vcc_reg: regulator-1 {
+		compatible = "regulator-fixed";
+		regulator-name = "ufs-vcc";
+		gpio = <&gpp0 1 GPIO_ACTIVE_HIGH>;
+		regulator-boot-on;
+		/*
+		 * Nothing claims this -- ufs-exynos never asks for a vcc
+		 * supply -- so the disable-unused sweep will pull GPP0_1 low
+		 * and cut power to the rootfs.  boot-on does not stop it;
+		 * only always-on does.
+		 */
+		regulator-always-on;
+		enable-active-high;
+	};
+
+	reserved-memory {
+		cont_splash_mem: splash@fac00000 {
+			/* size to be updated by actual board */
+			reg = <0x0 0xfac00000 0x0>;
+			no-map;
+
+			status = "disabled";
+		};
+	};
+};
+
+&acpm_ipc {
+	pmic-1 {
+		compatible = "samsung,s2mpg14-pmic";
+		/*
+		 * The in-band interrupt, demultiplexed out of the shared I3C
+		 * line by the VGPIO2AP controller; slave index 0 is the main
+		 * PMIC.  The GIC line itself (SPI 74) belongs to that
+		 * controller, not here.
+		 */
+		interrupt-parent = <&vgpio2ap>;
+		interrupts = <0 IRQ_TYPE_LEVEL_HIGH>;
+		gpios = <&gpa9 4 GPIO_ACTIVE_LOW>,		/* SMPL_WARN_R_L */
+			<&gpa10 0 GPIO_ACTIVE_HIGH>,		/* OCP_WARN_CPUCL1_R */
+			<&gpa10 1 GPIO_ACTIVE_HIGH>,		/* OCP_WARN_CPUCL2_R */
+			<&gpa10 2 GPIO_ACTIVE_HIGH>,		/* SOFT_OCP_WARN_CPUCL1_R */
+			<&gpa10 3 GPIO_ACTIVE_HIGH>,		/* SOFT_OCP_WARN_CPUCL2_R */
+			<&gpa9 2 GPIO_ACTIVE_HIGH>,		/* OCP_WARN_TPU_R */
+			<&gpa9 3 GPIO_ACTIVE_HIGH>;		/* SOFT_OCP_WARN_TPU_R */
+		pinctrl-names = "default";
+		pinctrl-0 = <&smpl_warn>;
+		system-power-controller;
+		wakeup-source;
+
+		regulators {
+			m_buck7_reg: buck7m {
+				/* TPU rail */
+				regulator-name = "vdd_tpu";
+				regulator-min-microvolt = <450000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-ramp-delay = <6250>;
+			};
+
+			m_ldo5_reg: ldo5m {
+				/* 1.8V always-on rail from main PMIC */
+				regulator-name = "vdd_1p8_main";
+				regulator-min-microvolt = <1600000>;
+				regulator-max-microvolt = <1950000>;
+				regulator-always-on;
+			};
+
+			m_ldo4_reg: ldo4m {
+				/* L4M_TS_AVDD: touchscreen analog 3.3V */
+				regulator-name = "vdd_ts_avdd";
+				regulator-min-microvolt = <3300000>;
+				regulator-max-microvolt = <3300000>;
+			};
+
+			m_ldo25_reg: ldo25m {
+				/* L25M_TSP_DVDD: touchscreen digital 1.8V */
+				regulator-name = "vdd_ts_dvdd";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+			};
+		};
+
+		/*
+		 * The main PMIC's meter block has no thermistor engine -- that
+		 * is the sub PMIC -- but describing it keeps the two symmetric
+		 * and gives the power meter a node of its own.
+		 */
+		s2mpg14_meter: meter {
+			compatible = "samsung,s2mpg14-meter";
+		};
+
+		s2mpg14_gpio: gpio {
+			compatible = "samsung,s2mpg14-gpio";
+			gpio-controller;
+			#gpio-cells = <2>;
+			ngpios = <6>;
+		};
+	};
+
+	pmic-2 {
+		compatible = "samsung,s2mpg15-pmic";
+		/*
+		 * As for the main PMIC, the in-band interrupt demultiplexed out
+		 * of the shared I3C line; slave index 1 is the sub PMIC.
+		 */
+		interrupt-parent = <&vgpio2ap>;
+		interrupts = <1 IRQ_TYPE_LEVEL_HIGH>;
+		gpios = <&gpp17 0 GPIO_ACTIVE_HIGH>,
+			<&gpp17 1 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		wakeup-source;
+
+		regulators {
+			s_buck1_reg: buck1s {
+				/*
+				 * Named for the camera, but the display needs
+				 * it: letting the disable-unused sweep take it
+				 * SErrors the next DECON register write in
+				 * gs301_decon_enable_window().  No DPU node
+				 * declares a supply, so nothing holds it up on
+				 * its own.
+				 */
+				regulator-name = "vdd_cam";
+				regulator-min-microvolt = <450000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-ramp-delay = <6250>;
+				regulator-always-on;
+			};
+
+			s_buck12_reg: buck12s {
+				/* Aurora DSP. No consumer in mainline. */
+				regulator-name = "vdd_aur";
+				regulator-min-microvolt = <450000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-ramp-delay = <6250>;
+			};
+
+			s_buck2_reg: buck2s {
+				/* GPU */
+				regulator-name = "vdd_g3d";
+				regulator-min-microvolt = <450000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-ramp-delay = <6250>;
+				regulator-always-on;
+			};
+
+			s_buck8_reg: buck8s {
+				/* GPU */
+				regulator-name = "vdd_g3d_l2";
+				regulator-min-microvolt = <450000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-ramp-delay = <6250>;
+				regulator-always-on;
+			};
+
+			s_ldo1_reg: ldo1s {
+				/* GPU */
+				regulator-name = "vdd_g3d_m";
+				regulator-min-microvolt = <700000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-always-on;
+			};
+
+			s_ldo2_reg: ldo2s {
+				/* UFS/MIPI PLL rail */
+				regulator-name = "vdd_ufs_pll";
+				regulator-min-microvolt = <700000>;
+				regulator-max-microvolt = <1087500>;
+				regulator-always-on;
+			};
+
+			s_buck11_reg: buck11s {
+				/* GPU */
+				regulator-name = "vdd_g3d_glb";
+				regulator-min-microvolt = <450000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-ramp-delay = <6250>;
+				regulator-always-on;
+			};
+
+			s_bucka_reg: bucka {
+				/* the speaker amplifiers' analog supply */
+				regulator-name = "vdd_bucka";
+				regulator-min-microvolt = <1700000>;
+				regulator-max-microvolt = <2100000>;
+				regulator-always-on;
+			};
+
+			/*
+			 * The rails the AoC's physical sensors sit on.  No
+			 * voltage constraints: the bootloader leaves both
+			 * selectors where the AoC expects them and the driver
+			 * describes these enable-only, so a constraint here
+			 * would fail registration rather than set a voltage.
+			 */
+			s_ldo5_reg: ldo5s {
+				regulator-name = "L5S_PROX";
+				regulator-always-on;
+			};
+
+			s_ldo7_reg: ldo7s {
+				regulator-name = "L7S_SENSORS";
+				regulator-always-on;
+			};
+
+			/* Camera VDDIO (L12S_CAMIO, 1.85 V).  Enable-only, as above. */
+			s_ldo12_reg: ldo12s {
+				regulator-name = "L12S_CAMIO";
+			};
+		};
+
+		/*
+		 * The sub PMIC's meter block drives the board's eight NTC
+		 * thermistors as well as the power meter. Only the channels a
+		 * thermal zone names are sampled.
+		 */
+		s2mpg15_meter: meter {
+			compatible = "samsung,s2mpg15-meter";
+			#thermal-sensor-cells = <1>;
+		};
+
+		s2mpg15_gpio: gpio {
+			compatible = "samsung,s2mpg15-gpio";
+			gpio-controller;
+			#gpio-cells = <2>;
+			ngpios = <10>;
+		};
+	};
+};
+
+&ext_24_5m {
+	clock-frequency = <24576000>;
+};
+
+&ext_200m {
+	clock-frequency = <200000000>;
+};
+
+&ext_26m {
+	clock-frequency = <26000000>;
+};
+
+&ext_1m {
+	clock-frequency = <1000000>;
+};
+
+&hsi2c_0 {
+	/* Vendor runs this bus at 1 MHz; fast mode is plenty for NCI. */
+	clock-frequency = <400000>;
+
+	status = "okay";
+
+	/*
+	 * STMicroelectronics ST54L, the NFC controller. Not a wakeup source:
+	 * IRQ_N floats high while the controller is off, which would end every
+	 * system sleep at once.
+	 */
+	nfc: nfc@8 {
+		compatible = "st,st54l-i2c";
+		reg = <0x08>;
+
+		interrupt-parent = <&gpa7>;
+		interrupts = <6 IRQ_TYPE_LEVEL_HIGH>;
+
+		reset-gpios = <&gph1 6 GPIO_ACTIVE_HIGH>;
+
+		/* RF reference clock, on the clock output pad CLKOUT1 */
+		clocks = <&pmu_system_controller 1>;
+	};
+};
+
+&hsi2c_9 {
+	clock-frequency = <400000>;
+
+	status = "okay";
+
+	eeprom: eeprom@50 {
+		compatible = "atmel,24c08";
+		reg = <0x50>;
+	};
+};
+
+&hsi2c_11 {
+	clock-frequency = <400000>;
+
+	status = "okay";
+	/* TODO: add the wired and wireless fast chargers once drivers exist */
+
+	eusb_repeater: eusb-repeater@3e {
+		compatible = "samsung,eusb-repeater";
+		reg = <0x3e>;
+		#phy-cells = <0>;
+		vdd33-supply = <&reg_placeholder>;
+		/* board signal tuning, as <register value> pairs */
+		samsung,tune-param = <0x50 0x0a>,
+				     <0x70 0x3c>,
+				     <0x71 0x2c>,
+				     <0x72 0x90>,
+				     <0x73 0x83>,
+				     <0x77 0x00>,
+				     <0x78 0x0b>,
+				     <0x79 0x40>;
+	};
+
+	max77759tcpc: usb-typec@25 {
+		compatible = "maxim,max77759-tcpci", "maxim,max33359";
+		reg = <0x25>;
+		interrupts-extended = <&gpa8 3 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-0 = <&typec_int>;
+		pinctrl-names = "default";
+
+		/*
+		 * The SBU switch that routes DP AUX to the connector lives in
+		 * this TCPC, so the connector links its mode switch back here.
+		 */
+		mode-switch;
+
+		/* VBUS sourcing (host mode) */
+		vbus-supply = <&chgin_otg_reg>;
+
+		port {
+			usbc0_sbu_sw_in: endpoint {
+				remote-endpoint = <&usbc0_sbu_sw>;
+			};
+		};
+
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C";
+			data-role = "dual";
+			power-role = "dual";
+			self-powered;
+			try-power-role = "sink";
+			op-sink-microwatt = <2600000>;
+			slow-charger-loop;
+			/*
+			 * max77759 operating in reverse boost mode (0xA) can
+			 * source up to 1.5A while extboost can only do ~1A.
+			 * Since extboost is the primary path, advertise 900mA.
+			 */
+			source-pdos = <PDO_FIXED(5000, 900,
+						 (PDO_FIXED_SUSPEND
+						  | PDO_FIXED_USB_COMM
+						  | PDO_FIXED_DATA_SWAP
+						  | PDO_FIXED_DUAL_ROLE))>;
+			sink-pdos = <PDO_FIXED(5000, 3000,
+					       (PDO_FIXED_DATA_SWAP
+						| PDO_FIXED_USB_COMM
+						| PDO_FIXED_HIGHER_CAP
+						| PDO_FIXED_DUAL_ROLE))
+				     PDO_FIXED(9000, 2200, 0)
+				     PDO_PPS_APDO(5000, 11000, 3000)>;
+			sink-vdos = <VDO_IDH(1, 1, IDH_PTYPE_PERIPH, 0,
+					     IDH_PTYPE_DFP_HOST, 2, 0x18d1)
+				     VDO_CERT(0x0)
+				     VDO_PRODUCT(0x4ee1, 0x0)
+				     VDO_UFP(UFP_VDO_VER1_2,
+					     (DEV_USB2_CAPABLE
+					      | DEV_USB3_CAPABLE),
+					     UFP_RECEPTACLE, 0,
+					     AMA_VCONN_NOT_REQ, 0,
+					     UFP_ALTMODE_NOT_SUPP,
+					     UFP_USB32_GEN1)
+				     /* padding */ 0
+				     VDO_DFP(DFP_VDO_VER1_1,
+					     (HOST_USB2_CAPABLE
+					      | HOST_USB3_CAPABLE),
+					     DFP_RECEPTACLE, 0)>;
+			sink-vdos-v1 = <VDO_IDH(1, 1, IDH_PTYPE_PERIPH, 0,
+						0, 0, 0x18d1)
+					VDO_CERT(0x0)
+					VDO_PRODUCT(0x4ee1, 0x0)>;
+			typec-power-opmode = "default";
+
+			/*
+			 * Where the DP alt mode driver sends hotplug: it
+			 * resolves this reference and raises an out-of-band
+			 * event on the DRM connector whose fwnode matches,
+			 * which drm_bridge_connector turns into an HPD notify.
+			 * Undocumented in usb-connector.yaml, but it is what
+			 * dp_altmode_probe() looks for.
+			 */
+			displayport = <&dp>;
+
+			/*
+			 * dp_altmode_probe() intersects this against the
+			 * partner's pin assignments and refuses the mode if
+			 * nothing overlaps, so the port has to name its own:
+			 * DFP_D, HBR3, receptacle, assignments C (four DP
+			 * lanes) and D (two, USB3 alongside) -- the two the
+			 * combo PHY's TCA mux can route.
+			 */
+			altmodes {
+				displayport {
+					svid = /bits/ 16 <0xff01>;
+					vdo = <0x00000c46>;
+				};
+			};
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				/*
+				 * High speed: the DWC3 data role, and the
+				 * TCPC's own switches.
+				 */
+				port@0 {
+					reg = <0>;
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					usbc0_role_sw: endpoint@0 {
+						reg = <0>;
+						remote-endpoint = <&usbdrd31_dwc3_role_switch>;
+					};
+
+					usbc0_sbu_sw: endpoint@1 {
+						reg = <1>;
+						remote-endpoint = <&usbc0_sbu_sw_in>;
+					};
+				};
+
+				/* Super speed: the USB31DRD combo PHY, which */
+				/* takes the connector orientation.           */
+				port@1 {
+					reg = <1>;
+
+					usbc0_orien_sw: endpoint {
+						remote-endpoint = <&usbdrd31_phy_orien_switch>;
+					};
+				};
+
+				/*
+				 * SBU: no AUX switch is described here yet, so
+				 * this port carries only the alternate mode
+				 * lane routing, which the combo PHY's TCA does.
+				 */
+				port@2 {
+					reg = <2>;
+
+					usbc0_mode_sw: endpoint {
+						remote-endpoint = <&usbdrd31_phy_mode_switch>;
+					};
+				};
+			};
+		};
+	};
+
+	fuel_gauge: fuel-gauge@36 {
+		compatible = "maxim,max77759-fg";
+		reg = <0x36>;
+
+		pinctrl-0 = <&if_pmic_fg_int>;
+		pinctrl-names = "default";
+		interrupts-extended = <&gpa7 7 IRQ_TYPE_LEVEL_LOW>;
+
+		shunt-resistor-micro-ohms = <5000>;
+		monitored-battery = <&battery>;
+		power-supplies = <&max77759_pmic>;
+	};
+
+	max77759_pmic: pmic@66 {
+		compatible = "maxim,max77759";
+		reg = <0x66>;
+
+		pinctrl-0 = <&if_pmic_int>;
+		pinctrl-names = "default";
+		interrupts-extended = <&gpa8 0 IRQ_TYPE_LEVEL_LOW>;
+
+		interrupt-controller;
+		#interrupt-cells = <2>;
+
+		power-supplies = <&max77759tcpc>;
+
+		chgin_otg_reg: chgin-otg-regulator {
+			regulator-name = "chgin-otg";
+		};
+
+		gpio {
+			compatible = "maxim,max77759-gpio";
+
+			gpio-controller;
+			#gpio-cells = <2>;
+			/*
+			 * "Human-readable name [SIGNAL_LABEL]" where the
+			 * latter comes from the schematic
+			 */
+			gpio-line-names = "OTG boost [OTG_BOOST_EN]",
+					  "max20339 IRQ [MW_OVP_INT_L]";
+
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+
+		nvmem-0 {
+			compatible = "maxim,max77759-nvmem";
+
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				nvmem_reboot_mode: reboot-mode@0 {
+					reg = <0x0 0x4>;
+				};
+
+				boot-reason@4 {
+					reg = <0x4 0x4>;
+				};
+
+				shutdown-user-flag@8 {
+					reg = <0x8 0x1>;
+				};
+
+				rsoc@a {
+					reg = <0xa 0x2>;
+				};
+			};
+		};
+	};
+};
+
+&pinctrl_gpio_alive {
+	if_pmic_fg_int: if-pmic-fg-int-pins {
+		samsung,pins = "gpa7-7";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_UP>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+
+	smpl_warn: smpl-warn-pins {
+		samsung,pins = "gpa9-4";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+
+	key_power: key-power-pins {
+		samsung,pins = "gpa4-0";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_UP>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+
+	key_volup: key-volup-pins {
+		samsung,pins = "gpa6-2";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+
+	key_voldown: key-voldown-pins {
+		samsung,pins = "gpa4-1";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+
+	typec_int: typec-int-pins {
+		samsung,pins = "gpa8-3";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_UP>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+
+	if_pmic_int: if-pmic-int-pins {
+		samsung,pins = "gpa8-0";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_UP>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+};
+
+&serial_0 {
+	status = "okay";
+};
+
+&serial_18 {
+	/*
+	 * Bluetooth HCI UART. serdev sets CRTSCTS on open, which would gate TX
+	 * on an nCTS that nothing drives.
+	 */
+	samsung,no-auto-flow-control;
+	status = "okay";
+};
+
+&gpu {
+	status = "okay";
+
+	sram-supply = <&s_ldo1_reg>;
+};
+
+/*
+ * Hardware video encode and decode, with its own CMU and that CMU's SYSREG.
+ * The power domain and the SysMMU need no enabling - they carry no status and
+ * are live already.
+ */
+&mfc {
+	status = "okay";
+};
+
+&cmu_mfc {
+	status = "okay";
+};
+
+&sysreg_mfc {
+	status = "okay";
+};
+
+/*
+ * The NoC QoS ports the codec votes memory bandwidth through.  Not codec
+ * specific - any master that needs a bandwidth floor goes through here.
+ */
+&bts {
+	status = "okay";
+};
+
+&ufs_0 {
+	vcc-supply = <&ufs_0_fixed_vcc_reg>;
+	vdd-hba-supply = <&s_ldo2_reg>;
+	vccq-supply = <&s_ldo2_reg>;
+	vccq2-supply = <&m_ldo5_reg>;
+	vcc-max-microamp = <0>;
+	vccq-max-microamp = <0>;
+	vccq2-max-microamp = <0>;
+
+	status = "okay";
+};
+
+&ufs_0_phy {
+	status = "okay";
+};
+
+&usbdrd31 {
+	vdd10-supply = <&reg_placeholder>;
+	vdd33-supply = <&reg_placeholder>;
+
+	status = "okay";
+};
+
+&usbdrd31_dwc3 {
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+	maximum-speed = "super-speed-plus";
+
+	status = "okay";
+
+	port {
+		usbdrd31_dwc3_role_switch: endpoint {
+			remote-endpoint = <&usbc0_role_sw>;
+		};
+	};
+};
+
+&usbdrd31_phy {
+	orientation-switch;
+	mode-switch;
+	/* TODO: Update these once PMIC is implemented */
+	pll-supply = <&reg_placeholder>;
+	dvdd-usb20-supply = <&reg_placeholder>;
+	vddh-usb20-supply = <&reg_placeholder>;
+	vdd33-usb20-supply = <&reg_placeholder>;
+	vdda-usbdp-supply = <&reg_placeholder>;
+	vddh-usbdp-supply = <&reg_placeholder>;
+
+	status = "okay";
+
+	port {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		usbdrd31_phy_orien_switch: endpoint@0 {
+			reg = <0>;
+			remote-endpoint = <&usbc0_orien_sw>;
+		};
+
+		usbdrd31_phy_mode_switch: endpoint@1 {
+			reg = <1>;
+			remote-endpoint = <&usbc0_mode_sw>;
+		};
+	};
+};
+
+&usi_uart {
+	samsung,clkreq-on; /* needed for UART mode */
+
+	status = "okay";
+};
+
+&usi0 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&usi9 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+/* USB-C port controller, charger, fuel gauge and eUSB2 repeater */
+&usi11 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&usi12 {
+	samsung,mode = <USI_MODE_SPI>;
+	status = "okay";
+};
+
+&usi18 {
+	samsung,clkreq-on; /* needed for UART mode */
+
+	status = "okay";
+};
+
+&usi24 {
+	samsung,mode = <USI_MODE_SPI>;
+
+	status = "okay";
+};
+
+/*
+ * The secure element of the ST54L, which hosts the eSIM. Userspace exchanges
+ * APDUs with it over spidev.
+ */
+&spi_12 {
+	status = "okay";
+	pinctrl-0 = <&spi12_bus &spi12_cs>;
+	cs-gpios = <&gpp21 7 GPIO_ACTIVE_HIGH>;
+
+	ese: secure-element@0 {
+		compatible = "st,st54spi";
+		reg = <0>;
+		spi-max-frequency = <8000000>;
+		spi-cs-setup-delay-ns = <18000>;
+	};
+};
+
+&gph1 {
+	ese-reset-hog {
+		gpio-hog;
+		gpios = <5 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "ESE_RST_N";
+	};
+};
+
+&watchdog_cl0 {
+	timeout-sec = <30>;
+	status = "okay";
+};
