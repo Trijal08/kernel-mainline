@@ -661,6 +661,23 @@ static int s5m_rtc_restart_s2mpg10(struct sys_off_data *data)
 	return ret ? NOTIFY_BAD : NOTIFY_DONE;
 }
 
+static int s5m_rtc_poweroff_s2mpg10(struct sys_off_data *data)
+{
+	struct s5m_rtc_info *info = data->cb_data;
+	int ret;
+
+	/* The PMIC turns itself on again if either of these is enabled. */
+	ret = regmap_clear_bits(info->regmap, S2MPG10_RTC_SMPL,
+				S2MPG10_SMPL_SMPL_EN);
+	if (ret)
+		return NOTIFY_BAD;
+
+	ret = regmap_clear_bits(info->regmap, S2MPG10_RTC_WTSR,
+				S2MPG10_WTSR_COLDRST | S2MPG10_WTSR_WTSR_EN);
+
+	return ret ? NOTIFY_BAD : NOTIFY_DONE;
+}
+
 static int s5m_rtc_probe(struct platform_device *pdev)
 {
 	struct sec_pmic_dev *s5m87xx = dev_get_drvdata(pdev->dev.parent);
@@ -775,6 +792,15 @@ static int s5m_rtc_probe(struct platform_device *pdev)
 		if (ret)
 			return dev_err_probe(&pdev->dev, ret,
 				       "Failed to register restart handler\n");
+
+		ret = devm_register_sys_off_handler(&pdev->dev,
+						    SYS_OFF_MODE_POWER_OFF_PREPARE,
+						    SYS_OFF_PRIO_DEFAULT,
+						    s5m_rtc_poweroff_s2mpg10,
+						    info);
+		if (ret)
+			return dev_err_probe(&pdev->dev, ret,
+				       "Failed to register power-off handler\n");
 	}
 
 	return devm_rtc_register_device(info->rtc_dev);
