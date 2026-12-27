@@ -5,6 +5,7 @@
 #ifndef BRCMFMAC_COMMONRING_H
 #define BRCMFMAC_COMMONRING_H
 
+#define BRCMF_COMMONRING_SEQNUM_INIT	254
 
 struct brcmf_commonring {
 	u16 r_ptr;
@@ -12,6 +13,7 @@ struct brcmf_commonring {
 	u16 f_ptr;
 	u16 depth;
 	u16 item_len;
+	u32 seqnum;
 
 	void *buf_addr;
 

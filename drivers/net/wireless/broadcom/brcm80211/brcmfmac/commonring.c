@@ -45,6 +45,7 @@ void brcmf_commonring_config(struct brcmf_commonring *commonring, u16 depth,
 	if (commonring->cr_write_wptr)
 		commonring->cr_write_wptr(commonring->cr_ctx);
 	commonring->f_ptr = 0;
+	commonring->seqnum = BRCMF_COMMONRING_SEQNUM_INIT;
 }
 
 
@@ -219,6 +220,9 @@ void *brcmf_commonring_get_read_ptr(struct brcmf_commonring *commonring,
 
 	if (*n_items == 0)
 		return NULL;
+
+	/* the messages must not be read before the index */
+	dma_rmb();
 
 	return commonring->buf_addr +
 	       (commonring->r_ptr * commonring->item_len);
