@@ -101,6 +101,7 @@ static void s5xxx_handle_init_start(struct s5xxx_modem *sm)
 		       S5XXX_CMD_PIF_INIT_DONE);
 }
 
+/* The modem repeats PHONE_START every 100 ms until it gets INIT_END */
 static void s5xxx_handle_phone_start(struct s5xxx_modem *sm)
 {
 	if (READ_ONCE(sm->state) == S5XXX_STATE_ONLINE) {
