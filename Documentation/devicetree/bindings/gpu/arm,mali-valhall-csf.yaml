@@ -138,7 +138,9 @@ allOf:
         properties:
           compatible:
             contains:
-              const: google,gs401-mali
+              enum:
+                - google,gs301-mali
+                - google,gs401-mali
     then:
       properties:
         access-controllers: false

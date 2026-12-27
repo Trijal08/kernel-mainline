@@ -22,7 +22,10 @@ properties:
               - google,gs101-peric0-sysreg
               - google,gs101-peric1-sysreg
               - google,gs301-apm-sysreg
+              - google,gs301-aur-sysreg
+              - google,gs301-mfc-sysreg
               - google,gs301-misc-sysreg
+              - google,gs301-tpu-sysreg
               - google,gs401-aur-sysreg
               - google,gs401-hsi2-sysreg
               - google,gs401-peric0-sysreg
