@@ -344,6 +344,22 @@ static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
 	return state == S5XXX_STATE_READY || state == S5XXX_STATE_ONLINE;
 }
 
+/* s5xxx_pm.c */
+extern const struct dev_pm_ops s5xxx_pm_ops;
+
+int s5xxx_link_reset(struct s5xxx_modem *sm);
+int s5xxx_link_renew(struct s5xxx_modem *sm);
+int s5xxx_reset(struct s5xxx_modem *sm);
+int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val);
+void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg);
+void s5xxx_mark_busy(struct s5xxx_modem *sm);
+void s5xxx_pm_enable(struct s5xxx_modem *sm);
+int s5xxx_pm_init(struct s5xxx_modem *sm);
+int s5xxx_pm_start(struct s5xxx_modem *sm);
+void s5xxx_pm_delay_suspend(struct s5xxx_modem *sm);
+void s5xxx_pm_stop(struct s5xxx_modem *sm);
+void s5xxx_pm_reset(struct s5xxx_modem *sm);
+
 /* s5xxx_ring.c */
 u32 s5xxx_ring_space(u32 size, u32 head, u32 tail);
 int s5xxx_ring_send(struct s5xxx_ring *ring, u8 ch, u8 *seq, u16 cfg,
