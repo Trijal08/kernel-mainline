@@ -34,6 +34,7 @@
  * SAE_EXT: SAE authentication handled by user-space supplicant
  * PMKID_V2: Version 2 PMKID
  * PMKID_V3: Version 3 PMKID
+ * PMKDB: PMKSA operations go through the pmkdb iovar and carry the PMK
  * EVENT_MSGS_EXT: Event messages extension
  * GCMP: GCMP Cipher suite support
  * WOWL_ANY: firmware remains associated in bus host sleep and wakes for any
@@ -64,6 +65,7 @@
 	BRCMF_FEAT_DEF(DUMP_OBSS) \
 	BRCMF_FEAT_DEF(PMKID_V2) \
 	BRCMF_FEAT_DEF(PMKID_V3) \
+	BRCMF_FEAT_DEF(PMKDB) \
 	BRCMF_FEAT_DEF(SAE_EXT) \
 	BRCMF_FEAT_DEF(FBT) \
 	BRCMF_FEAT_DEF(OKC) \
