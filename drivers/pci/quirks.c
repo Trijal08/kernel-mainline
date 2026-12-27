@@ -3310,12 +3310,12 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_HINT, 0x0020, quirk_hotplug_bridge);
 /*
  * The boot ROM of the Samsung Exynos Modem 5300 and 5400 has no class code, and
  * its BARs read back as zero when they are sized. The BARs work when they are
- * assigned nevertheless, and the modem has these sizes once its firmware runs.
+ * assigned nevertheless. BAR 0 has the doorbell, which is at 0x60000 in the 5300.
  */
 static void quirk_samsung_modem_bars(struct pci_dev *dev)
 {
 	static const resource_size_t sizes[PCI_STD_NUM_BARS] = {
-		SZ_64K, 0, SZ_1M, SZ_1M, SZ_1M, SZ_1M,
+		SZ_1M, 0, SZ_1M, SZ_1M, SZ_1M, SZ_1M,
 	};
 	struct resource *res;
 	int i;
