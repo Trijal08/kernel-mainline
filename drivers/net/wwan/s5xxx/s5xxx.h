@@ -344,6 +344,14 @@ static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
 	return state == S5XXX_STATE_READY || state == S5XXX_STATE_ONLINE;
 }
 
+/* s5xxx_boot.c */
+extern const struct s5xxx_variant s5300_variant;
+extern const struct s5xxx_variant s5400_variant;
+
+int s5xxx_boot(struct s5xxx_modem *sm);
+int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
+		    size_t size, size_t offset);
+
 /* s5xxx_pm.c */
 extern const struct dev_pm_ops s5xxx_pm_ops;
 
