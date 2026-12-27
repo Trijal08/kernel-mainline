@@ -28,6 +28,13 @@
 #define PMIC_OFF_MS		50
 #define POWER_ON_STEP_US	(10 * USEC_PER_MSEC)
 #define BOOT_ROM_MS		200
+#define WARM_RESET_STEP_US	(5 * USEC_PER_MSEC)
+#define WARM_RESET_MS		20
+
+/* Resets of the controller, see the binding */
+#define PWRSEQ_S5300_RESET_POWER	0
+#define PWRSEQ_S5300_RESET_DUMP		1
+#define PWRSEQ_S5300_NUM_RESETS		2
 
 struct pwrseq_s5300_pdata {
 	const struct reg_sequence *clkbuf_on_seq;
@@ -43,6 +50,7 @@ struct pwrseq_s5300_ctx {
 	struct gpio_desc *reset_gpio;
 	struct gpio_desc *warm_reset_gpio;
 	struct gpio_desc *pmic_reset_gpio;
+	struct gpio_desc *dump_gpio;
 	struct regmap *clkbuf;
 	bool powered;
 };
@@ -149,6 +157,9 @@ static int pwrseq_s5300_power_cycle(struct pwrseq_s5300_ctx *ctx)
 	ret = pwrseq_s5300_power_off(ctx);
 	if (ret)
 		return ret;
+	ret = gpiod_set_value_cansleep(ctx->dump_gpio, 0);
+	if (ret)
+		return ret;
 
 	ret = gpiod_set_value_cansleep(ctx->pmic_reset_gpio, 1);
 	if (ret)
@@ -176,6 +187,37 @@ static int pwrseq_s5300_power_cycle(struct pwrseq_s5300_ctx *ctx)
 power_off:
 	pwrseq_s5300_power_off(ctx);
 	return ret;
+}
+
+/* The memory survives this, so the bootloader can tell why the modem crashed */
+static int pwrseq_s5300_dump_reset(struct pwrseq_s5300_ctx *ctx)
+{
+	int ret;
+
+	ret = gpiod_set_value_cansleep(ctx->dump_gpio, 1);
+	if (ret)
+		return ret;
+	ret = gpiod_set_value_cansleep(ctx->pmic_reset_gpio, 1);
+	if (ret)
+		return ret;
+	fsleep(WARM_RESET_STEP_US);
+
+	ret = gpiod_set_value_cansleep(ctx->warm_reset_gpio, 1);
+	if (ret)
+		return ret;
+	msleep(WARM_RESET_MS);
+
+	ret = gpiod_set_value_cansleep(ctx->pmic_reset_gpio, 0);
+	if (ret)
+		return ret;
+	fsleep(WARM_RESET_STEP_US);
+
+	ret = gpiod_set_value_cansleep(ctx->warm_reset_gpio, 0);
+	if (ret)
+		return ret;
+	msleep(BOOT_ROM_MS);
+
+	return 0;
 }
 
 static int pwrseq_s5300_vsys_enable(struct pwrseq_device *pwrseq)
@@ -247,13 +289,10 @@ static int pwrseq_s5300_reset(struct reset_controller_dev *rcdev,
 {
 	struct pwrseq_s5300_ctx *ctx = container_of(rcdev, struct pwrseq_s5300_ctx, rcdev);
 
-	return pwrseq_s5300_power_cycle(ctx);
-}
+	if (id == PWRSEQ_S5300_RESET_DUMP)
+		return pwrseq_s5300_dump_reset(ctx);
 
-static int pwrseq_s5300_reset_xlate(struct reset_controller_dev *rcdev,
-				    const struct of_phandle_args *reset_spec)
-{
-	return 0;
+	return pwrseq_s5300_power_cycle(ctx);
 }
 
 static const struct reset_control_ops pwrseq_s5300_reset_ops = {
@@ -322,7 +361,6 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 	struct pwrseq_s5300_ctx *ctx;
 	struct pwrseq_config config = { };
 	struct pwrseq_device *pwrseq;
-	struct gpio_desc *dump_gpio;
 	int ret;
 
 	ctx = devm_kzalloc_obj(dev, *ctx);
@@ -365,9 +403,9 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	/* Never used, but the modem crashes while it boots if this floats */
+	/* The modem crashes while it boots if this floats */
 	ret = pwrseq_s5300_get_gpio(dev, "dump", GPIOD_OUT_LOW,
-				    &dump_gpio);
+				    &ctx->dump_gpio);
 	if (ret)
 		return ret;
 
@@ -375,8 +413,7 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 	ctx->rcdev.owner = THIS_MODULE;
 	ctx->rcdev.dev = dev;
 	ctx->rcdev.of_node = dev->of_node;
-	ctx->rcdev.of_xlate = pwrseq_s5300_reset_xlate;
-	ctx->rcdev.nr_resets = 1;
+	ctx->rcdev.nr_resets = PWRSEQ_S5300_NUM_RESETS;
 
 	ret = devm_reset_controller_register(dev, &ctx->rcdev);
 	if (ret)
