@@ -482,6 +482,12 @@ static const struct of_device_id acpm_tmu_match[] = {
 		.compatible = "google,gs101-tmu-top",
 		.data = &acpm_tmu_gs101,
 	}, {
+		.compatible = "google,zuma-tmu-top",
+		.data = &acpm_tmu_zumapro_top,
+	}, {
+		.compatible = "google,zuma-tmu-sub",
+		.data = &acpm_tmu_zumapro_sub,
+	}, {
 		.compatible = "google,zumapro-tmu-top",
 		.data = &acpm_tmu_zumapro_top,
 	}, {
