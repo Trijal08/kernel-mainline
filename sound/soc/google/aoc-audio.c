@@ -969,6 +969,9 @@ static int aoc_amps_hw_params(struct snd_soc_pcm_runtime *rtd,
 		unsigned int slot = i % AOC_TDM0_CHANNELS;
 		unsigned int rx_slot[2] = { slot, !slot };
 
+		if (snd_soc_dai_is_dummy(codec_dai))
+			continue;
+
 		/*
 		 * The AOC owns the clocks, so the amplifiers recover theirs from
 		 * the bit clock.  The component call points the PLL at it; the
@@ -1431,16 +1434,18 @@ static int aoc_audio_probe(struct platform_device *pdev)
 	/*
 	 * The amplifiers listening to the TDM.  They are the codecs of both the
 	 * links that reach the wire: the back end a stream routes through, and
-	 * the call, which has the AOC drive them with no stream at all.
+	 * the call, which has the AOC drive them with no stream at all.  A board
+	 * whose amplifiers cannot be used yet leaves the node out.
 	 */
 	np = of_get_child_by_name(dev->of_node, "speakers");
-	if (!np) {
-		ret = dev_err_probe(dev, -EINVAL, "no speakers node\n");
-		goto err_put;
-	}
 	for (i = 0; i < AOC_LINK_COUNT; i++) {
 		if (i != AOC_LINK_VOICE && i != AOC_LINK_TDM0)
 			continue;
+		if (!np) {
+			aud->links[i].codecs = &snd_soc_dummy_dlc;
+			aud->links[i].num_codecs = 1;
+			continue;
+		}
 		ret = snd_soc_of_get_dai_link_codecs(dev, np, &aud->links[i]);
 		if (ret)
 			break;
