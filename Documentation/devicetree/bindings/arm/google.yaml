@@ -29,6 +29,13 @@ properties:
               - google,gs101-raven
           - const: google,gs101
 
+      # Google Tensor G3 AKA gs301
+      - description: Google Pixel 8 (Shiba)
+        items:
+          - const: google,shiba
+          - const: google,gs301-shiba
+          - const: google,gs301
+
       # Google Tensor G4 AKA gs401 SoC and boards
       - description:
           Google Pixel 9, 9 Pro, 9 Pro XL, 9 Pro Fold, 9a (Tokay, Caiman,
@@ -67,6 +74,7 @@ allOf:
           contains:
             enum:
               - google,gs101
+              - google,gs301
               - google,gs401
     then:
       required:
