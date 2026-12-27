@@ -29,14 +29,22 @@ properties:
               - google,gs101-oriole
               - google,gs101-raven
           - const: google,gs101
+
+      # Google Tensor G3 AKA zuma
+      - description: Google Pixel 8 (Shiba)
+        items:
+          - const: google,shiba
+          - const: google,zuma-shiba
+          - const: google,zuma
+
+      # Google Tensor G4 AKA zumapro
       - description: Google Pixel 9, 9 Pro, 9 Pro XL, 9 Pro Fold (tokay, caiman, komodo, and comet)
         items:
           - enum:
               - google,zumapro-tokay
               - google,zumapro-caiman
               - google,zumapro-komodo
-          - const:
-              - google,zumapro
+          - const: google,zumapro
 
       # Google Tensor G5 AKA lga (laguna) SoC and boards
       - description:
@@ -61,7 +69,10 @@ allOf:
       properties:
         compatible:
           contains:
-            const: google,gs101
+            enum:
+              - google,gs101
+              - google,zuma
+              - google,zumapro
     then:
       required:
         - ect

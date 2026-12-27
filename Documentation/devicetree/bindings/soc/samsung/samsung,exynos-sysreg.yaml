@@ -21,6 +21,10 @@ properties:
               - google,gs101-misc-sysreg
               - google,gs101-peric0-sysreg
               - google,gs101-peric1-sysreg
+              - google,zuma-apm-sysreg
+              - google,zuma-aur-sysreg
+              - google,zuma-mfc-sysreg
+              - google,zuma-tpu-sysreg
               - google,zumapro-aur-sysreg
               - google,zumapro-hsi2-sysreg
               - google,zumapro-peric0-sysreg

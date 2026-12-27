@@ -138,7 +138,9 @@ allOf:
         properties:
           compatible:
             contains:
-              const: google,zumapro-mali
+              enum:
+                - google,zuma-mali
+                - google,zumapro-mali
     then:
       properties:
         access-controllers: false
