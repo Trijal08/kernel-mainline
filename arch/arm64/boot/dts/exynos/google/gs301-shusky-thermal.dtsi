@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Thermistors for the shusky boards -- shiba and husky.
+ *
+ * The S2MPG15's meter block drives eight NTC channels, and which thermistor
+ * sits on which channel is a property of the board. Only the skin zone
+ * throttles, the vendor's device tree has no policy for the others.
+ *
+ * Copyright 2026 Trijal Saha - <trijalsaha2012@gmail.com>
+ */
+
+#include <dt-bindings/thermal/thermal.h>
+
+&{/thermal-zones} {
+	/*
+	 * The die zones in gs301.dtsi protect the silicon, this one protects the
+	 * user. It budgets all cooling devices together, and where both name the
+	 * same one the stricter request wins.
+	 */
+	skin-thermal {
+		/* Skin temperature moves in seconds, not milliseconds. */
+		polling-delay = <1000>;
+		polling-delay-passive = <250>;
+		thermal-sensors = <&s2mpg15_meter 1>;	/* quiet_therm */
+
+		/*
+		 * This sets the gains of the power allocator. The value and
+		 * the two passive trips are the ones of gs401 and were not
+		 * tuned on this board.
+		 */
+		sustainable-power = <1000>;
+
+		trips {
+			/*
+			 * The switch-on trip is needed: the power allocator only
+			 * resets its integral below it.
+			 */
+			skin_switch_on: switch-on {
+				temperature = <43000>;
+				hysteresis = <2000>;
+				type = "passive";
+			};
+
+			skin_alert: throttle {
+				temperature = <48000>;
+				hysteresis = <2000>;
+				type = "passive";
+			};
+
+			/* Mirrors the vendor's backup-shutdown-sw. */
+			skin_crit: critical {
+				temperature = <57000>;
+				hysteresis = <1000>;
+				type = "critical";
+			};
+		};
+
+		cooling-maps {
+			map0 {
+				trip = <&skin_alert>;
+				cooling-device = <&cpu0 THERMAL_NO_LIMIT
+						  THERMAL_NO_LIMIT>;
+			};
+
+			map1 {
+				trip = <&skin_alert>;
+				cooling-device = <&cpu4 THERMAL_NO_LIMIT
+						  THERMAL_NO_LIMIT>;
+			};
+
+			map2 {
+				trip = <&skin_alert>;
+				cooling-device = <&cpu8 THERMAL_NO_LIMIT
+						  THERMAL_NO_LIMIT>;
+			};
+
+			map3 {
+				trip = <&skin_alert>;
+				cooling-device = <&gpu THERMAL_NO_LIMIT
+						  THERMAL_NO_LIMIT>;
+			};
+		};
+	};
+
+	neutral-thermal {
+		polling-delay = <1000>;
+		polling-delay-passive = <1000>;
+		thermal-sensors = <&s2mpg15_meter 0>;
+	};
+
+	/* charge path */
+	charging-thermal {
+		polling-delay = <1000>;
+		polling-delay-passive = <1000>;
+		thermal-sensors = <&s2mpg15_meter 2>;
+	};
+
+	/* USB connector power path */
+	usb-pwr-thermal {
+		polling-delay = <1000>;
+		polling-delay-passive = <1000>;
+		thermal-sensors = <&s2mpg15_meter 3>;
+	};
+
+	camera-thermal {
+		polling-delay = <1000>;
+		polling-delay-passive = <1000>;
+		thermal-sensors = <&s2mpg15_meter 4>;
+	};
+
+	/* display panel */
+	display-thermal {
+		polling-delay = <1000>;
+		polling-delay-passive = <1000>;
+		thermal-sensors = <&s2mpg15_meter 5>;
+	};
+
+	/* top of the board, by the camera bar */
+	north-thermal {
+		polling-delay = <1000>;
+		polling-delay-passive = <1000>;
+		thermal-sensors = <&s2mpg15_meter 6>;
+	};
+
+	/* board beside the SoC; not a die sensor */
+	soc-board-thermal {
+		polling-delay = <1000>;
+		polling-delay-passive = <1000>;
+		thermal-sensors = <&s2mpg15_meter 7>;
+	};
+};

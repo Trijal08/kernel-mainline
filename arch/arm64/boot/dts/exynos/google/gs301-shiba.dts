@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pixel 8 (shiba) Device Tree
+ *
+ * Copyright 2026 Trijal Saha - <trijalsaha2012@gmail.com>
+ */
+
+/dts-v1/;
+
+#include "gs301-pixel-common.dtsi"
+#include "gs301-shusky-s5300.dtsi"
+#include "gs301-shusky-cs35l41.dtsi"
+#include "gs301-shusky-cs40l26.dtsi"
+#include "gs301-shusky-thermal.dtsi"
+
+/ {
+	model = "Pixel 8";
+	compatible = "google,shiba", "google,gs301-shiba", "google,gs301";
+
+	memory_3: memory@980000000 {
+		device_type = "memory";
+		reg = <0x09 0x80000000 0x707c1000>;
+	};
+
+	sound-dp {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "DisplayPort";
+
+		simple-audio-card,cpu {
+			sound-dai = <&dp_audio>;
+		};
+
+		simple-audio-card,codec {
+			sound-dai = <&dp>;
+		};
+	};
+
+	/*
+	 * The AoC sensor hub, bridged to IIO.  No hardware is described here:
+	 * the sensors live in AoC firmware behind the com.google.usf service.
+	 * The registry it needs is named on the AoC node below.
+	 */
+	aoc_usf: aoc-usf {
+		compatible = "google,aoc-usf";
+		google,aoc = <&aoc>;
+	};
+};
+
+&battery {
+	charge-full-design-microamp-hours = <4485000>;
+	constant-charge-voltage-max-microvolt = <4480000>;
+};
+
+&cs35l41_l {
+	cirrus,subsystem-id = "shiba";
+};
+
+&cs35l41_r {
+	cirrus,subsystem-id = "shiba";
+};
+
+&aoc {
+	aoc-board-id = <0x40302>;
+	aoc-board-rev = <0x10000>;
+
+	/* The rails of the AoC's physical sensors, it does not switch them */
+	sensor_1v8-supply = <&s_ldo7_reg>;
+	sensor_3v3-supply = <&s_ldo5_reg>;
+
+	/*
+	 * The vendor's sensor registry, loaded in this order. Each script
+	 * carries a filter on the hardware revision, so the ones for other
+	 * revisions exclude themselves.
+	 */
+	google,usf-registry = "google/usf/shiba/shiba_common.reg",
+			      "google/usf/shiba/shiba_proto_1_0.reg",
+			      "google/usf/shiba/shiba_proto_1_1.reg",
+			      "google/usf/shiba/shiba_evt.reg",
+			      "google/usf/shiba/shiba_evt_win.reg",
+			      "google/usf/shiba/shiba_dvt.reg",
+			      "google/usf/shiba/append/motion_state.reg",
+			      "google/usf/shiba/append/power.reg";
+};
+
+&cont_splash_mem {
+	reg = <0x0 0xfac00000 (1080 * 2400 * 4)>;
+	status = "okay";
+};
+
+&framebuffer0 {
+	width = <1080>;
+	height = <2400>;
+	stride = <(1080 * 4)>;
+	format = "a8r8g8b8";
+	status = "okay";
+};
+
+/*
+ * dsim0 stays disabled until there is a panel driver: it only joins the DRM
+ * device once a panel has attached to it, and the DRM device waits for it.
+ */
+&decon0 {
+	status = "okay";
+};
+
+&dpu_dma {
+	status = "okay";
+};
+
+&writeback0 {
+	status = "okay";
+};
+
+/*
+ * DP alt mode output. The external SBU switch, whose orientation select is
+ * gpa7-5, is not described yet, so AUX only reaches the sink with one of the
+ * two plug orientations.
+ */
+&decon1 {
+	status = "okay";
+};
+
+&dp {
+	status = "okay";
+};
+
+&dp_audio {
+	status = "okay";
+};
+
+&dpp_l0 {
+	status = "okay";
+};
+
+&dpp_l1 {
+	status = "okay";
+};
+
+&dpp_l2 {
+	status = "okay";
+};
+
+&dpp_l3 {
+	status = "okay";
+};
+
+&dpp_l4 {
+	status = "okay";
+};
+
+&dpp_l5 {
+	status = "okay";
+};
+
+&dpp_l6 {
+	status = "okay";
+};
+
+&dpp_l7 {
+	status = "okay";
+};
+
+&dpp_l8 {
+	status = "okay";
+};
+
+&dpp_l9 {
+	status = "okay";
+};
+
+&dpp_l10 {
+	status = "okay";
+};
+
+&dpp_l11 {
+	status = "okay";
+};
+
+&dpp_l12 {
+	status = "okay";
+};
+
+&dpp_l13 {
+	status = "okay";
+};
