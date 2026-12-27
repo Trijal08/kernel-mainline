@@ -16,8 +16,9 @@ within a second. Other users of the same host can prevent this.
 Firmware
 ========
 
-Provide the uncompressed files before the driver binds. Most of them are
-specific to the board or device. Keep the names in ``firmware-name`` in
+Provide the uncompressed files before the driver binds, and keep them, as
+the driver reads them again after a crash. A copy in the initramfs alone
+is not enough. Most of them are specific to the board or device. Keep the names in ``firmware-name`` in
 the following order, including names for optional files.
 
 If the boot fails or the modem crashes, the driver resets the modem and
@@ -48,7 +49,11 @@ Normal and protected settings
   two files with settings and calibration of the device
 
 Replay region (optional)
-  state of the firmware from an earlier boot
+  State of the firmware from an earlier boot, 512 KiB. This is a GNU tar
+  archive with the member ``replay/dds.bin``, padded with zeros. The mode
+  is 0666, the owner ``radio`` (1001) and the group ``system`` (1000).
+  The firmware wrote ``replay/dds.bin`` to the partition
+  ``modem_userdata``. Set the time of the member to the current time.
 
 GNSS firmware
   Required only to start the receiver. The image must fit in the 4 MiB
