@@ -2051,6 +2051,19 @@ static const struct s5p_mfc_buf_size buf_size_v16 = {
 	.priv	= &mfc_buf_size_v16,
 };
 
+static const struct s5p_mfc_variant mfc_drvdata_gs301 = {
+	.version	= MFC_VERSION_V16,
+	.version_bit	= MFC_V16_BIT,
+	.port_num	= 1,
+	.buf_size	= &buf_size_v16,
+	.fw_name[0]	= "google/zuma/mfc_fw.bin",
+	.clk_names	= { "mfc" },
+	.num_clocks	= 1,
+	.enc_frmsize	= &enc_frmsize_v16,
+	.dec_frmsize	= &dec_frmsize_v16,
+	.qos		= &s5p_mfc_qos_gs401,
+};
+
 static const struct s5p_mfc_variant mfc_drvdata_gs401 = {
 	.version	= MFC_VERSION_V16,
 	.version_bit	= MFC_V16_BIT,
@@ -2066,6 +2079,9 @@ static const struct s5p_mfc_variant mfc_drvdata_gs401 = {
 
 static const struct of_device_id exynos_mfc_match[] = {
 	{
+		.compatible = "google,gs301-mfc",
+		.data = &mfc_drvdata_gs301,
+	}, {
 		.compatible = "google,gs401-mfc",
 		.data = &mfc_drvdata_gs401,
 	}, {

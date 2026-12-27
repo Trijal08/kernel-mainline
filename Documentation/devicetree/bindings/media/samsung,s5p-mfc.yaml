@@ -18,6 +18,7 @@ properties:
   compatible:
     oneOf:
       - enum:
+          - google,gs301-mfc               # Google Tensor G3
           - google,gs401-mfc            # Google Tensor G4
           - samsung,exynos5433-mfc        # Exynos5433
           - samsung,mfc-v5                # Exynos4
@@ -83,7 +84,9 @@ allOf:
       properties:
         compatible:
           contains:
-            const: google,gs401-mfc
+            enum:
+              - google,gs301-mfc
+              - google,gs401-mfc
     then:
       properties:
         clocks:
