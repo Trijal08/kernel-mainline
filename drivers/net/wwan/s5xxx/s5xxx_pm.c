@@ -375,7 +375,7 @@ retry:
 	}
 
 	dev_err(sm->dev, "failed to get the link back: %d\n", ret);
-	s5xxx_crashed(sm);
+	s5xxx_crashed(sm, "link wake failed");
 }
 
 static irqreturn_t s5xxx_wakeup_irq(int irq, void *data)

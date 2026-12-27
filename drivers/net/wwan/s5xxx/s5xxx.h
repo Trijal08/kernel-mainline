@@ -386,7 +386,7 @@ static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
 }
 
 /* s5xxx_pci.c */
-void s5xxx_crashed(struct s5xxx_modem *sm);
+void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason);
 
 /* s5xxx_boot.c */
 extern const struct s5xxx_variant s5300_variant;

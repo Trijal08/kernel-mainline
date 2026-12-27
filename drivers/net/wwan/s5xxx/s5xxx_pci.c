@@ -34,13 +34,13 @@
 /* Avoid a restart loop if the modem crashes soon after boot. */
 #define CRASH_LOOP_MS		(60 * MSEC_PER_SEC)
 
-void s5xxx_crashed(struct s5xxx_modem *sm)
+void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 {
 	if (cmpxchg(&sm->state, S5XXX_STATE_ONLINE,
 		    S5XXX_STATE_CRASHED) != S5XXX_STATE_ONLINE)
 		return;
 
-	dev_err(sm->dev, "modem crashed, error %#x\n",
+	dev_err(sm->dev, "modem crashed (%s), error %#x\n", reason,
 		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
 	queue_work(system_freezable_wq, &sm->boot_work);
 }
@@ -53,7 +53,7 @@ static irqreturn_t s5xxx_active_irq(int irq, void *data)
 	if (active < 0)
 		dev_err_ratelimited(sm->dev, "Failed to read active: %d\n", active);
 	else if (!active)
-		s5xxx_crashed(sm);
+		s5xxx_crashed(sm, "CP2AP_ACTIVE interrupt");
 
 	return IRQ_HANDLED;
 }
@@ -112,7 +112,6 @@ static void s5xxx_handle_phone_start(struct s5xxx_modem *sm)
 static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 {
 	struct s5xxx_modem *sm = data;
-	bool crashed;
 	u32 msgs;
 
 	msgs = atomic_xchg(&sm->irq_msgs, 0);
@@ -120,10 +119,10 @@ static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 		s5xxx_handle_init_start(sm);
 	if (test_and_clear_bit(S5XXX_CMD_PHONE_START, sm->irq_cmds))
 		s5xxx_handle_phone_start(sm);
-	crashed = test_and_clear_bit(S5XXX_CMD_CRASH_RESET, sm->irq_cmds);
-	crashed |= test_and_clear_bit(S5XXX_CMD_CRASH_EXIT, sm->irq_cmds);
-	if (crashed)
-		s5xxx_crashed(sm);
+	if (test_and_clear_bit(S5XXX_CMD_CRASH_RESET, sm->irq_cmds))
+		s5xxx_crashed(sm, "CRASH_RESET");
+	if (test_and_clear_bit(S5XXX_CMD_CRASH_EXIT, sm->irq_cmds))
+		s5xxx_crashed(sm, "CRASH_EXIT");
 
 	if (msgs && s5xxx_is_ready(sm)) {
 		s5xxx_ring_rx(&sm->rings[S5XXX_RING_RAW], msgs);
@@ -189,7 +188,7 @@ static int s5xxx_online(struct s5xxx_modem *sm)
 	if (ret < 0)
 		dev_err(sm->dev, "Failed to read active: %d\n", ret);
 	else if (!ret)
-		s5xxx_crashed(sm);
+		s5xxx_crashed(sm, "CP2AP_ACTIVE low after INIT_END");
 
 	return 0;
 }
