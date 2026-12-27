@@ -324,7 +324,7 @@ static void s5xxx_pm_work(struct work_struct *work)
 	}
 
 	dev_err(sm->dev, "failed to get the link back: %d\n", ret);
-	s5xxx_crashed(sm);
+	s5xxx_crashed(sm, "no link");
 }
 
 /*
