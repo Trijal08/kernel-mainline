@@ -835,10 +835,7 @@ static int zuma_pcie_init(struct exynos_pcie *ep)
 
 static int zuma_pcie_suspend(struct exynos_pcie *ep)
 {
-	ep->resume_link = dw_pcie_link_up(&ep->pci);
-	if (!ep->resume_link)
-		return 0;
-
+	ep->resume_link = !ep->link_off;
 	zuma_pcie_link_off(ep);
 
 	return phy_exit(ep->phy);
@@ -849,12 +846,13 @@ static int zuma_pcie_resume(struct exynos_pcie *ep)
 	struct dw_pcie *pci = &ep->pci;
 	int ret;
 
-	if (!ep->resume_link)
-		return 0;
-
+	/* The PHY does not work after the sleep without this */
 	ret = phy_init(ep->phy);
 	if (ret)
 		return ret;
+
+	if (!ep->resume_link)
+		return 0;
 
 	/* With runtime PM, the endpoint driver can reset the bus */
 	if (ep->runtime_pm) {
