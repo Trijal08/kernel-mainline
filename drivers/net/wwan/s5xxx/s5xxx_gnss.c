@@ -261,8 +261,13 @@ void s5xxx_gnss_restart(struct s5xxx_modem *sm)
 	if (!sm->gnss_restart)
 		return;
 
-	sm->gnss_restart = false;
 	ret = s5xxx_gnss_boot_locked(sm, false);
+
+	/* The modem crashed again, so do this after its next boot */
+	if (ret == -EAGAIN)
+		return;
+
+	sm->gnss_restart = false;
 	if (ret)
 		dev_warn(sm->dev, "Failed to restart GNSS: %d\n", ret);
 }
@@ -313,7 +318,7 @@ void s5xxx_gnss_stop(struct s5xxx_modem *sm)
 	guard(mutex)(&sm->gnss_lock);
 
 	sm->gnss_pending = false;
-	sm->gnss_restart = sm->gnss_booted;
+	sm->gnss_restart |= sm->gnss_booted;
 	sm->gnss_seq = 0;
 	sm->gnss_booted = false;
 }
