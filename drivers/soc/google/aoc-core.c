@@ -1508,6 +1508,7 @@ static const struct attribute_group *aoc_dev_groups[] = {
 
 static int aoc_probe(struct platform_device *pdev)
 {
+	const char *fw_name = AOC_FIRMWARE_NAME;
 	struct device *dev = &pdev->dev;
 	struct platform_device *gsa_pdev;
 	const struct firmware *fw;
@@ -1600,12 +1601,13 @@ static int aoc_probe(struct platform_device *pdev)
 	/* Loaded as a module after the rootfs is up, so a plain synchronous
 	 * request is fine and reports the authentication result inline.
 	 */
-	ret = request_firmware(&fw, AOC_FIRMWARE_NAME, dev);
+	of_property_read_string(dev->of_node, "firmware-name", &fw_name);
+	ret = request_firmware(&fw, fw_name, dev);
 	if (ret) {
-		dev_err(dev, "cannot load %s: %d\n", AOC_FIRMWARE_NAME, ret);
+		dev_err(dev, "cannot load %s: %d\n", fw_name, ret);
 		goto err_put_gsa;
 	}
-	dev_info(dev, "loaded %s (%zu bytes)\n", AOC_FIRMWARE_NAME, fw->size);
+	dev_info(dev, "loaded %s (%zu bytes)\n", fw_name, fw->size);
 
 	/* Ask the power controller to keep the AOC on before we start it. */
 	aoc_request_on(aoc);
