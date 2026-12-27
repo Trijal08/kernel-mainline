@@ -1,22 +1,24 @@
 # SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 %YAML 1.2
 ---
-$id: http://devicetree.org/schemas/regulator/samsung,s5400-pmu.yaml#
+$id: http://devicetree.org/schemas/regulator/samsung,s5300-pmu.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Samsung Exynos Modem 5400 power management
+title: Samsung Exynos Modem 5300 and 5400 power management
 
 maintainers:
   - Trijal Saha <trijalsaha2012@gmail.com>
 
 description:
-  The Exynos Modem 5400 is a PCIe endpoint that has a PMIC and a clock buffer of
-  its own. This node represents the signals and the supply that turn the modem
-  on and reset it.
+  The Exynos Modems 5300 and 5400 are PCIe endpoints that have a PMIC and a
+  clock buffer of their own. This node represents the signals and the supply
+  that turn the modem on and reset it.
 
 properties:
   compatible:
-    const: samsung,s5400-pmu
+    enum:
+      - samsung,s5300-pmu
+      - samsung,s5400-pmu
 
   vsys-supply:
     description: Supply of the modem's PMIC
