@@ -2,7 +2,8 @@
 /*
  * Samsung Exynos Modem 5300 and 5400 power sequencing driver
  *
- * Copyright (C) 2026 Trijal Saha
+ * Copyright (C) 2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  */
 
 #include <linux/delay.h>
@@ -27,6 +28,13 @@
 #define PMIC_OFF_MS		50
 #define POWER_ON_STEP_US	(10 * USEC_PER_MSEC)
 #define BOOT_ROM_MS		200
+#define WARM_RESET_STEP_US	(5 * USEC_PER_MSEC)
+#define WARM_RESET_MS		20
+
+/* Resets of the controller, see the binding */
+#define PWRSEQ_S5300_RESET_POWER	0
+#define PWRSEQ_S5300_RESET_DUMP		1
+#define PWRSEQ_S5300_NUM_RESETS		2
 
 struct pwrseq_s5300_pdata {
 	const struct reg_sequence *clkbuf_on_seq;
@@ -35,7 +43,6 @@ struct pwrseq_s5300_pdata {
 
 struct pwrseq_s5300_ctx {
 	const struct pwrseq_s5300_pdata *pdata;
-	struct pwrseq_device *pwrseq;
 	struct reset_controller_dev rcdev;
 	struct device_node *of_node;
 	struct regulator *vsys;
@@ -48,9 +55,16 @@ struct pwrseq_s5300_ctx {
 	bool powered;
 };
 
+static bool pwrseq_s5300_precious(struct device *dev, unsigned int reg)
+{
+	/* The modem owns the bus once it leaves reset. */
+	return true;
+}
+
 static const struct regmap_config pwrseq_s5300_regmap_config = {
 	.reg_bits = 16,
 	.val_bits = 8,
+	.precious_reg = pwrseq_s5300_precious,
 	.max_register = 0x29a,
 };
 
@@ -99,6 +113,7 @@ static int pwrseq_s5300_clkbuf_write(struct regmap *clkbuf,
  * reset. The modem may work even if this fails, so go on in that case.
  */
 static void pwrseq_s5300_clkbuf_write_seq(struct pwrseq_s5300_ctx *ctx,
+					  const char *phase,
 					  const struct reg_sequence *seq,
 					  size_t num_regs)
 {
@@ -109,45 +124,100 @@ static void pwrseq_s5300_clkbuf_write_seq(struct pwrseq_s5300_ctx *ctx,
 		ret = pwrseq_s5300_clkbuf_write(ctx->clkbuf, &seq[i]);
 		if (ret)
 			dev_warn(regmap_get_device(ctx->clkbuf),
-				 "Failed to write register %#x: %d\n",
-				 seq[i].reg, ret);
+				 "Failed to set register %#x during %s: %d\n",
+				 seq[i].reg, phase, ret);
 
 		fsleep(seq[i].delay_us);
 	}
 }
 
-static void pwrseq_s5300_power_off(struct pwrseq_s5300_ctx *ctx)
+static int pwrseq_s5300_power_off(struct pwrseq_s5300_ctx *ctx)
 {
-	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-	gpiod_set_value_cansleep(ctx->warm_reset_gpio, 1);
-	gpiod_set_value_cansleep(ctx->power_gpio, 0);
+	int ret, err;
+
+	ret = gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+	err = gpiod_set_value_cansleep(ctx->warm_reset_gpio, 1);
+	ret = ret ?: err;
+	err = gpiod_set_value_cansleep(ctx->power_gpio, 0);
+	ret = ret ?: err;
 	msleep(MODEM_OFF_MS);
-	gpiod_set_value_cansleep(ctx->pmic_reset_gpio, 0);
+	err = gpiod_set_value_cansleep(ctx->pmic_reset_gpio, 0);
 	msleep(PMIC_OFF_MS);
-	ctx->powered = false;
+	if (!ret && !err)
+		ctx->powered = false;
+
+	return ret ?: err;
 }
 
-/* Off and on, as the modem may still be running from before a reboot */
-static void pwrseq_s5300_power_cycle(struct pwrseq_s5300_ctx *ctx)
+static int pwrseq_s5300_power_cycle(struct pwrseq_s5300_ctx *ctx)
 {
 	const struct pwrseq_s5300_pdata *pdata = ctx->pdata;
+	int ret;
 
-	pwrseq_s5300_power_off(ctx);
+	ret = pwrseq_s5300_power_off(ctx);
+	if (ret)
+		return ret;
+	ret = gpiod_set_value_cansleep(ctx->dump_gpio, 0);
+	if (ret)
+		return ret;
 
-	gpiod_set_value_cansleep(ctx->pmic_reset_gpio, 1);
+	ret = gpiod_set_value_cansleep(ctx->pmic_reset_gpio, 1);
+	if (ret)
+		goto power_off;
 	fsleep(POWER_ON_STEP_US);
-	gpiod_set_value_cansleep(ctx->power_gpio, 1);
+	ret = gpiod_set_value_cansleep(ctx->power_gpio, 1);
+	if (ret)
+		goto power_off;
 	fsleep(POWER_ON_STEP_US);
-	pwrseq_s5300_clkbuf_write_seq(ctx, pdata->clkbuf_on_seq,
+	pwrseq_s5300_clkbuf_write_seq(ctx, "power up", pdata->clkbuf_on_seq,
 				      pdata->clkbuf_on_num_regs);
 	fsleep(CLKBUF_SETTLE_US);
-	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+	ret = gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+	if (ret)
+		goto power_off;
 	fsleep(POWER_ON_STEP_US);
-	gpiod_set_value_cansleep(ctx->warm_reset_gpio, 0);
+	ret = gpiod_set_value_cansleep(ctx->warm_reset_gpio, 0);
+	if (ret)
+		goto power_off;
 	ctx->powered = true;
-
-	/* The boot ROM needs this long to bring its PCIe link up */
 	msleep(BOOT_ROM_MS);
+
+	return 0;
+
+power_off:
+	pwrseq_s5300_power_off(ctx);
+	return ret;
+}
+
+/* The memory survives this, so the bootloader can tell why the modem crashed */
+static int pwrseq_s5300_dump_reset(struct pwrseq_s5300_ctx *ctx)
+{
+	int ret;
+
+	ret = gpiod_set_value_cansleep(ctx->dump_gpio, 1);
+	if (ret)
+		return ret;
+	ret = gpiod_set_value_cansleep(ctx->pmic_reset_gpio, 1);
+	if (ret)
+		return ret;
+	fsleep(WARM_RESET_STEP_US);
+
+	ret = gpiod_set_value_cansleep(ctx->warm_reset_gpio, 1);
+	if (ret)
+		return ret;
+	msleep(WARM_RESET_MS);
+
+	ret = gpiod_set_value_cansleep(ctx->pmic_reset_gpio, 0);
+	if (ret)
+		return ret;
+	fsleep(WARM_RESET_STEP_US);
+
+	ret = gpiod_set_value_cansleep(ctx->warm_reset_gpio, 0);
+	if (ret)
+		return ret;
+	msleep(BOOT_ROM_MS);
+
+	return 0;
 }
 
 static int pwrseq_s5300_vsys_enable(struct pwrseq_device *pwrseq)
@@ -177,16 +247,12 @@ static const struct pwrseq_unit_data *pwrseq_s5300_unit_deps[] = {
 
 static int pwrseq_s5300_pcie_enable(struct pwrseq_device *pwrseq)
 {
-	pwrseq_s5300_power_cycle(pwrseq_device_get_drvdata(pwrseq));
-
-	return 0;
+	return pwrseq_s5300_power_cycle(pwrseq_device_get_drvdata(pwrseq));
 }
 
 static int pwrseq_s5300_pcie_disable(struct pwrseq_device *pwrseq)
 {
-	pwrseq_s5300_power_off(pwrseq_device_get_drvdata(pwrseq));
-
-	return 0;
+	return pwrseq_s5300_power_off(pwrseq_device_get_drvdata(pwrseq));
 }
 
 static const struct pwrseq_unit_data pwrseq_s5300_pcie_unit_data = {
@@ -221,16 +287,12 @@ static int pwrseq_s5300_match(struct pwrseq_device *pwrseq, struct device *dev)
 static int pwrseq_s5300_reset(struct reset_controller_dev *rcdev,
 			      unsigned long id)
 {
-	pwrseq_s5300_power_cycle(container_of(rcdev, struct pwrseq_s5300_ctx,
-					      rcdev));
+	struct pwrseq_s5300_ctx *ctx = container_of(rcdev, struct pwrseq_s5300_ctx, rcdev);
 
-	return 0;
-}
+	if (id == PWRSEQ_S5300_RESET_DUMP)
+		return pwrseq_s5300_dump_reset(ctx);
 
-static int pwrseq_s5300_reset_xlate(struct reset_controller_dev *rcdev,
-				    const struct of_phandle_args *reset_spec)
-{
-	return 0;
+	return pwrseq_s5300_power_cycle(ctx);
 }
 
 static const struct reset_control_ops pwrseq_s5300_reset_ops = {
@@ -297,7 +359,8 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct pwrseq_s5300_ctx *ctx;
-	struct pwrseq_config config;
+	struct pwrseq_config config = { };
+	struct pwrseq_device *pwrseq;
 	int ret;
 
 	ctx = devm_kzalloc_obj(dev, *ctx);
@@ -340,7 +403,7 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	/* Never used, but the modem crashes while it boots if this floats */
+	/* The modem crashes while it boots if this floats */
 	ret = pwrseq_s5300_get_gpio(dev, "dump", GPIOD_OUT_LOW,
 				    &ctx->dump_gpio);
 	if (ret)
@@ -350,15 +413,12 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 	ctx->rcdev.owner = THIS_MODULE;
 	ctx->rcdev.dev = dev;
 	ctx->rcdev.of_node = dev->of_node;
-	ctx->rcdev.of_xlate = pwrseq_s5300_reset_xlate;
-	ctx->rcdev.nr_resets = 1;
+	ctx->rcdev.nr_resets = PWRSEQ_S5300_NUM_RESETS;
 
 	ret = devm_reset_controller_register(dev, &ctx->rcdev);
 	if (ret)
 		return dev_err_probe(dev, ret,
 				     "Failed to register the reset\n");
-
-	memset(&config, 0, sizeof(config));
 
 	config.parent = dev;
 	config.owner = THIS_MODULE;
@@ -366,9 +426,9 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 	config.match = pwrseq_s5300_match;
 	config.targets = pwrseq_s5300_targets;
 
-	ctx->pwrseq = devm_pwrseq_device_register(dev, &config);
-	if (IS_ERR(ctx->pwrseq))
-		return dev_err_probe(dev, PTR_ERR(ctx->pwrseq),
+	pwrseq = devm_pwrseq_device_register(dev, &config);
+	if (IS_ERR(pwrseq))
+		return dev_err_probe(dev, PTR_ERR(pwrseq),
 				     "Failed to register power sequencer\n");
 
 	platform_set_drvdata(pdev, ctx);
@@ -384,11 +444,15 @@ static void pwrseq_s5300_shutdown(struct platform_device *pdev)
 	if (!ctx->powered)
 		return;
 
-	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-	msleep(CLKBUF_RESET_MS);
-	pwrseq_s5300_clkbuf_write_seq(ctx, seq,
-				      ARRAY_SIZE(pwrseq_s5300_clkbuf_off_seq));
-	pwrseq_s5300_power_off(ctx);
+	if (!gpiod_set_value_cansleep(ctx->reset_gpio, 1)) {
+		msleep(CLKBUF_RESET_MS);
+		pwrseq_s5300_clkbuf_write_seq(ctx, "shutdown", seq,
+					      ARRAY_SIZE(pwrseq_s5300_clkbuf_off_seq));
+	} else {
+		dev_warn(&pdev->dev, "Failed to assert reset\n");
+	}
+	if (pwrseq_s5300_power_off(ctx))
+		dev_warn(&pdev->dev, "Failed to power off\n");
 }
 
 static const struct of_device_id pwrseq_s5300_of_match[] = {
@@ -409,5 +473,6 @@ static struct platform_driver pwrseq_s5300_driver = {
 module_platform_driver(pwrseq_s5300_driver);
 
 MODULE_AUTHOR("Trijal Saha <trijalsaha2012@gmail.com>");
+MODULE_AUTHOR("Luka Gejak <luka.gejak@linux.dev>");
 MODULE_DESCRIPTION("Samsung Exynos Modem power sequencing driver");
 MODULE_LICENSE("GPL");

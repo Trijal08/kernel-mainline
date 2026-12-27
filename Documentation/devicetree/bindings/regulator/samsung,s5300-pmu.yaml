@@ -49,8 +49,10 @@ properties:
     description: The buffer of the modem's reference clock
 
   "#reset-cells":
-    const: 0
-    description: Power cycles the modem
+    const: 1
+    description: |
+      0: power cycles the modem
+      1: warm reset with AP2CP_DUMP_NOTI, which keeps the memory of the modem
 
   port:
     $ref: /schemas/graph.yaml#/properties/port
@@ -76,7 +78,7 @@ examples:
 
     modem-pmu {
         compatible = "samsung,s5400-pmu";
-        #reset-cells = <0>;
+        #reset-cells = <1>;
         vsys-supply = <&vsys>;
         enable-gpios = <&gpp12 2 GPIO_ACTIVE_HIGH>;
         reset-gpios = <&gpp12 3 GPIO_ACTIVE_LOW>;
