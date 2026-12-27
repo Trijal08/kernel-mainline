@@ -357,6 +357,10 @@ static int kepler_write_raw(struct gnss_device *gdev,
 	void *rx;
 	int ret;
 
+	/* The receiver goes off with the modem, and boots when it is opened */
+	if (reset_control_status(kp->reset) > 0)
+		return -EIO;
+
 	len = round_up(count, KEPLER_FRAME_ALIGN);
 
 	tx = kzalloc(len, GFP_KERNEL);
