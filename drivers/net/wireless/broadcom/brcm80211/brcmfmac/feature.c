@@ -339,6 +339,13 @@ int brcmf_feat_attach(struct brcmf_pub *drvr)
 
 	brcmf_feat_firmware_capabilities(ifp);
 
+	/* The BCM4383 lists SAE as a capability, but leaves the authentication
+	 * to the host.
+	 */
+	if (drvr->bus_if->chip == BRCM_CC_4383_CHIP_ID)
+		drvr->feat_flags |= BIT(BRCMF_FEAT_SAE_EXT) |
+				    BIT(BRCMF_FEAT_PMKDB);
+
 	/* Newer firmware doesn't list the monitor format as a capability, but
 	 * tells it when asked.
 	 */
@@ -450,6 +457,7 @@ bool brcmf_feat_is_enabled(struct brcmf_if *ifp, enum brcmf_feat_id id)
 {
 	return (ifp->drvr->feat_flags & BIT(id));
 }
+BRCMF_EXPORT_SYMBOL_GPL(brcmf_feat_is_enabled);
 
 bool brcmf_feat_is_quirk_enabled(struct brcmf_if *ifp,
 				 enum brcmf_feat_quirk quirk)

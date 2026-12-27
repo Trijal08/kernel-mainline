@@ -357,6 +357,7 @@ enum nl80211_band brcmf_chan_band_to_nl80211(u8 band)
 		return NL80211_BAND_5GHZ;
 	}
 }
+BRCMF_EXPORT_SYMBOL_GPL(brcmf_chan_band_to_nl80211);
 
 /* NULL if cfg80211 doesn't know the channel */
 static struct ieee80211_channel *
@@ -1872,7 +1873,8 @@ static s32 brcmf_set_wpa_version(struct net_device *ndev,
 	if (sme->crypto.wpa_versions & NL80211_WPA_VERSION_1) {
 		val = WPA_AUTH_PSK | WPA_AUTH_UNSPECIFIED;
 	} else if (sme->crypto.wpa_versions & NL80211_WPA_VERSION_2) {
-		if (drvr->bus_if->fwvid == BRCMF_FWVENDOR_CYW &&
+		if ((drvr->bus_if->fwvid == BRCMF_FWVENDOR_CYW ||
+		     brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE_EXT)) &&
 		    sme->crypto.akm_suites[0] == WLAN_AKM_SUITE_SAE)
 			val = WPA3_AUTH_SAE_PSK;
 		else
@@ -4919,15 +4921,22 @@ static s32
 brcmf_pmksa_v3_op(struct brcmf_if *ifp, struct cfg80211_pmksa *pmksa,
 		  bool alive)
 {
-	struct brcmf_pmk_op_v3_le *pmk_op;
+	bool pmkdb = brcmf_feat_is_enabled(ifp, BRCMF_FEAT_PMKDB);
 	int length = offsetof(struct brcmf_pmk_op_v3_le, pmk);
+	struct brcmf_pmk_op_v3_le *pmk_op;
 	int ret;
+
+	if (pmkdb && pmksa && pmksa->pmk_len > WLAN_PMK_LEN_SUITE_B_192)
+		return -EINVAL;
 
 	pmk_op = kzalloc_obj(*pmk_op);
 	if (!pmk_op)
 		return -ENOMEM;
 
 	pmk_op->version = cpu_to_le16(BRCMF_PMKSA_VER_3);
+	if (pmkdb)
+		pmk_op->flag = cpu_to_le16(alive ? BRCMF_PMKDB_SET :
+						   BRCMF_PMKDB_CLEAR);
 
 	if (!pmksa) {
 		/* Flush operation, operate on entire list */
@@ -4942,6 +4951,10 @@ brcmf_pmksa_v3_op(struct brcmf_if *ifp, struct cfg80211_pmksa *pmksa,
 			memcpy(pmk_op->pmk[0].pmkid, pmksa->pmkid, WLAN_PMKID_LEN);
 			pmk_op->pmk[0].pmkid_len = WLAN_PMKID_LEN;
 		}
+		if (pmkdb && pmksa->pmk && pmksa->pmk_len) {
+			memcpy(pmk_op->pmk[0].pmk, pmksa->pmk, pmksa->pmk_len);
+			pmk_op->pmk[0].pmk_len = pmksa->pmk_len;
+		}
 		if (pmksa->ssid && pmksa->ssid_len) {
 			memcpy(pmk_op->pmk[0].ssid.SSID, pmksa->ssid, pmksa->ssid_len);
 			pmk_op->pmk[0].ssid.SSID_len = pmksa->ssid_len;
@@ -4951,8 +4964,12 @@ brcmf_pmksa_v3_op(struct brcmf_if *ifp, struct cfg80211_pmksa *pmksa,
 
 	pmk_op->length = cpu_to_le16(length);
 
-	ret = brcmf_fil_iovar_data_set(ifp, "pmkid_info", pmk_op, sizeof(*pmk_op));
-	kfree(pmk_op);
+	if (pmkdb)
+		ret = brcmf_fil_iovar_data_set(ifp, "pmkdb", pmk_op, length);
+	else
+		ret = brcmf_fil_iovar_data_set(ifp, "pmkid_info", pmk_op,
+					       sizeof(*pmk_op));
+	kfree_sensitive(pmk_op);
 	return ret;
 }
 
@@ -9229,7 +9246,8 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 				      NL80211_EXT_FEATURE_4WAY_HANDSHAKE_STA_PSK);
 		wiphy_ext_feature_set(wiphy,
 				      NL80211_EXT_FEATURE_4WAY_HANDSHAKE_STA_1X);
-		if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE))
+		if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE) &&
+		    !brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE_EXT))
 			wiphy_ext_feature_set(wiphy,
 					      NL80211_EXT_FEATURE_SAE_OFFLOAD);
 	}
