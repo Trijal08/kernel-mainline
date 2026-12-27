@@ -239,9 +239,22 @@ static int s5xxx_gnss_rcdev_deassert(struct reset_controller_dev *rcdev,
 					    gnss_rcdev), false);
 }
 
+/* The receiver is in reset until the modem has booted it */
+static int s5xxx_gnss_rcdev_status(struct reset_controller_dev *rcdev,
+				   unsigned long id)
+{
+	struct s5xxx_modem *sm = container_of(rcdev, struct s5xxx_modem,
+					      gnss_rcdev);
+
+	guard(mutex)(&sm->gnss_lock);
+
+	return !sm->gnss_booted;
+}
+
 static const struct reset_control_ops s5xxx_gnss_reset_ops = {
 	.reset = s5xxx_gnss_rcdev_reset,
 	.deassert = s5xxx_gnss_rcdev_deassert,
+	.status = s5xxx_gnss_rcdev_status,
 };
 
 static int s5xxx_gnss_rcdev_xlate(struct reset_controller_dev *rcdev,
