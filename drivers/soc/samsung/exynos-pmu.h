@@ -20,6 +20,9 @@ struct exynos_pmu_conf {
 	u8 val[NUM_SYS_POWERDOWN];
 };
 
+/* The number of wakeup interrupt enable registers */
+#define GS301_WAKEUP_MASKS	2
+
 /**
  * struct exynos_pmu_data - of_device_id (match) data
  *
@@ -37,6 +40,10 @@ struct exynos_pmu_conf {
  *                   all, with the cluster and system states asking for more
  *                   than the core (and system idle needing the wakeup mask
  *                   armed), because plain PSCI alone leaves the cores clocked.
+ * @pmu_cpu_cluster: The cluster of every CPU, for @pmu_cpu_inform_hints.
+ * @pmu_num_cpus: The number of entries in @pmu_cpu_cluster.
+ * @pmu_sleep_wakeup_mask: The wakeup interrupts that are enabled for SYS_SLEEP,
+ *                         for @pmu_cpu_inform_hints.
  * @pmu_init: Optional init function.
  * @powerdown_conf: Optional callback before entering target system states:
  *                  SYS_AFTR, SYS_LPA, SYS_SLEEP. This will be invoked before
@@ -56,6 +63,9 @@ struct exynos_pmu_data {
 	bool pmu_secure;
 	bool pmu_cpuhp;
 	bool pmu_cpu_inform_hints;
+	const u8 *pmu_cpu_cluster;
+	unsigned int pmu_num_cpus;
+	u32 pmu_sleep_wakeup_mask[GS301_WAKEUP_MASKS];
 
 	void (*pmu_init)(void);
 	void (*powerdown_conf)(enum sys_powerdown);
