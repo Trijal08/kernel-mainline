@@ -53,6 +53,8 @@
 /* A modem 5400 crashed when it was suspended 3 seconds after its boot */
 #define POST_BOOT_SUSPEND_DELAY_MS	(30 * MSEC_PER_SEC)
 
+#define RESET_TRIES		5
+
 #define DOORBELL_TRIES		10
 #define DOORBELL_DELAY_US	100
 
@@ -184,10 +186,14 @@ int s5xxx_link_renew(struct s5xxx_modem *sm)
 	return s5xxx_ring_doorbell(sm, S5XXX_DB_LINK_ACK);
 }
 
-/* Resume first since the boot ROM only tolerates one link reset. */
+/*
+ * Resume first since the boot ROM only tolerates one link reset. If it misses
+ * the link, it needs another reset itself.
+ */
 int s5xxx_reset(struct s5xxx_modem *sm)
 {
 	int ret;
+	int i;
 
 	/* A crashed modem only answers after the reset, but looks at this then */
 	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED) {
@@ -200,16 +206,25 @@ int s5xxx_reset(struct s5xxx_modem *sm)
 			return ret;
 	}
 
-	ret = reset_control_reset(sm->modem_reset);
-	if (ret)
-		return ret;
+	for (i = 0; i < RESET_TRIES; i++) {
+		ret = reset_control_reset(sm->modem_reset);
+		if (ret)
+			return ret;
 
-	/* The boot ROM reads the memory as soon as it has the link */
-	ret = s5xxx_load_config(sm);
-	if (ret)
-		return ret;
+		/* The boot ROM reads the memory as soon as it has the link */
+		ret = s5xxx_load_config(sm);
+		if (ret)
+			return ret;
 
-	return sm->link_ref ? s5xxx_link_reset(sm) : s5xxx_link_get(sm);
+		if (sm->link_ref)
+			ret = s5xxx_link_reset(sm);
+		else
+			ret = s5xxx_link_get(sm);
+		if (!ret)
+			break;
+	}
+
+	return ret;
 }
 
 /*
