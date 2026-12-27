@@ -10,10 +10,9 @@ maintainers:
   - Trijal Saha <trijalsaha2012@gmail.com>
 
 description:
-  The Samsung "KEPLER" GNSS receiver is the navigation companion of the Exynos
-  CP (baseband) on Google Tensor SoCs. Its firmware is staged into CP shared
-  memory and booted by the modem; the runtime host link is a dedicated SPI bus
-  with a two-wire ready handshake.
+  This GNSS receiver is in the package of the Samsung Exynos Modem 5400. The
+  host uses it over SPI, with one GPIO in each direction for a handshake. The
+  modem loads its firmware.
 
 allOf:
   - $ref: gnss-common.yaml#
@@ -29,14 +28,13 @@ properties:
   gnss2ap-gpios:
     maxItems: 1
     description:
-      Receiver-to-host line. Driven high while the receiver has data to move
-      or, during a host-initiated write, once it is ready to accept the
-      transfer. This line is also the interrupt source.
+      Output of the receiver, which is high while it has data for the host or
+      is ready for data from it. This is also the interrupt.
 
   ap2gnss-gpios:
     maxItems: 1
     description:
-      Host-to-receiver line, asserted by the host to signal that it is ready.
+      Input of the receiver, which is high while the host is ready.
 
   resets:
     maxItems: 1
@@ -74,6 +72,9 @@ examples:
             spi-max-frequency = <3125000>;
             gnss2ap-gpios = <&gpa5 4 GPIO_ACTIVE_HIGH>;
             ap2gnss-gpios = <&gpp2 3 GPIO_ACTIVE_HIGH>;
+            core-supply = <&ldo9>;
+            rf-supply = <&ldo10>;
+            aux-supply = <&ldo11>;
             resets = <&modem>;
         };
     };
