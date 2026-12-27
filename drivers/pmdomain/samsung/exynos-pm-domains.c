@@ -375,6 +375,9 @@ static const struct of_device_id exynos_pm_domain_of_match[] = {
 		.compatible = "samsung,exynos5433-pd",
 		.data = &exynos5433_cfg,
 	}, {
+		.compatible = "google,gs301-pd",
+		.data = &gs401_cfg,
+	}, {
 		.compatible = "google,gs401-pd",
 		.data = &gs401_cfg,
 	},
