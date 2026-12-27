@@ -40,6 +40,10 @@
 #define DL_FINISH		0xa400
 #define DL_CMD(cmd, num)	((cmd) | ((num) << 4))
 
+/* Replies of the bootloader */
+#define DL_REPLY(cmd)		((cmd) + 0x2000)
+#define DL_VERIFY_REPLY		0xc300
+
 #define DL_CHUNK_SIZE		0xc000
 
 #define TOC_MAX_SIZE		SZ_4K
@@ -313,6 +317,7 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 	};
 	__le32 start = cpu_to_le32(DL_CMD(DL_SECTION_START, num));
 	__le32 end = cpu_to_le32(DL_CMD(DL_SECTION_END, num));
+	u32 data_cmd = DL_CMD(DL_SECTION_DATA, num);
 	u32 size = le32_to_cpu(entry->size);
 	size_t base = 0;
 	u32 offset;
@@ -330,6 +335,7 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 		return -EOVERFLOW;
 
 	ret = s5xxx_ring_send_boot(ring, &sm->boot_seq, &start, sizeof(start),
+				   DL_REPLY(DL_CMD(DL_SECTION_START, num)),
 				   false);
 	if (ret)
 		return ret;
@@ -337,7 +343,7 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 	for (offset = 0; offset < size; offset += len) {
 		len = min_t(u32, size - offset, DL_CHUNK_SIZE);
 
-		chunk->cmd = cpu_to_le16(DL_CMD(DL_SECTION_DATA, num));
+		chunk->cmd = cpu_to_le16(data_cmd);
 		chunk->len = cpu_to_le16(len + sizeof(chunk->total) +
 					 sizeof(chunk->offset));
 		chunk->total = cpu_to_le32(size);
@@ -349,19 +355,22 @@ static int s5xxx_load_section(struct s5xxx_modem *sm, unsigned int num,
 
 		ret = s5xxx_ring_send_boot(ring, &sm->boot_seq, chunk,
 					   struct_size(chunk, data, len),
-					   false);
+					   DL_REPLY(data_cmd), false);
 		if (ret)
 			return ret;
 	}
 
 	if (section->verify) {
 		ret = s5xxx_ring_send_boot(ring, &sm->boot_seq, &cmd_verify,
-					   sizeof(cmd_verify), false);
+					   sizeof(cmd_verify),
+					   DL_CMD(DL_VERIFY_REPLY, num),
+					   false);
 		if (ret)
 			return ret;
 	}
 
 	return s5xxx_ring_send_boot(ring, &sm->boot_seq, &end, sizeof(end),
+				    DL_REPLY(DL_CMD(DL_SECTION_END, num)),
 				    false);
 }
 
@@ -388,7 +397,7 @@ static int s5xxx_load_firmware(struct s5xxx_modem *sm,
 	}
 
 	return s5xxx_ring_send_boot(ring, &sm->boot_seq, &finish,
-				    sizeof(finish), true);
+				    sizeof(finish), DL_REPLY(DL_FINISH), true);
 }
 
 /* Boot a modem that has been reset, up to the command PHONE_START */

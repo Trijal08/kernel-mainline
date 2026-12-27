@@ -207,13 +207,19 @@ int s5xxx_ring_send(struct s5xxx_ring *ring, u8 ch, u8 *seq, u16 cfg,
 	return ret;
 }
 
+/* The bootloader answers each frame with @reply, or with an error */
 int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
-			 u32 len, bool doorbell)
+			 u32 len, u32 reply, bool doorbell)
 {
 	u32 tail = s5xxx_ring_read_ptr(ring, RX_HEAD);
+	struct s5xxx_frame_hdr hdr;
+	__le32 val;
 	u32 head;
+	u32 pos;
 	int ret;
 
+	if (tail >= ring->conf->rx_size)
+		return -EIO;
 	s5xxx_ring_write_ptr(ring, RX_TAIL, tail);
 
 	mutex_lock(&ring->tx_lock);
@@ -234,6 +240,17 @@ int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 				BOOT_ACK_TIMEOUT_US, false, ring, RX_HEAD);
 	if (ret)
 		return ret;
+
+	/* Read the data after the pointer */
+	rmb();
+	pos = s5xxx_ring_copy_from(ring, tail, &hdr, sizeof(hdr));
+	s5xxx_ring_copy_from(ring, pos, &val, sizeof(val));
+	if (le16_to_cpu(hdr.sync) != S5XXX_FRAME_SYNC ||
+	    hdr.ch != S5XXX_CH_BOOT || le32_to_cpu(val) != reply) {
+		dev_err(ring->sm->dev, "bootloader sent %#x instead of %#x\n",
+			le32_to_cpu(val), reply);
+		return -EPROTO;
+	}
 	s5xxx_ring_write_ptr(ring, RX_TAIL, head);
 
 	return 0;

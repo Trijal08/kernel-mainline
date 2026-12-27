@@ -431,7 +431,7 @@ u32 s5xxx_ring_space(u32 size, u32 head, u32 tail);
 int s5xxx_ring_send(struct s5xxx_ring *ring, u8 ch, u8 *seq, u16 cfg,
 		    const void *data, u32 len);
 int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
-			 u32 len, bool doorbell);
+			 u32 len, u32 reply, bool doorbell);
 int s5xxx_ring_queue(struct s5xxx_ring *ring, struct s5xxx_port *port,
 		     struct sk_buff *skb);
 bool s5xxx_ring_pending(struct s5xxx_ring *ring);
