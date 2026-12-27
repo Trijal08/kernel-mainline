@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Haptics for the caimito boards -- caiman, komodo and tokay -- which all
- * carry one Cirrus Logic CS40L26A driving the LRA, wired identically.
+ * Haptics for the caimito boards -- caiman, komodo and tokay -- and tegu, which
+ * all carry one Cirrus Logic CS40L26A driving the LRA, wired identically.
  *
  * Copyright 2026 Trijal Saha - <trijalsaha2012@gmail.com>
  */
