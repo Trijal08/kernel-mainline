@@ -28,7 +28,7 @@ static DEFINE_IDA(gnss_minors);
 static dev_t gnss_first;
 
 /* FIFO size must be a power of two */
-#define GNSS_READ_FIFO_SIZE	32768
+#define GNSS_READ_FIFO_SIZE	4096
 #define GNSS_WRITE_BUF_SIZE	1024
 
 #define to_gnss_device(d) container_of((d), struct gnss_device, dev)
@@ -220,7 +220,8 @@ static void gnss_device_release(struct device *dev)
 	kfree(gdev);
 }
 
-struct gnss_device *gnss_allocate_device(struct device *parent)
+struct gnss_device *gnss_allocate_device_with_fifo(struct device *parent,
+						   unsigned int size)
 {
 	struct gnss_device *gdev;
 	struct device *dev;
@@ -253,7 +254,7 @@ struct gnss_device *gnss_allocate_device(struct device *parent)
 	mutex_init(&gdev->write_mutex);
 	init_waitqueue_head(&gdev->read_queue);
 
-	ret = kfifo_alloc(&gdev->read_fifo, GNSS_READ_FIFO_SIZE, GFP_KERNEL);
+	ret = kfifo_alloc(&gdev->read_fifo, size, GFP_KERNEL);
 	if (ret)
 		goto err_put_device;
 
@@ -270,6 +271,12 @@ err_put_device:
 	put_device(dev);
 
 	return NULL;
+}
+EXPORT_SYMBOL_GPL(gnss_allocate_device_with_fifo);
+
+struct gnss_device *gnss_allocate_device(struct device *parent)
+{
+	return gnss_allocate_device_with_fifo(parent, GNSS_READ_FIFO_SIZE);
 }
 EXPORT_SYMBOL_GPL(gnss_allocate_device);
 
@@ -334,6 +341,7 @@ static const char * const gnss_type_names[GNSS_TYPE_COUNT] = {
 	[GNSS_TYPE_SIRF]	= "SiRF",
 	[GNSS_TYPE_UBX]		= "UBX",
 	[GNSS_TYPE_MTK]		= "MTK",
+	[GNSS_TYPE_KEPLER]	= "KEPLER",
 };
 
 static const char *gnss_type_name(const struct gnss_device *gdev)

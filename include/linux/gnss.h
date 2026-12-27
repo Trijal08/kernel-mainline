@@ -23,6 +23,7 @@ enum gnss_type {
 	GNSS_TYPE_SIRF,
 	GNSS_TYPE_UBX,
 	GNSS_TYPE_MTK,
+	GNSS_TYPE_KEPLER,
 
 	GNSS_TYPE_COUNT
 };
@@ -55,6 +56,8 @@ struct gnss_device {
 	char *write_buf;
 };
 
+struct gnss_device *gnss_allocate_device_with_fifo(struct device *parent,
+						   unsigned int size);
 struct gnss_device *gnss_allocate_device(struct device *parent);
 void gnss_put_device(struct gnss_device *gdev);
 int gnss_register_device(struct gnss_device *gdev);

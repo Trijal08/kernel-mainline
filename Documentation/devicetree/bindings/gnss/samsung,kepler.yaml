@@ -8,6 +8,7 @@ title: Samsung KEPLER GNSS receiver
 
 maintainers:
   - Trijal Saha <trijalsaha2012@gmail.com>
+  - Luka Gejak <luka.gejak@linux.dev>
 
 description:
   This GNSS receiver is in the package of the Samsung Exynos Modem 5400. The
@@ -55,6 +56,7 @@ required:
   - reg
   - gnss2ap-gpios
   - ap2gnss-gpios
+  - resets
 
 unevaluatedProperties: false
 
