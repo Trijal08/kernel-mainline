@@ -244,6 +244,7 @@ struct s5xxx_port_conf;
  * @opened:	whether user space has the port open
  * @backlog:	messages received while the port was not open
  * @rx_frags:	messages of which the last fragment is missing, by id
+ * @rx_left:	fragments that were left after the last one, by id
  */
 struct s5xxx_port {
 	struct s5xxx_modem *sm;
@@ -256,6 +257,7 @@ struct s5xxx_port {
 	bool opened;
 	unsigned int backlog;
 	struct sk_buff *rx_frags[S5XXX_FRAG_IDS];
+	u8 rx_left[S5XXX_FRAG_IDS];
 };
 
 struct s5xxx_link;

@@ -150,22 +150,32 @@ static const struct wwan_port_ops s5xxx_port_ops = {
 };
 
 /*
- * The first fragment has the number of the others. An error pointer drops the
+ * Each fragment has the number of those that follow. An error pointer drops the
  * rest of a message.
  */
 static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 					  struct sk_buff *skb)
 {
-	struct sk_buff **slot = &port->rx_frags[FIELD_GET(S5XXX_FRAME_ID, cfg)];
+	unsigned int left = FIELD_GET(S5XXX_FRAME_LEFT, cfg);
+	unsigned int id = FIELD_GET(S5XXX_FRAME_ID, cfg);
+	struct sk_buff **slot = &port->rx_frags[id];
 	bool last = cfg & S5XXX_FRAME_LAST;
 	struct sk_buff *msg = *slot;
+
+	/* Start over, or drop the rest if the start or a part is missing */
+	if (!msg || left + 1 != port->rx_left[id]) {
+		if (!IS_ERR(msg))
+			kfree_skb(msg);
+		msg = cfg & S5XXX_FRAME_FIRST ? NULL : ERR_PTR(-EPROTO);
+	}
+	port->rx_left[id] = left;
 
 	if (!skb) {
 		if (!IS_ERR(msg))
 			kfree_skb(msg);
 		msg = ERR_PTR(-ENOMEM);
 	} else if (!msg) {
-		msg = alloc_skb((FIELD_GET(S5XXX_FRAME_LEFT, cfg) + 1) *
+		msg = alloc_skb((left + 1) *
 				max_t(u32, skb->len, S5XXX_FRAG_SIZE),
 				GFP_KERNEL);
 		if (!msg)
