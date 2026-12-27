@@ -3,6 +3,7 @@
 dtb-$(CONFIG_ARCH_EXYNOS) += \
 	gs101-oriole.dtb \
 	gs101-raven.dtb \
+	zuma-shiba.dtb \
 	zumapro-tegu.dtb \
 	zumapro-tokay.dtb \
 	zumapro-caiman.dtb \
