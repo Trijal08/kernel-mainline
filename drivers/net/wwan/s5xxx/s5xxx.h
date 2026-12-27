@@ -320,6 +320,8 @@ struct s5xxx_link;
  * @gnss_pending:	still waiting for a timed out command
  * @gnss_restart:	restart the receiver after modem recovery
  * @gnss_reply:		reply received
+ * @gnss_cmd:		low byte of the last command, which the reply repeats
+ * @gnss_status:	status in that reply
  * @gnss_state:		state of the receiver in that reply
  */
 struct s5xxx_modem {
@@ -389,6 +391,8 @@ struct s5xxx_modem {
 	bool gnss_pending;
 	bool gnss_restart;
 	struct completion gnss_reply;
+	u8 gnss_cmd;
+	u8 gnss_status;
 	u8 gnss_state;
 };
 

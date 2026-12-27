@@ -30,7 +30,10 @@
 #define GNSS_CMD_LOAD		0x0e05
 #define GNSS_CMD_CONTROL	0x0e09
 
-/* Fourth byte of the reply to GNSS_CMD_INIT */
+/* A reply is the low byte of the command, a length, a status and data */
+#define GNSS_REPLY_MIN_SIZE	3
+
+/* First data byte of the reply to GNSS_CMD_INIT */
 #define GNSS_STATE_OFF		0
 #define GNSS_STATE_RUNNING	1
 #define GNSS_STATE_RESET	2
@@ -55,12 +58,20 @@ struct s5xxx_gnss_cmd {
 
 void s5xxx_gnss_rx(struct s5xxx_modem *sm, const struct sk_buff *skb)
 {
+	if (skb->len < GNSS_REPLY_MIN_SIZE ||
+	    skb->data[0] != READ_ONCE(sm->gnss_cmd)) {
+		dev_warn_ratelimited(sm->dev, "unexpected GNSS reply\n");
+		return;
+	}
+
+	sm->gnss_status = skb->data[2];
 	sm->gnss_state = skb->len > 3 ? skb->data[3] : U8_MAX;
 	complete(&sm->gnss_reply);
 }
 
 static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 {
+	const u8 *id = cmd;
 	int ret;
 
 	/* Drain a late reply before reusing the completion. */
@@ -74,6 +85,7 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 		return -ENODEV;
 
 	reinit_completion(&sm->gnss_reply);
+	WRITE_ONCE(sm->gnss_cmd, *id);
 	ret = s5xxx_ring_send(&sm->rings[S5XXX_RING_RAW], S5XXX_CH_GNSS_BOOT,
 			      &sm->gnss_seq, S5XXX_FRAME_SINGLE, cmd, len);
 	if (ret)
@@ -87,11 +99,30 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 	return 0;
 }
 
+/* Not for GNSS_CONTROL_START, whose status is 1 although the receiver starts */
+static int s5xxx_gnss_send_check(struct s5xxx_modem *sm, const void *cmd,
+				 u32 len)
+{
+	int ret;
+
+	ret = s5xxx_gnss_send(sm, cmd, len);
+	if (ret)
+		return ret;
+
+	if (sm->gnss_status) {
+		dev_err(sm->dev, "GNSS command %#x failed: %u\n",
+			sm->gnss_cmd, sm->gnss_status);
+		return -EIO;
+	}
+
+	return 0;
+}
+
 static int s5xxx_gnss_cmd(struct s5xxx_modem *sm, u16 cmd)
 {
 	__le16 msg = cpu_to_le16(cmd);
 
-	return s5xxx_gnss_send(sm, &msg, sizeof(msg));
+	return s5xxx_gnss_send_check(sm, &msg, sizeof(msg));
 }
 
 static int s5xxx_gnss_load(struct s5xxx_modem *sm, u32 addr, const void *data,
@@ -104,7 +135,7 @@ static int s5xxx_gnss_load(struct s5xxx_modem *sm, u32 addr, const void *data,
 
 	memcpy_toio(sm->ipc + S5XXX_IPC_GNSS, data, size);
 
-	return s5xxx_gnss_send(sm, &msg, sizeof(msg));
+	return s5xxx_gnss_send_check(sm, &msg, sizeof(msg));
 }
 
 static int s5xxx_gnss_control(struct s5xxx_modem *sm, u32 arg0, u32 arg1)
