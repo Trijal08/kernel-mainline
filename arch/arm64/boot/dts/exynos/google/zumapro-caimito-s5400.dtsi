@@ -10,25 +10,16 @@
 #include <dt-bindings/spmi/spmi.h>
 
 / {
-	/*
-	 * CP PMIC bit-banged SPMI bus (SCLK gpa3-2, SDATA gpa3-3): the CP PMIC
-	 * at SID 0 and the S5910 DCXO clock buffer at SID 5.
-	 */
+	/* The modem's PMIC is on this bus too, at address 0 */
 	spmi {
-		compatible = "google,bitbang-spmi-controller";
+		compatible = "spmi-gpio";
 		#address-cells = <2>;
 		#size-cells = <0>;
 		sclk-gpios = <&gpa3 2 GPIO_ACTIVE_HIGH>;
 		sdata-gpios = <&gpa3 3 GPIO_ACTIVE_HIGH>;
-		delay-us = <10>;
 
-		pmic@0 {
-			compatible = "google,cp-pmic-spmi";
-			reg = <0 SPMI_USID>;
-		};
-
-		cp_s5910: s5910@5 {
-			compatible = "google,s5910-spmi";
+		cp_s5910: clock-buffer@5 {
+			compatible = "samsung,s5910";
 			reg = <5 SPMI_USID>;
 		};
 	};
