@@ -8,9 +8,13 @@ title: SPMI bus on GPIOs
 
 maintainers:
   - Trijal Saha <trijalsaha2012@gmail.com>
+  - Luka Gejak <luka.gejak@linux.dev>
 
 description:
-  An SPMI bus with a single master, whose two lines are GPIOs.
+  An SPMI bus whose two lines are GPIOs of the host. The host does not check
+  whether another master uses the bus, so it needs exclusive access during a
+  transfer. If the bus is shared with a modem that uses it while it runs, only
+  use the bus while the modem is held in reset.
 
 properties:
   $nodename:
@@ -27,16 +31,23 @@ properties:
 
   sclk-gpios:
     maxItems: 1
-    description: The clock line of the bus
+    description: Bidirectional clock line, released between transfers
 
   sdata-gpios:
     maxItems: 1
-    description: The data line of the bus
+    description: Bidirectional data line, released between transfers
 
 patternProperties:
   "@[0-9a-f]$":
     type: object
-    description: An SPMI device, as described in spmi.yaml
+    properties:
+      reg:
+        items:
+          - items:
+              - maximum: 15
+              - const: 0
+    required:
+      - reg
 
 required:
   - compatible

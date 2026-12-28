@@ -40,6 +40,9 @@
 #define LINK_RETRY_MS		100
 #define LINK_MAX_ERRORS		10
 
+/* The modem usually asks for the link some milliseconds after the host */
+#define LINK_WAKE_TIMEOUT_MS	(5 * MSEC_PER_SEC)
+
 /* The modem samples @ap2cp_wakeup around a change of the link */
 #define WAKEUP_DELAY_US		(5 * USEC_PER_MSEC)
 
@@ -50,7 +53,10 @@
 /* The modem usually has something to say when user space prepares to sleep */
 #define SLEEP_TIMEOUT_US	(2 * USEC_PER_SEC)
 
-/* A modem 5400 crashed when it was suspended 3 seconds after its boot */
+/*
+ * A modem 5400 crashed 3 seconds after its boot, when a system sleep was
+ * aborted. The rest is margin.
+ */
 #define POST_BOOT_SUSPEND_DELAY_MS	(30 * MSEC_PER_SEC)
 
 #define RESET_TRIES		5
@@ -195,7 +201,7 @@ int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset)
 	int ret;
 	int i;
 
-	/* A crashed modem only answers after the reset, but looks at this then */
+	/* A crashed modem only looks at @ap2cp_wakeup after the reset */
 	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED) {
 		ret = gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1);
 		if (ret)
@@ -250,19 +256,20 @@ int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val)
 /* If the link is down, defer the doorbell until the modem wakes up. */
 void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg)
 {
-	spin_lock_bh(&sm->db_lock);
+	guard(spinlock_bh)(&sm->db_lock);
 
 	writel(msg, sm->ipc + S5XXX_IPC_AP2CP_MSG);
 
 	if (!sm->link_up || s5xxx_ring_doorbell(sm, S5XXX_DB_MSG)) {
 		sm->link_up = false;
+		if (!sm->db_pending)
+			sm->db_deadline = jiffies +
+				msecs_to_jiffies(LINK_WAKE_TIMEOUT_MS);
 		sm->db_pending = true;
 		if (gpiod_set_value(sm->ap2cp_wakeup, 1))
 			dev_err_ratelimited(sm->dev, "Failed to request link\n");
 		mod_delayed_work(system_freezable_wq, &sm->pm_work, 0);
 	}
-
-	spin_unlock_bh(&sm->db_lock);
 }
 
 void s5xxx_mark_busy(struct s5xxx_modem *sm)
@@ -284,7 +291,7 @@ static bool s5xxx_link_is_busy(struct s5xxx_modem *sm)
 		if (s5xxx_ring_pending(&sm->rings[i]))
 			return true;
 
-	return sm->db_pending;
+	return sm->db_pending || s5xxx_net_tx_pending(sm);
 }
 
 /*
@@ -298,7 +305,9 @@ static bool s5xxx_link_release(struct s5xxx_modem *sm, bool sleep)
 	guard(spinlock_bh)(&sm->db_lock);
 	wakeup = gpiod_get_value(sm->cp2ap_wakeup);
 	if (wakeup < 0)
-		dev_err_ratelimited(sm->dev, "Failed to read wake GPIO: %d\n", wakeup);
+		dev_err_ratelimited(sm->dev, "Failed to read wake GPIO: %d\n",
+				    wakeup);
+
 	if (wakeup || s5xxx_link_is_busy(sm))
 		return false;
 
@@ -318,7 +327,7 @@ static int s5xxx_link_ready(struct s5xxx_modem *sm)
 {
 	int ret;
 
-	spin_lock_bh(&sm->db_lock);
+	guard(spinlock_bh)(&sm->db_lock);
 
 	/* Without this the modem keeps what it wanted to send */
 	ret = s5xxx_ring_doorbell(sm, S5XXX_DB_LINK_ACK);
@@ -330,7 +339,6 @@ static int s5xxx_link_ready(struct s5xxx_modem *sm)
 			sm->db_pending = false;
 	}
 	sm->link_up = !ret;
-	spin_unlock_bh(&sm->db_lock);
 
 	return ret;
 }
@@ -365,6 +373,25 @@ static int s5xxx_wakeup_irq_set_type(struct s5xxx_modem *sm)
 	return irq_set_irq_type(sm->wakeup_irq, type);
 }
 
+/*
+ * Ask for the link if the modem has missed the doorbell, also again after
+ * s5xxx_link_release(). Returns 1 while the modem has to answer.
+ */
+static int s5xxx_link_request(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	guard(spinlock_bh)(&sm->db_lock);
+	if (!sm->db_pending)
+		return 0;
+
+	ret = gpiod_set_value(sm->ap2cp_wakeup, 1);
+	if (ret)
+		return ret;
+
+	return time_after(jiffies, sm->db_deadline) ? -ETIMEDOUT : 1;
+}
+
 /* Freezable, because the modem can only access the memory after the resume */
 static void s5xxx_pm_work(struct work_struct *work)
 {
@@ -387,14 +414,18 @@ static void s5xxx_pm_work(struct work_struct *work)
 	if (ret < 0)
 		goto retry;
 	if (!ret) {
-		scoped_guard(spinlock_bh, &sm->db_lock) {
-			if (sm->db_pending)
-				ret = gpiod_set_value(sm->ap2cp_wakeup, 1);
-		}
-		if (ret)
+		ret = s5xxx_link_request(sm);
+		if (ret == -ETIMEDOUT)
+			goto crashed;
+		if (ret < 0)
 			goto retry;
-		sm->relink_errors = 0;
+
 		s5xxx_link_put(sm);
+		if (ret)
+			mod_delayed_work(system_freezable_wq, &sm->pm_work,
+					 msecs_to_jiffies(LINK_RETRY_MS));
+		else
+			sm->relink_errors = 0;
 		return;
 	}
 
@@ -405,14 +436,14 @@ static void s5xxx_pm_work(struct work_struct *work)
 	}
 
 retry:
-	if (READ_ONCE(sm->state) == S5XXX_STATE_READY ||
-	    ++sm->relink_errors < LINK_MAX_ERRORS) {
+	if (++sm->relink_errors < LINK_MAX_ERRORS) {
 		mod_delayed_work(system_freezable_wq, &sm->pm_work,
 				 msecs_to_jiffies(LINK_RETRY_MS));
 		return;
 	}
 
-	dev_err(sm->dev, "failed to get the link back: %d\n", ret);
+crashed:
+	dev_err(sm->dev, "Failed to get the link back: %d\n", ret);
 	s5xxx_crashed(sm, "link wake failed");
 }
 
@@ -533,7 +564,7 @@ static int s5xxx_pm_suspend(struct device *dev)
 	if (read_poll_timeout(s5xxx_link_release, idle, idle,
 			      AUTOSUSPEND_DELAY_MS * USEC_PER_MSEC,
 			      SLEEP_TIMEOUT_US, true, sm, true)) {
-		dev_dbg(dev, "not ready to sleep\n");
+		dev_dbg(dev, "Not ready to sleep\n");
 		return -EBUSY;
 	}
 
@@ -609,7 +640,8 @@ static int s5xxx_pm_resume(struct device *dev)
 	if (gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1))
 		dev_warn(dev, "Failed to request link\n");
 
-	if (pm_runtime_suspended(dev) && pci_load_saved_state(sm->pdev, sm->pdev_cfg))
+	if (pm_runtime_suspended(dev) &&
+	    pci_load_saved_state(sm->pdev, sm->pdev_cfg))
 		dev_warn(dev, "Failed to load PCI state\n");
 
 	/* If this fails, s5xxx_pm_work() tries it again */
@@ -651,7 +683,8 @@ static int s5xxx_pm_runtime_resume(struct device *dev)
 	if (!s5xxx_is_ready(sm))
 		return 0;
 
-	if (gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1) || s5xxx_link_ready(sm))
+	if (gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1) ||
+	    s5xxx_link_ready(sm))
 		mod_delayed_work(system_freezable_wq, &sm->pm_work, 0);
 
 	return 0;
@@ -677,14 +710,14 @@ int s5xxx_pm_init(struct s5xxx_modem *sm)
 	sm->wakeup_irq = gpiod_to_irq(sm->cp2ap_wakeup);
 	if (sm->wakeup_irq < 0)
 		return dev_err_probe(dev, sm->wakeup_irq,
-				     "failed to get wakeup interrupt\n");
+				     "Failed to get wakeup interrupt\n");
 
 	ret = devm_request_irq(dev, sm->wakeup_irq, s5xxx_wakeup_irq,
 			       IRQF_TRIGGER_HIGH | IRQF_NO_AUTOEN,
 			       "s5xxx-wakeup", sm);
 	if (ret)
 		return dev_err_probe(dev, ret,
-				     "failed to request wakeup interrupt\n");
+				     "Failed to request wakeup interrupt\n");
 
 	ret = devm_device_init_wakeup(dev);
 	if (ret)

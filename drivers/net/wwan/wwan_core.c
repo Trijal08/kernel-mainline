@@ -381,9 +381,9 @@ static const struct {
 		.name = "WFC",
 		.devsuf = "wfc",
 	},
-	[WWAN_PORT_GNSS] = {
-		.name = "GNSS",
-		.devsuf = "gnss",
+	[WWAN_PORT_GNSS_DUMP] = {
+		.name = "GNSS-DUMP",
+		.devsuf = "gnssdump",
 	},
 };
 

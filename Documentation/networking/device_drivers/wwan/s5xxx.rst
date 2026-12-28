@@ -10,16 +10,21 @@ PCIe. User space handles the control protocols.
 The host controller must support PCI power control and runtime suspend.
 Connect the root port to the modem PMU through the device tree graph.
 Enable PCI_PWRCTRL_GENERIC for the root port and provide the PMU supply,
-clock buffer and reset. The bootloader needs the host link to go down
-within a second. Other users of the same host can prevent this.
+clock buffer and reset. The modem must be the only device below its root
+port, as the driver resets the whole bus.
+
+The bootloader needs the host link to go down within a second. Other users
+of the same host can prevent this. The PMU must stay on meanwhile, as the
+modem keeps running and asks for the link again.
 
 Firmware
 ========
 
 Provide the uncompressed files before the driver binds, and keep them, as
 the driver reads them again after a crash. A copy in the initramfs alone
-is not enough. Most of them are specific to the board or device. Keep the names in ``firmware-name`` in
-the following order, including names for optional files.
+is not enough. Most of them are specific to the board or device. Keep the
+names in ``firmware-name`` in the following order, including names for
+optional files.
 
 If the boot fails or the modem crashes, the driver resets the modem and
 boots it again at once. If this happens again before the modem was online
@@ -42,11 +47,16 @@ Handover block
     28      12    flags, 0
     40      8     RF sub ID and RF configuration
     48      16    product, stage and variant of the board, and 0
-    64      32    IMEIs for both SIM cards, each padded with zeros to 16 bytes
+    64      32    IMEIs for both SIM cards, each a string in 16 bytes
     96      65    signature of the IMEIs, a string with 64 hexadecimal digits
+
+  Strings end with a zero byte, and the rest of their field is zero.
 
 Normal and protected settings
   two files with settings and calibration of the device
+
+Leave out optional files that the device does not have, but do not make
+them empty.
 
 Replay region (optional)
   State of the firmware from an earlier boot, 512 KiB. This is a GNU tar
@@ -71,26 +81,31 @@ Control ports
 
 For modem ``wwan0`` the port names and sysfs types are as follows.
 
-============================  ========  =============================
-Port                          Type      Use
-============================  ========  =============================
-wwan0at0                      AT        AT commands
-wwan0sit0 and wwan0sit1       SIT       Control for the two SIM cards
-wwan0rfs0                     RFS       File requests from the modem
-wwan0oemipc0 to wwan0oemipc7  OEM-IPC   Vendor requests
-wwan0oemipc8                  OEM-IPC   Test of the vendor requests
-wwan0dm0                      DM        Diagnostic log
-wwan0loopback0                LOOPBACK  Loopback test
-wwan0rcs0 and wwan0rcs1       RCS       Rich Communication Services
-wwan0wfc0 and wwan0wfc1       WFC       Wi-Fi calling
-wwan0gnss0                    GNSS      Dump of the GNSS receiver
-============================  ========  =============================
+============================  =========  =============================
+Port                          Type       Use
+============================  =========  =============================
+wwan0at0                      AT         AT commands
+wwan0sit0 and wwan0sit1       SIT        Control for the two SIM cards
+wwan0rfs0                     RFS        File requests from the modem
+wwan0oemipc0 to wwan0oemipc7  OEM-IPC    Vendor requests
+wwan0oemipc8                  OEM-IPC    Test of the vendor requests
+wwan0dm0                      DM         Diagnostic log
+wwan0loopback0                LOOPBACK   Loopback test
+wwan0rcs0 and wwan0rcs1       RCS        Rich Communication Services
+wwan0wfc0 and wwan0wfc1       WFC        Wi-Fi calling
+wwan0gnssdump0                GNSS-DUMP  Dump of the GNSS receiver
+============================  =========  =============================
 
 Each read returns at most one message. A short read leaves the rest for
-the next read. Each write queues one message. Transmission can still time
-out after the write returns. The maximum write size is 521216 bytes for
-``wwan0sit*``, ``wwan0oemipc0`` to ``wwan0oemipc7`` and ``wwan0wfc0``,
-4096 for ``wwan0rfs0`` and 2036 for the others.
+the next read. The driver keeps up to 64 messages of a closed port, and
+up to 16 MiB of any port. It drops newer ones, as the modem cannot be told
+to wait.
+
+Each write queues one message. Transmission can still time out after the
+write returns. A write can fail with EAGAIN if several applications write
+to the same port, and can then be repeated. The maximum write size is
+521216 bytes for ``wwan0sit*``, ``wwan0oemipc0`` to ``wwan0oemipc7`` and
+``wwan0wfc0``, 4096 for ``wwan0rfs0`` and 2036 for the others.
 
 Only the AT port takes AT commands. Applications that probe ports must
 skip the types they do not know, as the firmware of the modem 5400
@@ -116,8 +131,11 @@ bootloader for a report before it boots a crashed modem again. The report
 is text with the cause of the crash, the call stack and registers. It is
 in ``/sys/class/devcoredump/devcd*/data`` for five minutes, or until
 something is written to that file. There is no report if the link was
-down when the modem crashed. To turn the reports off until the next boot
-of the system::
+down when the modem crashed.
+
+To throw the reports away until the next boot of the system, use the
+following command. The driver still gets the report from the bootloader,
+which takes up to a few seconds::
 
   echo 1 > /sys/class/devcoredump/disabled
 
