@@ -261,7 +261,7 @@ static void s5xxx_dl_packet(struct s5xxx_modem *sm, struct napi_struct *napi,
 	struct sk_buff *skb;
 
 	if (!len || len > DL_MAX_PACKET) {
-		dev_err_ratelimited(sm->dev, "invalid packet length %u\n", len);
+		dev_err_ratelimited(sm->dev, "Invalid packet length %u\n", len);
 		s5xxx_dl_count_drop(sm, ch);
 		return;
 	}
@@ -287,7 +287,7 @@ static int s5xxx_dl_poll_queue(struct s5xxx_modem *sm, struct napi_struct *napi,
 	int done;
 
 	if (rear >= DL_NUM_DESC) {
-		dev_err_ratelimited(sm->dev, "invalid queue pointer %#x\n",
+		dev_err_ratelimited(sm->dev, "Invalid queue pointer %#x\n",
 				    rear);
 		return 0;
 	}
@@ -376,7 +376,7 @@ static int s5xxx_ul_queue(struct s5xxx_modem *sm, u8 ch,
 	if (!sm->ul_active || len > UL_BUF_SIZE)
 		return -EINVAL;
 	if (rear >= UL_NUM_DESC) {
-		dev_err_ratelimited(sm->dev, "invalid uplink pointer %#x\n",
+		dev_err_ratelimited(sm->dev, "Invalid uplink pointer %#x\n",
 				    rear);
 		return -EIO;
 	}
@@ -509,7 +509,7 @@ int s5xxx_net_register(struct s5xxx_modem *sm)
 	ret = wwan_register_ops(sm->dev, &s5xxx_wwan_ops, sm,
 				S5XXX_DEFAULT_LINK);
 	if (ret) {
-		dev_err(sm->dev, "failed to register WWAN ops: %d\n", ret);
+		dev_err(sm->dev, "Failed to register WWAN ops: %d\n", ret);
 		return ret;
 	}
 	sm->net_registered = true;

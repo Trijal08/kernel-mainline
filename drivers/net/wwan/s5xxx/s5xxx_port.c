@@ -197,7 +197,7 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 
 	if (IS_ERR(msg)) {
 		dev_warn_ratelimited(port->sm->dev,
-				     "dropped a message on channel %#x\n",
+				     "Dropped a message on channel %#x\n",
 				     port->conf->ch);
 		return NULL;
 	}
@@ -241,7 +241,7 @@ int s5xxx_ports_register(struct s5xxx_modem *sm)
 					&s5xxx_port_ops, NULL, port);
 		if (IS_ERR(wwan)) {
 			dev_err(sm->dev,
-				"failed to create port for channel %#x: %pe\n",
+				"Failed to create port for channel %#x: %pe\n",
 				port->conf->ch, wwan);
 			return PTR_ERR(wwan);
 		}

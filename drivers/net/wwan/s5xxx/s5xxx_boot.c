@@ -210,7 +210,7 @@ static int s5xxx_write_handover(struct s5xxx_modem *sm)
 	if (ret >= 0 && ret < sizeof(handover))
 		ret = -EINVAL;
 	if (ret < 0) {
-		dev_err(sm->dev, "failed to load the handover block: %d\n",
+		dev_err(sm->dev, "Failed to load the handover block: %d\n",
 			ret);
 		return ret;
 	}
@@ -266,7 +266,7 @@ static int s5xxx_boot_rom_load(struct s5xxx_modem *sm, const void *data,
 	ret = readl_poll_timeout(sm->boot + S5XXX_BOOT_STAGE, stage,
 				 stage == done, BOOT_POLL_US, BOOT_TIMEOUT_US);
 	if (ret)
-		dev_err(sm->dev, "boot ROM stopped at stage %#x, error %#x\n",
+		dev_err(sm->dev, "Boot ROM stopped at stage %#x, error %#x\n",
 			stage, readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
 
 	return ret;
@@ -430,7 +430,7 @@ static int s5xxx_load_firmware(struct s5xxx_modem *sm,
 		ret = entry ? s5xxx_load_section(sm, i + 1, section, entry) :
 			      -ENOENT;
 		if (ret) {
-			dev_err(sm->dev, "failed to load section %s: %d\n",
+			dev_err(sm->dev, "Failed to load section %s: %d\n",
 				section->name ?: "TOC", ret);
 			return ret;
 		}
@@ -510,7 +510,7 @@ int s5xxx_boot(struct s5xxx_modem *sm)
 	struct s5xxx_toc_entry *toc __free(kfree) = s5xxx_read_toc(sm);
 	if (IS_ERR(toc)) {
 		ret = PTR_ERR(toc);
-		dev_err(sm->dev, "failed to load the firmware: %d\n", ret);
+		dev_err(sm->dev, "Failed to load the firmware: %d\n", ret);
 		return ret;
 	}
 
@@ -522,7 +522,7 @@ int s5xxx_boot(struct s5xxx_modem *sm)
 
 	ret = s5xxx_load_bootloader(sm, toc);
 	if (ret) {
-		dev_err(sm->dev, "failed to load the bootloader: %d\n", ret);
+		dev_err(sm->dev, "Failed to load the bootloader: %d\n", ret);
 		return ret;
 	}
 
@@ -530,7 +530,7 @@ int s5xxx_boot(struct s5xxx_modem *sm)
 
 	ret = s5xxx_link_renew(sm);
 	if (ret) {
-		dev_err(sm->dev, "failed to renew the link: %d\n", ret);
+		dev_err(sm->dev, "Failed to renew the link: %d\n", ret);
 		return ret;
 	}
 
@@ -540,7 +540,7 @@ int s5xxx_boot(struct s5xxx_modem *sm)
 
 	if (!wait_for_completion_timeout(&sm->started,
 					 msecs_to_jiffies(START_TIMEOUT_MS))) {
-		dev_err(sm->dev, "the firmware did not start\n");
+		dev_err(sm->dev, "The firmware did not start\n");
 		return -ETIMEDOUT;
 	}
 

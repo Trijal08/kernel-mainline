@@ -70,7 +70,7 @@ void s5xxx_gnss_rx(struct s5xxx_modem *sm, const struct sk_buff *skb)
 
 	if (skb->len < GNSS_REPLY_MIN_SIZE ||
 	    skb->data[0] != READ_ONCE(sm->gnss_cmd)) {
-		dev_warn_ratelimited(sm->dev, "unexpected GNSS reply\n");
+		dev_warn_ratelimited(sm->dev, "Unexpected GNSS reply\n");
 		return;
 	}
 

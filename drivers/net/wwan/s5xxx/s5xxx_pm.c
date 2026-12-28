@@ -441,7 +441,7 @@ retry:
 	}
 
 crashed:
-	dev_err(sm->dev, "failed to get the link back: %d\n", ret);
+	dev_err(sm->dev, "Failed to get the link back: %d\n", ret);
 	s5xxx_crashed(sm, "link wake failed");
 }
 
@@ -562,7 +562,7 @@ static int s5xxx_pm_suspend(struct device *dev)
 	if (read_poll_timeout(s5xxx_link_release, idle, idle,
 			      AUTOSUSPEND_DELAY_MS * USEC_PER_MSEC,
 			      SLEEP_TIMEOUT_US, true, sm, true)) {
-		dev_dbg(dev, "not ready to sleep\n");
+		dev_dbg(dev, "Not ready to sleep\n");
 		return -EBUSY;
 	}
 
@@ -706,14 +706,14 @@ int s5xxx_pm_init(struct s5xxx_modem *sm)
 	sm->wakeup_irq = gpiod_to_irq(sm->cp2ap_wakeup);
 	if (sm->wakeup_irq < 0)
 		return dev_err_probe(dev, sm->wakeup_irq,
-				     "failed to get wakeup interrupt\n");
+				     "Failed to get wakeup interrupt\n");
 
 	ret = devm_request_irq(dev, sm->wakeup_irq, s5xxx_wakeup_irq,
 			       IRQF_TRIGGER_HIGH | IRQF_NO_AUTOEN,
 			       "s5xxx-wakeup", sm);
 	if (ret)
 		return dev_err_probe(dev, ret,
-				     "failed to request wakeup interrupt\n");
+				     "Failed to request wakeup interrupt\n");
 
 	ret = devm_device_init_wakeup(dev);
 	if (ret)
