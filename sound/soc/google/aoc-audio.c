@@ -1017,6 +1017,10 @@ static int aoc_voice_hw_params(struct snd_pcm_substream *substream,
 	struct aoc_audio *aud = substream_to_aud(substream);
 	int ret;
 
+	/* The mode of a call makes the DSP drop the speaker protection. */
+	if (aud->num_prot_fw)
+		return -EOPNOTSUPP;
+
 	/* The amplifiers hear what they hear for a stream. */
 	ret = aoc_amps_hw_params(snd_soc_substream_to_rtd(substream), params);
 	if (ret)
@@ -1231,11 +1235,24 @@ static int aoc_tdm0_fixup(struct snd_soc_pcm_runtime *rtd,
 static int aoc_tdm0_hw_params(struct snd_pcm_substream *substream,
 			      struct snd_pcm_hw_params *params)
 {
+	int ret;
+
+	ret = aoc_prot_load(substream_to_aud(substream));
+	if (ret)
+		return ret;
+
 	return aoc_amps_hw_params(snd_soc_substream_to_rtd(substream), params);
+}
+
+/* This runs before the amplifiers are powered. */
+static int aoc_tdm0_prepare(struct snd_pcm_substream *substream)
+{
+	return aoc_prot_enable(substream_to_aud(substream));
 }
 
 static const struct snd_soc_ops aoc_tdm0_ops = {
 	.hw_params = aoc_tdm0_hw_params,
+	.prepare = aoc_tdm0_prepare,
 };
 
 /* The CPU DAI each link names.  Resolved onto aoc_audio::cpus at probe. */
@@ -1385,6 +1402,8 @@ static void aoc_audio_put_aoc(struct aoc_audio *aud)
 		aoc_service_set_handler(aud->ctrl, NULL, NULL);
 	if (aud->ctrl_in)
 		aoc_service_set_handler(aud->ctrl_in, NULL, NULL);
+	if (aud->tuning)
+		aoc_service_set_handler(aud->tuning, NULL, NULL);
 	put_device(aud->aoc_dev);
 }
 
@@ -1473,11 +1492,21 @@ static int aoc_audio_probe(struct platform_device *pdev)
 		if (ret)
 			break;
 	}
-	of_node_put(np);
 	if (ret) {
+		of_node_put(np);
 		dev_err_probe(dev, ret, "cannot resolve the speaker codecs\n");
 		goto err_put;
 	}
+
+	ret = aoc_prot_init(aud, dev, np);
+	of_node_put(np);
+	if (ret) {
+		dev_err_probe(dev, ret, "cannot set up speaker protection\n");
+		goto err_put;
+	}
+
+	if (aud->tuning)
+		aoc_service_set_handler(aud->tuning, aoc_audio_ctrl_isr, aud);
 
 	aud->card.name = "aoc-audio";
 	aud->card.owner = THIS_MODULE;
