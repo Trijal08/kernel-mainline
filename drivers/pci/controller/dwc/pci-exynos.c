@@ -125,6 +125,9 @@ struct exynos_pcie_drvdata {
 	void (*put_resources)(struct exynos_pcie *ep);
 	int (*suspend)(struct exynos_pcie *ep);
 	int (*resume)(struct exynos_pcie *ep);
+	int (*freeze)(struct exynos_pcie *ep);
+	int (*thaw)(struct exynos_pcie *ep);
+	int (*restore)(struct exynos_pcie *ep);
 };
 
 struct exynos_pcie {
@@ -472,6 +475,9 @@ static const struct exynos_pcie_drvdata exynos5433_pcie_drvdata = {
 	.put_resources	= exynos5433_pcie_put_resources,
 	.suspend	= pm_sleep_ptr(exynos5433_pcie_suspend),
 	.resume		= pm_sleep_ptr(exynos5433_pcie_resume),
+	.freeze		= pm_sleep_ptr(exynos5433_pcie_suspend),
+	.thaw		= pm_sleep_ptr(exynos5433_pcie_resume),
+	.restore	= pm_sleep_ptr(exynos5433_pcie_resume),
 };
 
 static irqreturn_t zuma_pcie_irq_handler(int irq, void *arg)
@@ -1191,6 +1197,18 @@ static int zuma_pcie_resume(struct exynos_pcie *ep)
 	return zuma_pcie_power_cycle(ep);
 }
 
+/* The link was up in the image, but the hardware has been reset since */
+static int zuma_pcie_hibernation_restore(struct exynos_pcie *ep)
+{
+	int ret;
+
+	ret = zuma_pcie_suspend(ep);
+	if (ret)
+		return ret;
+
+	return zuma_pcie_resume(ep);
+}
+
 static const struct exynos_pcie_drvdata zuma_pcie_drvdata = {
 	.dw_pcie_ops	= &zuma_dw_pcie_ops,
 	.host_ops	= &zuma_pcie_host_ops,
@@ -1199,6 +1217,7 @@ static const struct exynos_pcie_drvdata zuma_pcie_drvdata = {
 	.get_resources	= zuma_pcie_get_resources,
 	.suspend	= pm_sleep_ptr(zuma_pcie_suspend),
 	.resume		= pm_sleep_ptr(zuma_pcie_resume),
+	.restore	= pm_sleep_ptr(zuma_pcie_hibernation_restore),
 };
 
 static int exynos_pcie_probe(struct platform_device *pdev)
@@ -1282,6 +1301,33 @@ static int exynos_pcie_resume_noirq(struct device *dev)
 	return ep->drvdata->resume(ep);
 }
 
+static int exynos_pcie_freeze_noirq(struct device *dev)
+{
+	struct exynos_pcie *ep = dev_get_drvdata(dev);
+
+	if (!ep->drvdata->freeze)
+		return 0;
+
+	return ep->drvdata->freeze(ep);
+}
+
+static int exynos_pcie_thaw_noirq(struct device *dev)
+{
+	struct exynos_pcie *ep = dev_get_drvdata(dev);
+
+	if (!ep->drvdata->thaw)
+		return 0;
+
+	return ep->drvdata->thaw(ep);
+}
+
+static int exynos_pcie_restore_noirq(struct device *dev)
+{
+	struct exynos_pcie *ep = dev_get_drvdata(dev);
+
+	return ep->drvdata->restore(ep);
+}
+
 static int zuma_pcie_runtime_suspend(struct device *dev)
 {
 	struct exynos_pcie *ep = dev_get_drvdata(dev);
@@ -1298,8 +1344,12 @@ static int zuma_pcie_runtime_resume(struct device *dev)
 }
 
 static const struct dev_pm_ops exynos_pcie_pm_ops = {
-	NOIRQ_SYSTEM_SLEEP_PM_OPS(exynos_pcie_suspend_noirq,
-				  exynos_pcie_resume_noirq)
+	.suspend_noirq = pm_sleep_ptr(exynos_pcie_suspend_noirq),
+	.resume_noirq = pm_sleep_ptr(exynos_pcie_resume_noirq),
+	.freeze_noirq = pm_sleep_ptr(exynos_pcie_freeze_noirq),
+	.thaw_noirq = pm_sleep_ptr(exynos_pcie_thaw_noirq),
+	.poweroff_noirq = pm_sleep_ptr(exynos_pcie_suspend_noirq),
+	.restore_noirq = pm_sleep_ptr(exynos_pcie_restore_noirq),
 	RUNTIME_PM_OPS(zuma_pcie_runtime_suspend, zuma_pcie_runtime_resume,
 		       NULL)
 };
