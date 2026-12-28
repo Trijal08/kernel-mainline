@@ -437,6 +437,11 @@ static const struct gnss_operations kepler_gnss_ops = {
 	.write_raw = kepler_write_raw,
 };
 
+static void kepler_clear_wakeup(void *dev)
+{
+	device_init_wakeup(dev, false);
+}
+
 static int kepler_probe(struct spi_device *spi)
 {
 	struct device *dev = &spi->dev;
@@ -501,7 +506,13 @@ static int kepler_probe(struct spi_device *spi)
 	}
 
 	/* Each position would wake the system up, so user space enables this */
-	device_set_wakeup_capable(dev, true);
+	if (!device_can_wakeup(dev)) {
+		device_set_wakeup_capable(dev, true);
+		ret = devm_add_action_or_reset(dev, kepler_clear_wakeup, dev);
+		if (ret)
+			goto err_ws;
+	}
+
 	ret = devm_pm_set_wake_irq(dev, kp->irq);
 	if (ret) {
 		dev_err_probe(dev, ret, "failed to set the wake IRQ\n");
