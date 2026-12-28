@@ -590,6 +590,7 @@ static int s5xxx_pm_suspend(struct device *dev)
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
 	bool idle;
 	int ret;
+	int err;
 
 	/* The modem can only be booted again when the system is awake */
 	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED)
@@ -619,17 +620,23 @@ static int s5xxx_pm_suspend(struct device *dev)
 		return 0;
 	}
 
-	gpiod_set_value_cansleep(sm->ap2cp_active, 1);
+	if (gpiod_set_value_cansleep(sm->ap2cp_active, 1))
+		dev_warn(dev, "Failed to signal resume\n");
 restore:
 	if (gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1))
 		dev_warn(dev, "Failed to request link\n");
 	if (pci_set_power_state(sm->pdev, PCI_D0)) {
 		dev_err(dev, "Failed to return to D0\n");
+		s5xxx_crashed(sm, "failed suspend");
 		return ret;
 	}
 	pci_restore_state(sm->pdev);
 wake:
-	s5xxx_link_wake(sm);
+	/* If this fails, the next message or request gets the link back */
+	err = s5xxx_link_wake(sm);
+	if (err)
+		dev_warn(dev, "Failed to wake the link: %d\n", err);
+
 	return ret;
 }
 
