@@ -251,8 +251,18 @@ static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 	return 0;
 }
 
+static void exynos_pcie_host_deinit(struct dw_pcie_rp *pp)
+{
+	struct exynos_pcie *ep = to_exynos_pcie(to_dw_pcie_from_pp(pp));
+
+	exynos_pcie_assert_core_reset(ep);
+	phy_power_off(ep->phy);
+	phy_exit(ep->phy);
+}
+
 static const struct dw_pcie_host_ops exynos_pcie_host_ops = {
 	.init = exynos_pcie_host_init,
+	.deinit = exynos_pcie_host_deinit,
 };
 
 static int exynos_add_pcie_port(struct exynos_pcie *ep,
@@ -328,7 +338,6 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 	return 0;
 
 fail_probe:
-	phy_exit(ep->phy);
 	regulator_bulk_disable(ARRAY_SIZE(ep->supplies), ep->supplies);
 
 	return ret;
@@ -339,9 +348,6 @@ static void exynos_pcie_remove(struct platform_device *pdev)
 	struct exynos_pcie *ep = platform_get_drvdata(pdev);
 
 	dw_pcie_host_deinit(&ep->pci.pp);
-	exynos_pcie_assert_core_reset(ep);
-	phy_power_off(ep->phy);
-	phy_exit(ep->phy);
 	regulator_bulk_disable(ARRAY_SIZE(ep->supplies), ep->supplies);
 }
 
@@ -349,9 +355,7 @@ static int exynos_pcie_suspend_noirq(struct device *dev)
 {
 	struct exynos_pcie *ep = dev_get_drvdata(dev);
 
-	exynos_pcie_assert_core_reset(ep);
-	phy_power_off(ep->phy);
-	phy_exit(ep->phy);
+	exynos_pcie_host_deinit(&ep->pci.pp);
 	regulator_bulk_disable(ARRAY_SIZE(ep->supplies), ep->supplies);
 
 	return 0;
