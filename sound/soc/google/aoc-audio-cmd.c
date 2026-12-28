@@ -8,9 +8,11 @@
  * Copyright 2025 Trijal Saha - <trijalsaha2012@gmail.com>
  */
 
+#include <linux/cleanup.h>
 #include <linux/completion.h>
 #include <linux/iopoll.h>
 #include <linux/mutex.h>
+#include <linux/slab.h>
 #include <linux/soc/google/aoc.h>
 #include <linux/string.h>
 #include <sound/soc.h>
@@ -354,6 +356,139 @@ int aoc_audio_set_param(struct aoc_audio *aud, u8 block, u8 component,
 	cmd.key = cpu_to_le32(key);
 	cmd.val = cpu_to_le32(val);
 	return aoc_audio_cmd(aud, &cmd, sizeof(cmd), rsp, sizeof(rsp));
+}
+
+/* Send a command, and take the status in its reply for an answer. */
+static int aoc_audio_cmd_checked(struct aoc_audio *aud,
+				 struct aoc_service *ctrl, const void *req,
+				 size_t req_len, void *rsp, size_t rsp_len)
+{
+	const struct aoc_cmd_hdr *cmd = req;
+	const struct aoc_cmd_hdr *reply = rsp;
+	int ret;
+
+	memset(rsp, 0, rsp_len);
+	ret = aoc_audio_cmd_on(aud, ctrl, req, req_len, rsp, rsp_len);
+	if (ret)
+		return ret;
+
+	if (reply->id != cmd->id || reply->reply) {
+		dev_err(aud->card.dev, "command %#06x failed: reply %#06x, status %d\n",
+			le16_to_cpu(cmd->id), le16_to_cpu(reply->id),
+			(s16)le16_to_cpu(reply->reply));
+		return -EIO;
+	}
+
+	return 0;
+}
+
+static int aoc_audio_param_cmd(struct aoc_audio *aud, struct aoc_service *ctrl,
+			       u16 id, u8 block, u8 component, u32 key,
+			       u32 *val)
+{
+	struct cmd_audio_output_set_param cmd = { };
+	union {
+		struct cmd_audio_output_set_param cmd;
+		char raw[AOC_CMD_RSP_MAX];
+	} rsp;
+	int ret;
+
+	cmd.hdr.type = AOC_CMD_TYPE_CMD;
+	cmd.hdr.len = cpu_to_le16(sizeof(cmd));
+	cmd.hdr.id = cpu_to_le16(id);
+	cmd.block = block;
+	cmd.component = component;
+	cmd.key = cpu_to_le32(key);
+	cmd.val = cpu_to_le32(*val);
+	ret = aoc_audio_cmd_checked(aud, ctrl, &cmd, sizeof(cmd), &rsp,
+				    sizeof(rsp));
+	if (ret)
+		return ret;
+
+	*val = le32_to_cpu(rsp.cmd.val);
+	return 0;
+}
+
+/* Like aoc_audio_set_param(), but fail if the firmware refuses it. */
+int aoc_audio_set_param_checked(struct aoc_audio *aud, u8 block, u8 component,
+				u32 key, u32 val)
+{
+	return aoc_audio_param_cmd(aud, aud->ctrl,
+				   AOC_CMD_AUDIO_OUTPUT_SET_PARAM_ID, block,
+				   component, key, &val);
+}
+
+/* Set a parameter in the processing of the speakers. */
+int aoc_audio_tuning_set(struct aoc_audio *aud, u8 component, u32 key, u32 val)
+{
+	return aoc_audio_param_cmd(aud, aud->tuning,
+				   AOC_CMD_AUDIO_OUTPUT_SET_PARAM_ID,
+				   AOC_SPEAKER_SINK_BLOCK, component, key,
+				   &val);
+}
+
+/* Put the data of a bulk command at the start of the ring, which it fills. */
+static int aoc_audio_bulk_write(struct aoc_audio *aud, const void *data,
+				size_t len)
+{
+	u32 size = aoc_service_ring_size(aud->bulk, true);
+
+	if (!len || len > size)
+		return -EFBIG;
+
+	void *buf __free(kfree) = kzalloc(size, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+
+	memcpy(buf, data, len);
+	return aoc_service_replace(aud->bulk, buf, size);
+}
+
+/* Set the bulk parameters of a component. The caller holds prot_lock. */
+int aoc_audio_tuning_bulk(struct aoc_audio *aud, u8 component,
+			  const void *data, size_t len)
+{
+	struct cmd_audio_output_set_param_bulk cmd = { };
+	char rsp[AOC_CMD_RSP_MAX];
+	int ret;
+
+	ret = aoc_audio_bulk_write(aud, data, len);
+	if (ret)
+		return ret;
+
+	cmd.hdr.type = AOC_CMD_TYPE_CMD;
+	cmd.hdr.len = cpu_to_le16(sizeof(cmd));
+	cmd.hdr.id = cpu_to_le16(AOC_CMD_AUDIO_OUTPUT_SET_PARAM_BULK_ID);
+	cmd.block = AOC_SPEAKER_SINK_BLOCK;
+	cmd.component = component;
+	cmd.tx_size = cpu_to_le32(len);
+	return aoc_audio_cmd_checked(aud, aud->tuning, &cmd, sizeof(cmd), rsp,
+				     sizeof(rsp));
+}
+
+/* The same for the components that only take the "set and get" command. */
+int aoc_audio_tuning_bulk_get(struct aoc_audio *aud, u8 component,
+			      const void *data, size_t len)
+{
+	struct cmd_audio_output_set_get_param_bulk cmd = { };
+	char rsp[AOC_CMD_RSP_MAX];
+	int ret;
+
+	if (len > U16_MAX)
+		return -EFBIG;
+
+	ret = aoc_audio_bulk_write(aud, data, len);
+	if (ret)
+		return ret;
+
+	cmd.hdr.type = AOC_CMD_TYPE_CMD;
+	cmd.hdr.len = cpu_to_le16(sizeof(cmd));
+	cmd.hdr.id = cpu_to_le16(AOC_CMD_AUDIO_OUTPUT_SET_GET_PARAM_BULK_ID);
+	cmd.block = AOC_SPEAKER_SINK_BLOCK;
+	cmd.component = component;
+	cmd.tx_size = cpu_to_le16(len);
+	return aoc_audio_cmd_checked(aud, aud->tuning, &cmd, sizeof(cmd), rsp,
+				     sizeof(rsp));
 }
 
 /* Set the mixer volume of a source into a sink (0..AOC_SPEAKER_VOLUME_MAX). */
