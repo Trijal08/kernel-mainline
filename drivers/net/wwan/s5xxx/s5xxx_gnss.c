@@ -17,11 +17,15 @@
 #include <linux/skbuff.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/workqueue.h>
 
 #include "s5xxx.h"
 
 /* The first reply after a boot of the S5400 takes up to 1.8 s */
 #define GNSS_REPLY_TIMEOUT	msecs_to_jiffies(5000)
+
+#define GNSS_RESTART_TRIES	5
+#define GNSS_RESTART_DELAY_MS	(10 * MSEC_PER_SEC)
 
 #define GNSS_INIT_COUNT		3
 #define GNSS_STATUS_ROUNDS	2
@@ -354,8 +358,10 @@ static int s5xxx_gnss_boot(struct s5xxx_modem *sm, bool force)
 	return s5xxx_gnss_boot_locked(sm, force);
 }
 
-void s5xxx_gnss_restart(struct s5xxx_modem *sm)
+static void s5xxx_gnss_work(struct work_struct *work)
 {
+	struct s5xxx_modem *sm = container_of(to_delayed_work(work),
+					      struct s5xxx_modem, gnss_work);
 	int ret;
 
 	guard(mutex)(&sm->gnss_lock);
@@ -363,11 +369,23 @@ void s5xxx_gnss_restart(struct s5xxx_modem *sm)
 		return;
 
 	ret = s5xxx_gnss_boot_locked(sm, false);
-
-	/* Try again after the next boot of the modem */
 	sm->gnss_restart = ret;
-	if (ret && ret != -EAGAIN)
-		dev_warn(sm->dev, "Failed to restart GNSS: %d\n", ret);
+
+	/* After a crash, the next boot of the modem starts this again */
+	if (!ret || READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
+		return;
+
+	dev_warn(sm->dev, "Failed to restart GNSS: %d\n", ret);
+	if (++sm->gnss_tries < GNSS_RESTART_TRIES)
+		queue_delayed_work(system_freezable_wq, &sm->gnss_work,
+				   msecs_to_jiffies(GNSS_RESTART_DELAY_MS));
+}
+
+/* An application that has the receiver open does not see that it was off */
+void s5xxx_gnss_restart(struct s5xxx_modem *sm)
+{
+	sm->gnss_tries = 0;
+	queue_delayed_work(system_freezable_wq, &sm->gnss_work, 0);
 }
 
 static int s5xxx_gnss_rcdev_reset(struct reset_controller_dev *rcdev,
@@ -413,6 +431,8 @@ static int s5xxx_gnss_rcdev_xlate(struct reset_controller_dev *rcdev,
 /* Called after a change of the state. The receiver is off with the modem. */
 void s5xxx_gnss_stop(struct s5xxx_modem *sm)
 {
+	cancel_delayed_work_sync(&sm->gnss_work);
+
 	guard(mutex)(&sm->gnss_lock);
 
 	scoped_guard(spinlock, &sm->gnss_rx_lock)
@@ -428,6 +448,7 @@ int s5xxx_gnss_init(struct s5xxx_modem *sm)
 	mutex_init(&sm->gnss_lock);
 	spin_lock_init(&sm->gnss_rx_lock);
 	init_completion(&sm->gnss_reply);
+	INIT_DELAYED_WORK(&sm->gnss_work, s5xxx_gnss_work);
 
 	sm->gnss_rcdev.ops = &s5xxx_gnss_reset_ops;
 	sm->gnss_rcdev.owner = THIS_MODULE;

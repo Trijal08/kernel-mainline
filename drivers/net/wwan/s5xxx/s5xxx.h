@@ -329,6 +329,8 @@ struct s5xxx_link;
  * @gnss_late:		commands without a reply, since the last one that shows
  *			that the replies match the commands
  * @gnss_restart:	restart the receiver after modem recovery
+ * @gnss_tries:		failed attempts to do that since the modem booted
+ * @gnss_work:		restarts the receiver
  * @gnss_reply:		reply received, or the modem crashed
  * @gnss_rx_lock:	protects @gnss_waiting, @gnss_late and the reply
  * @gnss_waiting:	the reply to @gnss_cmd has not come yet
@@ -408,6 +410,8 @@ struct s5xxx_modem {
 	bool gnss_pending;
 	unsigned int gnss_late;
 	bool gnss_restart;
+	unsigned int gnss_tries;
+	struct delayed_work gnss_work;
 	struct completion gnss_reply;
 	/* Protects the reply and what it is compared with */
 	spinlock_t gnss_rx_lock;
