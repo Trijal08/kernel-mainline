@@ -58,5 +58,15 @@
 		host-wakeup-gpios = <&gpa5 6 GPIO_ACTIVE_HIGH>;	  /* BT_HOST_WAKE */
 		/* BT_REG_ON goes through a flip-flop clocked by this line. */
 		reg-on-latch-gpios = <&gpp24 3 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&bt_host_wake>;
+		pinctrl-names = "default";
+	};
+};
+
+&pinctrl_far_alive {
+	bt_host_wake: bt-host-wake-pins {
+		samsung,pins = "gpa5-6";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_DOWN>;
 	};
 };
