@@ -427,6 +427,22 @@ int aoc_audio_tuning_set(struct aoc_audio *aud, u8 component, u32 key, u32 val)
 				   &val);
 }
 
+/* Read a parameter of the processing of the speakers. */
+int aoc_audio_tuning_get(struct aoc_audio *aud, u8 component, u32 key, s32 *val)
+{
+	u32 raw = 0;
+	int ret;
+
+	ret = aoc_audio_param_cmd(aud, aud->tuning,
+				  AOC_CMD_AUDIO_OUTPUT_GET_PARAM_ID,
+				  AOC_SPEAKER_SINK_BLOCK, component, key, &raw);
+	if (ret)
+		return ret;
+
+	*val = raw;
+	return 0;
+}
+
 /* Put the data of a bulk command at the start of the ring, which it fills. */
 static int aoc_audio_bulk_write(struct aoc_audio *aud, const void *data,
 				size_t len)
