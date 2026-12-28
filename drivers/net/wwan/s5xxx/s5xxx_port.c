@@ -2,7 +2,7 @@
 /*
  * Samsung Exynos Modem 5300/5400 WWAN ports
  *
- * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
+ * Copyright (C) 2025 Steffen Deusch <steffen@deusch.me>
  * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
  * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  */
@@ -22,7 +22,7 @@
 /* Messages to keep for a closed port */
 #define PORT_RX_BACKLOG		64
 
-/* How long the memory of a message can stay in use after it was read */
+/* Delay of the scan for messages that were read, which can also run later */
 #define PORT_RX_REAP_MS		MSEC_PER_SEC
 
 /*
@@ -167,9 +167,10 @@ static const struct wwan_port_ops s5xxx_port_ops = {
 };
 
 /*
- * Each fragment carries the number of fragments left in the message, which is
- * 0 for the one with S5XXX_FRAME_LAST. A new message can have the ID of one
- * that is not complete. An error pointer drops the rest of a message.
+ * Each fragment carries the number of fragments left in the message, which has
+ * to be 0 for the one with S5XXX_FRAME_LAST, and only for that one. A new
+ * message can have the ID of one that is not complete. An error pointer drops
+ * the rest of a message.
  */
 static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 					  struct sk_buff *skb)
@@ -188,10 +189,10 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 	}
 	port->rx_left[id] = left;
 
-	if (!skb) {
+	if (!skb || last != !left) {
 		if (!IS_ERR(msg))
 			kfree_skb(msg);
-		msg = ERR_PTR(-ENOMEM);
+		msg = ERR_PTR(skb ? -EPROTO : -ENOMEM);
 	} else if (!msg) {
 		msg = alloc_skb((left + 1) *
 				max_t(u32, skb->len, S5XXX_FRAG_SIZE),
@@ -228,7 +229,8 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 
 /*
  * The WWAN core frees a message once it is read, and then the clone is alone.
- * With several readers this does not have to be the first one, but only the
+ * With several readers this does not have to be the first one. The interrupt
+ * thread still stops at the first one of @list that is in use, and only the
  * work looks at @all of them.
  */
 static void s5xxx_port_rx_reap(struct s5xxx_port *port,

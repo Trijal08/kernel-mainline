@@ -342,6 +342,7 @@ static void pwrseq_s5300_put_regmap(void *data)
 	put_device(dev);
 }
 
+/* Returns NULL if the board has no access to the clock buffer */
 static struct regmap *pwrseq_s5300_get_regmap(struct device *dev,
 					      const char *name)
 {
@@ -352,8 +353,10 @@ static struct regmap *pwrseq_s5300_get_regmap(struct device *dev,
 	struct regmap *regmap;
 	int ret;
 
-	if (!np)
+	if (!of_property_present(dev->of_node, name))
 		return NULL;
+	if (!np)
+		return ERR_PTR(-EINVAL);
 
 	sdev = spmi_find_device_by_of_node(np);
 	if (!sdev)
@@ -413,7 +416,7 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(ctx->clkbuf),
 				     "Failed to get clock buffer\n");
 	if (!ctx->clkbuf && ctx->pdata->clkbuf_on_num_regs)
-		return dev_err_probe(dev, -EINVAL, "No clock buffer\n");
+		return dev_err_probe(dev, -EINVAL, "Missing clock buffer\n");
 
 	ctx->vsys = devm_regulator_get(dev, "vsys");
 	if (IS_ERR(ctx->vsys))
@@ -451,6 +454,7 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 	ctx->rcdev.dev = dev;
 	ctx->rcdev.of_node = dev->of_node;
 	ctx->rcdev.nr_resets = PWRSEQ_S5300_NUM_RESETS;
+	ctx->rcdev.can_sleep = true;
 
 	ret = devm_reset_controller_register(dev, &ctx->rcdev);
 	if (ret)

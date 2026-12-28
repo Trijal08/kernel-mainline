@@ -71,6 +71,7 @@ examples:
         sdata-gpios = <&gpa3 3 GPIO_ACTIVE_HIGH>;
 
         clock-buffer@5 {
+            compatible = "samsung,s5910";
             reg = <5 SPMI_USID>;
         };
     };

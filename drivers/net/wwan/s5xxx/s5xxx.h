@@ -2,7 +2,7 @@
 /*
  * Samsung Exynos Modem 5300/5400 PCIe driver
  *
- * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
+ * Copyright (C) 2025 Steffen Deusch <steffen@deusch.me>
  * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
  * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  */
@@ -214,6 +214,19 @@ enum s5xxx_ring_id {
 struct s5xxx_ring_conf;
 
 /**
+ * struct s5xxx_stall - progress of the modem in one queue
+ * @pending:	it had something to read at the last check, and the driver has
+ *		not seen any progress since
+ * @tail:	how far it had read
+ * @since:	when it was first seen there, in jiffies
+ */
+struct s5xxx_stall {
+	bool pending;
+	u32 tail;
+	unsigned long since;
+};
+
+/**
  * struct s5xxx_ring - pair of byte rings that carry messages
  * @sm:		modem
  * @conf:	where the ring is in the shared memory
@@ -222,6 +235,7 @@ struct s5xxx_ring_conf;
  * @txq:	messages that wait for space in the ring
  * @tx_work:	moves messages from @txq to the ring
  * @tx_wait:	woken when the modem may have made space
+ * @stall:	progress of the modem, protected by the lock of the link
  */
 struct s5xxx_ring {
 	struct s5xxx_modem *sm;
@@ -231,6 +245,7 @@ struct s5xxx_ring {
 	struct sk_buff_head txq;
 	struct work_struct tx_work;
 	wait_queue_head_t tx_wait;
+	struct s5xxx_stall stall;
 };
 
 struct s5xxx_port_conf;
@@ -243,10 +258,12 @@ struct s5xxx_port_conf;
  * @wwan:	WWAN port while registered
  * @seq:	frame counter
  * @frag_id:	id of the last message sent in fragments
- * @tx_queued:	number of messages in the queue of the ring
+ * @tx_queued:	messages in the queue of the ring, and the one that its work has
+ *		taken off the queue until it is sent
  * @opened:	whether user space has the port open
  * @rx_queued:	clones of the messages that user space may not have read
- * @rx_closed:	those that were not read when the port was closed
+ * @rx_closed:	all clones that were left when the port was last closed, of which
+ *		some messages can have been read
  * @rx_bytes:	memory used by both
  * @rx_work:	frees the clones of the messages that were read
  * @rx_frags:	messages of which the last fragment is missing, by id
@@ -270,18 +287,6 @@ struct s5xxx_port {
 };
 
 struct s5xxx_link;
-
-/**
- * struct s5xxx_stall - progress of the modem in one queue
- * @pending:	it had something to read when this was checked last
- * @tail:	how far it had read
- * @since:	when it was first seen there, in jiffies
- */
-struct s5xxx_stall {
-	bool pending;
-	u32 tail;
-	unsigned long since;
-};
 
 /**
  * struct s5xxx_modem - driver data
@@ -318,6 +323,7 @@ struct s5xxx_stall {
  * @irq_cmds:		commands for the interrupt thread
  * @irq_msgs:		other messages for the interrupt thread
  * @pci_reset:		the PCI core resets the modem and holds the config locks
+ * @link_lock:		serializes getting and putting @link_ref
  * @link_ref:		holds a runtime PM reference, for the boot or the modem
  * @db_lock:		protects the doorbell and link flags
  * @link_up:		the link can be used
@@ -330,7 +336,6 @@ struct s5xxx_stall {
  *			the link
  * @stall_told:		when that was first seen or the last try to tell it
  *			again, in jiffies
- * @ring_stalls:	progress of the modem in @rings
  * @ul_stall:		progress of the modem in the uplink queue
  * @busy_until:		keep the link until then, in jiffies
  * @pm_work:		gets or puts @link_ref as the modem asks
@@ -405,6 +410,8 @@ struct s5xxx_modem {
 	atomic_t irq_msgs;
 
 	bool pci_reset;
+	/* Serializes the changes of link_ref and of its reference */
+	struct mutex link_lock;
 	bool link_ref;
 	/* Protects the doorbell and the state of the link */
 	spinlock_t db_lock;
@@ -416,7 +423,6 @@ struct s5xxx_modem {
 	unsigned int relink_errors;
 	bool stalled;
 	unsigned long stall_told;
-	struct s5xxx_stall ring_stalls[S5XXX_NUM_RINGS];
 	struct s5xxx_stall ul_stall;
 	unsigned long busy_until;
 	struct delayed_work pm_work;
@@ -481,12 +487,15 @@ int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
 /* s5xxx_pm.c */
 extern const struct dev_pm_ops s5xxx_pm_ops;
 
+bool s5xxx_link_get_if_up(struct s5xxx_modem *sm);
 void s5xxx_link_put(struct s5xxx_modem *sm);
 int s5xxx_link_renew(struct s5xxx_modem *sm);
 int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset);
 int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val);
 void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg);
 void s5xxx_mark_busy(struct s5xxx_modem *sm);
+void s5xxx_tx_progress(struct s5xxx_modem *sm, struct s5xxx_stall *stall,
+		       u32 tail);
 void s5xxx_pm_enable(struct s5xxx_modem *sm);
 int s5xxx_pm_init(struct s5xxx_modem *sm);
 int s5xxx_pm_start(struct s5xxx_modem *sm);

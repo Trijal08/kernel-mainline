@@ -35,7 +35,10 @@ properties:
       0x20000000.
     items:
       - description: Memory for the firmware and for messages, at least 12 MiB
-      - description: Boot status and MSIs, at least 68 bytes
+      - description:
+          Boot status and MSIs. The boot status needs 68 bytes. If the host
+          has a memory-region for its MSIs, this has to be the same one, with
+          the size and alignment that the host needs.
       - description: Memory for IP packets, at least 32 MiB
 
   memory-region-names:

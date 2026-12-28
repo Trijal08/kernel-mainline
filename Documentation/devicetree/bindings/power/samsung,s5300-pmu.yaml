@@ -53,8 +53,9 @@ properties:
   samsung,clock-buffer:
     $ref: /schemas/types.yaml#/definitions/phandle
     description:
-      Phandle to the S5910 reference clock buffer on the SPMI bus, if the
-      board can use this bus. A modem 5300 also works without it.
+      Phandle to the S5910 reference clock buffer on the SPMI bus. A modem 5400
+      needs it to turn on. A modem 5300 only needs it for the low power mode at
+      shutdown, so leave it out if the host cannot use the bus.
 
   "#reset-cells":
     const: 1

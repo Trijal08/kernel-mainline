@@ -21,12 +21,14 @@
 #include <linux/delay.h>
 #include <linux/device-id/of.h>
 #include <linux/device-id/spi.h>
+#include <linux/device.h>
 #include <linux/gnss.h>
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/pm.h>
 #include <linux/pm_wakeirq.h>
 #include <linux/pm_wakeup.h>
@@ -70,11 +72,12 @@ static const char * const kepler_supply_names[] = { "core", "rf", "aux" };
  * @rx_active:		A read uses the bus.
  * @bus_lock:		Serializes SPI transfers and handshake handover.
  * @tx_done:		Wait queue for the reader to regain the bus.
- * @irq_lock:		Protects IRQ state, @wait_ready and @host_ready.
+ * @irq_lock:		Protects IRQ state, @wait_ready, @host_ready and @wake.
  * @running:		The interrupt may be enabled.
  * @irq_on:		The interrupt is enabled.
  * @host_ready:		Number of users of @ap2gnss.
  * @resume:		@running has to be set after a system sleep.
+ * @wake:		The next interrupt only wakes the system up.
  * @ws:			Wake event for the start of a write.
  * @rx_buf:		Buffer for reads.
  */
@@ -102,6 +105,7 @@ struct kepler_gnss {
 	unsigned int host_ready;
 
 	bool resume;
+	bool wake;
 	struct wakeup_source *ws;
 
 	u8 rx_buf[KEPLER_RX_BUF_SIZE] __aligned(ARCH_DMA_MINALIGN);
@@ -112,7 +116,7 @@ static void kepler_irq_enable(struct kepler_gnss *kp)
 	unsigned long flags;
 
 	spin_lock_irqsave(&kp->irq_lock, flags);
-	if (kp->running && !kp->irq_on) {
+	if ((kp->running || kp->wake) && !kp->irq_on) {
 		enable_irq(kp->irq);
 		kp->irq_on = true;
 	}
@@ -219,6 +223,12 @@ static irqreturn_t kepler_irq_hard(int irq, void *data)
 	kepler_irq_disable(kp);
 
 	guard(spinlock)(&kp->irq_lock);
+	if (kp->wake) {
+		kp->wake = false;
+		pm_wakeup_event(&kp->spi->dev, KEPLER_WAKE_MS);
+		return IRQ_HANDLED;
+	}
+
 	if (kp->wait_ready && gpiod_get_value(kp->gnss2ap) > 0) {
 		kp->wait_ready = false;
 		complete(&kp->ready);
@@ -460,6 +470,29 @@ static void kepler_clear_wakeup(void *dev)
 	device_init_wakeup(dev, false);
 }
 
+/*
+ * The handle of the reset does not work any more once its provider is unbound,
+ * so unbind with it. The modem registers the reset early in its probe, which
+ * can still fail then.
+ */
+static int kepler_link_provider(struct device *dev)
+{
+	struct device_node *np __free(device_node) =
+		of_parse_phandle(dev->of_node, "resets", 0);
+	if (!np)
+		return -EINVAL;
+
+	struct device *provider __free(put_device) =
+		get_dev_from_fwnode(of_fwnode_handle(np));
+	if (!provider || !device_is_bound(provider))
+		return -EPROBE_DEFER;
+
+	if (!device_link_add(dev, provider, DL_FLAG_AUTOPROBE_CONSUMER))
+		return -EINVAL;
+
+	return 0;
+}
+
 static int kepler_probe(struct spi_device *spi)
 {
 	struct device *dev = &spi->dev;
@@ -474,6 +507,10 @@ static int kepler_probe(struct spi_device *spi)
 	    spi->mode & (SPI_3WIRE | SPI_NO_RX | SPI_NO_TX))
 		return dev_err_probe(dev, -EINVAL,
 				     "SPI has to be full duplex\n");
+
+	ret = kepler_link_provider(dev);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to link to the modem\n");
 
 	kp = devm_kzalloc_obj(dev, *kp);
 	if (!kp)
@@ -594,12 +631,22 @@ static int kepler_suspend(struct device *dev)
 	kp->resume = kp->running;
 	kepler_stop(kp);
 
+	/* A masked interrupt may not wake the system up */
+	if (kp->resume && device_may_wakeup(dev)) {
+		scoped_guard(spinlock_irq, &kp->irq_lock)
+			kp->wake = true;
+		kepler_irq_enable(kp);
+	}
+
 	return 0;
 }
 
 static int kepler_resume(struct device *dev)
 {
 	struct kepler_gnss *kp = dev_get_drvdata(dev);
+
+	scoped_guard(spinlock_irq, &kp->irq_lock)
+		kp->wake = false;
 
 	if (kp->resume)
 		kepler_start(kp);

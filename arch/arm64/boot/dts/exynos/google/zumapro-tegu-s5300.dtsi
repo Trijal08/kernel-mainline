@@ -126,9 +126,9 @@
 		spi-max-frequency = <3125000>;
 
 		/*
-		 * The receiver's own rails (L9S/L10S/L11S).  Consumed here so
-		 * the driver can raise them only while /dev/gnss0 is open;
-		 * nothing else on the board switches them.
+		 * The receiver's own rails (L9S/L10S/L11S).  The driver keeps
+		 * them on from probe until it is unbound; nothing else on the
+		 * board switches them.
 		 */
 		core-supply = <&s_ldo9_reg>;
 		rf-supply = <&s_ldo10_reg>;

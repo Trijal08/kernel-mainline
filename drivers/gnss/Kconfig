@@ -70,8 +70,9 @@ config GNSS_KEPLER
 	depends on SPI && RESET_CONTROLLER
 	depends on GPIOLIB || COMPILE_TEST
 	help
-	  Say Y here if you have a Samsung KEPLER GNSS receiver. It is in the
-	  package of the Samsung Exynos Modem 5400 and is connected over SPI.
+	  Say Y here if you have a Samsung KEPLER GNSS receiver. It is connected
+	  over SPI and comes with a Samsung Exynos Modem 5400, or on some boards
+	  with a Modem 5300. The driver was only tested with a Modem 5400.
 
 	  The driver of the modem, S5XXX_MODEM, loads the firmware of the
 	  receiver. Without it this driver does not bind, and the device

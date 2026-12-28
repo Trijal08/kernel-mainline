@@ -404,7 +404,7 @@ static void s5xxx_gnss_work(struct work_struct *work)
 				   msecs_to_jiffies(GNSS_RESTART_DELAY_MS));
 }
 
-/* Try to start the receiver for an application that still has it open */
+/* Start the receiver again if it ran before, even if nobody has it open */
 void s5xxx_gnss_restart(struct s5xxx_modem *sm)
 {
 	sm->gnss_tries = 0;
@@ -494,6 +494,7 @@ int s5xxx_gnss_init(struct s5xxx_modem *sm)
 	sm->gnss_rcdev.of_node = sm->dev->of_node;
 	sm->gnss_rcdev.of_xlate = s5xxx_gnss_rcdev_xlate;
 	sm->gnss_rcdev.nr_resets = 1;
+	sm->gnss_rcdev.can_sleep = true;
 
 	return devm_reset_controller_register(sm->dev, &sm->gnss_rcdev);
 }

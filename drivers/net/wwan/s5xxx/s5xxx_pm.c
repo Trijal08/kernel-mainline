@@ -2,7 +2,7 @@
 /*
  * Samsung Exynos Modem 5300/5400 link and power management
  *
- * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
+ * Copyright (C) 2025 Steffen Deusch <steffen@deusch.me>
  * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
  * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  *
@@ -20,6 +20,7 @@
 #include <linux/iopoll.h>
 #include <linux/irq.h>
 #include <linux/jiffies.h>
+#include <linux/mutex.h>
 #include <linux/pci.h>
 #include <linux/pm.h>
 #include <linux/pm_runtime.h>
@@ -116,23 +117,35 @@ static int s5xxx_link_reset_locked(struct s5xxx_modem *sm)
 }
 
 /*
- * User space must not access the config space of either device in a reset. The
- * PCI core holds the locks while s5xxx_reset_prepare() waits for the callers.
+ * The PCI core holds the lock of the modem, and usually that of the root port,
+ * while s5xxx_reset_prepare() waits for the callers. So give up on either then.
  */
-static int s5xxx_config_lock(struct s5xxx_modem *sm)
+static int s5xxx_config_lock_one(struct s5xxx_modem *sm, struct pci_dev *pdev)
 {
-	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
 	bool locked;
 
 	read_poll_timeout(pci_cfg_access_trylock, locked,
 			  locked || READ_ONCE(sm->pci_reset), LOCK_POLL_US, 0,
-			  false, bridge);
-	if (!locked)
-		return -EBUSY;
+			  false, pdev);
 
-	pci_cfg_access_lock(sm->pdev);
+	return locked ? 0 : -EBUSY;
+}
 
-	return 0;
+/* User space must not access the config space of either device in a reset */
+static int s5xxx_config_lock(struct s5xxx_modem *sm)
+{
+	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
+	int ret;
+
+	ret = s5xxx_config_lock_one(sm, bridge);
+	if (ret)
+		return ret;
+
+	ret = s5xxx_config_lock_one(sm, sm->pdev);
+	if (ret)
+		pci_cfg_access_unlock(bridge);
+
+	return ret;
 }
 
 static void s5xxx_config_unlock(struct s5xxx_modem *sm)
@@ -163,6 +176,8 @@ static int s5xxx_link_get_locked(struct s5xxx_modem *sm)
 {
 	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
 	int ret;
+
+	guard(mutex)(&sm->link_lock);
 
 	ret = gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1);
 	if (ret)
@@ -201,8 +216,19 @@ static int s5xxx_link_get(struct s5xxx_modem *sm)
 	return ret;
 }
 
+/* Hold the link if it is up, but do not get it back */
+bool s5xxx_link_get_if_up(struct s5xxx_modem *sm)
+{
+	guard(mutex)(&sm->link_lock);
+	if (!sm->link_ref)
+		sm->link_ref = pm_runtime_get_if_active(sm->dev) > 0;
+
+	return sm->link_ref;
+}
+
 void s5xxx_link_put(struct s5xxx_modem *sm)
 {
+	guard(mutex)(&sm->link_lock);
 	if (!sm->link_ref)
 		return;
 
@@ -409,9 +435,24 @@ static bool s5xxx_link_is_busy(struct s5xxx_modem *sm)
 
 static void s5xxx_clear_stalls(struct s5xxx_modem *sm)
 {
+	int i;
+
 	sm->stalled = false;
-	memset(sm->ring_stalls, 0, sizeof(sm->ring_stalls));
-	memset(&sm->ul_stall, 0, sizeof(sm->ul_stall));
+	for (i = 0; i < S5XXX_NUM_RINGS; i++)
+		sm->rings[i].stall.pending = false;
+	sm->ul_stall.pending = false;
+}
+
+/*
+ * Called with the tail that is used to look for space, before each write. Later
+ * the modem can be at the same position again, after a turn of the queue.
+ */
+void s5xxx_tx_progress(struct s5xxx_modem *sm, struct s5xxx_stall *stall,
+		       u32 tail)
+{
+	guard(spinlock_bh)(&sm->db_lock);
+	if (tail != stall->tail)
+		stall->pending = false;
 }
 
 static bool s5xxx_queue_stalled(struct s5xxx_modem *sm,
@@ -456,7 +497,7 @@ static void s5xxx_check_stall(struct s5xxx_modem *sm)
 
 	for (i = 0; i < S5XXX_NUM_RINGS; i++) {
 		s5xxx_ring_tx_ptrs(&sm->rings[i], &head, &tail);
-		stalled |= s5xxx_queue_stalled(sm, &sm->ring_stalls[i],
+		stalled |= s5xxx_queue_stalled(sm, &sm->rings[i].stall,
 					       names[i], head, tail);
 	}
 
@@ -857,6 +898,14 @@ static int s5xxx_pm_resume(struct device *dev)
 	return 0;
 }
 
+/* The interrupts are off now, so no crash can get into the image after this */
+static int s5xxx_pm_freeze_noirq(struct device *dev)
+{
+	struct s5xxx_modem *sm = dev_get_drvdata(dev);
+
+	return READ_ONCE(sm->state) == S5XXX_STATE_CRASHED ? -EBUSY : 0;
+}
+
 /*
  * The modem has lost its firmware and is booted again after the resume. While
  * the image is made, s5xxx_pm_prepare() keeps the link up, the interrupts are
@@ -961,6 +1010,7 @@ int s5xxx_pm_init(struct s5xxx_modem *sm)
 	int ret;
 
 	spin_lock_init(&sm->db_lock);
+	mutex_init(&sm->link_lock);
 	INIT_DELAYED_WORK(&sm->pm_work, s5xxx_pm_work);
 
 	/* From the PCI core, for the probe */
@@ -992,5 +1042,6 @@ const struct dev_pm_ops s5xxx_pm_ops = {
 	.resume = pm_sleep_ptr(s5xxx_pm_resume),
 	.restore = pm_sleep_ptr(s5xxx_pm_restore),
 	.suspend_noirq = pm_sleep_ptr(s5xxx_pm_suspend_noirq),
+	.freeze_noirq = pm_sleep_ptr(s5xxx_pm_freeze_noirq),
 	RUNTIME_PM_OPS(s5xxx_pm_runtime_suspend, s5xxx_pm_runtime_resume, NULL)
 };
