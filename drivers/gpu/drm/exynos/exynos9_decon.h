@@ -188,6 +188,7 @@ struct decon_context {
 	bool enabled;
 	/* video mode: DECON_EN has been set once since enable */
 	int te_irq; /* panel hardware TE, drives vblank in command mode */
+	unsigned int te_count;
 	/* completes the vblank when a command-mode frame never starts */
 	struct timer_list vblank_timer;
 	/* fires when an armed frame is never reported done */
