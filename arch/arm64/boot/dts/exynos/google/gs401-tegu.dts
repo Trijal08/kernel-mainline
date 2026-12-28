@@ -17,14 +17,18 @@
 	model = "Pixel 9a";
 	compatible = "google,tegu", "google,gs401-tegu", "google,gs401";
 
-	/*
-	 * No speakers here. Their protection runs in the AOC, which needs a
-	 * tuning and the calibration of each phone that nothing loads yet, and
-	 * without it they can be damaged.
-	 */
 	aoc_sound: aoc-sound {
 		compatible = "google,aoc-sound";
 		aoc = <&aoc>;
+
+		speakers {
+			sound-dai = <&speaker_amp_l>, <&speaker_amp_r>;
+			/* The amplifiers have no protection of their own */
+			firmware-name = "google/tegu/ti_sp_tuning.bin",
+					"google/tegu/speaker.cal",
+					"google/tegu/pp_0210_a.bin",
+					"google/tegu/pp_0210_b.bin";
+		};
 	};
 
 	/* The negotiation with the AOC goes over its com.google.tbn_service */
@@ -214,15 +218,16 @@
 	clock-frequency = <400000>;
 	status = "okay";
 
-	/* Disabled, see the sound card */
 	speaker_amp_l: amplifier@48 {
 		compatible = "ti,tas2572";
 		reg = <0x48>;
 		#sound-dai-cells = <0>;
 		sound-name-prefix = "L";
 		interrupts-extended = <&gpa5 5 IRQ_TYPE_LEVEL_LOW>;
+		/* The reset line is the chip select of SPI 3 by default */
+		pinctrl-names = "default";
+		pinctrl-0 = <&speaker_amp_l_irq>, <&spi3_cs>;
 		reset-gpios = <&gpp6 3 GPIO_ACTIVE_HIGH>;
-		status = "disabled";
 	};
 
 	speaker_amp_r: amplifier@49 {
@@ -231,8 +236,27 @@
 		#sound-dai-cells = <0>;
 		sound-name-prefix = "R";
 		interrupts-extended = <&gpa7 2 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&speaker_amp_r_irq>;
 		reset-gpios = <&gph2 1 GPIO_ACTIVE_HIGH>;
-		status = "disabled";
+	};
+};
+
+&pinctrl_far_alive {
+	speaker_amp_l_irq: speaker-amp-l-irq-pins {
+		samsung,pins = "gpa5-5";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_UP>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+};
+
+&pinctrl_gpio_alive {
+	speaker_amp_r_irq: speaker-amp-r-irq-pins {
+		samsung,pins = "gpa7-2";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_UP>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
 	};
 };
 
