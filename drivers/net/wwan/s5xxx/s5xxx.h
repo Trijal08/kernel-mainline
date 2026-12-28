@@ -298,6 +298,7 @@ struct s5xxx_link;
  * @db_lock:		protects the doorbell and link flags
  * @link_up:		the link can be used
  * @db_pending:		the doorbell has to be rung when the link is up
+ * @db_deadline:	when the modem must have answered, in jiffies
  * @link_armed:		the modem has had the link down since it booted
  * @relink_errors:	failed attempts to get the link back
  * @busy_until:		keep the link until then, in jiffies
@@ -366,6 +367,7 @@ struct s5xxx_modem {
 	spinlock_t db_lock;
 	bool link_up;
 	bool db_pending;
+	unsigned long db_deadline;
 	bool link_armed;
 	unsigned int relink_errors;
 	unsigned long busy_until;

@@ -40,6 +40,9 @@
 #define LINK_RETRY_MS		100
 #define LINK_MAX_ERRORS		10
 
+/* The modem usually asks for the link some milliseconds after the host */
+#define LINK_WAKE_TIMEOUT_MS	(5 * MSEC_PER_SEC)
+
 /* The modem samples @ap2cp_wakeup around a change of the link */
 #define WAKEUP_DELAY_US		(5 * USEC_PER_MSEC)
 
@@ -256,6 +259,9 @@ void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg)
 
 	if (!sm->link_up || s5xxx_ring_doorbell(sm, S5XXX_DB_MSG)) {
 		sm->link_up = false;
+		if (!sm->db_pending)
+			sm->db_deadline = jiffies +
+				msecs_to_jiffies(LINK_WAKE_TIMEOUT_MS);
 		sm->db_pending = true;
 		if (gpiod_set_value(sm->ap2cp_wakeup, 1))
 			dev_err_ratelimited(sm->dev, "Failed to request link\n");
@@ -365,6 +371,25 @@ static int s5xxx_wakeup_irq_set_type(struct s5xxx_modem *sm)
 	return irq_set_irq_type(sm->wakeup_irq, type);
 }
 
+/*
+ * Ask for the link if the modem has missed the doorbell, also again after
+ * s5xxx_link_release(). Returns 1 while the modem has to answer.
+ */
+static int s5xxx_link_request(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	guard(spinlock_bh)(&sm->db_lock);
+	if (!sm->db_pending)
+		return 0;
+
+	ret = gpiod_set_value(sm->ap2cp_wakeup, 1);
+	if (ret)
+		return ret;
+
+	return time_after(jiffies, sm->db_deadline) ? -ETIMEDOUT : 1;
+}
+
 /* Freezable, because the modem can only access the memory after the resume */
 static void s5xxx_pm_work(struct work_struct *work)
 {
@@ -387,14 +412,18 @@ static void s5xxx_pm_work(struct work_struct *work)
 	if (ret < 0)
 		goto retry;
 	if (!ret) {
-		scoped_guard(spinlock_bh, &sm->db_lock) {
-			if (sm->db_pending)
-				ret = gpiod_set_value(sm->ap2cp_wakeup, 1);
-		}
-		if (ret)
+		ret = s5xxx_link_request(sm);
+		if (ret == -ETIMEDOUT)
+			goto crashed;
+		if (ret < 0)
 			goto retry;
-		sm->relink_errors = 0;
+
 		s5xxx_link_put(sm);
+		if (ret)
+			mod_delayed_work(system_freezable_wq, &sm->pm_work,
+					 msecs_to_jiffies(LINK_RETRY_MS));
+		else
+			sm->relink_errors = 0;
 		return;
 	}
 
@@ -405,13 +434,13 @@ static void s5xxx_pm_work(struct work_struct *work)
 	}
 
 retry:
-	if (READ_ONCE(sm->state) == S5XXX_STATE_READY ||
-	    ++sm->relink_errors < LINK_MAX_ERRORS) {
+	if (++sm->relink_errors < LINK_MAX_ERRORS) {
 		mod_delayed_work(system_freezable_wq, &sm->pm_work,
 				 msecs_to_jiffies(LINK_RETRY_MS));
 		return;
 	}
 
+crashed:
 	dev_err(sm->dev, "failed to get the link back: %d\n", ret);
 	s5xxx_crashed(sm, "link wake failed");
 }
