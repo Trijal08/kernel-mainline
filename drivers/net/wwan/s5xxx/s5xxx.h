@@ -480,6 +480,7 @@ void s5xxx_net_stop(struct s5xxx_modem *sm);
 bool s5xxx_net_tx_pending(struct s5xxx_modem *sm);
 int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
 		 struct sk_buff *skb);
+void s5xxx_net_rx_lost(struct s5xxx_modem *sm, u8 ch);
 int s5xxx_net_register(struct s5xxx_modem *sm);
 void s5xxx_net_unregister(struct s5xxx_modem *sm);
 int s5xxx_net_init(struct s5xxx_modem *sm);

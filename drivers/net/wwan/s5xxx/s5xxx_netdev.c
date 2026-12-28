@@ -241,15 +241,20 @@ int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
 	return 0;
 }
 
-static void s5xxx_dl_count_drop(struct s5xxx_modem *sm, u8 ch)
+/* Count a packet that could not be received, if @ch has an interface */
+void s5xxx_net_rx_lost(struct s5xxx_modem *sm, u8 ch)
 {
 	struct s5xxx_link *link;
 
 	guard(rcu)();
 
 	link = s5xxx_link_find(sm, ch);
-	if (link)
-		dev_dstats_rx_dropped(link->netdev);
+	if (!link)
+		return;
+
+	local_bh_disable();
+	dev_dstats_rx_dropped(link->netdev);
+	local_bh_enable();
 }
 
 static void s5xxx_dl_packet(struct s5xxx_modem *sm, struct napi_struct *napi,
@@ -262,13 +267,13 @@ static void s5xxx_dl_packet(struct s5xxx_modem *sm, struct napi_struct *napi,
 
 	if (!len || len > DL_MAX_PACKET) {
 		dev_err_ratelimited(sm->dev, "Invalid packet length %u\n", len);
-		s5xxx_dl_count_drop(sm, ch);
+		s5xxx_net_rx_lost(sm, ch);
 		return;
 	}
 
 	skb = napi_alloc_skb(napi, len);
 	if (!skb) {
-		s5xxx_dl_count_drop(sm, ch);
+		s5xxx_net_rx_lost(sm, ch);
 		return;
 	}
 
