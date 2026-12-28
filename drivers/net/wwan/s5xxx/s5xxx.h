@@ -435,6 +435,7 @@ int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
 extern const struct dev_pm_ops s5xxx_pm_ops;
 
 int s5xxx_link_reset(struct s5xxx_modem *sm);
+void s5xxx_link_put(struct s5xxx_modem *sm);
 int s5xxx_link_renew(struct s5xxx_modem *sm);
 int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset);
 int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val);

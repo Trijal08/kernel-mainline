@@ -265,7 +265,8 @@ static void s5xxx_stop(struct s5xxx_modem *sm)
 
 /*
  * The system can sleep in the meantime. The modem is reset before the next
- * boot, so its state does not matter, and that also gets back a lost link.
+ * boot, so its state does not matter, and that also gets back a lost link. So
+ * do not keep the link for a wait of up to 16 minutes.
  */
 static void s5xxx_retry_boot(struct s5xxx_modem *sm)
 {
@@ -278,6 +279,8 @@ static void s5xxx_retry_boot(struct s5xxx_modem *sm)
 			 delay / MSEC_PER_SEC);
 
 	WRITE_ONCE(sm->state, S5XXX_STATE_OFF);
+	if (delay)
+		s5xxx_link_put(sm);
 	queue_delayed_work(system_freezable_wq, &sm->boot_work,
 			   msecs_to_jiffies(delay));
 }

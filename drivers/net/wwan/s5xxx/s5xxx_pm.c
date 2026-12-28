@@ -151,7 +151,7 @@ static int s5xxx_link_get(struct s5xxx_modem *sm)
 	return ret;
 }
 
-static void s5xxx_link_put(struct s5xxx_modem *sm)
+void s5xxx_link_put(struct s5xxx_modem *sm)
 {
 	if (!sm->link_ref)
 		return;
