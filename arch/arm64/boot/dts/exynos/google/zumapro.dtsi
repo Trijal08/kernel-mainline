@@ -2934,7 +2934,7 @@
 		};
 
 		aoc: aoc@15200000 {
-			compatible = "google,aoc";
+			compatible = "google,zuma-aoc";
 			/*
 			 * One mailbox block per AOC core (A32/F1/P6), each
 			 * carrying 16 of the doorbell channels; then the power
@@ -2957,6 +2957,7 @@
 				     <GIC_SPI 78 IRQ_TYPE_LEVEL_HIGH 0>,
 				     <GIC_SPI 79 IRQ_TYPE_LEVEL_HIGH 0>;
 			interrupt-names = "aoc_a32", "aoc_f1", "aoc_p6";
+			wakeup-source;
 		};
 
 		sysmmu_gdc: iommu@1D4C0000 {
