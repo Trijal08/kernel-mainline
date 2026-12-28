@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Samsung Exynos SoC series PCIe PHY driver
+ * Samsung Exynos and Google Tensor SoC series PCIe PHY driver
  *
- * Phy provider for PCIe controller on Exynos SoC series
+ * Phy provider for PCIe controller on Exynos and Tensor SoC series
  *
  * Copyright (C) 2017-2020 Samsung Electronics Co., Ltd.
  * Jaehoon Chung <jh80.chung@samsung.com>
  */
 
 #include <linux/clk.h>
-#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/mfd/syscon.h>
@@ -171,7 +170,6 @@ static const struct exynos_pcie_phy_drvdata exynos5433_pcie_phy_drvdata = {
 	.get_resources	= exynos5433_pcie_phy_get_resources,
 };
 
-/* Configure the PHY while the controller holds it in reset */
 #define ZUMA_PMU_PHY_ENABLE		BIT(0)
 #define ZUMA_PMU_PHY_WAKE		BIT(10)
 
@@ -187,7 +185,7 @@ static const struct exynos_pcie_phy_drvdata exynos5433_pcie_phy_drvdata = {
 #define   ZUMA_PHY_CDR_LOCKED		BIT(4)
 #define ZUMA_PHY_LANE_SIZE		0x1000
 
-#define ZUMA_UDBG_PLL_X1		0xc700
+#define ZUMA_UDBG_PLL_CTRL		0xc700	/* reset is for X1 and X2 */
 #define   ZUMA_UDBG_PLL_X1_ENABLE	BIT(0)
 #define   ZUMA_UDBG_PLL_RESET_OVERRIDE	BIT(1)
 #define ZUMA_UDBG_PLL_X2_STATUS		0xc704
@@ -213,6 +211,7 @@ struct zuma_phy_reg {
 	u32 val;
 };
 
+/* In the order of the vendor driver, which writes some registers twice */
 static const struct zuma_phy_reg zuma_pma_common[] = {
 	{ 0x0000, 0x88 },
 	{ 0x001c, 0x66 },
@@ -292,6 +291,7 @@ static const struct zuma_phy_reg zuma_pma_x2[] = {
 	{ 0x0510, 0x81 },
 };
 
+/* The x1 PHY connects to a Broadcom Wi-Fi chip, whose L1SS exit needs this */
 static const struct zuma_phy_reg zuma_pma_x1[] = {
 	{ 0x1b20, 0x02 },
 	{ 0x1340, 0x23 },
@@ -357,6 +357,7 @@ static int zuma_pcie_phy_init(struct phy *phy)
 			       ZUMA_PMU_PHY_ENABLE | ZUMA_PMU_PHY_WAKE);
 }
 
+/* The wake bit stays set, the vendor driver does not clear it either */
 static int zuma_pcie_phy_exit(struct phy *phy)
 {
 	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
@@ -386,10 +387,10 @@ static int zuma_pcie_phy_reset(struct phy *phy)
 		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_X2,
 				     ZUMA_UDBG_PLL_X2_DISABLE, 0);
 	else
-		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_X1,
+		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_CTRL,
 				     ZUMA_UDBG_PLL_X1_ENABLE,
 				     ZUMA_UDBG_PLL_X1_ENABLE);
-	zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_X1,
+	zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_CTRL,
 			     ZUMA_UDBG_PLL_RESET_OVERRIDE, 0);
 
 	if (ep->num_lanes > 1)
@@ -416,7 +417,7 @@ err_clocks:
 				     ZUMA_UDBG_PLL_X2_DISABLE,
 				     ZUMA_UDBG_PLL_X2_DISABLE);
 	else
-		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_X1,
+		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_CTRL,
 				     ZUMA_UDBG_PLL_X1_ENABLE, 0);
 	writel(0, ep->base + ZUMA_PHY_INPUT_CLK);
 	zuma_phy_select_osc(ep);
@@ -424,6 +425,7 @@ err_clocks:
 	return ret;
 }
 
+/* Called while the controller holds the PHY in reset */
 static int zuma_pcie_phy_power_on(struct phy *phy)
 {
 	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);

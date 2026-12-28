@@ -22,13 +22,13 @@ config PHY_EXYNOS_MIPI_VIDEO
 	  and Exynos SoCs.
 
 config PHY_EXYNOS_PCIE
-	bool "Exynos PCIe PHY driver"
+	bool "Exynos and Google Tensor PCIe PHY driver"
 	depends on OF && (ARCH_EXYNOS || COMPILE_TEST)
+	default PCI_EXYNOS
 	select GENERIC_PHY
 	help
-	  Enable PCIe PHY support for the Exynos and Google Tensor
-	  (zuma/zumapro) SoC series. This driver provides the PHY interface
-	  for the Exynos/Tensor PCIe controller.
+	  Enable support for the PHY of the PCIe controllers in the Samsung
+	  Exynos5433 and the Google Tensor G3 and G4 SoCs.
 
 config PHY_SAMSUNG_UFS
 	tristate "Exynos SoC series UFS PHY driver"
