@@ -107,12 +107,6 @@
 					<&cp_pktproc_rmem_reserved>;
 			memory-region-names = "ipc", "msi", "pktproc";
 
-			firmware-name = "google/s5300/modem/images/default/modem.bin",
-					"google/s5300/handover.bin",
-					"google/s5300/efs/nv_normal.bin",
-					"google/s5300/efs/nv_protected.bin",
-					"google/s5300/replay_region.bin";
-
 			pinctrl-0 = <&modem_wakeup_in &modem_active_in
 				     &modem_wakeup_out>;
 			pinctrl-names = "default";
