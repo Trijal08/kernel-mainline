@@ -25376,6 +25376,7 @@ M:	Luka Gejak <luka.gejak@linux.dev>
 L:	linux-samsung-soc@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/gnss/samsung,kepler.yaml
+F:	drivers/gnss/kepler.c
 
 SAMSUNG LAPTOP DRIVER
 M:	Corentin Chary <corentin.chary@gmail.com>
