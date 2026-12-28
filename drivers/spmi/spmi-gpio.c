@@ -8,9 +8,9 @@
 
 #include <linux/bitops.h>
 #include <linux/delay.h>
+#include <linux/device-id/of.h>
 #include <linux/err.h>
 #include <linux/gpio/consumer.h>
-#include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
@@ -333,12 +333,12 @@ static int spmi_gpio_probe(struct platform_device *pdev)
 	/* The lines are only driven during a transfer */
 	bus->sclk = devm_gpiod_get(dev, "sclk", GPIOD_IN);
 	if (IS_ERR(bus->sclk))
-		return dev_err_probe(dev, PTR_ERR(bus->sclk), "no sclk gpio\n");
+		return dev_err_probe(dev, PTR_ERR(bus->sclk), "no sclk GPIO\n");
 
 	bus->sdata = devm_gpiod_get(dev, "sdata", GPIOD_IN);
 	if (IS_ERR(bus->sdata))
 		return dev_err_probe(dev, PTR_ERR(bus->sdata),
-				     "no sdata gpio\n");
+				     "no sdata GPIO\n");
 
 	ctrl->read_cmd = spmi_gpio_read_cmd;
 	ctrl->write_cmd = spmi_gpio_write_cmd;
