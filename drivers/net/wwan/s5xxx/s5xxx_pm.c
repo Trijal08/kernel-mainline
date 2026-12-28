@@ -53,7 +53,10 @@
 /* The modem usually has something to say when user space prepares to sleep */
 #define SLEEP_TIMEOUT_US	(2 * USEC_PER_SEC)
 
-/* A modem 5400 crashed when it was suspended 3 seconds after its boot */
+/*
+ * A modem 5400 crashed 3 seconds after its boot, when a system sleep was
+ * aborted. The rest is margin.
+ */
 #define POST_BOOT_SUSPEND_DELAY_MS	(30 * MSEC_PER_SEC)
 
 #define RESET_TRIES		5
@@ -198,7 +201,7 @@ int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset)
 	int ret;
 	int i;
 
-	/* A crashed modem only answers after the reset, but looks at this then */
+	/* A crashed modem only looks at @ap2cp_wakeup after the reset */
 	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED) {
 		ret = gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1);
 		if (ret)
@@ -253,7 +256,7 @@ int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val)
 /* If the link is down, defer the doorbell until the modem wakes up. */
 void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg)
 {
-	spin_lock_bh(&sm->db_lock);
+	guard(spinlock_bh)(&sm->db_lock);
 
 	writel(msg, sm->ipc + S5XXX_IPC_AP2CP_MSG);
 
@@ -267,8 +270,6 @@ void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg)
 			dev_err_ratelimited(sm->dev, "Failed to request link\n");
 		mod_delayed_work(system_freezable_wq, &sm->pm_work, 0);
 	}
-
-	spin_unlock_bh(&sm->db_lock);
 }
 
 void s5xxx_mark_busy(struct s5xxx_modem *sm)
@@ -324,7 +325,7 @@ static int s5xxx_link_ready(struct s5xxx_modem *sm)
 {
 	int ret;
 
-	spin_lock_bh(&sm->db_lock);
+	guard(spinlock_bh)(&sm->db_lock);
 
 	/* Without this the modem keeps what it wanted to send */
 	ret = s5xxx_ring_doorbell(sm, S5XXX_DB_LINK_ACK);
@@ -336,7 +337,6 @@ static int s5xxx_link_ready(struct s5xxx_modem *sm)
 			sm->db_pending = false;
 	}
 	sm->link_up = !ret;
-	spin_unlock_bh(&sm->db_lock);
 
 	return ret;
 }
