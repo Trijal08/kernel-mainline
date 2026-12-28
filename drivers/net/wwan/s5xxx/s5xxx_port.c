@@ -16,7 +16,10 @@
 #include "s5xxx.h"
 
 #define PORT_TX_QUEUE_LEN	16
+
+/* Messages to keep for a closed port, and memory for those of any port */
 #define PORT_RX_BACKLOG		64
+#define PORT_RX_MAX_BYTES	SZ_4M
 
 /* Leave space to distinguish a full ring from an empty one. */
 #define FMT_FRAME_SIZE		(SZ_4K - sizeof(struct s5xxx_frame_hdr) - \
@@ -104,7 +107,6 @@ static void s5xxx_port_stop(struct wwan_port *wwan)
 	struct s5xxx_port *port = wwan_port_get_drvdata(wwan);
 
 	guard(mutex)(&port->lock);
-	port->backlog = 0;
 	port->opened = false;
 }
 
@@ -206,6 +208,49 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 	return msg;
 }
 
+/* The WWAN core frees a message once it is read, and then the clone is alone */
+static void s5xxx_port_rx_reap(struct s5xxx_port *port)
+{
+	struct sk_buff *skb;
+
+	while ((skb = skb_peek(&port->rx_queued)) && !skb_cloned(skb)) {
+		__skb_unlink(skb, &port->rx_queued);
+		port->rx_bytes -= skb->truesize;
+		consume_skb(skb);
+	}
+}
+
+static bool s5xxx_port_rx_queue(struct s5xxx_port *port, struct sk_buff *skb)
+{
+	struct sk_buff *clone;
+
+	guard(mutex)(&port->lock);
+	s5xxx_port_rx_reap(port);
+	if (!port->wwan)
+		return false;
+
+	if (!port->opened &&
+	    skb_queue_len(&port->rx_queued) >= PORT_RX_BACKLOG)
+		return false;
+
+	if (port->rx_bytes + skb->truesize > PORT_RX_MAX_BYTES) {
+		dev_warn_ratelimited(port->sm->dev,
+				     "Nobody reads channel %#x, dropped a message\n",
+				     port->conf->ch);
+		return false;
+	}
+
+	clone = skb_clone(skb, GFP_KERNEL);
+	if (!clone)
+		return false;
+
+	__skb_queue_tail(&port->rx_queued, clone);
+	port->rx_bytes += clone->truesize;
+	wwan_port_rx(port->wwan, skb);
+
+	return true;
+}
+
 void s5xxx_port_rx(struct s5xxx_port *port, u16 cfg, struct sk_buff *skb)
 {
 	/* These come in long bursts, do not let the link go down in between */
@@ -219,15 +264,8 @@ void s5xxx_port_rx(struct s5xxx_port *port, u16 cfg, struct sk_buff *skb)
 	if (!skb)
 		return;
 
-	guard(mutex)(&port->lock);
-	if (!port->wwan || (!port->opened && port->backlog == PORT_RX_BACKLOG)) {
+	if (!s5xxx_port_rx_queue(port, skb))
 		kfree_skb(skb);
-		return;
-	}
-
-	if (!port->opened)
-		port->backlog++;
-	wwan_port_rx(port->wwan, skb);
 }
 
 int s5xxx_ports_register(struct s5xxx_modem *sm)
@@ -267,7 +305,8 @@ void s5xxx_ports_unregister(struct s5xxx_modem *sm)
 			wwan_remove_port(port->wwan);
 		port->wwan = NULL;
 		port->seq = 0;
-		port->backlog = 0;
+		__skb_queue_purge(&port->rx_queued);
+		port->rx_bytes = 0;
 		port->opened = false;
 		port->tx_queued = 0;
 
@@ -285,6 +324,7 @@ void s5xxx_ports_init(struct s5xxx_modem *sm)
 
 	for (i = 0; i < S5XXX_NUM_PORTS; i++) {
 		mutex_init(&sm->ports[i].lock);
+		__skb_queue_head_init(&sm->ports[i].rx_queued);
 		sm->ports[i].sm = sm;
 		sm->ports[i].conf = &s5xxx_port_confs[i];
 	}

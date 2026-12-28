@@ -242,7 +242,8 @@ struct s5xxx_port_conf;
  * @frag_id:	id of the last message sent in fragments
  * @tx_queued:	number of messages in the queue of the ring
  * @opened:	whether user space has the port open
- * @backlog:	messages received while the port was not open
+ * @rx_queued:	clones of the messages that user space may not have read
+ * @rx_bytes:	memory used by them
  * @rx_frags:	messages of which the last fragment is missing, by id
  * @rx_left:	fragments that were left after the last one, by id
  */
@@ -255,7 +256,8 @@ struct s5xxx_port {
 	u8 frag_id;
 	unsigned int tx_queued;
 	bool opened;
-	unsigned int backlog;
+	struct sk_buff_head rx_queued;
+	unsigned int rx_bytes;
 	struct sk_buff *rx_frags[S5XXX_FRAG_IDS];
 	u8 rx_left[S5XXX_FRAG_IDS];
 };
