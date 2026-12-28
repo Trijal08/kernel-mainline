@@ -23,7 +23,6 @@
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/jiffies.h>
-#include <linux/of.h>
 #include <linux/pci.h>
 #include <linux/sizes.h>
 #include <linux/slab.h>
@@ -49,6 +48,8 @@
 #define DL_VERIFY_REPLY		0xc300
 
 #define DL_CHUNK_SIZE		0xc000
+
+/* Each read opens the file again, so read many frames at once */
 #define DL_READ_SIZE		(85 * DL_CHUNK_SIZE)
 
 #define TOC_MAX_SIZE		SZ_4K
@@ -96,6 +97,16 @@ struct s5xxx_crash_hdr {
 
 static_assert(sizeof(struct s5xxx_crash_hdr) == 20);
 
+static const char * const s5300_files[S5XXX_NUM_FILES] = {
+	[S5XXX_FILE_MODEM] = "samsung/s5300/modem/images/default/modem.bin",
+	[S5XXX_FILE_HANDOVER] = "samsung/s5300/handover.bin",
+	[S5XXX_FILE_NV_NORMAL] = "samsung/s5300/efs/nv_normal.bin",
+	[S5XXX_FILE_NV_PROTECTED] = "samsung/s5300/efs/nv_protected.bin",
+	[S5XXX_FILE_REPLAY] = "samsung/s5300/replay_region.bin",
+	[S5XXX_FILE_GNSS] = "samsung/s5300/kepler.bin",
+	[S5XXX_FILE_GNSS_CONFIG] = "samsung/s5300/kepler_config.bin",
+};
+
 static const struct s5xxx_section s5300_sections[] = {
 	{ .name = NULL },
 	{ .name = "MAIN", .verify = true },
@@ -107,9 +118,21 @@ static const struct s5xxx_section s5300_sections[] = {
 };
 
 const struct s5xxx_variant s5300_variant = {
+	.files = s5300_files,
 	.sections = s5300_sections,
 	.num_sections = ARRAY_SIZE(s5300_sections),
 	.doorbell = 0x60000,
+};
+
+static const char * const s5400_files[S5XXX_NUM_FILES] = {
+	[S5XXX_FILE_MODEM] = "samsung/s5400/modem/images/default/modem.bin",
+	[S5XXX_FILE_HANDOVER] = "samsung/s5400/handover.bin",
+	[S5XXX_FILE_NV_NORMAL] = "samsung/s5400/efs/nv_normal.bin",
+	[S5XXX_FILE_NV_PROTECTED] = "samsung/s5400/efs/nv_protected.bin",
+	[S5XXX_FILE_REPLAY] = "samsung/s5400/replay_region.bin",
+	[S5XXX_FILE_GNSS] = "samsung/s5400/kepler.bin",
+	[S5XXX_FILE_GNSS_CONFIG] = "samsung/s5400/kepler_config.bin",
+	[S5XXX_FILE_RF_CONFIG] = "samsung/s5400/rf_cfg.bin",
 };
 
 static const struct s5xxx_section s5400_sections[] = {
@@ -126,6 +149,7 @@ static const struct s5xxx_section s5400_sections[] = {
 };
 
 const struct s5xxx_variant s5400_variant = {
+	.files = s5400_files,
 	.sections = s5400_sections,
 	.num_sections = ARRAY_SIZE(s5400_sections),
 	.bl1_size = 0xb400,
@@ -138,14 +162,9 @@ const struct s5xxx_variant s5400_variant = {
 int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 		    size_t size, size_t offset)
 {
+	const char *name = sm->variant->files[file];
 	const struct firmware *fw;
-	const char *name;
 	int ret;
-
-	ret = of_property_read_string_index(sm->dev->of_node, "firmware-name",
-					    file, &name);
-	if (ret)
-		return ret;
 
 	if (file == S5XXX_FILE_GNSS)
 		ret = request_firmware_into_buf(&fw, name, sm->dev, buf, size);
@@ -168,13 +187,8 @@ int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
 			   const struct firmware **fw)
 {
-	const char *name;
+	const char *name = sm->variant->files[file];
 	int ret;
-
-	ret = of_property_read_string_index(sm->dev->of_node, "firmware-name",
-					    file, &name);
-	if (ret)
-		return ret;
 
 	ret = request_firmware_direct(fw, name, sm->dev);
 	if (ret && ret != -ENOENT)
@@ -195,7 +209,10 @@ static struct s5xxx_toc_entry *s5xxx_read_toc(struct s5xxx_modem *sm)
 	ret = s5xxx_read_file(sm, S5XXX_FILE_MODEM, toc, TOC_MAX_SIZE, 0);
 	if (ret < 0)
 		return ERR_PTR(ret);
+
+	/* The size can include more, 16 bytes were seen after the last entry */
 	if (strncmp(toc->name, "TOC", sizeof(toc->name)) ||
+	    le32_to_cpu(toc->size) < sizeof(*toc) ||
 	    le32_to_cpu(toc->size) > ret)
 		return ERR_PTR(-EINVAL);
 
@@ -473,8 +490,8 @@ static int s5xxx_read_crash(struct s5xxx_modem *sm)
 {
 	void __iomem *base = sm->ipc + S5XXX_IPC_SRINFO;
 	void __iomem *len_reg = base + offsetof(struct s5xxx_crash_hdr, len);
-	unsigned long timeout = jiffies + usecs_to_jiffies(CRASH_TIMEOUT_US);
 	struct s5xxx_crash_hdr hdr;
+	unsigned long timeout;
 	void *data;
 	u32 magic;
 	u32 last;
@@ -486,8 +503,13 @@ static int s5xxx_read_crash(struct s5xxx_modem *sm)
 	if (ret)
 		return ret;
 
-	/* Nothing marks the end of the text, it only stops growing */
-	len = readl(len_reg);
+	ret = readl_poll_timeout(len_reg, len, len, CRASH_POLL_US,
+				 CRASH_TIMEOUT_US);
+	if (ret)
+		return ret;
+
+	/* Nothing marks the end of the text, so wait for a stable length */
+	timeout = jiffies + usecs_to_jiffies(CRASH_TIMEOUT_US);
 	do {
 		if (time_after(jiffies, timeout))
 			return -ETIMEDOUT;
@@ -495,10 +517,10 @@ static int s5xxx_read_crash(struct s5xxx_modem *sm)
 		last = len;
 		fsleep(CRASH_POLL_US);
 		len = readl(len_reg);
-	} while (len != last);
+	} while (!len || len != last);
 
 	memcpy_fromio(&hdr, base, sizeof(hdr));
-	if (strncmp(hdr.magic, "SRINFO", sizeof(hdr.magic)) || !len ||
+	if (strncmp(hdr.magic, "SRINFO", sizeof(hdr.magic)) ||
 	    len > S5XXX_IPC_GNSS - S5XXX_IPC_SRINFO - sizeof(hdr))
 		return -EINVAL;
 

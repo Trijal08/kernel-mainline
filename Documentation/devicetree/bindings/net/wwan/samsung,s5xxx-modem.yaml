@@ -44,22 +44,6 @@ properties:
       - const: msi
       - const: pktproc
 
-  firmware-name:
-    description: |
-      Keep the names in this order even if the replay or GNSS files
-      are absent. The GNSS firmware is needed to start the receiver.
-    minItems: 7
-    items:
-      - description: Main image with a table of contents
-      - description:
-          Handover block, which tells the firmware which device it runs on
-      - description: Settings of the device that the firmware can change
-      - description: Settings and calibration from the factory
-      - description: State of the firmware from an earlier boot
-      - description: Firmware of the GNSS receiver
-      - description: Configuration of the GNSS receiver on this board
-      - description: Configuration of the RF part, only for the modem 5400
-
   resets:
     minItems: 1
     items:
@@ -78,7 +62,8 @@ properties:
       Reset of the GNSS receiver, which also loads its firmware. Its status
       is asserted until the modem has booted the receiver, and again after
       a failed boot or a crash of the modem. It does not tell the level of
-      the reset line.
+      the reset line. Asserting it only means that the receiver has to be
+      booted again before the next use. The receiver is not stopped then.
 
   ap2cp-active-gpios:
     maxItems: 1
@@ -111,7 +96,6 @@ required:
   - reg
   - memory-region
   - memory-region-names
-  - firmware-name
   - resets
   - ap2cp-active-gpios
   - ap2cp-wakeup-gpios
@@ -131,19 +115,10 @@ allOf:
           minItems: 2
       required:
         - reset-names
-  - if:
-      properties:
-        compatible:
-          contains:
-            const: samsung,s5400-modem
-    then:
-      properties:
-        firmware-name:
-          minItems: 8
     else:
       properties:
-        firmware-name:
-          maxItems: 7
+        reset-names:
+          maxItems: 1
 
 additionalProperties: false
 
@@ -160,14 +135,6 @@ examples:
             reg = <0x0 0x0 0x0 0x0 0x0>;
             memory-region = <&modem_ipc>, <&modem_msi>, <&modem_pktproc>;
             memory-region-names = "ipc", "msi", "pktproc";
-            firmware-name = "google/s5400/modem.bin",
-                            "google/s5400/handover.bin",
-                            "google/s5400/nv_normal.bin",
-                            "google/s5400/nv_protected.bin",
-                            "google/s5400/replay_region.bin",
-                            "google/s5400/kepler.bin",
-                            "google/s5400/kepler_config.bin",
-                            "google/s5400/rf_cfg.bin";
             #reset-cells = <0>;
             resets = <&modem_pmu 0>, <&modem_pmu 1>;
             reset-names = "power", "dump";

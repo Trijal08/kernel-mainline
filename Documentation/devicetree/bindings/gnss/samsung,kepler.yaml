@@ -13,8 +13,9 @@ maintainers:
 description:
   This GNSS receiver is in the package of the Samsung Exynos Modem 5400. The
   host uses it over SPI, with one GPIO in each direction for a handshake. The
-  modem loads its firmware. The receiver can send data during a write, so the
-  SPI controller has to support full duplex transfers.
+  modem loads its firmware. The bus has one data line for each direction. The
+  receiver can send data during a write, so the SPI controller also has to use
+  both of them at the same time.
 
 allOf:
   - $ref: gnss-common.yaml#
@@ -46,13 +47,22 @@ properties:
       Reset by the modem, which loads the firmware of the receiver with it.
 
   core-supply:
-    description: Supply of the digital part of the receiver.
+    description:
+      Supply of the digital part of the receiver, which is turned on first.
 
   rf-supply:
     description: Supply of the RF part of the receiver.
 
   aux-supply:
     description: Supply of the remaining parts of the receiver.
+
+  spi-rx-bus-width:
+    items:
+      - const: 1
+
+  spi-tx-bus-width:
+    items:
+      - const: 1
 
 required:
   - compatible

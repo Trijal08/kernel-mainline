@@ -261,7 +261,14 @@ int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 
 	s5xxx_ring_copy_from(ring, pos, &val, sizeof(val));
 	if (le16_to_cpu(hdr.sync) != S5XXX_FRAME_SYNC ||
-	    hdr.ch != S5XXX_CH_BOOT || le32_to_cpu(val) != reply) {
+	    hdr.ch != S5XXX_CH_BOOT) {
+		dev_err(ring->sm->dev,
+			"Invalid reply, sync %#x on channel %#x\n",
+			le16_to_cpu(hdr.sync), hdr.ch);
+		return -EPROTO;
+	}
+
+	if (le32_to_cpu(val) != reply) {
 		dev_err(ring->sm->dev, "Bootloader sent %#x instead of %#x\n",
 			le32_to_cpu(val), reply);
 		return -EPROTO;
@@ -379,12 +386,22 @@ int s5xxx_ring_queue(struct s5xxx_ring *ring, struct s5xxx_port *port,
 	return 0;
 }
 
+/* How far the driver has written and the modem has read, in bytes */
+void s5xxx_ring_tx_ptrs(struct s5xxx_ring *ring, u32 *head, u32 *tail)
+{
+	*head = s5xxx_ring_read_ptr(ring, TX_HEAD);
+	*tail = s5xxx_ring_read_ptr(ring, TX_TAIL);
+}
+
 /* Whether there is something that the modem has not read yet */
 bool s5xxx_ring_pending(struct s5xxx_ring *ring)
 {
-	return !skb_queue_empty(&ring->txq) ||
-	       s5xxx_ring_read_ptr(ring, TX_HEAD) !=
-	       s5xxx_ring_read_ptr(ring, TX_TAIL);
+	u32 head;
+	u32 tail;
+
+	s5xxx_ring_tx_ptrs(ring, &head, &tail);
+
+	return !skb_queue_empty(&ring->txq) || head != tail;
 }
 
 static void s5xxx_ring_deliver(struct s5xxx_ring *ring,
@@ -432,6 +449,8 @@ static void s5xxx_ring_lost(struct s5xxx_ring *ring,
 	port = s5xxx_port_find(ring->sm, hdr->ch);
 	if (port)
 		s5xxx_port_rx(port, le16_to_cpu(hdr->cfg), NULL);
+	else
+		s5xxx_net_rx_lost(ring->sm, hdr->ch);
 }
 
 /* Handle the messages S5XXX_MSG_SEND_* and S5XXX_MSG_REQ_ACK_* */
@@ -471,7 +490,7 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 		    len < sizeof(hdr) ||
 		    ALIGN(len, S5XXX_FRAME_ALIGN) >= size) {
 			dev_err_ratelimited(dev,
-					    "Invalid frame, dropping %u bytes\n",
+					    "Invalid frame, lost %u bytes\n",
 					    avail);
 			tail = head;
 			break;
