@@ -319,7 +319,7 @@ static void tegu_init(struct mipi_dsi_multi_context *dsi_ctx)
 	mipi_dsi_msleep(dsi_ctx, 120);
 }
 
-#define TEGU_POWER_MODE_DISPLAY_ON	BIT(2)
+#define TEGU_POWER_MODE_SLEEP_OUT	BIT(4)
 
 static int tegu_panel_enable(struct drm_panel *panel)
 {
@@ -329,9 +329,6 @@ static int tegu_panel_enable(struct drm_panel *panel)
 	u8 mode = 0;
 
 	guard(mutex)(&ctx->lock);
-
-	/* the sequence is only known to work at low power */
-	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 
 	tegu_init(&dsi_ctx);
 	tegu_send_refresh(&dsi_ctx, ctx->hz);
@@ -350,10 +347,8 @@ static int tegu_panel_enable(struct drm_panel *panel)
 
 	if (!dsi_ctx.accum_err &&
 	    (mipi_dsi_dcs_get_power_mode(dsi, &mode) < 0 ||
-	     !(mode & TEGU_POWER_MODE_DISPLAY_ON)))
+	     !(mode & TEGU_POWER_MODE_SLEEP_OUT)))
 		dev_warn(&dsi->dev, "did not turn on (power mode %#x)\n", mode);
-
-	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
 	ctx->enabled = !dsi_ctx.accum_err;
 
