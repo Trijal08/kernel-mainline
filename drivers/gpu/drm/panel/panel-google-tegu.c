@@ -31,10 +31,9 @@
 
 /*
  * The panel scans at 60 or 120 Hz and has nothing in between, so a variable
- * rate only lets a frame start at any of the 120 Hz ticks. Leave it to the
- * user whether userspace is to hear of that.
+ * rate only lets a frame start at any of the 120 Hz ticks.
  */
-static bool tegu_vrr;
+static bool tegu_vrr = true;
 module_param_named(vrr, tegu_vrr, bool, 0444);
 MODULE_PARM_DESC(vrr, "advertise a variable refresh rate (steps of 1/120 s)");
 
@@ -320,11 +319,14 @@ static void tegu_init(struct mipi_dsi_multi_context *dsi_ctx)
 	mipi_dsi_msleep(dsi_ctx, 120);
 }
 
+#define TEGU_POWER_MODE_DISPLAY_ON	BIT(2)
+
 static int tegu_panel_enable(struct drm_panel *panel)
 {
 	struct tegu_panel *ctx = to_tegu_panel(panel);
 	struct mipi_dsi_device *dsi = ctx->dsi;
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = dsi };
+	u8 mode = 0;
 
 	guard(mutex)(&ctx->lock);
 
@@ -345,6 +347,11 @@ static int tegu_panel_enable(struct drm_panel *panel)
 	/* TE does not always start with what was set before the sleep-out */
 	tegu_dcs(&dsi_ctx, MIPI_DCS_SET_TEAR_SCANLINE, 0x00, 0x00);
 	tegu_dcs(&dsi_ctx, MIPI_DCS_SET_TEAR_ON, 0x00, 0x2d);
+
+	if (!dsi_ctx.accum_err &&
+	    (mipi_dsi_dcs_get_power_mode(dsi, &mode) < 0 ||
+	     !(mode & TEGU_POWER_MODE_DISPLAY_ON)))
+		dev_warn(&dsi->dev, "did not turn on (power mode %#x)\n", mode);
 
 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
