@@ -980,17 +980,17 @@ static int aoc_amps_hw_params(struct snd_soc_pcm_runtime *rtd,
 		ret = snd_soc_component_set_sysclk(codec_dai->component,
 						   CS35L41_CLKID_SCLK, 0, bclk,
 						   SND_SOC_CLOCK_IN);
-		if (ret)
+		if (ret && ret != -ENOTSUPP)
 			return ret;
 
 		ret = snd_soc_dai_set_sysclk(codec_dai, CS35L41_CLKID_SCLK, bclk,
 					     SND_SOC_CLOCK_IN);
-		if (ret)
+		if (ret && ret != -ENOTSUPP)
 			return ret;
 
 		ret = snd_soc_dai_set_channel_map(codec_dai, 0, NULL,
 						  ARRAY_SIZE(rx_slot), rx_slot);
-		if (ret)
+		if (ret && ret != -ENOTSUPP)
 			return ret;
 	}
 	return 0;
