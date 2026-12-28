@@ -64,6 +64,9 @@
 #define DSIM_RESOL_VRESOL(x)			(((x) & 0x1fff) << 16)
 #define DSIM_RESOL_HRESOL(x)			(((x) & 0x1fff) << 0)
 
+#define DSIM_UNDERRUN_CTRL		0x0034
+#define DSIM_UNDERRUN_CTRL_CM_UNDERRUN_LP_REF(x)	((x) << 0)
+
 #define DSIM_CONFIG			0x004c
 #define DSIM_CONFIG_CPRS_EN			(1 << 19)
 #define DSIM_CONFIG_VIDEO_MODE			(1 << 18)
@@ -228,6 +231,9 @@
 /* vendor constants (cal_9865 dsim_reg.c) */
 #define DSIM_PIXEL_FORMAT_RGB24		0x3e
 #define DSIM_BTA_TIMEOUT		0xff
+#define DSIM_TE_IDLE_NS			(1000 * NSEC_PER_USEC)
+#define DSIM_TE_VARIATION		1	/* percent */
+#define DSIM_PACKET_HEADER_LEN		7
 #define DSIM_LP_RX_TIMEOUT		0xffff
 #define DSIM_STOP_STATE_CNT		0xa
 #define DSIM_STABLE_VFP_VALUE		2
