@@ -299,6 +299,7 @@ static int s5xxx_ring_send_wait(struct s5xxx_ring *ring,
 static int s5xxx_ring_send_skb(struct s5xxx_ring *ring, struct s5xxx_port *port,
 			       const struct sk_buff *skb)
 {
+	u16 flags = S5XXX_FRAME_FIRST;
 	unsigned int pos = 0;
 	unsigned int left;
 	unsigned int len;
@@ -314,14 +315,16 @@ static int s5xxx_ring_send_skb(struct s5xxx_ring *ring, struct s5xxx_port *port,
 	for (left = DIV_ROUND_UP(skb->len, S5XXX_FRAG_SIZE); left--;
 	     pos += len) {
 		len = min_t(u32, skb->len - pos, S5XXX_FRAG_SIZE);
+		if (!left)
+			flags = S5XXX_FRAME_LAST;
 		cfg = FIELD_PREP(S5XXX_FRAME_ID, port->frag_id) |
-		      FIELD_PREP(S5XXX_FRAME_LEFT, left) |
-		      (left ? S5XXX_FRAME_FIRST : S5XXX_FRAME_LAST);
+		      FIELD_PREP(S5XXX_FRAME_LEFT, left) | flags;
 
 		ret = s5xxx_ring_send_wait(ring, port, cfg, skb->data + pos,
 					   len);
 		if (ret)
 			return ret;
+		flags = 0;
 	}
 
 	return 0;
