@@ -49,6 +49,8 @@
 #define DL_VERIFY_REPLY		0xc300
 
 #define DL_CHUNK_SIZE		0xc000
+
+/* Each read opens the file again, so read many frames at once */
 #define DL_READ_SIZE		(85 * DL_CHUNK_SIZE)
 
 #define TOC_MAX_SIZE		SZ_4K
@@ -195,7 +197,10 @@ static struct s5xxx_toc_entry *s5xxx_read_toc(struct s5xxx_modem *sm)
 	ret = s5xxx_read_file(sm, S5XXX_FILE_MODEM, toc, TOC_MAX_SIZE, 0);
 	if (ret < 0)
 		return ERR_PTR(ret);
+
+	/* There are 16 bytes after the last entry, which the size includes */
 	if (strncmp(toc->name, "TOC", sizeof(toc->name)) ||
+	    le32_to_cpu(toc->size) < sizeof(*toc) ||
 	    le32_to_cpu(toc->size) > ret)
 		return ERR_PTR(-EINVAL);
 

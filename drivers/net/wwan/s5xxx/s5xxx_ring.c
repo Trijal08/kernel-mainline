@@ -261,7 +261,14 @@ int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 
 	s5xxx_ring_copy_from(ring, pos, &val, sizeof(val));
 	if (le16_to_cpu(hdr.sync) != S5XXX_FRAME_SYNC ||
-	    hdr.ch != S5XXX_CH_BOOT || le32_to_cpu(val) != reply) {
+	    hdr.ch != S5XXX_CH_BOOT) {
+		dev_err(ring->sm->dev,
+			"Invalid reply, sync %#x on channel %#x\n",
+			le16_to_cpu(hdr.sync), hdr.ch);
+		return -EPROTO;
+	}
+
+	if (le32_to_cpu(val) != reply) {
 		dev_err(ring->sm->dev, "Bootloader sent %#x instead of %#x\n",
 			le32_to_cpu(val), reply);
 		return -EPROTO;
