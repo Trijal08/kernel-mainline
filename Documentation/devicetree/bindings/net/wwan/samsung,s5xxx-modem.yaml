@@ -131,6 +131,10 @@ allOf:
           minItems: 2
       required:
         - reset-names
+    else:
+      properties:
+        reset-names:
+          maxItems: 1
   - if:
       properties:
         compatible:
