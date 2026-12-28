@@ -473,8 +473,8 @@ static int s5xxx_read_crash(struct s5xxx_modem *sm)
 {
 	void __iomem *base = sm->ipc + S5XXX_IPC_SRINFO;
 	void __iomem *len_reg = base + offsetof(struct s5xxx_crash_hdr, len);
-	unsigned long timeout = jiffies + usecs_to_jiffies(CRASH_TIMEOUT_US);
 	struct s5xxx_crash_hdr hdr;
+	unsigned long timeout;
 	void *data;
 	u32 magic;
 	u32 last;
@@ -486,8 +486,13 @@ static int s5xxx_read_crash(struct s5xxx_modem *sm)
 	if (ret)
 		return ret;
 
-	/* Nothing marks the end of the text, it only stops growing */
-	len = readl(len_reg);
+	ret = readl_poll_timeout(len_reg, len, len, CRASH_POLL_US,
+				 CRASH_TIMEOUT_US);
+	if (ret)
+		return ret;
+
+	/* Nothing marks the end of the text, so wait for a stable length */
+	timeout = jiffies + usecs_to_jiffies(CRASH_TIMEOUT_US);
 	do {
 		if (time_after(jiffies, timeout))
 			return -ETIMEDOUT;
@@ -498,7 +503,7 @@ static int s5xxx_read_crash(struct s5xxx_modem *sm)
 	} while (len != last);
 
 	memcpy_fromio(&hdr, base, sizeof(hdr));
-	if (strncmp(hdr.magic, "SRINFO", sizeof(hdr.magic)) || !len ||
+	if (strncmp(hdr.magic, "SRINFO", sizeof(hdr.magic)) ||
 	    len > S5XXX_IPC_GNSS - S5XXX_IPC_SRINFO - sizeof(hdr))
 		return -EINVAL;
 
