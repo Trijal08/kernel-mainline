@@ -10,8 +10,12 @@ PCIe. User space handles the control protocols.
 The host controller must support PCI power control and runtime suspend.
 Connect the root port to the modem PMU through the device tree graph.
 Enable PCI_PWRCTRL_GENERIC for the root port and provide the PMU supply,
-clock buffer and reset. The bootloader needs the host link to go down
-within a second. Other users of the same host can prevent this.
+clock buffer and reset. The modem must be the only device below its root
+port, as the driver resets the whole bus.
+
+The bootloader needs the host link to go down within a second. Other users
+of the same host can prevent this. The PMU must stay on meanwhile, as the
+modem keeps running and asks for the link again.
 
 Firmware
 ========
@@ -43,11 +47,17 @@ Handover block
     28      12    flags, 0
     40      8     RF sub ID and RF configuration
     48      16    product, stage and variant of the board, and 0
-    64      32    IMEIs for both SIM cards, each padded with zeros to 16 bytes
+    64      32    IMEIs for both SIM cards, each a string in 16 bytes
     96      65    signature of the IMEIs, a string with 64 hexadecimal digits
+
+  Strings end with a zero byte, and the rest of their field is zero.
 
 Normal and protected settings
   two files with settings and calibration of the device
+
+Leave out optional files that the device does not have, but do not make
+them empty. The kernel then warns that it cannot load them, which does no
+harm.
 
 Replay region (optional)
   State of the firmware from an earlier boot, 512 KiB. This is a GNU tar
@@ -89,7 +99,8 @@ wwan0gnssdump0                GNSS-DUMP  Dump of the GNSS receiver
 
 Each read returns at most one message. A short read leaves the rest for
 the next read. Each write queues one message. Transmission can still time
-out after the write returns. The maximum write size is 521216 bytes for
+out after the write returns. A write can fail with EAGAIN if several applications write to the same port,
+and can then be repeated. The maximum write size is 521216 bytes for
 ``wwan0sit*``, ``wwan0oemipc0`` to ``wwan0oemipc7`` and ``wwan0wfc0``,
 4096 for ``wwan0rfs0`` and 2036 for the others.
 
@@ -117,8 +128,11 @@ bootloader for a report before it boots a crashed modem again. The report
 is text with the cause of the crash, the call stack and registers. It is
 in ``/sys/class/devcoredump/devcd*/data`` for five minutes, or until
 something is written to that file. There is no report if the link was
-down when the modem crashed. To turn the reports off until the next boot
-of the system::
+down when the modem crashed.
+
+To throw the reports away until the next boot of the system, use the
+following command. The driver still gets the report from the bootloader,
+which takes up to a few seconds::
 
   echo 1 > /sys/class/devcoredump/disabled
 
