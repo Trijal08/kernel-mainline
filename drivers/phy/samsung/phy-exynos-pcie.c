@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Samsung Exynos SoC series PCIe PHY driver
- *
- * Phy provider for PCIe controller on Exynos SoC series
+ * Samsung Exynos and Google Tensor SoC series PCIe PHY driver
  *
  * Copyright (C) 2017-2020 Samsung Electronics Co., Ltd.
  * Jaehoon Chung <jh80.chung@samsung.com>
  */
 
+#include <linux/clk.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/mfd/syscon.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
@@ -37,8 +37,14 @@
 /* For Exynos pcie phy */
 struct exynos_pcie_phy {
 	void __iomem *base;
+	void __iomem *pcs_base;
+	void __iomem *soc_base;
+	void __iomem *udbg_base;
 	struct regmap *pmureg;
 	struct regmap *fsysreg;
+	u32 pmu_offset;
+	u32 num_lanes;
+	const char *failed_step;
 };
 
 struct exynos_pcie_phy_drvdata {
@@ -162,10 +168,419 @@ static const struct exynos_pcie_phy_drvdata exynos5433_pcie_phy_drvdata = {
 	.get_resources	= exynos5433_pcie_phy_get_resources,
 };
 
+#define ZUMA_PMU_PHY_ENABLE		BIT(0)
+#define ZUMA_PMU_PHY_WAKE		BIT(10)
+
+#define ZUMA_PHY_INPUT_CLK		0x032c
+#define   ZUMA_PHY_INPUT_CLK_UNGATE	GENMASK(1, 0)
+#define ZUMA_PHY_PLL			0x0a80
+#define   ZUMA_PHY_PLL_LOCKED		BIT(0)
+#define ZUMA_PHY_X1_CTRL		0x1350
+#define   ZUMA_PHY_X1_CTRL_ENABLE	BIT(0)
+#define ZUMA_PHY_OC			0x140c
+#define   ZUMA_PHY_OC_DONE		BIT(7)
+#define ZUMA_PHY_CDR			0x15c0
+#define   ZUMA_PHY_CDR_LOCKED		BIT(4)
+#define ZUMA_PHY_LANE_SIZE		0x1000
+
+#define ZUMA_UDBG_PLL_CTRL		0xc700	/* reset is for X1 and X2 */
+#define   ZUMA_UDBG_PLL_X1_ENABLE	BIT(0)
+#define   ZUMA_UDBG_PLL_RESET_OVERRIDE	BIT(1)
+#define ZUMA_UDBG_PLL_X2_STATUS		0xc704
+#define   ZUMA_UDBG_PLL_X2_LOCKED	BIT(3)
+#define ZUMA_UDBG_PLL_X2		0xc710
+#define   ZUMA_UDBG_PLL_X2_DISABLE	BIT(1)
+#define   ZUMA_UDBG_PLL_X2_L2_GATING	GENMASK(9, 8)
+#define ZUMA_UDBG_PLL_X1_STATUS		0xc734
+#define   ZUMA_UDBG_PLL_X1_LOCKED	BIT(2)
+#define ZUMA_UDBG_POWER_GATING		0xc800
+#define   ZUMA_UDBG_POWER_GATING_STATE	GENMASK(6, 5)
+#define   ZUMA_UDBG_POWER_GATING_X1	0x421
+
+#define ZUMA_SOC_CLK			0x4000
+#define   ZUMA_SOC_CLK_PHY		0x15
+#define   ZUMA_SOC_CLK_SW_MASK		GENMASK(1, 0)	/* 0: oscillator */
+#define ZUMA_SOC_REFCLK			0x4004
+#define   ZUMA_SOC_REFCLK_TCXO		BIT(2)
+#define   ZUMA_SOC_REFCLK_EXT_PLL	GENMASK(5, 4)
+
+struct zuma_phy_reg {
+	u32 off;
+	u32 val;
+};
+
+/* In the order of the vendor driver, which writes some registers twice */
+static const struct zuma_phy_reg zuma_pma_common[] = {
+	{ 0x0000, 0x88 },
+	{ 0x001c, 0x66 },
+	{ 0x01f4, 0x00 },
+	{ 0x0514, 0x59 },
+	{ 0x051c, 0x11 },
+	{ 0x062c, 0x0e },
+	{ 0x0644, 0x22 },
+	{ 0x0688, 0x03 },
+	{ 0x06d4, 0x28 },
+	{ 0x0788, 0x64 },
+	{ 0x078c, 0x64 },
+	{ 0x0790, 0x50 },
+	{ 0x0794, 0x50 },
+	{ 0x0944, 0x05 },
+	{ 0x0948, 0x05 },
+	{ 0x094c, 0x05 },
+	{ 0x0950, 0x05 },
+	{ 0x0590, 0x02 },
+	{ 0x07f8, 0xb0 },
+	{ 0x0730, 0x08 },
+	{ 0x0344, 0xc0 },
+	{ 0x0040, 0x04 },
+	{ 0x0204, 0x03 },
+	{ 0x02d4, 0x1f },
+	{ 0x0358, 0x10 },
+	{ 0x0018, 0x01 },
+	{ 0x0514, 0x5b },
+	{ 0x0608, 0x0c },
+	{ 0x060c, 0x0f },
+	{ 0x0610, 0x0f },
+	{ 0x0614, 0x0f },
+	{ 0x0618, 0x0f },
+	{ 0x0510, 0x80 },
+	{ 0x0688, 0x03 },
+	{ 0x0644, 0x23 },
+	{ 0x0624, 0x11 },
+	{ 0x0630, 0x0f },
+	{ 0x06d0, 0x53 },
+};
+
+static const struct zuma_phy_reg zuma_pma_lane[] = {
+	{ 0x1140, 0x04 },
+	{ 0x1144, 0x04 },
+	{ 0x1148, 0x04 },
+	{ 0x114c, 0x02 },
+	{ 0x1150, 0x00 },
+	{ 0x1154, 0x00 },
+	{ 0x1158, 0x00 },
+	{ 0x115c, 0x00 },
+	{ 0x12cc, 0x1c },
+	{ 0x12dc, 0x6c },
+	{ 0x130c, 0x29 },
+	{ 0x13b4, 0x2f },
+	{ 0x1a64, 0x05 },
+	{ 0x1a68, 0x05 },
+	{ 0x1a84, 0x05 },
+	{ 0x1a88, 0x05 },
+	{ 0x1a98, 0x00 },
+	{ 0x1a9c, 0x00 },
+	{ 0x1aa8, 0x07 },
+	{ 0x1ab8, 0x00 },
+	{ 0x1abc, 0x00 },
+	{ 0x1af8, 0x90 },
+	{ 0x1b34, 0x03 },
+	{ 0x1bb0, 0x03 },
+	{ 0x1bb4, 0x03 },
+	{ 0x1bc0, 0x06 },
+	{ 0x1bc4, 0x06 },
+	{ 0x1be8, 0x01 },
+	{ 0x1bf8, 0x04 },
+	{ 0x1c98, 0x00 },
+	{ 0x1ca4, 0x81 },
+};
+
+static const struct zuma_phy_reg zuma_pma_x2[] = {
+	{ 0x0510, 0x81 },
+};
+
+/* The x1 PHY connects to a Broadcom Wi-Fi chip, whose L1SS exit needs this */
+static const struct zuma_phy_reg zuma_pma_x1[] = {
+	{ 0x1b20, 0x02 },
+	{ 0x1340, 0x23 },
+	{ 0x002c, 0x3c },
+};
+
+static const struct zuma_phy_reg zuma_pcs[] = {
+	{ 0x190, 0x100b0604 },
+	{ 0x154, 0x000700d5 },
+	{ 0x100, 0x16400000 },
+	{ 0x104, 0x08600000 },
+	{ 0x114, 0x18500000 },
+	{ 0x124, 0x60700000 },
+	{ 0x174, 0x00000007 },
+	{ 0x178, 0x00000100 },
+};
+
+static const struct zuma_phy_reg zuma_pcs_x1[] = {
+	{ 0x17c, 0x00000700 },
+	{ 0x110, 0x01600202 },
+};
+
+static const struct zuma_phy_reg zuma_pcs_x2[] = {
+	{ 0x17c, 0x00000010 },
+};
+
+static void zuma_phy_write_table(void __iomem *base,
+				 const struct zuma_phy_reg *tbl, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		writel(tbl[i].val, base + tbl[i].off);
+}
+
+static void zuma_phy_update_bits(void __iomem *reg, u32 mask, u32 val)
+{
+	writel((readl(reg) & ~mask) | (val & mask), reg);
+}
+
+/* The controller tries again, so do not report the same failure each time */
+static int zuma_phy_wait(struct phy *phy, void __iomem *reg, u32 mask,
+			 const char *name)
+{
+	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
+	u32 val;
+	int ret;
+
+	ret = readl_poll_timeout(reg, val, val & mask, 10, 100000);
+	if (ret && ep->failed_step != name) {
+		dev_err(&phy->dev, "%s timed out\n", name);
+		ep->failed_step = name;
+	}
+
+	return ret;
+}
+
+static int zuma_pcie_phy_init(struct phy *phy)
+{
+	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
+
+	return regmap_set_bits(ep->pmureg, ep->pmu_offset,
+			       ZUMA_PMU_PHY_ENABLE | ZUMA_PMU_PHY_WAKE);
+}
+
+/* The wake bit stays set, the vendor driver does not clear it either */
+static int zuma_pcie_phy_exit(struct phy *phy)
+{
+	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
+
+	return regmap_clear_bits(ep->pmureg, ep->pmu_offset,
+				 ZUMA_PMU_PHY_ENABLE);
+}
+
+/* The controller's registers run from this clock too */
+static void zuma_phy_select_osc(struct exynos_pcie_phy *ep)
+{
+	zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_CLK,
+			     ZUMA_SOC_CLK_SW_MASK, 0);
+}
+
+/* Start clocks for the controller's reset sequence */
+static int zuma_pcie_phy_reset(struct phy *phy)
+{
+	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
+	void __iomem *udbg = ep->udbg_base;
+	int ret;
+
+	writel(ZUMA_SOC_CLK_PHY, ep->soc_base + ZUMA_SOC_CLK);
+	writel(ZUMA_PHY_INPUT_CLK_UNGATE, ep->base + ZUMA_PHY_INPUT_CLK);
+
+	if (ep->num_lanes > 1)
+		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_X2,
+				     ZUMA_UDBG_PLL_X2_DISABLE, 0);
+	else
+		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_CTRL,
+				     ZUMA_UDBG_PLL_X1_ENABLE,
+				     ZUMA_UDBG_PLL_X1_ENABLE);
+	zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_CTRL,
+			     ZUMA_UDBG_PLL_RESET_OVERRIDE, 0);
+
+	if (ep->num_lanes > 1)
+		ret = zuma_phy_wait(phy, udbg + ZUMA_UDBG_PLL_X2_STATUS,
+				    ZUMA_UDBG_PLL_X2_LOCKED, "external PLL");
+	else
+		ret = zuma_phy_wait(phy, udbg + ZUMA_UDBG_PLL_X1_STATUS,
+				    ZUMA_UDBG_PLL_X1_LOCKED, "external PLL");
+	if (ret)
+		goto err_clocks;
+
+	zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_REFCLK,
+			     ZUMA_SOC_REFCLK_TCXO, 0);
+	zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_REFCLK,
+			     ZUMA_SOC_REFCLK_EXT_PLL,
+			     ZUMA_SOC_REFCLK_EXT_PLL);
+
+	return 0;
+
+err_clocks:
+	if (ep->num_lanes > 1)
+		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_X2,
+				     ZUMA_UDBG_PLL_X2_DISABLE,
+				     ZUMA_UDBG_PLL_X2_DISABLE);
+	else
+		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_CTRL,
+				     ZUMA_UDBG_PLL_X1_ENABLE, 0);
+	writel(0, ep->base + ZUMA_PHY_INPUT_CLK);
+	zuma_phy_select_osc(ep);
+
+	return ret;
+}
+
+/* Called while the controller holds the PHY in reset */
+static int zuma_pcie_phy_power_on(struct phy *phy)
+{
+	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
+	u32 lane;
+
+	if (ep->num_lanes > 1)
+		zuma_phy_write_table(ep->base, zuma_pma_x2,
+				     ARRAY_SIZE(zuma_pma_x2));
+	zuma_phy_write_table(ep->base, zuma_pma_common,
+			     ARRAY_SIZE(zuma_pma_common));
+	for (lane = 0; lane < ep->num_lanes; lane++)
+		zuma_phy_write_table(ep->base + lane * ZUMA_PHY_LANE_SIZE,
+				     zuma_pma_lane, ARRAY_SIZE(zuma_pma_lane));
+	zuma_phy_write_table(ep->pcs_base, zuma_pcs, ARRAY_SIZE(zuma_pcs));
+
+	if (ep->num_lanes > 1) {
+		zuma_phy_write_table(ep->pcs_base, zuma_pcs_x2,
+				     ARRAY_SIZE(zuma_pcs_x2));
+	} else {
+		zuma_phy_write_table(ep->base, zuma_pma_x1,
+				     ARRAY_SIZE(zuma_pma_x1));
+		zuma_phy_update_bits(ep->base + ZUMA_PHY_X1_CTRL,
+				     ZUMA_PHY_X1_CTRL_ENABLE,
+				     ZUMA_PHY_X1_CTRL_ENABLE);
+		zuma_phy_write_table(ep->pcs_base, zuma_pcs_x1,
+				     ARRAY_SIZE(zuma_pcs_x1));
+	}
+
+	return 0;
+}
+
+static int zuma_pcie_phy_calibrate(struct phy *phy)
+{
+	static const char * const oc_names[] = {
+		"offset calibration of lane 0",
+		"offset calibration of lane 1",
+	};
+	static const char * const cdr_names[] = {
+		"clock recovery of lane 0",
+		"clock recovery of lane 1",
+	};
+	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
+	void __iomem *base = ep->base;
+	u32 lane;
+	int ret;
+
+	ret = zuma_phy_wait(phy, base + ZUMA_PHY_PLL, ZUMA_PHY_PLL_LOCKED,
+			    "PLL");
+	if (ret)
+		goto out;
+
+	for (lane = 0; lane < ep->num_lanes; lane++) {
+		ret = zuma_phy_wait(phy, base + ZUMA_PHY_CDR,
+				    ZUMA_PHY_CDR_LOCKED, cdr_names[lane]);
+		if (ret)
+			goto out;
+
+		ret = zuma_phy_wait(phy, base + ZUMA_PHY_OC, ZUMA_PHY_OC_DONE,
+				    oc_names[lane]);
+		if (ret)
+			goto out;
+
+		base += ZUMA_PHY_LANE_SIZE;
+	}
+	ep->failed_step = NULL;
+
+	if (ep->num_lanes > 1) {
+		zuma_phy_update_bits(ep->udbg_base + ZUMA_UDBG_PLL_X2,
+				     ZUMA_UDBG_PLL_X2_L2_GATING,
+				     ZUMA_UDBG_PLL_X2_L2_GATING);
+		zuma_phy_update_bits(ep->udbg_base + ZUMA_UDBG_POWER_GATING,
+				     ZUMA_UDBG_POWER_GATING_STATE, 0);
+	} else {
+		writel(ZUMA_UDBG_POWER_GATING_X1,
+		       ep->udbg_base + ZUMA_UDBG_POWER_GATING);
+	}
+
+out:
+	writel(0, ep->base + ZUMA_PHY_INPUT_CLK);
+
+	return ret;
+}
+
+/* PHY clock stops without link; run it from the oscillator */
+static int zuma_pcie_phy_power_off(struct phy *phy)
+{
+	zuma_phy_select_osc(phy_get_drvdata(phy));
+
+	return 0;
+}
+
+static const struct phy_ops zuma_phy_ops = {
+	.init		= zuma_pcie_phy_init,
+	.exit		= zuma_pcie_phy_exit,
+	.reset		= zuma_pcie_phy_reset,
+	.power_on	= zuma_pcie_phy_power_on,
+	.calibrate	= zuma_pcie_phy_calibrate,
+	.power_off	= zuma_pcie_phy_power_off,
+	.owner		= THIS_MODULE,
+};
+
+static int zuma_pcie_phy_get_resources(struct platform_device *pdev,
+				       struct exynos_pcie_phy *ep)
+{
+	struct device *dev = &pdev->dev;
+	struct clk_bulk_data *clks;
+	int ret;
+
+	ep->base = devm_platform_ioremap_resource_byname(pdev, "phy");
+	if (IS_ERR(ep->base))
+		return PTR_ERR(ep->base);
+
+	ep->pcs_base = devm_platform_ioremap_resource_byname(pdev, "pcs");
+	if (IS_ERR(ep->pcs_base))
+		return PTR_ERR(ep->pcs_base);
+
+	ep->soc_base = devm_platform_ioremap_resource_byname(pdev, "soc");
+	if (IS_ERR(ep->soc_base))
+		return PTR_ERR(ep->soc_base);
+
+	ep->udbg_base = devm_platform_ioremap_resource_byname(pdev, "udbg");
+	if (IS_ERR(ep->udbg_base))
+		return PTR_ERR(ep->udbg_base);
+
+	ret = of_property_read_u32(dev->of_node, "samsung,pmu-offset",
+				   &ep->pmu_offset);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "failed to read samsung,pmu-offset\n");
+
+	ret = of_property_read_u32(dev->of_node, "num-lanes", &ep->num_lanes);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to read num-lanes\n");
+	if (ep->num_lanes != 1 && ep->num_lanes != 2)
+		return dev_err_probe(dev, -EINVAL, "invalid num-lanes %u\n",
+				     ep->num_lanes);
+
+	ret = devm_clk_bulk_get_all_enabled(dev, &clks);
+	if (ret < 0)
+		return dev_err_probe(dev, ret,
+				     "failed to get or enable clocks\n");
+
+	return 0;
+}
+
+static const struct exynos_pcie_phy_drvdata zuma_pcie_phy_drvdata = {
+	.ops		= &zuma_phy_ops,
+	.get_resources	= zuma_pcie_phy_get_resources,
+};
+
 static const struct of_device_id exynos_pcie_phy_match[] = {
 	{
 		.compatible = "samsung,exynos5433-pcie-phy",
 		.data = &exynos5433_pcie_phy_drvdata,
+	},
+	{
+		.compatible = "google,zuma-pcie-phy",
+		.data = &zuma_pcie_phy_drvdata,
 	},
 	{},
 };
