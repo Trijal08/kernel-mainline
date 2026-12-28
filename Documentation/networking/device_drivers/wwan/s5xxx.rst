@@ -9,7 +9,8 @@ PCIe. User space handles the control protocols.
 
 The device tree describes the shared memory as reserved memory. The kernel
 needs REGULATOR on boards that switch the supplies of the modem or of the
-GNSS receiver.
+GNSS receiver. Crash reports need ALLOW_DEV_COREDUMP, which is on unless it
+was turned off with EXPERT.
 
 The host controller must support PCI power control and runtime suspend.
 Connect the root port to the modem PMU through the device tree graph.
@@ -141,6 +142,26 @@ is the PDP context number minus one. The WWAN core tries to create
 link 0 by default. Use ip to add a link for the second context::
 
   ip link add dev wwan0.1 parentdev wwan0 type wwan linkid 1
+
+Crash reports
+=============
+
+If the device tree describes the ``dump`` reset, the driver asks the
+bootloader for a report before it boots a crashed modem again. The report
+is text with the cause of the crash, the call stack and registers. It is
+in ``/sys/class/devcoredump/devcd*/data`` for five minutes, or until
+something is written to that file.
+
+There is no report if the link is down when the driver tries to get it, or
+if the modem crashed before the driver had finished the boot. While an
+earlier report of this modem is still there, the new one is dropped. The
+driver only notices this at the end, so the boot takes just as long.
+
+To throw the reports of all devices away until the next boot of the
+system, use the following command. The driver still gets the report from
+the bootloader, which takes up to a few seconds::
+
+  echo 1 > /sys/class/devcoredump/disabled
 
 Message tracing
 ===============
