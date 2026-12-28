@@ -192,6 +192,16 @@ static int s5xxx_link_get(struct s5xxx_modem *sm)
 	return ret;
 }
 
+/* Hold the link if it is up, but do not get it back */
+bool s5xxx_link_get_if_up(struct s5xxx_modem *sm)
+{
+	guard(mutex)(&sm->link_lock);
+	if (!sm->link_ref)
+		sm->link_ref = pm_runtime_get_if_active(sm->dev) > 0;
+
+	return sm->link_ref;
+}
+
 void s5xxx_link_put(struct s5xxx_modem *sm)
 {
 	guard(mutex)(&sm->link_lock);
@@ -249,7 +259,7 @@ int s5xxx_link_renew(struct s5xxx_modem *sm)
  * Resume first since the boot ROM only tolerates one link reset. If it misses
  * the link, it needs another reset itself.
  */
-int s5xxx_reset(struct s5xxx_modem *sm)
+int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset)
 {
 	int ret;
 	int i;
@@ -268,7 +278,7 @@ int s5xxx_reset(struct s5xxx_modem *sm)
 	/* The modem has no config space from here until the link is reset */
 	s5xxx_config_lock(sm);
 	for (i = 0; i < RESET_TRIES; i++) {
-		ret = reset_control_reset(sm->modem_reset);
+		ret = reset_control_reset(reset);
 		if (ret)
 			break;
 
@@ -281,7 +291,7 @@ int s5xxx_reset(struct s5xxx_modem *sm)
 			ret = s5xxx_link_reset_locked(sm);
 		else
 			ret = s5xxx_link_get_locked(sm);
-		if (!ret)
+		if (!ret || reset == sm->dump_reset)
 			break;
 	}
 	s5xxx_config_unlock(sm);

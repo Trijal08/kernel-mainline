@@ -293,6 +293,7 @@ struct s5xxx_link;
  * @pdev:		PCI device
  * @variant:		properties of the modem
  * @modem_reset:	power cycles the modem
+ * @dump_reset:		makes the bootloader report a crash, optional
  * @ap2cp_active:	tells the modem that the system is not asleep
  * @ap2cp_wakeup:	tells the modem to keep the link
  * @cp2ap_active:	whether the modem runs
@@ -375,6 +376,7 @@ struct s5xxx_modem {
 	const struct s5xxx_variant *variant;
 
 	struct reset_control *modem_reset;
+	struct reset_control *dump_reset;
 	struct gpio_desc *ap2cp_active;
 	struct gpio_desc *ap2cp_wakeup;
 	struct gpio_desc *cp2ap_active;
@@ -473,6 +475,7 @@ extern const struct s5xxx_variant s5300_variant;
 extern const struct s5xxx_variant s5400_variant;
 
 int s5xxx_boot(struct s5xxx_modem *sm);
+int s5xxx_coredump(struct s5xxx_modem *sm);
 int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 		    size_t size, size_t offset);
 int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
@@ -481,9 +484,10 @@ int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
 /* s5xxx_pm.c */
 extern const struct dev_pm_ops s5xxx_pm_ops;
 
+bool s5xxx_link_get_if_up(struct s5xxx_modem *sm);
 void s5xxx_link_put(struct s5xxx_modem *sm);
 int s5xxx_link_renew(struct s5xxx_modem *sm);
-int s5xxx_reset(struct s5xxx_modem *sm);
+int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset);
 int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val);
 void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg);
 void s5xxx_mark_busy(struct s5xxx_modem *sm);
