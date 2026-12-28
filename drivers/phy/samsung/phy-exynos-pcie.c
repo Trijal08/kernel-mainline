@@ -512,9 +512,15 @@ static int exynos_pcie_phy_probe(struct platform_device *pdev)
 			return dev_err_probe(dev, ret,
 					     "failed to get or enable clocks\n");
 
-		exynos_phy->num_lanes = 1;
-		of_property_read_u32(dev->of_node, "num-lanes",
-				     &exynos_phy->num_lanes);
+		ret = of_property_read_u32(dev->of_node, "num-lanes",
+					   &exynos_phy->num_lanes);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "failed to read num-lanes\n");
+		if (exynos_phy->num_lanes != 1 && exynos_phy->num_lanes != 2)
+			return dev_err_probe(dev, -EINVAL,
+					     "invalid num-lanes %u\n",
+					     exynos_phy->num_lanes);
 	} else {
 		exynos_phy->base = devm_platform_ioremap_resource(pdev, 0);
 		if (IS_ERR(exynos_phy->base))
