@@ -84,6 +84,12 @@ static const struct of_device_id qm35_dt_ids[] = {
 };
 MODULE_DEVICE_TABLE(of, qm35_dt_ids);
 
+static const struct spi_device_id qm35_spi_ids[] = {
+	{ "qm35" },
+	{}
+};
+MODULE_DEVICE_TABLE(spi, qm35_spi_ids);
+
 static bool flash_on_probe = false;
 module_param(flash_on_probe, bool, 0444);
 MODULE_PARM_DESC(flash_on_probe, "Flash during the module probe");
@@ -1139,6 +1145,7 @@ static struct spi_driver qm35_spi_driver = {
 	},
 	.probe =	qm35_probe,
 	.remove =	qm35_remove,
+	.id_table =	qm35_spi_ids,
 };
 module_spi_driver(qm35_spi_driver);
 
