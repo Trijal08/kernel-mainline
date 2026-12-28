@@ -33,6 +33,20 @@ int aoc_service_read(struct aoc_service *svc, void *buf, size_t len);
 /* Write one message / fill the ring (AP->AOC) and ring the doorbell. */
 int aoc_service_write(struct aoc_service *svc, const void *buf, size_t len);
 
+/**
+ * aoc_service_replace() - replace the whole content of a ring (AP->AOC)
+ * @svc: the service handle
+ * @buf: the new content
+ * @len: its length, which must be the size of the ring
+ *
+ * For a ring whose content belongs to a command on another service. Unlike
+ * aoc_service_write(), this does not look at how much the AOC has read, so the
+ * caller must wait for the reply to the previous command.
+ *
+ * Return: 0, or -EINVAL if @len is not the size of the ring.
+ */
+int aoc_service_replace(struct aoc_service *svc, const void *buf, size_t len);
+
 /* Whether a read / write would make progress right now. */
 bool aoc_service_can_read(struct aoc_service *svc);
 bool aoc_service_can_write(struct aoc_service *svc);
