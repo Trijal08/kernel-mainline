@@ -41,10 +41,10 @@
 
 #define KEPLER_READY_TIMEOUT	msecs_to_jiffies(5000)
 #define KEPLER_READY_POLL	msecs_to_jiffies(20)
-#define KEPLER_READY_REPULSE	msecs_to_jiffies(500)
 #define KEPLER_WRITE_TIMEOUT	(2 * KEPLER_READY_TIMEOUT)
 
 #define KEPLER_PULSE_US		100
+#define KEPLER_WAKE_PULSE_US	(10 * USEC_PER_MSEC)
 #define KEPLER_SUPPLY_SETTLE_MS	10
 #define KEPLER_WAKE_MS		500
 
@@ -173,8 +173,8 @@ static void kepler_host_ready_put(struct kepler_gnss *kp)
 }
 
 /*
- * The receiver can miss the edge when it wakes up. Only do this for the last
- * user of the line.
+ * A receiver that sleeps misses most edges, so this has to be repeated often.
+ * Only do this for the last user of the line.
  */
 static int kepler_host_ready_repulse(struct kepler_gnss *kp)
 {
@@ -188,7 +188,7 @@ static int kepler_host_ready_repulse(struct kepler_gnss *kp)
 			return ret;
 	}
 
-	usleep_range(KEPLER_PULSE_US, 2 * KEPLER_PULSE_US);
+	fsleep(KEPLER_WAKE_PULSE_US);
 
 	guard(spinlock_irqsave)(&kp->irq_lock);
 	return gpiod_set_value(kp->ap2gnss, 1);
@@ -231,7 +231,6 @@ static irqreturn_t kepler_irq_hard(int irq, void *data)
 static int kepler_wait_ready(struct kepler_gnss *kp)
 {
 	unsigned long deadline = jiffies + KEPLER_READY_TIMEOUT;
-	unsigned long repulse = jiffies + KEPLER_READY_REPULSE;
 	int ret;
 
 	for (;;) {
@@ -247,12 +246,9 @@ static int kepler_wait_ready(struct kepler_gnss *kp)
 
 		kepler_irq_enable(kp);
 
-		if (time_after_eq(jiffies, repulse)) {
-			ret = kepler_host_ready_repulse(kp);
-			if (ret)
-				return ret;
-			repulse = jiffies + KEPLER_READY_REPULSE;
-		}
+		ret = kepler_host_ready_repulse(kp);
+		if (ret)
+			return ret;
 	}
 }
 
