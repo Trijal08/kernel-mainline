@@ -291,6 +291,7 @@ struct s5xxx_link;
  * @boot_tried:		the modem has to be reset before the next boot
  * @retry_delay:	delay of the next retry, in milliseconds
  * @boot_seq:		counter of the frames to the bootloader
+ * @boot_crashed:	the firmware crashed before the modem was ready
  * @online_since:	when the modem came online, in jiffies
  * @started:		the modem has sent PHONE_START
  * @opened:		user space has opened the port for files, or the modem
@@ -360,6 +361,7 @@ struct s5xxx_modem {
 	bool boot_tried;
 	unsigned int retry_delay;
 	u8 boot_seq;
+	bool boot_crashed;
 	unsigned long online_since;
 	struct completion started;
 	struct completion opened;

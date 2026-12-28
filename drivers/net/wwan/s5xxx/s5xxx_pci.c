@@ -125,6 +125,18 @@ static void s5xxx_handle_phone_start(struct s5xxx_modem *sm)
 	}
 }
 
+static void s5xxx_handle_crash(struct s5xxx_modem *sm, const char *reason)
+{
+	/* The command comes only once, so keep it for s5xxx_start_boot() */
+	if (READ_ONCE(sm->state) == S5XXX_STATE_BOOT) {
+		sm->boot_crashed = true;
+		complete(&sm->started);
+		return;
+	}
+
+	s5xxx_crashed(sm, reason);
+}
+
 static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 {
 	struct s5xxx_modem *sm = data;
@@ -136,9 +148,9 @@ static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 	if (test_and_clear_bit(S5XXX_CMD_PHONE_START, sm->irq_cmds))
 		s5xxx_handle_phone_start(sm);
 	if (test_and_clear_bit(S5XXX_CMD_CRASH_RESET, sm->irq_cmds))
-		s5xxx_crashed(sm, "CRASH_RESET");
+		s5xxx_handle_crash(sm, "CRASH_RESET");
 	if (test_and_clear_bit(S5XXX_CMD_CRASH_EXIT, sm->irq_cmds))
-		s5xxx_crashed(sm, "CRASH_EXIT");
+		s5xxx_handle_crash(sm, "CRASH_EXIT");
 
 	if (msgs && s5xxx_is_ready(sm)) {
 		s5xxx_ring_rx(&sm->rings[S5XXX_RING_RAW], msgs);
@@ -167,6 +179,7 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 	reinit_completion(&sm->opened);
 	bitmap_zero(sm->irq_cmds, S5XXX_MSG_CMD_MASK + 1);
 	atomic_set(&sm->irq_msgs, 0);
+	sm->boot_crashed = false;
 	s5xxx_pm_reset(sm);
 
 	/* An interrupt from before the reset must not find an old command */
@@ -184,6 +197,13 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 
 	/* The handler must not see the new rings in the old state */
 	disable_irq(irq);
+	if (sm->boot_crashed) {
+		dev_err(sm->dev, "The firmware crashed while it started\n");
+		enable_irq(irq);
+		s5xxx_stop_boot(sm);
+		return -ECONNRESET;
+	}
+
 	s5xxx_net_start(sm);
 	s5xxx_rings_reset(sm, S5XXX_IPC_MAGIC_RUN);
 	WRITE_ONCE(sm->state, S5XXX_STATE_READY);
