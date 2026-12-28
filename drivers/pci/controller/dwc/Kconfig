@@ -393,16 +393,16 @@ config PCIE_ROCKCHIP_DW_EP
 	  Rockchip SoC (except RK3399) to work in endpoint mode.
 
 config PCI_EXYNOS
-	tristate "Samsung Exynos PCIe controller"
+	tristate "Samsung Exynos and Google Tensor PCIe controller"
 	depends on ARCH_EXYNOS || COMPILE_TEST
 	depends on PCI_MSI
 	select PCIE_DW_HOST
 	select PCI_PWRCTRL_GENERIC
 	help
-	  Enables support for the PCIe controller in the Samsung Exynos and
-	  Google Tensor (zuma/zumapro) SoCs to work in host mode. The PCI
-	  controller is based on the DesignWare hardware and therefore the
-	  driver re-uses the DesignWare core functions to implement the driver.
+	  Enables support for the PCIe controllers in the Samsung Exynos5433
+	  and the Google Tensor G3 and G4 SoCs to work in host mode. The
+	  controllers use the DesignWare core. They also need the driver for
+	  their PHY, PHY_EXYNOS_PCIE.
 
 config PCIE_FU740
 	bool "SiFive FU740 PCIe controller"

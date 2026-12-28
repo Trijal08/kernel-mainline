@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * PCIe host controller driver for Samsung Exynos SoCs
+ * PCIe host controller driver for Samsung Exynos and Google Tensor SoCs
  *
  * Copyright (C) 2013-2020 Samsung Electronics Co., Ltd.
  *		https://www.samsung.com
@@ -16,14 +16,14 @@
 #include <linux/iopoll.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
+#include <linux/module.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/pci.h>
 #include <linux/pci-pwrctrl.h>
+#include <linux/phy/phy.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
-#include <linux/phy/phy.h>
 #include <linux/regulator/consumer.h>
-#include <linux/module.h>
 
 #include "pcie-designware.h"
 
@@ -87,24 +87,30 @@
 #define ZUMA_PCIE_PMA_RST_PCS		0x1400
 #define ZUMA_PCIE_PMA_RST_PHY		0x1404
 #define ZUMA_PCIE_PMA_RST_CMN		0x1408
+#define   ZUMA_PCIE_PMA_RST_ASSERT	0
+#define   ZUMA_PCIE_PMA_RST_RELEASE	1
 
 /*
- * DBI registers; AUX_CLK_FREQ takes the aux clock in MHz.  The value is
- * copied from the vendor driver, the clock was not measured.
+ * DBI registers. The frequency of the auxiliary clock is that of the vendor
+ * driver, the clock was not measured.
  */
 #define ZUMA_PCIE_DBI2_OFFSET		0x100000
 #define ZUMA_PCIE_AUX_CLK_FREQ		0xb40
 #define   ZUMA_PCIE_AUX_CLK_FREQ_MHZ	26
 
-/* Endpoint gets refclk again this long after CLKREQ# */
+/* Advertised time for the endpoint to wait after CLKREQ#, from the vendor */
 #define ZUMA_PCIE_T_POWER_ON_US		200
 
-#define ZUMA_PCIE_PERST_WAIT_US		20000	/* PERST# high to training */
-#define ZUMA_PCIE_POLL_US		10
-#define ZUMA_PCIE_L2_TIMEOUT_US		20000
-#define ZUMA_PCIE_LINK_TIMEOUT_US	100000
-#define ZUMA_PCIE_SPEED_CHANGE_US	3000
+/* The times and the number of attempts are from the vendor driver */
+#define ZUMA_PCIE_PERST_WAIT_US		(20 * USEC_PER_MSEC)
+#define ZUMA_PCIE_SOFT_RESET_US		USEC_PER_MSEC
+#define ZUMA_PCIE_SPEED_CHANGE_US	(3 * USEC_PER_MSEC)
+#define ZUMA_PCIE_L2_TIMEOUT_US		(20 * USEC_PER_MSEC)
 #define ZUMA_PCIE_LINK_ATTEMPTS		10
+#define ZUMA_PCIE_POLL_US		10
+
+/* The bootloader of a Modem 5400 takes over 50 ms after a crash */
+#define ZUMA_PCIE_LINK_TIMEOUT_US	(100 * USEC_PER_MSEC)
 
 struct exynos_pcie;
 
@@ -530,8 +536,6 @@ static bool zuma_pcie_link_up(struct dw_pcie *pci)
 static int zuma_pcie_start_link(struct dw_pcie *pci)
 {
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
-	u16 l1ss;
-	u32 val;
 	int ret;
 
 	ret = gpiod_set_value_cansleep(ep->perst, 0);
@@ -539,7 +543,7 @@ static int zuma_pcie_start_link(struct dw_pcie *pci)
 		return ret;
 	fsleep(ZUMA_PCIE_PERST_WAIT_US);
 
-	/* Link trains to 8 GT/s without equalization */
+	/* The vendor driver does not use equalization on either port */
 	dw_pcie_dbi_ro_wr_en(pci);
 	dw_pcie_writel_dbi(pci, GEN3_CTRL,
 			   GEN3_CTRL_GEN3_EQ_DISABLE |
@@ -551,19 +555,12 @@ static int zuma_pcie_start_link(struct dw_pcie *pci)
 	dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_0, 0);
 	dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_1, 0);
 
-	if (pci->l1ss_support) {
-		l1ss = dw_pcie_find_ext_capability(pci, PCI_EXT_CAP_ID_L1SS);
-		if (l1ss) {
-			val = dw_pcie_readl_dbi(pci, l1ss + PCI_L1SS_CAP);
-			FIELD_MODIFY(PCI_L1SS_CAP_P_PWR_ON_SCALE, &val, 1);
-			FIELD_MODIFY(PCI_L1SS_CAP_P_PWR_ON_VALUE, &val,
-				     ZUMA_PCIE_T_POWER_ON_US / 10);
-			dw_pcie_writel_dbi(pci, l1ss + PCI_L1SS_CAP, val);
-		}
-	}
 	dw_pcie_dbi_ro_wr_dis(pci);
 
-	/* Keep link in L0 between transfers */
+	if (IS_ENABLED(CONFIG_PCIEASPM) && pci->l1ss_support)
+		dw_pcie_program_t_power_on(pci, ZUMA_PCIE_T_POWER_ON_US);
+
+	/* A short time in L0 before L1 costs throughput, so use the longest */
 	dw_pcie_writel_dbi(pci, PORT_AFAC,
 			   dw_pcie_readl_dbi(pci, PORT_AFAC) |
 			   PORT_AFAC_L1_ELM);
@@ -604,7 +601,7 @@ static void zuma_pcie_soft_reset(struct exynos_pcie *ep, u32 bits)
 	void __iomem *reg = ep->pci.elbi_base + ZUMA_PCIE_SOFT_RESET;
 
 	writel(ZUMA_PCIE_SOFT_RESET_MASK & ~bits, reg);
-	fsleep(1000);
+	fsleep(ZUMA_PCIE_SOFT_RESET_US);
 	writel(ZUMA_PCIE_SOFT_RESET_MASK, reg);
 	usleep_range(10, 20);
 }
@@ -693,12 +690,12 @@ static int zuma_pcie_core_init(struct exynos_pcie *ep)
 	zuma_pcie_soft_reset(ep, ZUMA_PCIE_SOFT_RESET_PWR);
 
 	/* Configure the PHY while it is in reset */
-	writel(1, elbi + ZUMA_PCIE_PMA_RST_PHY);
-	writel(1, elbi + ZUMA_PCIE_PMA_RST_CMN);
-	writel(1, elbi + ZUMA_PCIE_PMA_RST_PCS);
-	writel(0, elbi + ZUMA_PCIE_PMA_RST_PHY);
-	writel(0, elbi + ZUMA_PCIE_PMA_RST_CMN);
-	writel(0, elbi + ZUMA_PCIE_PMA_RST_PCS);
+	writel(ZUMA_PCIE_PMA_RST_RELEASE, elbi + ZUMA_PCIE_PMA_RST_PHY);
+	writel(ZUMA_PCIE_PMA_RST_RELEASE, elbi + ZUMA_PCIE_PMA_RST_CMN);
+	writel(ZUMA_PCIE_PMA_RST_RELEASE, elbi + ZUMA_PCIE_PMA_RST_PCS);
+	writel(ZUMA_PCIE_PMA_RST_ASSERT, elbi + ZUMA_PCIE_PMA_RST_PHY);
+	writel(ZUMA_PCIE_PMA_RST_ASSERT, elbi + ZUMA_PCIE_PMA_RST_CMN);
+	writel(ZUMA_PCIE_PMA_RST_ASSERT, elbi + ZUMA_PCIE_PMA_RST_PCS);
 	writel(1, elbi + ZUMA_PCIE_SLV_PEND_SEL_NAK);
 
 	ret = phy_power_on(ep->phy);
@@ -707,10 +704,10 @@ static int zuma_pcie_core_init(struct exynos_pcie *ep)
 
 	ep->core_off = false;
 
-	writel(1, elbi + ZUMA_PCIE_PMA_RST_PHY);
+	writel(ZUMA_PCIE_PMA_RST_RELEASE, elbi + ZUMA_PCIE_PMA_RST_PHY);
 	usleep_range(10, 20);
-	writel(1, elbi + ZUMA_PCIE_PMA_RST_CMN);
-	writel(1, elbi + ZUMA_PCIE_PMA_RST_PCS);
+	writel(ZUMA_PCIE_PMA_RST_RELEASE, elbi + ZUMA_PCIE_PMA_RST_CMN);
+	writel(ZUMA_PCIE_PMA_RST_RELEASE, elbi + ZUMA_PCIE_PMA_RST_PCS);
 
 	ret = phy_calibrate(ep->phy);
 	if (ret)
@@ -733,6 +730,7 @@ static int zuma_pcie_core_init(struct exynos_pcie *ep)
 	writel(val & ~ZUMA_PCIE_QCH_CLOCK_GATING, elbi + ZUMA_PCIE_QCH_SEL);
 	writel(1, elbi + ZUMA_PCIE_MSTR_PEND_SEL_NAK);
 
+	/* INTx is not supported, so root port services get no interrupts */
 	writel(0, elbi + ZUMA_PCIE_IRQ0_EN);
 	writel(0, elbi + ZUMA_PCIE_IRQ1_EN);
 	writel(0, elbi + ZUMA_PCIE_IRQ2_EN);
@@ -1269,6 +1267,6 @@ static struct platform_driver exynos_pcie_driver = {
 	},
 };
 module_platform_driver(exynos_pcie_driver);
-MODULE_DESCRIPTION("Samsung Exynos PCIe host controller driver");
+MODULE_DESCRIPTION("Samsung Exynos and Google Tensor PCIe host controller driver");
 MODULE_LICENSE("GPL v2");
 MODULE_DEVICE_TABLE(of, exynos_pcie_of_match);
