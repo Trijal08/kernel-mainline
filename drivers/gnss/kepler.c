@@ -459,6 +459,11 @@ static int kepler_probe(struct spi_device *spi)
 	if (!kp)
 		return -ENOMEM;
 
+	if (spi->controller->flags & SPI_CONTROLLER_HALF_DUPLEX ||
+	    spi->mode & (SPI_NO_RX | SPI_NO_TX))
+		return dev_err_probe(dev, -EINVAL,
+				     "SPI has to be full duplex\n");
+
 	kp->spi = spi;
 	spin_lock_init(&kp->irq_lock);
 	mutex_init(&kp->bus_lock);
