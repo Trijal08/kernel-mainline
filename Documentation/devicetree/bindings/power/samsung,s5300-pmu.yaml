@@ -38,7 +38,9 @@ properties:
 
   pmic-reset-gpios:
     maxItems: 1
-    description: PM_WRST_N, asserted to release the PMIC from reset
+    description:
+      PM_WRST_N of the modem's PMIC. The host sets it high before it turns
+      the modem on, and low after it has turned the modem off.
 
   dump-gpios:
     maxItems: 1
