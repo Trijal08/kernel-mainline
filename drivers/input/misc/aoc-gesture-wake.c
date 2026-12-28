@@ -118,6 +118,7 @@ struct agw {
 	unsigned long fired;		/* gestures to arm again */
 	unsigned int retries;
 	bool ready;			/* USF bootstrapped, handles resolved */
+	bool gated;			/* found sensors gated by proximity */
 
 	struct drm_panel_follower follower;
 	bool following;
@@ -417,6 +418,7 @@ static int agw_resolve_handles(struct agw *agw)
 	u32 handles[AGW_LIST_MAX];
 	char name[USF_NAME_MAX];
 	int count, found = 0, i, g;
+	bool gated;
 
 	count = usf_session_sensor_list(agw->usf, handles, AGW_LIST_MAX);
 	if (count <= 0)
@@ -427,16 +429,21 @@ static int agw_resolve_handles(struct agw *agw)
 					    sizeof(name), NULL))
 			continue;
 		for (g = 0; g < AGW_NR_GESTURES; g++) {
-			if (agw->handle[g] ||
-			    !agw_name_has(name, agw_gestures[g].usf_name))
+			if (!agw_name_has(name, agw_gestures[g].usf_name))
+				continue;
+			gated = agw_name_has(name, "Gated");
+			agw->gated |= gated;
+			if (agw->handle[g] && !gated)
 				continue;
 			agw->handle[g] = handles[i];
 			agw->client_id[g] = 0xC0DE0000u | handles[i];
-			found++;
-			dev_info(agw->dev, "%s: USF '%s' (handle 0x%x)\n",
-				 agw_gestures[g].name, name, handles[i]);
+			dev_dbg(agw->dev, "%s: USF '%s' (handle 0x%x)\n",
+				agw_gestures[g].name, name, handles[i]);
 		}
 	}
+	for (g = 0; g < AGW_NR_GESTURES; g++)
+		found += !!agw->handle[g];
+
 	return found;
 }
 
@@ -508,6 +515,15 @@ static void agw_bootstrap_work(struct work_struct *work)
 	ret = agw_resolve_handles(agw);
 	if (ret <= 0) {
 		agw_retry(agw, "no wake gestures in the USF sensor list");
+		return;
+	}
+
+	/*
+	 * Some firmware also has versions of the sensors that ignore a covered
+	 * phone. They take longer to show up, so give them some time.
+	 */
+	if (!agw->gated && agw->retries < AGW_FAST_RETRIES) {
+		agw_retry(agw, "no gestures gated by proximity");
 		return;
 	}
 
