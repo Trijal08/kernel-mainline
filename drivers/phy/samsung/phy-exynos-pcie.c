@@ -41,6 +41,12 @@ struct exynos_pcie_phy {
 	struct regmap *fsysreg;
 };
 
+struct exynos_pcie_phy_drvdata {
+	const struct phy_ops *ops;
+	int (*get_resources)(struct platform_device *pdev,
+			     struct exynos_pcie_phy *ep);
+};
+
 static void exynos_pcie_phy_writel(void __iomem *base, u32 val, u32 offset)
 {
 	writel(val, base + offset);
@@ -133,43 +139,65 @@ static const struct phy_ops exynos5433_phy_ops = {
 	.owner		= THIS_MODULE,
 };
 
+static int exynos5433_pcie_phy_get_resources(struct platform_device *pdev,
+					     struct exynos_pcie_phy *ep)
+{
+	struct device *dev = &pdev->dev;
+
+	ep->base = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(ep->base))
+		return PTR_ERR(ep->base);
+
+	ep->fsysreg = syscon_regmap_lookup_by_phandle(dev->of_node,
+						      "samsung,fsys-sysreg");
+	if (IS_ERR(ep->fsysreg))
+		return dev_err_probe(dev, PTR_ERR(ep->fsysreg),
+				     "failed to get FSYS sysreg\n");
+
+	return 0;
+}
+
+static const struct exynos_pcie_phy_drvdata exynos5433_pcie_phy_drvdata = {
+	.ops		= &exynos5433_phy_ops,
+	.get_resources	= exynos5433_pcie_phy_get_resources,
+};
+
 static const struct of_device_id exynos_pcie_phy_match[] = {
 	{
 		.compatible = "samsung,exynos5433-pcie-phy",
+		.data = &exynos5433_pcie_phy_drvdata,
 	},
 	{},
 };
 
 static int exynos_pcie_phy_probe(struct platform_device *pdev)
 {
+	const struct exynos_pcie_phy_drvdata *drvdata;
 	struct device *dev = &pdev->dev;
 	struct exynos_pcie_phy *exynos_phy;
 	struct phy *generic_phy;
 	struct phy_provider *phy_provider;
+	int ret;
 
 	exynos_phy = devm_kzalloc_obj(dev, *exynos_phy);
 	if (!exynos_phy)
 		return -ENOMEM;
 
-	exynos_phy->base = devm_platform_ioremap_resource(pdev, 0);
-	if (IS_ERR(exynos_phy->base))
-		return PTR_ERR(exynos_phy->base);
+	drvdata = of_device_get_match_data(dev);
+	if (!drvdata)
+		return -EINVAL;
 
 	exynos_phy->pmureg = syscon_regmap_lookup_by_phandle(dev->of_node,
 							"samsung,pmu-syscon");
-	if (IS_ERR(exynos_phy->pmureg)) {
-		dev_err(&pdev->dev, "PMU regmap lookup failed.\n");
-		return PTR_ERR(exynos_phy->pmureg);
-	}
+	if (IS_ERR(exynos_phy->pmureg))
+		return dev_err_probe(dev, PTR_ERR(exynos_phy->pmureg),
+				     "PMU regmap lookup failed\n");
 
-	exynos_phy->fsysreg = syscon_regmap_lookup_by_phandle(dev->of_node,
-							 "samsung,fsys-sysreg");
-	if (IS_ERR(exynos_phy->fsysreg)) {
-		dev_err(&pdev->dev, "FSYS sysreg regmap lookup failed.\n");
-		return PTR_ERR(exynos_phy->fsysreg);
-	}
+	ret = drvdata->get_resources(pdev, exynos_phy);
+	if (ret)
+		return ret;
 
-	generic_phy = devm_phy_create(dev, dev->of_node, &exynos5433_phy_ops);
+	generic_phy = devm_phy_create(dev, dev->of_node, drvdata->ops);
 	if (IS_ERR(generic_phy)) {
 		dev_err(dev, "failed to create PHY\n");
 		return PTR_ERR(generic_phy);
