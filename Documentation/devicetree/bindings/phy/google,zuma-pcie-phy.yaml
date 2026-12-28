@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/phy/google,zuma-pcie-phy.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Tensor G3 and G4 SoC PCIe PHY
+
+maintainers:
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  PCIe Gen3 PHY of the Google Tensor G3 (Zuma) and G4 (Zumapro) SoCs. Each SoC
+  has one PHY with two lanes and one with a single lane.
+
+properties:
+  compatible:
+    oneOf:
+      - const: google,zuma-pcie-phy
+      - items:
+          - const: google,zumapro-pcie-phy
+          - const: google,zuma-pcie-phy
+
+  reg:
+    items:
+      - description: PMA registers, for the analog part and the lanes
+      - description: PCS registers, for the digital part and power states
+      - description: SoC control registers, for the clocks of the PHY
+      - description: UDBG registers, for the external PLL and power gating
+
+  reg-names:
+    items:
+      - const: phy
+      - const: pcs
+      - const: soc
+      - const: udbg
+
+  clocks:
+    minItems: 2
+    items:
+      - description: APB clock of the micro-debug registers
+      - description: APB clock of the PCS registers
+      - description: APB clock of the PHY's test wrapper
+
+  "#phy-cells":
+    const: 0
+
+  samsung,pmu-syscon:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      Phandle to the PMU system controller that isolates and wakes the PHY.
+
+  samsung,pmu-offset:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Offset in bytes of the register within the PMU that has the isolation
+      and the wake bit of the PHY.
+
+  num-lanes:
+    enum: [1, 2]
+    description:
+      Number of lanes that the PHY has. It selects the registers to use, and
+      stays the same if the link uses fewer lanes.
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - clocks
+  - "#phy-cells"
+  - samsung,pmu-syscon
+  - samsung,pmu-offset
+  - num-lanes
+
+allOf:
+  - if:
+      properties:
+        num-lanes:
+          const: 2
+    then:
+      properties:
+        clocks:
+          maxItems: 2
+    else:
+      properties:
+        clocks:
+          minItems: 3
+
+additionalProperties: false
+
+examples:
+  - |
+    phy@13160000 {
+        compatible = "google,zuma-pcie-phy";
+        reg = <0x13160000 0x3000>,
+              <0x13140000 0x5000>,
+              <0x13130000 0x5000>,
+              <0x13150000 0xd000>;
+        reg-names = "phy", "pcs", "soc", "udbg";
+        clocks = <&cmu_hsi2 27>, <&cmu_hsi2 28>, <&cmu_hsi2 29>;
+        samsung,pmu-syscon = <&pmu_system_controller>;
+        samsung,pmu-offset = <0x3ec8>;
+        num-lanes = <1>;
+        #phy-cells = <0>;
+    };
+...
