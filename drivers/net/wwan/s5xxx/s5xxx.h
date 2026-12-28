@@ -400,4 +400,14 @@ void s5xxx_rings_reset(struct s5xxx_modem *sm, u32 magic);
 void s5xxx_rings_stop(struct s5xxx_modem *sm);
 void s5xxx_rings_init(struct s5xxx_modem *sm);
 
+/* s5xxx_port.c */
+struct s5xxx_port *s5xxx_port_find(struct s5xxx_modem *sm, u8 ch);
+u32 s5xxx_port_frame_size(struct s5xxx_port *port);
+u8 s5xxx_port_channel(struct s5xxx_port *port);
+void s5xxx_port_rx(struct s5xxx_port *port, u16 cfg, struct sk_buff *skb);
+void s5xxx_port_tx_done(struct s5xxx_port *port);
+void s5xxx_ports_init(struct s5xxx_modem *sm);
+int s5xxx_ports_register(struct s5xxx_modem *sm);
+void s5xxx_ports_unregister(struct s5xxx_modem *sm);
+
 #endif /* __S5XXX_H__ */
