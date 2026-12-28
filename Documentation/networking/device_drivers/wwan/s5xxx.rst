@@ -29,19 +29,18 @@ Provide the uncompressed files before the driver binds, and keep them, as
 the driver reads them again after a crash. A copy in the initramfs alone
 is not enough. The driver reads the main image and the settings in several
 parts, so do not change the files while the modem boots, which also happens
-after a crash. Most of them are specific to the board or device. Keep the
-names in ``firmware-name`` in the following order, including names for
-optional files.
+after a crash. Most of them are specific to the board or device. Their names
+are fixed and start with ``samsung/s5300/`` or ``samsung/s5400/``.
 
 If the boot fails or the modem crashes, the driver resets the modem and
 boots it again at once. If this happens again before the modem was online
 for a minute, the driver waits 30 seconds, and then twice as long each
 time, up to 16 minutes. The system can sleep while the driver waits.
 
-Main image
+Main image (``modem/images/default/modem.bin``)
   firmware of the modem, with a table of contents
 
-Handover block
+Handover block (``handover.bin``)
   The driver copies the first 161 bytes of the file as supplied. Numeric
   fields are little endian 32 bit values::
 
@@ -59,28 +58,28 @@ Handover block
 
   Strings end with a zero byte, and the rest of their field is zero.
 
-Normal and protected settings
+Normal and protected settings (``efs/nv_normal.bin``, ``efs/nv_protected.bin``)
   two files with settings and calibration of the device
 
 Leave out optional files that the device does not have, but do not make
 them empty.
 
-Replay region (optional)
+Replay region (``replay_region.bin``, optional)
   State of the firmware from an earlier boot, 512 KiB. This is a GNU tar
   archive with the member ``replay/dds.bin``, padded with zeros. The mode
   is 0666, the owner ``radio`` (1001) and the group ``system`` (1000).
   The firmware wrote ``replay/dds.bin`` to the partition
   ``modem_userdata``. Set the time of the member to the current time.
 
-GNSS firmware
+GNSS firmware (``kepler.bin``)
   Required only to start the receiver. The image must fit in the 4 MiB
   shared memory region reserved for GNSS.
 
-GNSS configuration (optional)
+GNSS configuration (``kepler_config.bin``, optional)
   This replaces the configuration in the image. Its size must match the
   original, including the four bytes that hold the size.
 
-RF configuration (5400 only)
+RF configuration (``rf_cfg.bin``, 5400 only)
   configuration of the RF part
 
 Control ports

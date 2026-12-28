@@ -162,7 +162,6 @@ enum s5xxx_state {
 
 struct s5xxx_modem;
 
-/* Index of the files in the property firmware-name */
 enum s5xxx_file {
 	S5XXX_FILE_MODEM,
 	S5XXX_FILE_HANDOVER,
@@ -172,6 +171,7 @@ enum s5xxx_file {
 	S5XXX_FILE_GNSS,
 	S5XXX_FILE_GNSS_CONFIG,
 	S5XXX_FILE_RF_CONFIG,
+	S5XXX_NUM_FILES
 };
 
 /**
@@ -190,6 +190,7 @@ struct s5xxx_section {
 
 /**
  * struct s5xxx_variant - differences between the modems
+ * @files:		names of the firmware files, by &enum s5xxx_file
  * @sections:		firmware images in the order of loading
  * @num_sections:	number of @sections
  * @bl1_size:		size of the first of the two images that the boot ROM
@@ -197,6 +198,7 @@ struct s5xxx_section {
  * @doorbell:		offset of the doorbell register in its BAR
  */
 struct s5xxx_variant {
+	const char * const *files;
 	const struct s5xxx_section *sections;
 	unsigned int num_sections;
 	size_t bl1_size;

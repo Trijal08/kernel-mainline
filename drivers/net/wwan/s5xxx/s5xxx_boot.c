@@ -23,7 +23,6 @@
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/jiffies.h>
-#include <linux/of.h>
 #include <linux/pci.h>
 #include <linux/sizes.h>
 #include <linux/slab.h>
@@ -98,6 +97,16 @@ struct s5xxx_crash_hdr {
 
 static_assert(sizeof(struct s5xxx_crash_hdr) == 20);
 
+static const char * const s5300_files[S5XXX_NUM_FILES] = {
+	[S5XXX_FILE_MODEM] = "samsung/s5300/modem/images/default/modem.bin",
+	[S5XXX_FILE_HANDOVER] = "samsung/s5300/handover.bin",
+	[S5XXX_FILE_NV_NORMAL] = "samsung/s5300/efs/nv_normal.bin",
+	[S5XXX_FILE_NV_PROTECTED] = "samsung/s5300/efs/nv_protected.bin",
+	[S5XXX_FILE_REPLAY] = "samsung/s5300/replay_region.bin",
+	[S5XXX_FILE_GNSS] = "samsung/s5300/kepler.bin",
+	[S5XXX_FILE_GNSS_CONFIG] = "samsung/s5300/kepler_config.bin",
+};
+
 static const struct s5xxx_section s5300_sections[] = {
 	{ .name = NULL },
 	{ .name = "MAIN", .verify = true },
@@ -109,9 +118,21 @@ static const struct s5xxx_section s5300_sections[] = {
 };
 
 const struct s5xxx_variant s5300_variant = {
+	.files = s5300_files,
 	.sections = s5300_sections,
 	.num_sections = ARRAY_SIZE(s5300_sections),
 	.doorbell = 0x60000,
+};
+
+static const char * const s5400_files[S5XXX_NUM_FILES] = {
+	[S5XXX_FILE_MODEM] = "samsung/s5400/modem/images/default/modem.bin",
+	[S5XXX_FILE_HANDOVER] = "samsung/s5400/handover.bin",
+	[S5XXX_FILE_NV_NORMAL] = "samsung/s5400/efs/nv_normal.bin",
+	[S5XXX_FILE_NV_PROTECTED] = "samsung/s5400/efs/nv_protected.bin",
+	[S5XXX_FILE_REPLAY] = "samsung/s5400/replay_region.bin",
+	[S5XXX_FILE_GNSS] = "samsung/s5400/kepler.bin",
+	[S5XXX_FILE_GNSS_CONFIG] = "samsung/s5400/kepler_config.bin",
+	[S5XXX_FILE_RF_CONFIG] = "samsung/s5400/rf_cfg.bin",
 };
 
 static const struct s5xxx_section s5400_sections[] = {
@@ -128,6 +149,7 @@ static const struct s5xxx_section s5400_sections[] = {
 };
 
 const struct s5xxx_variant s5400_variant = {
+	.files = s5400_files,
 	.sections = s5400_sections,
 	.num_sections = ARRAY_SIZE(s5400_sections),
 	.bl1_size = 0xb400,
@@ -140,14 +162,9 @@ const struct s5xxx_variant s5400_variant = {
 int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 		    size_t size, size_t offset)
 {
+	const char *name = sm->variant->files[file];
 	const struct firmware *fw;
-	const char *name;
 	int ret;
-
-	ret = of_property_read_string_index(sm->dev->of_node, "firmware-name",
-					    file, &name);
-	if (ret)
-		return ret;
 
 	if (file == S5XXX_FILE_GNSS)
 		ret = request_firmware_into_buf(&fw, name, sm->dev, buf, size);
@@ -170,13 +187,8 @@ int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
 			   const struct firmware **fw)
 {
-	const char *name;
+	const char *name = sm->variant->files[file];
 	int ret;
-
-	ret = of_property_read_string_index(sm->dev->of_node, "firmware-name",
-					    file, &name);
-	if (ret)
-		return ret;
 
 	ret = request_firmware_direct(fw, name, sm->dev);
 	if (ret && ret != -ENOENT)
