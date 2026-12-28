@@ -636,12 +636,13 @@ static void decon_vblank_timeout(struct timer_list *t)
 	 * the blender has nothing to send.
 	 */
 	dev_warn_ratelimited(ctx->dev,
-			     "DECON%u frame timed out, completing vblank (int_pend %#x win%u shd_req %#x live %#x)\n",
+			     "DECON%u frame timed out, completing vblank (int_pend %#x win%u shd_req %#x live %#x, %u TE)\n",
 			     ctx->idx,
 			     ctx->cal_ops->int_pend ? ctx->cal_ops->int_pend(ctx) : 0,
 			     ctx->win[0].idx,
 			     ctx->cal_ops->win_update_req_get(ctx, ctx->win[0].idx),
-			     ctx->cal_ops->win_status(ctx, ctx->win[0].idx));
+			     ctx->cal_ops->win_status(ctx, ctx->win[0].idx),
+			     READ_ONCE(ctx->te_count));
 
 	/* no frame-done will follow this frame; a stale count would never mask again */
 	atomic_set(&ctx->frames_pending, 0);
@@ -1035,6 +1036,8 @@ static void decon_disable(struct exynos_drm_crtc *crtc)
 static irqreturn_t decon_te_irq_handler(int irq, void *dev_id)
 {
 	struct decon_context *ctx = dev_id;
+
+	WRITE_ONCE(ctx->te_count, ctx->te_count + 1);
 
 	/*
 	 * The panel's hardware tearing-effect edge is the command-mode vblank:
