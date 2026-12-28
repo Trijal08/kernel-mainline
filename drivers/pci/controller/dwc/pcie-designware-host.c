@@ -1190,8 +1190,10 @@ int dw_pcie_setup_rc(struct dw_pcie_rp *pp)
 	 */
 	if (pp->bridge->child_ops == &dw_child_pcie_ops || pp->ecam_enabled) {
 		ret = dw_pcie_iatu_setup(pp);
-		if (ret)
+		if (ret) {
+			dw_pcie_dbi_ro_wr_dis(pci);
 			return ret;
+		}
 	}
 
 	dw_pcie_writel_dbi(pci, PCI_BASE_ADDRESS_0, 0);
