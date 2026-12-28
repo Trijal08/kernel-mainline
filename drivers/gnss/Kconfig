@@ -73,6 +73,10 @@ config GNSS_KEPLER
 	  Say Y here if you have a Samsung KEPLER GNSS receiver. It is in the
 	  package of the Samsung Exynos Modem 5400 and is connected over SPI.
 
+	  The driver of the modem, S5XXX_MODEM, loads the firmware of the
+	  receiver. Without it this driver does not bind, and the device
+	  cannot be opened until the modem has booted.
+
 	  To compile this driver as a module, choose M here: the module will
 	  be called gnss-kepler.
 

@@ -23,7 +23,6 @@
 #include <linux/pm_runtime.h>
 #include <linux/reset.h>
 #include <linux/slab.h>
-#include <linux/sysfs.h>
 
 #include "s5xxx.h"
 
@@ -41,13 +40,24 @@
 
 void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 {
-	if (cmpxchg(&sm->state, S5XXX_STATE_ONLINE,
-		    S5XXX_STATE_CRASHED) != S5XXX_STATE_ONLINE)
-		return;
+	enum s5xxx_state state = READ_ONCE(sm->state);
 
-	dev_err(sm->dev, "modem crashed (%s), error %#x\n", reason,
+	do {
+		if (state != S5XXX_STATE_READY && state != S5XXX_STATE_ONLINE)
+			return;
+	} while (!try_cmpxchg(&sm->state, &state, S5XXX_STATE_CRASHED));
+
+	dev_err(sm->dev, "Modem crashed (%s), error %#x\n", reason,
 		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
-	queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
+
+	/* No reply will come any more */
+	complete(&sm->gnss_reply);
+
+	/* The boot work still runs before the modem is online, so wake it */
+	if (state == S5XXX_STATE_READY)
+		complete_all(&sm->opened);
+	else
+		queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
 }
 
 static irqreturn_t s5xxx_active_irq(int irq, void *data)
@@ -56,8 +66,9 @@ static irqreturn_t s5xxx_active_irq(int irq, void *data)
 	int active = gpiod_get_value(sm->cp2ap_active);
 
 	if (active < 0)
-		dev_err_ratelimited(sm->dev, "Failed to read active: %d\n", active);
-	else if (!active)
+		dev_err_ratelimited(sm->dev, "Failed to read active: %d\n",
+				    active);
+	else if (!active && READ_ONCE(sm->state) == S5XXX_STATE_ONLINE)
 		s5xxx_crashed(sm, "CP2AP_ACTIVE interrupt");
 
 	return IRQ_HANDLED;
@@ -110,9 +121,6 @@ static void s5xxx_handle_phone_start(struct s5xxx_modem *sm)
 		s5xxx_send_msg(sm, S5XXX_MSG_VALID | S5XXX_MSG_CMD |
 			       S5XXX_CMD_INIT_END);
 	} else if (READ_ONCE(sm->state) == S5XXX_STATE_BOOT) {
-		s5xxx_net_start(sm);
-		s5xxx_rings_reset(sm, S5XXX_IPC_MAGIC_RUN);
-		WRITE_ONCE(sm->state, S5XXX_STATE_READY);
 		complete(&sm->started);
 	}
 }
@@ -151,6 +159,7 @@ static void s5xxx_stop_boot(struct s5xxx_modem *sm)
 /* Boot the modem, but do not let it run yet */
 static int s5xxx_start_boot(struct s5xxx_modem *sm)
 {
+	int irq = pci_irq_vector(sm->pdev, 0);
 	int ret;
 
 	WRITE_ONCE(sm->state, S5XXX_STATE_BOOT);
@@ -165,13 +174,22 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 
 	/* The handler can run on another CPU at once */
 	wmb();
-	enable_irq(pci_irq_vector(sm->pdev, 0));
+	enable_irq(irq);
 
 	ret = s5xxx_boot(sm);
-	if (ret)
+	if (ret) {
 		s5xxx_stop_boot(sm);
+		return ret;
+	}
 
-	return ret;
+	/* The handler must not see the new rings in the old state */
+	disable_irq(irq);
+	s5xxx_net_start(sm);
+	s5xxx_rings_reset(sm, S5XXX_IPC_MAGIC_RUN);
+	WRITE_ONCE(sm->state, S5XXX_STATE_READY);
+	enable_irq(irq);
+
+	return 0;
 }
 
 static int s5xxx_online(struct s5xxx_modem *sm)
@@ -193,7 +211,12 @@ static int s5xxx_online(struct s5xxx_modem *sm)
 				    msecs_to_jiffies(OPEN_TIMEOUT_MS));
 
 	s5xxx_pm_delay_suspend(sm);
-	WRITE_ONCE(sm->state, S5XXX_STATE_ONLINE);
+	if (cmpxchg(&sm->state, S5XXX_STATE_READY,
+		    S5XXX_STATE_ONLINE) != S5XXX_STATE_READY) {
+		s5xxx_pm_stop(sm);
+		return -ECONNRESET;
+	}
+
 	s5xxx_send_msg(sm,
 		       S5XXX_MSG_VALID | S5XXX_MSG_CMD | S5XXX_CMD_INIT_END);
 
@@ -220,7 +243,10 @@ static void s5xxx_stop(struct s5xxx_modem *sm)
 	s5xxx_rings_stop(sm);
 }
 
-/* The modem is off until then, so the system can sleep in the meantime */
+/*
+ * The system can sleep in the meantime. The modem is reset before the next
+ * boot, so its state does not matter, and that also gets back a lost link.
+ */
 static void s5xxx_retry_boot(struct s5xxx_modem *sm)
 {
 	unsigned int delay = sm->retry_delay;
@@ -228,7 +254,7 @@ static void s5xxx_retry_boot(struct s5xxx_modem *sm)
 	sm->retry_delay = clamp(2 * delay, BOOT_RETRY_MIN_MS,
 				BOOT_RETRY_MAX_MS);
 	if (delay)
-		dev_warn(sm->dev, "booting the modem again in %lu s\n",
+		dev_warn(sm->dev, "Booting the modem again in %lu s\n",
 			 delay / MSEC_PER_SEC);
 
 	WRITE_ONCE(sm->state, S5XXX_STATE_OFF);
@@ -272,12 +298,15 @@ static void s5xxx_report_crash(struct s5xxx_modem *sm)
 		return;
 
 	/* The warm reset does not bring back a link that was down */
-	if (!sm->link_ref)
-		return;
+	if (!sm->link_ref) {
+		if (pm_runtime_get_if_active(sm->dev) <= 0)
+			return;
+		sm->link_ref = true;
+	}
 
 	ret = s5xxx_coredump(sm);
 	if (ret)
-		dev_warn(sm->dev, "no crash report: %d\n", ret);
+		dev_warn(sm->dev, "No crash report: %d\n", ret);
 }
 
 static void s5xxx_boot_work(struct work_struct *work)
@@ -293,7 +322,10 @@ static void s5xxx_boot_work(struct work_struct *work)
 		s5xxx_stop(sm);
 		s5xxx_report_crash(sm);
 		if (sm->retry_delay) {
-			/* The reset after a system sleep needs the link before */
+			/*
+			 * Get the modem to its boot ROM now, as the reset of a
+			 * crashed one would fail after a system sleep
+			 */
 			ret = s5xxx_reset(sm, sm->modem_reset);
 			if (ret)
 				dev_warn(sm->dev, "Failed to reset the modem: %d\n",
@@ -308,7 +340,7 @@ static void s5xxx_boot_work(struct work_struct *work)
 
 	ret = s5xxx_boot_once(sm);
 	if (ret) {
-		dev_err(sm->dev, "failed to boot the modem: %d\n", ret);
+		dev_err(sm->dev, "Failed to boot the modem: %d\n", ret);
 		s5xxx_retry_boot(sm);
 		return;
 	}
@@ -341,26 +373,27 @@ static int s5xxx_map_memories(struct s5xxx_modem *sm)
 	sm->ipc = s5xxx_map_memory(sm, "ipc", &res);
 	if (IS_ERR(sm->ipc))
 		return dev_err_probe(dev, PTR_ERR(sm->ipc),
-				     "failed to map memory for messages\n");
+				     "Failed to map memory for messages\n");
 	if (resource_size(&res) < S5XXX_IPC_GNSS + S5XXX_IPC_GNSS_SIZE)
 		return dev_err_probe(dev, -EINVAL,
-				     "memory for messages is too small\n");
+				     "Memory for messages is too small\n");
 	sm->ipc_phys = res.start;
 
 	sm->boot = s5xxx_map_memory(sm, "msi", &res);
 	if (IS_ERR(sm->boot))
 		return dev_err_probe(dev, PTR_ERR(sm->boot),
-				     "failed to map memory for boot status\n");
+				     "Failed to map memory for boot status\n");
 	if (resource_size(&res) < S5XXX_BOOT_STATUS_END)
-		return dev_err_probe(dev, -EINVAL, "Boot status region too small\n");
+		return dev_err_probe(dev, -EINVAL,
+				     "Boot status region too small\n");
 
 	sm->pktproc = s5xxx_map_memory(sm, "pktproc", &res);
 	if (IS_ERR(sm->pktproc))
 		return dev_err_probe(dev, PTR_ERR(sm->pktproc),
-				     "failed to map memory for packets\n");
+				     "Failed to map memory for packets\n");
 	if (resource_size(&res) < S5XXX_PKTPROC_SIZE)
 		return dev_err_probe(dev, -EINVAL,
-				     "memory for packets is too small\n");
+				     "Memory for packets is too small\n");
 
 	return 0;
 }
@@ -373,42 +406,44 @@ static int s5xxx_get_resources(struct s5xxx_modem *sm)
 	sm->modem_reset = devm_reset_control_get_exclusive(dev, NULL);
 	if (IS_ERR(sm->modem_reset))
 		return dev_err_probe(dev, PTR_ERR(sm->modem_reset),
-				     "failed to get modem reset\n");
+				     "Failed to get modem reset\n");
 
 	sm->dump_reset = devm_reset_control_get_optional_exclusive(dev, "dump");
 	if (IS_ERR(sm->dump_reset))
 		return dev_err_probe(dev, PTR_ERR(sm->dump_reset),
-				     "failed to get dump reset\n");
+				     "Failed to get dump reset\n");
 
 	sm->ap2cp_wakeup = devm_gpiod_get(dev, "ap2cp-wakeup", GPIOD_OUT_HIGH);
 	if (IS_ERR(sm->ap2cp_wakeup))
 		return dev_err_probe(dev, PTR_ERR(sm->ap2cp_wakeup),
-				     "failed to get ap2cp-wakeup GPIO\n");
+				     "Failed to get ap2cp-wakeup GPIO\n");
 
 	sm->ap2cp_active = devm_gpiod_get(dev, "ap2cp-active", GPIOD_OUT_HIGH);
 	if (IS_ERR(sm->ap2cp_active))
 		return dev_err_probe(dev, PTR_ERR(sm->ap2cp_active),
-				     "failed to get ap2cp-active GPIO\n");
+				     "Failed to get ap2cp-active GPIO\n");
 
 	sm->cp2ap_wakeup = devm_gpiod_get(dev, "cp2ap-wakeup", GPIOD_IN);
 	if (IS_ERR(sm->cp2ap_wakeup))
 		return dev_err_probe(dev, PTR_ERR(sm->cp2ap_wakeup),
-				     "failed to get cp2ap-wakeup GPIO\n");
+				     "Failed to get cp2ap-wakeup GPIO\n");
 
 	sm->cp2ap_active = devm_gpiod_get(dev, "cp2ap-active", GPIOD_IN);
 	if (IS_ERR(sm->cp2ap_active))
 		return dev_err_probe(dev, PTR_ERR(sm->cp2ap_active),
-				     "failed to get cp2ap-active GPIO\n");
+				     "Failed to get cp2ap-active GPIO\n");
 
-	if (gpiod_cansleep(sm->ap2cp_wakeup) || gpiod_cansleep(sm->cp2ap_wakeup) ||
+	if (gpiod_cansleep(sm->ap2cp_wakeup) ||
+	    gpiod_cansleep(sm->cp2ap_wakeup) ||
 	    gpiod_cansleep(sm->cp2ap_active))
-		return dev_err_probe(dev, -EINVAL, "Link GPIOs must support atomic access\n");
+		return dev_err_probe(dev, -EINVAL,
+				     "Link GPIOs must support atomic access\n");
 
 	/* The firmware resets itself when this is asserted */
 	gpio = devm_gpiod_get_optional(dev, "partial-reset", GPIOD_OUT_LOW);
 	if (IS_ERR(gpio))
 		return dev_err_probe(dev, PTR_ERR(gpio),
-				     "failed to get partial-reset GPIO\n");
+				     "Failed to get partial-reset GPIO\n");
 
 	return s5xxx_map_memories(sm);
 }
@@ -423,18 +458,18 @@ static int s5xxx_request_irqs(struct s5xxx_modem *sm)
 	/* The boot ROM supports one */
 	ret = pci_alloc_irq_vectors(sm->pdev, 1, 1, PCI_IRQ_MSI);
 	if (ret < 0)
-		return dev_err_probe(dev, ret, "failed to allocate MSI\n");
+		return dev_err_probe(dev, ret, "Failed to allocate MSI\n");
 
 	ret = devm_request_threaded_irq(dev, pci_irq_vector(sm->pdev, 0),
 					s5xxx_irq, s5xxx_irq_thread,
 					IRQF_NO_AUTOEN, "s5xxx", sm);
 	if (ret)
-		return dev_err_probe(dev, ret, "failed to request MSI\n");
+		return dev_err_probe(dev, ret, "Failed to request MSI\n");
 
 	irq = gpiod_to_irq(sm->cp2ap_active);
 	if (irq < 0)
 		return dev_err_probe(dev, irq,
-				     "failed to get crash interrupt\n");
+				     "Failed to get crash interrupt\n");
 
 	trigger = gpiod_is_active_low(sm->cp2ap_active) ?
 		  IRQF_TRIGGER_RISING : IRQF_TRIGGER_FALLING;
@@ -442,7 +477,7 @@ static int s5xxx_request_irqs(struct s5xxx_modem *sm)
 			       "s5xxx-active", sm);
 	if (ret)
 		return dev_err_probe(dev, ret,
-				     "failed to request crash interrupt\n");
+				     "Failed to request crash interrupt\n");
 
 	return 0;
 }
@@ -480,14 +515,14 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (pci_pcie_type(pdev) != PCI_EXP_TYPE_ENDPOINT)
 		return -ENODEV;
 
-	sm = devm_kzalloc(dev, sizeof(*sm), GFP_KERNEL);
+	sm = devm_kzalloc_obj(dev, *sm, GFP_KERNEL);
 	if (!sm)
 		return -ENOMEM;
 
 	/* All modems have the same ID while they are in the boot ROM */
 	sm->variant = of_device_get_match_data(dev);
 	if (!sm->variant)
-		return dev_err_probe(dev, -ENODEV, "unknown modem\n");
+		return dev_err_probe(dev, -ENODEV, "Unknown modem\n");
 
 	sm->dev = dev;
 	sm->pdev = pdev;
@@ -501,7 +536,7 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	ret = s5xxx_gnss_init(sm);
 	if (ret)
 		return dev_err_probe(dev, ret,
-				     "failed to register the reset\n");
+				     "Failed to register the reset\n");
 
 	ret = s5xxx_get_resources(sm);
 	if (ret)
@@ -509,7 +544,7 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	ret = pcim_enable_device(pdev);
 	if (ret)
-		return dev_err_probe(dev, ret, "failed to enable device\n");
+		return dev_err_probe(dev, ret, "Failed to enable device\n");
 	pci_set_master(pdev);
 
 	/* Disabling ASPM is best effort. Runtime PM takes the link down. */
@@ -520,11 +555,11 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	sm->doorbell = pcim_iomap_region(pdev, S5XXX_BAR_DOORBELL, "s5xxx");
 	if (IS_ERR(sm->doorbell))
 		return dev_err_probe(dev, PTR_ERR(sm->doorbell),
-				     "failed to map doorbell\n");
+				     "Failed to map doorbell\n");
 
 	if (pci_resource_len(pdev, S5XXX_BAR_DOORBELL) <
 	    sm->variant->doorbell + sizeof(u32))
-		return dev_err_probe(dev, -ENODEV, "doorbell BAR too small\n");
+		return dev_err_probe(dev, -ENODEV, "Doorbell BAR too small\n");
 	sm->doorbell += sm->variant->doorbell;
 
 	ret = s5xxx_net_init(sm);

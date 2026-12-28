@@ -93,8 +93,8 @@ static u32 s5xxx_ring_read_ptr(struct s5xxx_ring *ring, u32 ptr)
 
 static void s5xxx_ring_write_ptr(struct s5xxx_ring *ring, u32 ptr, u32 val)
 {
-	/* The other side must see the data before the pointer */
-	wmb();
+	/* Finish the reads and writes of the data before passing it on */
+	mb();
 	writel(val, ring->sm->ipc + ring->conf->ptrs + ptr);
 }
 
@@ -207,18 +207,21 @@ int s5xxx_ring_send(struct s5xxx_ring *ring, u8 ch, u8 *seq, u16 cfg,
 	return ret;
 }
 
-/* The bootloader answers each frame with @reply, or with an error */
+/* The bootloader answers each frame with one frame, @reply or an error */
 int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 			 u32 len, u32 reply, bool doorbell)
 {
 	u32 tail = s5xxx_ring_read_ptr(ring, RX_HEAD);
 	struct s5xxx_frame_hdr hdr;
+	u32 size = ring->conf->rx_size;
+	u32 frame_len;
 	__le32 val;
+	u32 avail;
 	u32 head;
 	u32 pos;
 	int ret;
 
-	if (tail >= ring->conf->rx_size)
+	if (tail >= size)
 		return -EIO;
 	s5xxx_ring_write_ptr(ring, RX_TAIL, tail);
 
@@ -241,13 +244,25 @@ int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 	if (ret)
 		return ret;
 
+	if (head >= size)
+		return -EIO;
+
+	avail = size - 1 - s5xxx_ring_space(size, head, tail);
+	if (avail < sizeof(hdr) + sizeof(val))
+		return -EPROTO;
+
 	/* Read the data after the pointer */
 	rmb();
 	pos = s5xxx_ring_copy_from(ring, tail, &hdr, sizeof(hdr));
+	frame_len = le16_to_cpu(hdr.len);
+	if (frame_len < sizeof(hdr) + sizeof(val) ||
+	    ALIGN(frame_len, S5XXX_FRAME_ALIGN) > avail)
+		return -EPROTO;
+
 	s5xxx_ring_copy_from(ring, pos, &val, sizeof(val));
 	if (le16_to_cpu(hdr.sync) != S5XXX_FRAME_SYNC ||
 	    hdr.ch != S5XXX_CH_BOOT || le32_to_cpu(val) != reply) {
-		dev_err(ring->sm->dev, "bootloader sent %#x instead of %#x\n",
+		dev_err(ring->sm->dev, "Bootloader sent %#x instead of %#x\n",
 			le32_to_cpu(val), reply);
 		return -EPROTO;
 	}
@@ -284,6 +299,7 @@ static int s5xxx_ring_send_wait(struct s5xxx_ring *ring,
 static int s5xxx_ring_send_skb(struct s5xxx_ring *ring, struct s5xxx_port *port,
 			       const struct sk_buff *skb)
 {
+	u16 flags = S5XXX_FRAME_FIRST;
 	unsigned int pos = 0;
 	unsigned int left;
 	unsigned int len;
@@ -299,14 +315,16 @@ static int s5xxx_ring_send_skb(struct s5xxx_ring *ring, struct s5xxx_port *port,
 	for (left = DIV_ROUND_UP(skb->len, S5XXX_FRAG_SIZE); left--;
 	     pos += len) {
 		len = min_t(u32, skb->len - pos, S5XXX_FRAG_SIZE);
+		if (!left)
+			flags = S5XXX_FRAME_LAST;
 		cfg = FIELD_PREP(S5XXX_FRAME_ID, port->frag_id) |
-		      FIELD_PREP(S5XXX_FRAME_LEFT, left) |
-		      (left ? S5XXX_FRAME_FIRST : S5XXX_FRAME_LAST);
+		      FIELD_PREP(S5XXX_FRAME_LEFT, left) | flags;
 
 		ret = s5xxx_ring_send_wait(ring, port, cfg, skb->data + pos,
 					   len);
 		if (ret)
 			return ret;
+		flags = 0;
 	}
 
 	return 0;
@@ -335,7 +353,7 @@ static void s5xxx_ring_tx_work(struct work_struct *work)
 		ret = s5xxx_ring_send_skb(ring, port, skb);
 		if (ret) {
 			dev_err_ratelimited(sm->dev,
-					    "failed to send %u bytes on channel %#x: %d\n",
+					    "Failed to send %u bytes on channel %#x: %d\n",
 					    skb->len, s5xxx_port_channel(port),
 					    ret);
 			kfree_skb(skb);
@@ -400,6 +418,22 @@ static void s5xxx_ring_deliver(struct s5xxx_ring *ring,
 	kfree_skb(skb);
 }
 
+/* There is no memory for a frame, so tell those who wait for it */
+static void s5xxx_ring_lost(struct s5xxx_ring *ring,
+			    const struct s5xxx_frame_hdr *hdr)
+{
+	struct s5xxx_port *port;
+
+	if (hdr->ch == S5XXX_CH_GNSS_BOOT) {
+		s5xxx_gnss_rx(ring->sm, NULL);
+		return;
+	}
+
+	port = s5xxx_port_find(ring->sm, hdr->ch);
+	if (port)
+		s5xxx_port_rx(port, le16_to_cpu(hdr->cfg), NULL);
+}
+
 /* Handle the messages S5XXX_MSG_SEND_* and S5XXX_MSG_REQ_ACK_* */
 void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 {
@@ -416,7 +450,7 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 	wake_up_all(&ring->tx_wait);
 
 	if (head >= size || tail >= size) {
-		dev_err_ratelimited(dev, "invalid ring pointers %#x, %#x\n",
+		dev_err_ratelimited(dev, "Invalid ring pointers %#x, %#x\n",
 				    head, tail);
 		return;
 	}
@@ -437,7 +471,7 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 		    len < sizeof(hdr) ||
 		    ALIGN(len, S5XXX_FRAME_ALIGN) >= size) {
 			dev_err_ratelimited(dev,
-					    "invalid frame, dropping %u bytes\n",
+					    "Invalid frame, dropping %u bytes\n",
 					    avail);
 			tail = head;
 			break;
@@ -453,10 +487,7 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 
 		skb = alloc_skb(len, GFP_KERNEL);
 		if (!skb) {
-			struct s5xxx_port *port = s5xxx_port_find(ring->sm, hdr.ch);
-
-			if (port)
-				s5xxx_port_rx(port, le16_to_cpu(hdr.cfg), NULL);
+			s5xxx_ring_lost(ring, &hdr);
 			continue;
 		}
 

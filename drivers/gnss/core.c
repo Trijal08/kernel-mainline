@@ -220,8 +220,16 @@ static void gnss_device_release(struct device *dev)
 	kfree(gdev);
 }
 
+/**
+ * gnss_allocate_device_with_fifo() - allocate a GNSS device
+ * @parent: parent device
+ * @read_fifo_size: size of the read FIFO in bytes, at least 2. It is rounded
+ *		    up to a power of two.
+ *
+ * Return: the device, or NULL on failure.
+ */
 struct gnss_device *gnss_allocate_device_with_fifo(struct device *parent,
-						   unsigned int size)
+						   unsigned int read_fifo_size)
 {
 	struct gnss_device *gdev;
 	struct device *dev;
@@ -254,7 +262,7 @@ struct gnss_device *gnss_allocate_device_with_fifo(struct device *parent,
 	mutex_init(&gdev->write_mutex);
 	init_waitqueue_head(&gdev->read_queue);
 
-	ret = kfifo_alloc(&gdev->read_fifo, size, GFP_KERNEL);
+	ret = kfifo_alloc(&gdev->read_fifo, read_fifo_size, GFP_KERNEL);
 	if (ret)
 		goto err_put_device;
 

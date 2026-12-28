@@ -27,7 +27,7 @@
  * @WWAN_PORT_LOOPBACK: Samsung Exynos modem loopback test
  * @WWAN_PORT_RCS: Samsung Exynos modem Rich Communication Services
  * @WWAN_PORT_WFC: Samsung Exynos modem Wi-Fi calling
- * @WWAN_PORT_GNSS: Samsung Exynos modem dump of its GNSS receiver
+ * @WWAN_PORT_GNSS_DUMP: Samsung Exynos modem dump of its GNSS receiver
  *
  * @WWAN_PORT_MAX: Highest supported port types
  * @WWAN_PORT_UNKNOWN: Special value to indicate an unknown port type
@@ -51,7 +51,7 @@ enum wwan_port_type {
 	WWAN_PORT_LOOPBACK,
 	WWAN_PORT_RCS,
 	WWAN_PORT_WFC,
-	WWAN_PORT_GNSS,
+	WWAN_PORT_GNSS_DUMP,
 
 	/* Add new port types above this line */
 

@@ -24,6 +24,7 @@
 #include <linux/workqueue.h>
 
 struct device;
+struct firmware;
 struct gpio_desc;
 struct pci_dev;
 struct pci_saved_state;
@@ -242,7 +243,8 @@ struct s5xxx_port_conf;
  * @frag_id:	id of the last message sent in fragments
  * @tx_queued:	number of messages in the queue of the ring
  * @opened:	whether user space has the port open
- * @backlog:	messages received while the port was not open
+ * @rx_queued:	clones of the messages that user space may not have read
+ * @rx_bytes:	memory used by them
  * @rx_frags:	messages of which the last fragment is missing, by id
  * @rx_left:	fragments that were left after the last one, by id
  */
@@ -255,7 +257,8 @@ struct s5xxx_port {
 	u8 frag_id;
 	unsigned int tx_queued;
 	bool opened;
-	unsigned int backlog;
+	struct sk_buff_head rx_queued;
+	unsigned int rx_bytes;
 	struct sk_buff *rx_frags[S5XXX_FRAG_IDS];
 	u8 rx_left[S5XXX_FRAG_IDS];
 };
@@ -290,13 +293,15 @@ struct s5xxx_link;
  * @boot_seq:		counter of the frames to the bootloader
  * @online_since:	when the modem came online, in jiffies
  * @started:		the modem has sent PHONE_START
- * @opened:		user space has opened the port for files
+ * @opened:		user space has opened the port for files, or the modem
+ *			crashed before it was online
  * @irq_cmds:		commands for the interrupt thread
  * @irq_msgs:		other messages for the interrupt thread
  * @link_ref:		holds a runtime PM reference, for the boot or the modem
  * @db_lock:		protects the doorbell and link flags
  * @link_up:		the link can be used
  * @db_pending:		the doorbell has to be rung when the link is up
+ * @db_deadline:	when the modem must have answered, in jiffies
  * @link_armed:		the modem has had the link down since it booted
  * @relink_errors:	failed attempts to get the link back
  * @busy_until:		keep the link until then, in jiffies
@@ -316,14 +321,15 @@ struct s5xxx_link;
  * @gnss_lock:		serializes booting the GNSS receiver
  * @gnss_rcdev:		resets, and thereby boots, the GNSS receiver
  * @gnss_seq:		sequence number of the last command
- * @gnss_booted:	the last boot of the receiver succeeded, cleared when the
- *			modem is stopped after a crash
+ * @gnss_booted:	the last boot of the receiver succeeded, cleared when
+ *			the modem is stopped after a crash
  * @gnss_pending:	still waiting for a timed out command
  * @gnss_restart:	restart the receiver after modem recovery
- * @gnss_reply:		reply received
+ * @gnss_reply:		reply received, or the modem crashed
+ * @gnss_error:		the reply was lost
  * @gnss_cmd:		low byte of the last command, which the reply repeats
  * @gnss_status:	status in that reply
- * @gnss_state:		state of the receiver in that reply
+ * @gnss_boots:		number of earlier boots of the receiver in that reply
  */
 struct s5xxx_modem {
 	struct device *dev;
@@ -365,6 +371,7 @@ struct s5xxx_modem {
 	spinlock_t db_lock;
 	bool link_up;
 	bool db_pending;
+	unsigned long db_deadline;
 	bool link_armed;
 	unsigned int relink_errors;
 	unsigned long busy_until;
@@ -393,9 +400,10 @@ struct s5xxx_modem {
 	bool gnss_pending;
 	bool gnss_restart;
 	struct completion gnss_reply;
+	int gnss_error;
 	u8 gnss_cmd;
 	u8 gnss_status;
-	u8 gnss_state;
+	u8 gnss_boots;
 };
 
 static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
@@ -416,6 +424,8 @@ int s5xxx_boot(struct s5xxx_modem *sm);
 int s5xxx_coredump(struct s5xxx_modem *sm);
 int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 		    size_t size, size_t offset);
+int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
+			   const struct firmware **fw);
 
 /* s5xxx_pm.c */
 extern const struct dev_pm_ops s5xxx_pm_ops;
@@ -462,6 +472,7 @@ void s5xxx_net_setup_rings(struct s5xxx_modem *sm);
 void s5xxx_net_publish_rings(struct s5xxx_modem *sm);
 void s5xxx_net_start(struct s5xxx_modem *sm);
 void s5xxx_net_stop(struct s5xxx_modem *sm);
+bool s5xxx_net_tx_pending(struct s5xxx_modem *sm);
 int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
 		 struct sk_buff *skb);
 int s5xxx_net_register(struct s5xxx_modem *sm);
