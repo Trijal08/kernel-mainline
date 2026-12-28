@@ -110,15 +110,17 @@ static int pwrseq_s5300_clkbuf_write(struct regmap *clkbuf,
 
 /*
  * The running modem uses the bus itself, so only call this while it is in
- * reset. The modem may work even if this fails, so go on in that case.
+ * reset. The modem may work without some of the settings, so go on after an
+ * error. The one for the last register is returned, as the host may still
+ * drive the bus after it.
  */
-static void pwrseq_s5300_clkbuf_write_seq(struct pwrseq_s5300_ctx *ctx,
-					  const char *phase,
-					  const struct reg_sequence *seq,
-					  size_t num_regs)
+static int pwrseq_s5300_clkbuf_write_seq(struct pwrseq_s5300_ctx *ctx,
+					 const char *phase,
+					 const struct reg_sequence *seq,
+					 size_t num_regs)
 {
+	int ret = 0;
 	size_t i;
-	int ret;
 
 	for (i = 0; i < num_regs; i++) {
 		ret = pwrseq_s5300_clkbuf_write(ctx->clkbuf, &seq[i]);
@@ -129,6 +131,8 @@ static void pwrseq_s5300_clkbuf_write_seq(struct pwrseq_s5300_ctx *ctx,
 
 		fsleep(seq[i].delay_us);
 	}
+
+	return ret;
 }
 
 static int pwrseq_s5300_power_off(struct pwrseq_s5300_ctx *ctx)
@@ -168,8 +172,11 @@ static int pwrseq_s5300_power_cycle(struct pwrseq_s5300_ctx *ctx)
 	if (ret)
 		goto power_off;
 	fsleep(POWER_ON_STEP_US);
-	pwrseq_s5300_clkbuf_write_seq(ctx, "power up", pdata->clkbuf_on_seq,
-				      pdata->clkbuf_on_num_regs);
+	ret = pwrseq_s5300_clkbuf_write_seq(ctx, "power up",
+					    pdata->clkbuf_on_seq,
+					    pdata->clkbuf_on_num_regs);
+	if (ret)
+		goto power_off;
 	fsleep(CLKBUF_SETTLE_US);
 	ret = gpiod_set_value_cansleep(ctx->reset_gpio, 0);
 	if (ret)
