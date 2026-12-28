@@ -291,7 +291,7 @@ static bool s5xxx_link_is_busy(struct s5xxx_modem *sm)
 		if (s5xxx_ring_pending(&sm->rings[i]))
 			return true;
 
-	return sm->db_pending;
+	return sm->db_pending || s5xxx_net_tx_pending(sm);
 }
 
 /*

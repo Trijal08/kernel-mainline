@@ -469,6 +469,7 @@ void s5xxx_net_setup_rings(struct s5xxx_modem *sm);
 void s5xxx_net_publish_rings(struct s5xxx_modem *sm);
 void s5xxx_net_start(struct s5xxx_modem *sm);
 void s5xxx_net_stop(struct s5xxx_modem *sm);
+bool s5xxx_net_tx_pending(struct s5xxx_modem *sm);
 int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
 		 struct sk_buff *skb);
 int s5xxx_net_register(struct s5xxx_modem *sm);
