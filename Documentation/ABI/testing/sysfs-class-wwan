@@ -1,0 +1,23 @@
+What:		/sys/class/wwan/wwan<N><port><M>/type
+Date:		May 2021
+KernelVersion:	5.14
+Contact:	netdev@vger.kernel.org
+Description:
+		The type of the WWAN port, which tells the protocol that it
+		carries. The name of the port has the suffix in the second
+		column and a number. Ports of the type "NMEA" are not listed
+		here, as they are GNSS devices.
+
+		Applications should skip the types that they do not know.
+
+		============  =========  ===================================
+		"AT"          at         AT commands
+		"MBIM"        mbim       Mobile Broadband Interface Model
+		"QMI"         qmi        Qualcomm modem control
+		"QCDM"        qcdm       Qualcomm modem diagnostics
+		"FIREHOSE"    firehose   XML based command protocol
+		"XMMRPC"      xmmrpc     Intel XMM modem control
+		"FASTBOOT"    fastboot   Fastboot protocol
+		"ADB"         adb        ADB protocol
+		"MIPC"        mipc       MediaTek MIPC diagnostics
+		============  =========  ===================================
