@@ -79,16 +79,13 @@ static int s5xxx_load_config(struct s5xxx_modem *sm)
 
 /*
  * Do not use pci_reset_bus(), which would save the config space, as the modem
- * has lost it
+ * has lost it.
  */
-int s5xxx_link_reset(struct s5xxx_modem *sm)
+static int s5xxx_link_reset_locked(struct s5xxx_modem *sm)
 {
-	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
 	int ret;
 
-	pci_cfg_access_lock(bridge);
-	ret = pci_bridge_secondary_bus_reset(bridge);
-	pci_cfg_access_unlock(bridge);
+	ret = pci_bridge_secondary_bus_reset(pci_upstream_bridge(sm->pdev));
 	if (ret)
 		return ret;
 
@@ -108,11 +105,35 @@ int s5xxx_link_reset(struct s5xxx_modem *sm)
 	return 0;
 }
 
+/* User space must not access the config space of either device in a reset */
+static void s5xxx_config_lock(struct s5xxx_modem *sm)
+{
+	pci_cfg_access_lock(pci_upstream_bridge(sm->pdev));
+	pci_cfg_access_lock(sm->pdev);
+}
+
+static void s5xxx_config_unlock(struct s5xxx_modem *sm)
+{
+	pci_cfg_access_unlock(sm->pdev);
+	pci_cfg_access_unlock(pci_upstream_bridge(sm->pdev));
+}
+
+static int s5xxx_link_reset(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	s5xxx_config_lock(sm);
+	ret = s5xxx_link_reset_locked(sm);
+	s5xxx_config_unlock(sm);
+
+	return ret;
+}
+
 /*
  * The modem only answers after @ap2cp_wakeup. After a system sleep, the PCI
  * core sees active devices without a link.
  */
-static int s5xxx_link_get(struct s5xxx_modem *sm)
+static int s5xxx_link_get_locked(struct s5xxx_modem *sm)
 {
 	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
 	int ret;
@@ -129,13 +150,24 @@ static int s5xxx_link_get(struct s5xxx_modem *sm)
 		return ret;
 
 	if (!pci_device_is_present(sm->pdev))
-		ret = s5xxx_link_reset(sm);
+		ret = s5xxx_link_reset_locked(sm);
 	if (!ret)
 		ret = pm_runtime_resume_and_get(sm->dev);
 	if (!ret)
 		sm->link_ref = true;
 
 	pm_runtime_put(&bridge->dev);
+
+	return ret;
+}
+
+static int s5xxx_link_get(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	s5xxx_config_lock(sm);
+	ret = s5xxx_link_get_locked(sm);
+	s5xxx_config_unlock(sm);
 
 	return ret;
 }
@@ -212,23 +244,26 @@ int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset)
 			return ret;
 	}
 
+	/* The modem has no config space from here until the link is reset */
+	s5xxx_config_lock(sm);
 	for (i = 0; i < RESET_TRIES; i++) {
 		ret = reset_control_reset(reset);
 		if (ret)
-			return ret;
+			break;
 
 		/* The boot ROM reads the memory as soon as it has the link */
 		ret = s5xxx_load_config(sm);
 		if (ret)
-			return ret;
+			break;
 
 		if (sm->link_ref)
-			ret = s5xxx_link_reset(sm);
+			ret = s5xxx_link_reset_locked(sm);
 		else
-			ret = s5xxx_link_get(sm);
+			ret = s5xxx_link_get_locked(sm);
 		if (!ret || reset == sm->dump_reset)
 			break;
 	}
+	s5xxx_config_unlock(sm);
 
 	return ret;
 }
