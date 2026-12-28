@@ -15,6 +15,7 @@
 #include <linux/array_size.h>
 #include <linux/build_bug.h>
 #include <linux/cleanup.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/devcoredump.h>
 #include <linux/err.h>
@@ -86,7 +87,7 @@ struct s5xxx_toc_entry {
 
 static_assert(sizeof(struct s5xxx_toc_entry) == 32);
 
-/* The bootloader writes this, followed by @len bytes of text */
+/* The bootloader adds text after this and extends @len line by line */
 struct s5xxx_crash_hdr {
 	char magic[8];
 	__le32 reserved[2];
@@ -443,9 +444,12 @@ static int s5xxx_load_firmware(struct s5xxx_modem *sm,
 static int s5xxx_read_crash(struct s5xxx_modem *sm)
 {
 	void __iomem *base = sm->ipc + S5XXX_IPC_SRINFO;
+	void __iomem *len_reg = base + offsetof(struct s5xxx_crash_hdr, len);
+	unsigned long timeout = jiffies + usecs_to_jiffies(CRASH_TIMEOUT_US);
 	struct s5xxx_crash_hdr hdr;
 	void *data;
 	u32 magic;
+	u32 last;
 	u32 len;
 	int ret;
 
@@ -454,8 +458,18 @@ static int s5xxx_read_crash(struct s5xxx_modem *sm)
 	if (ret)
 		return ret;
 
+	/* Nothing marks the end of the text, it only stops growing */
+	len = readl(len_reg);
+	do {
+		if (time_after(jiffies, timeout))
+			return -ETIMEDOUT;
+
+		last = len;
+		fsleep(CRASH_POLL_US);
+		len = readl(len_reg);
+	} while (len != last);
+
 	memcpy_fromio(&hdr, base, sizeof(hdr));
-	len = le32_to_cpu(hdr.len);
 	if (strncmp(hdr.magic, "SRINFO", sizeof(hdr.magic)) || !len ||
 	    len > S5XXX_IPC_GNSS - S5XXX_IPC_SRINFO - sizeof(hdr))
 		return -EINVAL;
