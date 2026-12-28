@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 %YAML 1.2
 ---
-$id: http://devicetree.org/schemas/regulator/samsung,s5300-pmu.yaml#
+$id: http://devicetree.org/schemas/power/samsung,s5300-pmu.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
 title: Samsung Exynos Modem 5300 and 5400 power management
 
 maintainers:
   - Trijal Saha <trijalsaha2012@gmail.com>
+  - Luka Gejak <luka.gejak@linux.dev>
 
 description:
   The Exynos Modems 5300 and 5400 are PCIe endpoints that have a PMIC and a
@@ -37,17 +38,21 @@ properties:
 
   pmic-reset-gpios:
     maxItems: 1
-    description: PM_WRST_N, the warm reset input of the modem's PMIC
+    description:
+      PM_WRST_N of the modem's PMIC. The host sets it high before it turns
+      the modem on, and low after it has turned the modem off. For a warm
+      reset it is set low while the modem has power, before CP_WRST_N is
+      released, and stays low until the next power cycle.
 
   dump-gpios:
     maxItems: 1
-    description: AP2CP_DUMP_NOTI, makes the boot ROM dump the memory after a
-      warm reset
+    description:
+      AP2CP_DUMP_NOTI, tells the modem that a warm reset is for a crash
+      report, which the bootloader makes from the memory that was kept
 
   samsung,clock-buffer:
     $ref: /schemas/types.yaml#/definitions/phandle
-    description: The buffer of the modem's reference clock, if its bus can
-      be used
+    description: Phandle to the S5910 reference clock buffer on the SPMI bus
 
   "#reset-cells":
     const: 1
@@ -57,7 +62,14 @@ properties:
 
   port:
     $ref: /schemas/graph.yaml#/properties/port
-    description: The PCIe root port that the modem is connected to
+    description: Connection to the PCIe root port
+    properties:
+      endpoint:
+        required:
+          - remote-endpoint
+    required:
+      - endpoint
+    additionalProperties: false
 
 required:
   - compatible
@@ -67,17 +79,9 @@ required:
   - warm-reset-gpios
   - pmic-reset-gpios
   - dump-gpios
+  - samsung,clock-buffer
   - "#reset-cells"
   - port
-
-allOf:
-  - if:
-      properties:
-        compatible:
-          const: samsung,s5400-pmu
-    then:
-      required:
-        - samsung,clock-buffer
 
 additionalProperties: false
 
@@ -102,4 +106,3 @@ examples:
             };
         };
     };
-...
