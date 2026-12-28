@@ -52,6 +52,9 @@ config POWER_SEQUENCING_SAMSUNG_S5300
 	  This driver turns it on before its PCIe link is brought up, and lets
 	  the driver of the modem power cycle it.
 
+	  To compile this driver as a module, choose M here: the module will
+	  be called pwrseq-samsung-s5300.
+
 config POWER_SEQUENCING_TH1520_GPU
 	tristate "T-HEAD TH1520 GPU power sequencing driver"
 	depends on ARCH_THEAD || COMPILE_TEST

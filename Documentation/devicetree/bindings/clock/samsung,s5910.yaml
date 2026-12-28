@@ -8,11 +8,13 @@ title: Samsung S5910 clock buffer
 
 maintainers:
   - Trijal Saha <trijalsaha2012@gmail.com>
+  - Luka Gejak <luka.gejak@linux.dev>
 
 description:
   The S5910 is an SPMI device that buffers the reference clock of a Samsung
-  Exynos Modem. The power sequencer of the modem sets it up, see
-  samsung,s5300-pmu.yaml.
+  Exynos modem. The host configures the buffer while the modem is in reset. It
+  puts the buffer of a modem 5300 or 5400 into a low power mode at shutdown, and
+  that of a modem 5400 has to leave this mode before the modem is turned on.
 
 properties:
   compatible:
