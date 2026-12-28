@@ -130,6 +130,7 @@ struct exynos_pcie {
 	bool				in_reset;	/* under pp.lock */
 	bool				irq_ready;
 	bool				resume_core;
+	int				link_speed;	/* best one so far */
 	bool				runtime_pm;
 };
 
@@ -506,6 +507,15 @@ static enum dw_pcie_ltssm zuma_pcie_get_ltssm(struct dw_pcie *pci)
 			 readl(pci->elbi_base + ZUMA_PCIE_LTSSM_STATE));
 }
 
+static int zuma_pcie_wait_l0(struct dw_pcie *pci, unsigned long timeout_us)
+{
+	enum dw_pcie_ltssm ltssm;
+
+	return read_poll_timeout(zuma_pcie_get_ltssm, ltssm,
+				 ltssm == DW_PCIE_LTSSM_L0, ZUMA_PCIE_POLL_US,
+				 timeout_us, false, pci);
+}
+
 static bool zuma_pcie_link_up(struct dw_pcie *pci)
 {
 	enum dw_pcie_ltssm ltssm = zuma_pcie_get_ltssm(pci);
@@ -520,8 +530,11 @@ static int zuma_pcie_start_link(struct dw_pcie *pci)
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
 	u16 l1ss;
 	u32 val;
+	int ret;
 
-	gpiod_set_value_cansleep(ep->perst, 0);
+	ret = gpiod_set_value_cansleep(ep->perst, 0);
+	if (ret)
+		return ret;
 	fsleep(ZUMA_PCIE_PERST_WAIT_US);
 
 	/* Link trains to 8 GT/s without equalization */
@@ -714,10 +727,8 @@ static void zuma_pcie_core_off(struct exynos_pcie *ep)
 	zuma_pcie_set_in_reset(ep, false);
 }
 
-static void zuma_pcie_host_post_init(struct dw_pcie_rp *pp)
+static void zuma_pcie_clear_xfer_pending(struct dw_pcie *pci)
 {
-	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
-
 	writel(0, pci->elbi_base + ZUMA_PCIE_APP_XFER_PENDING);
 }
 
@@ -761,47 +772,77 @@ static void zuma_pcie_link_off(struct exynos_pcie *ep)
 	zuma_pcie_core_off(ep);
 }
 
+/* Returns the speed of the link */
+static int zuma_pcie_read_speed(struct dw_pcie *pci)
+{
+	int speed;
+	u16 sta;
+	u8 cap;
+
+	cap = dw_pcie_get_pcie_cap(pci);
+	if (!cap)
+		return -ENODEV;
+
+	sta = dw_pcie_readw_dbi(pci, cap + PCI_EXP_LNKSTA);
+	speed = FIELD_GET(PCI_EXP_LNKSTA_CLS, sta);
+	if (PCI_POSSIBLE_ERROR(sta) || !speed)
+		return -ENOLINK;
+
+	return speed;
+}
+
+/* Returns the speed of the link, or -ENOLINK if it does not come up */
+static int zuma_pcie_train_link(struct dw_pcie *pci)
+{
+	int ret;
+
+	ret = zuma_pcie_start_link(pci);
+	if (ret)
+		return ret;
+
+	if (zuma_pcie_wait_l0(pci, ZUMA_PCIE_LINK_TIMEOUT_US))
+		return -ENOLINK;
+
+	/* The link comes up at 2.5 GT/s first */
+	fsleep(ZUMA_PCIE_SPEED_CHANGE_US);
+	if (zuma_pcie_wait_l0(pci, ZUMA_PCIE_LINK_TIMEOUT_US))
+		return -ENOLINK;
+
+	return zuma_pcie_read_speed(pci);
+}
+
 static int zuma_pcie_link_on(struct exynos_pcie *ep, int attempts)
 {
-	u8 cap = dw_pcie_find_capability(&ep->pci, PCI_CAP_ID_EXP);
 	struct dw_pcie *pci = &ep->pci;
-	u16 sta = 0;
+	bool retry_speed = true;
 	int ret, i;
-	bool up;
 
-	for (i = 0; i < attempts; i++) {
+	for (i = 1; i <= attempts; i++) {
 		zuma_pcie_link_off(ep);
 
 		ret = zuma_pcie_core_init(ep);
-		if (ret)
+		if (!ret)
+			ret = dw_pcie_setup_rc(&pci->pp);
+		if (!ret)
+			ret = zuma_pcie_train_link(pci);
+
+		dev_dbg(pci->dev, "attempt %d to start the link: %d\n", i, ret);
+		if (ret < 0)
 			continue;
 
-		ret = dw_pcie_setup_rc(&pci->pp);
-		if (ret)
+		/* A slower link works too, so only try once to do better */
+		if (ret >= ep->link_speed || !retry_speed)
 			break;
-
-		zuma_pcie_start_link(pci);
-		ret = read_poll_timeout(dw_pcie_link_up, up, up,
-					ZUMA_PCIE_POLL_US,
-					ZUMA_PCIE_LINK_TIMEOUT_US, false, pci);
-		if (ret)
-			continue;
-
-		fsleep(ZUMA_PCIE_SPEED_CHANGE_US);
-		sta = dw_pcie_readw_dbi(pci, cap + PCI_EXP_LNKSTA);
-		if (FIELD_GET(PCI_EXP_LNKSTA_CLS, sta) >= pci->max_link_speed)
-			break;
+		retry_speed = false;
 	}
 
-	dev_dbg(pci->dev, "link up returned %d, %d retries, status %#x\n",
-		ret, i, sta);
-
-	if (ret) {
+	if (ret < 0) {
 		zuma_pcie_link_off(ep);
 		return ret;
 	}
 
-	zuma_pcie_host_post_init(&pci->pp);
+	ep->link_speed = max(ep->link_speed, ret);
+	zuma_pcie_clear_xfer_pending(pci);
 
 	return 0;
 }
@@ -857,6 +898,15 @@ err_destroy:
 	if (ret != -EPROBE_DEFER)
 		pci_pwrctrl_destroy_devices(pci->dev);
 	return ret;
+}
+
+static void zuma_pcie_host_post_init(struct dw_pcie_rp *pp)
+{
+	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+	struct exynos_pcie *ep = to_exynos_pcie(pci);
+
+	ep->link_speed = max(zuma_pcie_read_speed(pci), 0);
+	zuma_pcie_clear_xfer_pending(pci);
 }
 
 static void zuma_pcie_host_deinit(struct dw_pcie_rp *pp)
