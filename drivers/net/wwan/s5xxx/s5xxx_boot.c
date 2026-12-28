@@ -13,7 +13,9 @@
  */
 
 #include <linux/array_size.h>
+#include <linux/build_bug.h>
 #include <linux/cleanup.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/devcoredump.h>
 #include <linux/err.h>
@@ -61,13 +63,17 @@ struct s5xxx_dl_data {
 	__le32 total;
 	__le32 offset;
 	u8 data[];
-} __packed;
+};
+
+static_assert(sizeof(struct s5xxx_dl_data) == 12);
 
 struct s5xxx_dl_verify {
 	__le16 cmd;
 	__le16 reserved;
 	__le32 crc;
-} __packed;
+};
+
+static_assert(sizeof(struct s5xxx_dl_verify) == 8);
 
 /* Entry of the table of contents, of which the first describes the table */
 struct s5xxx_toc_entry {
@@ -77,14 +83,18 @@ struct s5xxx_toc_entry {
 	__le32 size;
 	__le32 crc;
 	__le32 misc;
-} __packed;
+};
 
-/* The bootloader writes this, followed by @len bytes of text */
+static_assert(sizeof(struct s5xxx_toc_entry) == 32);
+
+/* The bootloader adds text after this and extends @len line by line */
 struct s5xxx_crash_hdr {
 	char magic[8];
 	__le32 reserved[2];
 	__le32 len;
-} __packed;
+};
+
+static_assert(sizeof(struct s5xxx_crash_hdr) == 20);
 
 static const struct s5xxx_section s5300_sections[] = {
 	{ .name = NULL },
@@ -137,20 +147,38 @@ int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 	if (ret)
 		return ret;
 
-	if (file == S5XXX_FILE_GNSS || file == S5XXX_FILE_GNSS_CONFIG)
+	if (file == S5XXX_FILE_GNSS)
 		ret = request_firmware_into_buf(&fw, name, sm->dev, buf, size);
 	else
 		ret = request_partial_firmware_into_buf(&fw, name, sm->dev, buf,
 							size, offset);
 	if (ret) {
-		if (ret != -ENOENT || (file != S5XXX_FILE_REPLAY &&
-				       file != S5XXX_FILE_GNSS_CONFIG))
-			dev_err(sm->dev, "Cannot read %s at %zu: %d\n", name, offset, ret);
+		dev_err(sm->dev, "Cannot read %s at %zu: %d\n", name, offset,
+			ret);
 		return ret;
 	}
 
 	ret = fw->size;
 	release_firmware(fw);
+
+	return ret;
+}
+
+/* Returns -ENOENT without a message if there is no such file */
+int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
+			   const struct firmware **fw)
+{
+	const char *name;
+	int ret;
+
+	ret = of_property_read_string_index(sm->dev->of_node, "firmware-name",
+					    file, &name);
+	if (ret)
+		return ret;
+
+	ret = request_firmware_direct(fw, name, sm->dev);
+	if (ret && ret != -ENOENT)
+		dev_err(sm->dev, "Cannot read %s: %d\n", name, ret);
 
 	return ret;
 }
@@ -201,7 +229,7 @@ static int s5xxx_write_handover(struct s5xxx_modem *sm)
 	if (ret >= 0 && ret < sizeof(handover))
 		ret = -EINVAL;
 	if (ret < 0) {
-		dev_err(sm->dev, "failed to load the handover block: %d\n",
+		dev_err(sm->dev, "Failed to load the handover block: %d\n",
 			ret);
 		return ret;
 	}
@@ -257,7 +285,7 @@ static int s5xxx_boot_rom_load(struct s5xxx_modem *sm, const void *data,
 	ret = readl_poll_timeout(sm->boot + S5XXX_BOOT_STAGE, stage,
 				 stage == done, BOOT_POLL_US, BOOT_TIMEOUT_US);
 	if (ret)
-		dev_err(sm->dev, "boot ROM stopped at stage %#x, error %#x\n",
+		dev_err(sm->dev, "Boot ROM stopped at stage %#x, error %#x\n",
 			stage, readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
 
 	return ret;
@@ -310,16 +338,26 @@ static int s5xxx_read_section(struct s5xxx_modem *sm,
 			      const struct s5xxx_section *section, void *data,
 			      u32 len, size_t offset)
 {
+	const struct firmware *fw;
 	int ret;
 
-	ret = s5xxx_read_file(sm, section->file, data, len, offset);
-	if (ret == -ENOENT && section->optional)
-		ret = 0;
-	if (ret < 0)
-		return ret;
-	if (ret < len && !section->optional)
-		return -EINVAL;
-	memset(data + ret, 0, len - ret);
+	if (!section->optional) {
+		ret = s5xxx_read_file(sm, section->file, data, len, offset);
+		if (ret < 0)
+			return ret;
+
+		return ret < len ? -EINVAL : 0;
+	}
+
+	memset(data, 0, len);
+	ret = s5xxx_request_optional(sm, section->file, &fw);
+	if (ret)
+		return ret == -ENOENT ? 0 : ret;
+
+	if (offset < fw->size)
+		memcpy(data, fw->data + offset,
+		       min_t(size_t, len, fw->size - offset));
+	release_firmware(fw);
 
 	return 0;
 }
@@ -421,7 +459,7 @@ static int s5xxx_load_firmware(struct s5xxx_modem *sm,
 		ret = entry ? s5xxx_load_section(sm, i + 1, section, entry) :
 			      -ENOENT;
 		if (ret) {
-			dev_err(sm->dev, "failed to load section %s: %d\n",
+			dev_err(sm->dev, "Failed to load section %s: %d\n",
 				section->name ?: "TOC", ret);
 			return ret;
 		}
@@ -434,9 +472,12 @@ static int s5xxx_load_firmware(struct s5xxx_modem *sm,
 static int s5xxx_read_crash(struct s5xxx_modem *sm)
 {
 	void __iomem *base = sm->ipc + S5XXX_IPC_SRINFO;
+	void __iomem *len_reg = base + offsetof(struct s5xxx_crash_hdr, len);
+	unsigned long timeout = jiffies + usecs_to_jiffies(CRASH_TIMEOUT_US);
 	struct s5xxx_crash_hdr hdr;
 	void *data;
 	u32 magic;
+	u32 last;
 	u32 len;
 	int ret;
 
@@ -445,8 +486,18 @@ static int s5xxx_read_crash(struct s5xxx_modem *sm)
 	if (ret)
 		return ret;
 
+	/* Nothing marks the end of the text, it only stops growing */
+	len = readl(len_reg);
+	do {
+		if (time_after(jiffies, timeout))
+			return -ETIMEDOUT;
+
+		last = len;
+		fsleep(CRASH_POLL_US);
+		len = readl(len_reg);
+	} while (len != last);
+
 	memcpy_fromio(&hdr, base, sizeof(hdr));
-	len = le32_to_cpu(hdr.len);
 	if (strncmp(hdr.magic, "SRINFO", sizeof(hdr.magic)) || !len ||
 	    len > S5XXX_IPC_GNSS - S5XXX_IPC_SRINFO - sizeof(hdr))
 		return -EINVAL;
@@ -501,7 +552,7 @@ int s5xxx_boot(struct s5xxx_modem *sm)
 	struct s5xxx_toc_entry *toc __free(kfree) = s5xxx_read_toc(sm);
 	if (IS_ERR(toc)) {
 		ret = PTR_ERR(toc);
-		dev_err(sm->dev, "failed to load the firmware: %d\n", ret);
+		dev_err(sm->dev, "Failed to load the firmware: %d\n", ret);
 		return ret;
 	}
 
@@ -513,7 +564,7 @@ int s5xxx_boot(struct s5xxx_modem *sm)
 
 	ret = s5xxx_load_bootloader(sm, toc);
 	if (ret) {
-		dev_err(sm->dev, "failed to load the bootloader: %d\n", ret);
+		dev_err(sm->dev, "Failed to load the bootloader: %d\n", ret);
 		return ret;
 	}
 
@@ -521,7 +572,7 @@ int s5xxx_boot(struct s5xxx_modem *sm)
 
 	ret = s5xxx_link_renew(sm);
 	if (ret) {
-		dev_err(sm->dev, "failed to renew the link: %d\n", ret);
+		dev_err(sm->dev, "Failed to renew the link: %d\n", ret);
 		return ret;
 	}
 
@@ -531,7 +582,7 @@ int s5xxx_boot(struct s5xxx_modem *sm)
 
 	if (!wait_for_completion_timeout(&sm->started,
 					 msecs_to_jiffies(START_TIMEOUT_MS))) {
-		dev_err(sm->dev, "the firmware did not start\n");
+		dev_err(sm->dev, "The firmware did not start\n");
 		return -ETIMEDOUT;
 	}
 

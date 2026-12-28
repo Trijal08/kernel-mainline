@@ -8,6 +8,7 @@
 
 #include <linux/cleanup.h>
 #include <linux/device.h>
+#include <linux/firmware.h>
 #include <linux/io.h>
 #include <linux/jiffies.h>
 #include <linux/module.h>
@@ -18,7 +19,8 @@
 
 #include "s5xxx.h"
 
-#define GNSS_REPLY_TIMEOUT	msecs_to_jiffies(2000)
+/* The first reply after a boot of the S5400 takes up to 1.8 s */
+#define GNSS_REPLY_TIMEOUT	msecs_to_jiffies(5000)
 
 #define GNSS_INIT_COUNT		3
 #define GNSS_STATUS_ROUNDS	2
@@ -30,13 +32,11 @@
 #define GNSS_CMD_LOAD		0x0e05
 #define GNSS_CMD_CONTROL	0x0e09
 
-/* A reply is the low byte of the command, a length, a status and data */
+/*
+ * A reply is the low byte of the command, the number of bytes that follow, a
+ * status and data
+ */
 #define GNSS_REPLY_MIN_SIZE	3
-
-/* First data byte of the reply to GNSS_CMD_INIT */
-#define GNSS_STATE_OFF		0
-#define GNSS_STATE_RUNNING	1
-#define GNSS_STATE_RESET	2
 
 /* First argument of GNSS_CMD_CONTROL, the second is 0 if there is no name */
 #define GNSS_CONTROL_START	0x00020020
@@ -45,27 +45,35 @@
 #define GNSS_CONTROL_STATUS1	0x00240000
 #define GNSS_CONTROL_STATUS2	0x00230000
 
-/* Start of the image, which is followed by its configuration */
+/* The configuration is a part of the image and starts with its own size */
 struct s5xxx_gnss_image {
 	__le32 magic;
-	__le32 config_size;	/* with this member */
-} __packed;
+	__le32 config_size;
+};
 
 struct s5xxx_gnss_cmd {
 	__le16 cmd;
 	__le32 args[3];
 } __packed;
 
+/* Without @skb, there was no memory for the reply */
 void s5xxx_gnss_rx(struct s5xxx_modem *sm, const struct sk_buff *skb)
 {
-	if (skb->len < GNSS_REPLY_MIN_SIZE ||
-	    skb->data[0] != READ_ONCE(sm->gnss_cmd)) {
-		dev_warn_ratelimited(sm->dev, "unexpected GNSS reply\n");
+	if (!skb) {
+		sm->gnss_error = -ENOMEM;
+		complete(&sm->gnss_reply);
 		return;
 	}
 
+	if (skb->len < GNSS_REPLY_MIN_SIZE ||
+	    skb->data[0] != READ_ONCE(sm->gnss_cmd)) {
+		dev_warn_ratelimited(sm->dev, "Unexpected GNSS reply\n");
+		return;
+	}
+
+	sm->gnss_error = 0;
 	sm->gnss_status = skb->data[2];
-	sm->gnss_state = skb->len > 3 ? skb->data[3] : U8_MAX;
+	sm->gnss_boots = skb->len > 3 ? skb->data[3] : U8_MAX;
 	complete(&sm->gnss_reply);
 }
 
@@ -74,17 +82,21 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 	const u8 *id = cmd;
 	int ret;
 
-	/* Drain a late reply before reusing the completion. */
+	/*
+	 * Drain a late reply. Replies come in order, so one that is later still
+	 * can only be mistaken for one to the first GNSS_CMD_INIT.
+	 */
 	if (sm->gnss_pending) {
-		if (!wait_for_completion_timeout(&sm->gnss_reply, GNSS_REPLY_TIMEOUT))
-			return -ETIMEDOUT;
+		wait_for_completion_timeout(&sm->gnss_reply,
+					    GNSS_REPLY_TIMEOUT);
 		sm->gnss_pending = false;
 	}
 
+	/* A crash completes this too, so check the state only afterwards */
+	reinit_completion(&sm->gnss_reply);
 	if (READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
 		return -ENODEV;
 
-	reinit_completion(&sm->gnss_reply);
 	WRITE_ONCE(sm->gnss_cmd, *id);
 	ret = s5xxx_ring_send(&sm->rings[S5XXX_RING_RAW], S5XXX_CH_GNSS_BOOT,
 			      &sm->gnss_seq, S5XXX_FRAME_SINGLE, cmd, len);
@@ -96,10 +108,13 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 		return -ETIMEDOUT;
 	}
 
-	return 0;
+	if (READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
+		return -ENODEV;
+
+	return sm->gnss_error;
 }
 
-/* Not for GNSS_CONTROL_START, whose status is 1 although the receiver starts */
+/* Not for GNSS_CMD_CONTROL, see s5xxx_gnss_control() */
 static int s5xxx_gnss_send_check(struct s5xxx_modem *sm, const void *cmd,
 				 u32 len)
 {
@@ -138,6 +153,7 @@ static int s5xxx_gnss_load(struct s5xxx_modem *sm, u32 addr, const void *data,
 	return s5xxx_gnss_send_check(sm, &msg, sizeof(msg));
 }
 
+/* The sequence is that of the vendor's daemon */
 static int s5xxx_gnss_control(struct s5xxx_modem *sm, u32 arg0, u32 arg1)
 {
 	struct s5xxx_gnss_cmd msg = {
@@ -159,19 +175,14 @@ static int s5xxx_gnss_reset(struct s5xxx_modem *sm)
 			return ret;
 	}
 
-	switch (sm->gnss_state) {
-	case GNSS_STATE_RESET:
-		/* Load the firmware without another reset cycle. */
-		return 0;
-	case GNSS_STATE_RUNNING:
+	/*
+	 * The modem crashes if a running receiver is reset. A receiver that
+	 * hangs does not stop, but can be reset.
+	 */
+	if (sm->gnss_boots)
 		ret = s5xxx_gnss_control(sm, GNSS_CONTROL_STOP, 0);
-		break;
-	case GNSS_STATE_OFF:
+	else
 		ret = s5xxx_gnss_cmd(sm, GNSS_CMD_POWER_ON);
-		break;
-	default:
-		return -EPROTO;
-	}
 	if (ret)
 		return ret;
 
@@ -185,9 +196,10 @@ static int s5xxx_gnss_reset(struct s5xxx_modem *sm)
 static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 {
 	static const u32 status_seq[] = {
-		GNSS_CONTROL_STATUS1, GNSS_CONTROL_STATUS2, GNSS_CONTROL_STATUS2,
+		GNSS_CONTROL_STATUS1,
+		GNSS_CONTROL_STATUS2,
+		GNSS_CONTROL_STATUS2,
 	};
-	__le32 *override __free(kvfree) = NULL;
 	struct s5xxx_gnss_image *image = data;
 	const void *config = &image->config_size;
 	u32 config_size;
@@ -202,15 +214,14 @@ static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 	    config_size > size - sizeof(image->magic))
 		return -EINVAL;
 
-	override = kvmalloc(config_size, GFP_KERNEL);
-	if (!override)
-		return -ENOMEM;
+	const struct firmware *fw __free(firmware) = NULL;
 
-	ret = s5xxx_read_file(sm, S5XXX_FILE_GNSS_CONFIG, override, config_size, 0);
-	if (ret >= 0) {
-		if (ret != config_size || *override != image->config_size)
+	ret = s5xxx_request_optional(sm, S5XXX_FILE_GNSS_CONFIG, &fw);
+	if (!ret) {
+		if (fw->size != config_size ||
+		    memcmp(fw->data, config, sizeof(image->config_size)))
 			return -EINVAL;
-		config = override;
+		config = fw->data;
 	} else if (ret != -ENOENT) {
 		return ret;
 	}
@@ -237,6 +248,13 @@ static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 			ret = s5xxx_gnss_control(sm, status_seq[i], 0);
 			if (ret)
 				return ret;
+
+			/* Even if it works, only GNSS_CONTROL_START has 1 */
+			if (sm->gnss_status) {
+				dev_err(sm->dev,
+					"The GNSS receiver did not start\n");
+				return -EIO;
+			}
 		}
 	}
 
@@ -245,7 +263,6 @@ static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 
 static int s5xxx_gnss_boot_locked(struct s5xxx_modem *sm, bool force)
 {
-	void *data __free(kvfree) = NULL;
 	int ret;
 
 	lockdep_assert_held(&sm->gnss_lock);
@@ -257,7 +274,7 @@ static int s5xxx_gnss_boot_locked(struct s5xxx_modem *sm, bool force)
 	if (sm->gnss_booted && !force)
 		return 0;
 
-	data = kvmalloc(S5XXX_IPC_GNSS_SIZE, GFP_KERNEL);
+	void *data __free(kvfree) = kvmalloc(S5XXX_IPC_GNSS_SIZE, GFP_KERNEL);
 	if (!data)
 		return -ENOMEM;
 
@@ -265,13 +282,11 @@ static int s5xxx_gnss_boot_locked(struct s5xxx_modem *sm, bool force)
 
 	ret = s5xxx_read_file(sm, S5XXX_FILE_GNSS, data, S5XXX_IPC_GNSS_SIZE,
 			      0);
-	if (ret < 0)
-		return ret;
+	if (ret >= 0)
+		ret = s5xxx_gnss_start(sm, data, ret);
 
-	ret = s5xxx_gnss_start(sm, data, ret);
-
-	/* The modem can crash after the last reply */
-	if (!ret && READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
+	/* The modem can crash at any time, also after the last reply */
+	if (READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
 		ret = -EAGAIN;
 	sm->gnss_booted = !ret;
 
@@ -294,12 +309,9 @@ void s5xxx_gnss_restart(struct s5xxx_modem *sm)
 
 	ret = s5xxx_gnss_boot_locked(sm, false);
 
-	/* The modem crashed again, so do this after its next boot */
-	if (ret == -EAGAIN)
-		return;
-
-	sm->gnss_restart = false;
-	if (ret)
+	/* Try again after the next boot of the modem */
+	sm->gnss_restart = ret;
+	if (ret && ret != -EAGAIN)
 		dev_warn(sm->dev, "Failed to restart GNSS: %d\n", ret);
 }
 

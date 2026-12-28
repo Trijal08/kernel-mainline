@@ -16,7 +16,12 @@
 #include "s5xxx.h"
 
 #define PORT_TX_QUEUE_LEN	16
+
+/* Messages to keep for a closed port */
 #define PORT_RX_BACKLOG		64
+
+/* A full RAW ring takes some 4 MiB, as the memory of the buffers counts */
+#define PORT_RX_MAX_BYTES	SZ_16M
 
 /* Leave space to distinguish a full ring from an empty one. */
 #define FMT_FRAME_SIZE		(SZ_4K - sizeof(struct s5xxx_frame_hdr) - \
@@ -36,26 +41,23 @@ struct s5xxx_port_conf {
 	u16 frame_size;
 };
 
+#define OEM_IPC_PORT(n) \
+	{ S5XXX_CH_OEM0 + (n), WWAN_PORT_OEM_IPC, S5XXX_RING_FMT, \
+	  S5XXX_FRAG_SIZE }
+
 static const struct s5xxx_port_conf s5xxx_port_confs[S5XXX_NUM_PORTS] = {
 	{ S5XXX_CH_AT, WWAN_PORT_AT, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
 	{ S5XXX_CH_SIT0, WWAN_PORT_SIT, S5XXX_RING_FMT, FMT_FRAME_SIZE },
 	{ S5XXX_CH_SIT0 + 1, WWAN_PORT_SIT, S5XXX_RING_FMT, FMT_FRAME_SIZE },
 	{ S5XXX_CH_RFS, WWAN_PORT_RFS, S5XXX_RING_RAW, SZ_4K },
-	{ S5XXX_CH_OEM0, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT, S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 1, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 2, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 3, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 4, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 5, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 6, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 7, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
+	OEM_IPC_PORT(0),
+	OEM_IPC_PORT(1),
+	OEM_IPC_PORT(2),
+	OEM_IPC_PORT(3),
+	OEM_IPC_PORT(4),
+	OEM_IPC_PORT(5),
+	OEM_IPC_PORT(6),
+	OEM_IPC_PORT(7),
 	{ S5XXX_CH_OEM_TEST, WWAN_PORT_OEM_IPC, S5XXX_RING_RAW,
 	  S5XXX_FRAG_SIZE },
 	{ S5XXX_CH_DM, WWAN_PORT_DM, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
@@ -65,7 +67,7 @@ static const struct s5xxx_port_conf s5xxx_port_confs[S5XXX_NUM_PORTS] = {
 	{ S5XXX_CH_RCS0 + 1, WWAN_PORT_RCS, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
 	{ S5XXX_CH_WFC0, WWAN_PORT_WFC, S5XXX_RING_FMT, S5XXX_FRAG_SIZE },
 	{ S5XXX_CH_WFC0 + 1, WWAN_PORT_WFC, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_GNSS, WWAN_PORT_GNSS, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
+	{ S5XXX_CH_GNSS, WWAN_PORT_GNSS_DUMP, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
 };
 
 struct s5xxx_port *s5xxx_port_find(struct s5xxx_modem *sm, u8 ch)
@@ -107,7 +109,6 @@ static void s5xxx_port_stop(struct wwan_port *wwan)
 	struct s5xxx_port *port = wwan_port_get_drvdata(wwan);
 
 	guard(mutex)(&port->lock);
-	port->backlog = 0;
 	port->opened = false;
 }
 
@@ -150,8 +151,9 @@ static const struct wwan_port_ops s5xxx_port_ops = {
 };
 
 /*
- * Each fragment has the number of those that follow. An error pointer drops the
- * rest of a message.
+ * Each fragment carries the number of fragments left in the message, and the
+ * modem only marks the first one as such. An error pointer drops the rest of a
+ * message.
  */
 static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 					  struct sk_buff *skb)
@@ -163,7 +165,7 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 	struct sk_buff *msg = *slot;
 
 	/* Start over, or drop the rest if the start or a part is missing */
-	if (!msg || left + 1 != port->rx_left[id]) {
+	if (cfg & S5XXX_FRAME_FIRST || !msg || left + 1 != port->rx_left[id]) {
 		if (!IS_ERR(msg))
 			kfree_skb(msg);
 		msg = cfg & S5XXX_FRAME_FIRST ? NULL : ERR_PTR(-EPROTO);
@@ -200,12 +202,55 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 
 	if (IS_ERR(msg)) {
 		dev_warn_ratelimited(port->sm->dev,
-				     "dropped a message on channel %#x\n",
+				     "Dropped a message on channel %#x\n",
 				     port->conf->ch);
 		return NULL;
 	}
 
 	return msg;
+}
+
+/* The WWAN core frees a message once it is read, and then the clone is alone */
+static void s5xxx_port_rx_reap(struct s5xxx_port *port)
+{
+	struct sk_buff *skb;
+
+	while ((skb = skb_peek(&port->rx_queued)) && !skb_cloned(skb)) {
+		__skb_unlink(skb, &port->rx_queued);
+		port->rx_bytes -= skb->truesize;
+		consume_skb(skb);
+	}
+}
+
+static bool s5xxx_port_rx_queue(struct s5xxx_port *port, struct sk_buff *skb)
+{
+	struct sk_buff *clone;
+
+	guard(mutex)(&port->lock);
+	s5xxx_port_rx_reap(port);
+	if (!port->wwan)
+		return false;
+
+	if (!port->opened &&
+	    skb_queue_len(&port->rx_queued) >= PORT_RX_BACKLOG)
+		return false;
+
+	if (port->rx_bytes + skb->truesize > PORT_RX_MAX_BYTES) {
+		dev_warn_ratelimited(port->sm->dev,
+				     "Nobody reads channel %#x, dropped a message\n",
+				     port->conf->ch);
+		return false;
+	}
+
+	clone = skb_clone(skb, GFP_KERNEL);
+	if (!clone)
+		return false;
+
+	__skb_queue_tail(&port->rx_queued, clone);
+	port->rx_bytes += clone->truesize;
+	wwan_port_rx(port->wwan, skb);
+
+	return true;
 }
 
 void s5xxx_port_rx(struct s5xxx_port *port, u16 cfg, struct sk_buff *skb)
@@ -221,15 +266,8 @@ void s5xxx_port_rx(struct s5xxx_port *port, u16 cfg, struct sk_buff *skb)
 	if (!skb)
 		return;
 
-	guard(mutex)(&port->lock);
-	if (!port->wwan || (!port->opened && port->backlog == PORT_RX_BACKLOG)) {
+	if (!s5xxx_port_rx_queue(port, skb))
 		kfree_skb(skb);
-		return;
-	}
-
-	if (!port->opened)
-		port->backlog++;
-	wwan_port_rx(port->wwan, skb);
 }
 
 int s5xxx_ports_register(struct s5xxx_modem *sm)
@@ -244,7 +282,7 @@ int s5xxx_ports_register(struct s5xxx_modem *sm)
 					&s5xxx_port_ops, NULL, port);
 		if (IS_ERR(wwan)) {
 			dev_err(sm->dev,
-				"failed to create port for channel %#x: %pe\n",
+				"Failed to create port for channel %#x: %pe\n",
 				port->conf->ch, wwan);
 			return PTR_ERR(wwan);
 		}
@@ -269,7 +307,8 @@ void s5xxx_ports_unregister(struct s5xxx_modem *sm)
 			wwan_remove_port(port->wwan);
 		port->wwan = NULL;
 		port->seq = 0;
-		port->backlog = 0;
+		__skb_queue_purge(&port->rx_queued);
+		port->rx_bytes = 0;
 		port->opened = false;
 		port->tx_queued = 0;
 
@@ -287,6 +326,7 @@ void s5xxx_ports_init(struct s5xxx_modem *sm)
 
 	for (i = 0; i < S5XXX_NUM_PORTS; i++) {
 		mutex_init(&sm->ports[i].lock);
+		__skb_queue_head_init(&sm->ports[i].rx_queued);
 		sm->ports[i].sm = sm;
 		sm->ports[i].conf = &s5xxx_port_confs[i];
 	}

@@ -2,7 +2,8 @@
 /*
  * SPMI bus on GPIOs
  *
- * Copyright (C) 2026 Trijal Saha
+ * Copyright (C) 2026 Trijal Saha <trijalsaha2012@gmail.com>
+ * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  */
 
 #include <linux/bitops.h>
@@ -21,21 +22,48 @@
 
 #define SPMI_GPIO_CMD_BITS	12
 #define SPMI_GPIO_DATA_BITS	8
-#define SPMI_GPIO_ARB_PHASES	5
-#define SPMI_GPIO_ARB_CLOCKS	4
+
+#define SPMI_GPIO_ARB_HOLD_PHASES	5
+#define SPMI_GPIO_ARB_INPUT_CLOCKS	4
 
 struct spmi_gpio {
 	struct mutex		lock;	/* one transfer at a time */
 	struct gpio_desc	*sclk;
 	struct gpio_desc	*sdata;
+	int			error;
 };
+
+/* Finish the transfer and release both lines even after an error. */
+static void spmi_gpio_check(struct spmi_gpio *bus, int ret)
+{
+	if (ret < 0 && !bus->error)
+		bus->error = ret;
+}
+
+static void spmi_gpio_clk(struct spmi_gpio *bus, bool value)
+{
+	spmi_gpio_check(bus, gpiod_set_value_cansleep(bus->sclk, value));
+}
+
+static void spmi_gpio_data(struct spmi_gpio *bus, bool value)
+{
+	spmi_gpio_check(bus, gpiod_set_value_cansleep(bus->sdata, value));
+}
+
+static bool spmi_gpio_sample(struct spmi_gpio *bus)
+{
+	int ret = gpiod_get_value_cansleep(bus->sdata);
+
+	spmi_gpio_check(bus, ret);
+	return ret > 0;
+}
 
 static void spmi_gpio_delay(void)
 {
 	udelay(SPMI_GPIO_DELAY_US);
 }
 
-static bool spmi_gpio_odd_parity(u32 data)
+static bool spmi_gpio_parity_bit(u32 data)
 {
 	return !(hweight32(data) & 1);
 }
@@ -44,19 +72,19 @@ static void spmi_gpio_send(struct spmi_gpio *bus, u32 data, u32 num_bits)
 {
 	unsigned int mask = BIT(num_bits);
 
-	gpiod_set_value_cansleep(bus->sclk, 0);
+	spmi_gpio_clk(bus, 0);
 	while (mask >>= 1) {
-		gpiod_set_value_cansleep(bus->sclk, 1);
-		gpiod_set_value_cansleep(bus->sdata, !!(data & mask));
+		spmi_gpio_clk(bus, 1);
+		spmi_gpio_data(bus, !!(data & mask));
 		spmi_gpio_delay();
-		gpiod_set_value_cansleep(bus->sclk, 0);
+		spmi_gpio_clk(bus, 0);
 		spmi_gpio_delay();
 	}
 }
 
 static void spmi_gpio_send_frame(struct spmi_gpio *bus, u32 data, u8 num_bits)
 {
-	spmi_gpio_send(bus, data << 1 | spmi_gpio_odd_parity(data),
+	spmi_gpio_send(bus, data << 1 | spmi_gpio_parity_bit(data),
 		       num_bits + 1);
 }
 
@@ -72,13 +100,13 @@ static bool spmi_gpio_recv_frame(struct spmi_gpio *bus, u8 *payload)
 	u32 data = 0;
 	bool parity;
 
-	gpiod_set_value_cansleep(bus->sclk, 0);
+	spmi_gpio_clk(bus, 0);
 	while (num_bits--) {
-		gpiod_set_value_cansleep(bus->sclk, 1);
+		spmi_gpio_clk(bus, 1);
 		data <<= 1;
-		data |= !!gpiod_get_value_cansleep(bus->sdata);
+		data |= spmi_gpio_sample(bus);
 		spmi_gpio_delay();
-		gpiod_set_value_cansleep(bus->sclk, 0);
+		spmi_gpio_clk(bus, 0);
 		spmi_gpio_delay();
 	}
 
@@ -86,27 +114,36 @@ static bool spmi_gpio_recv_frame(struct spmi_gpio *bus, u8 *payload)
 	data >>= 1;
 	*payload = data;
 
-	return parity == spmi_gpio_odd_parity(data);
+	return parity == spmi_gpio_parity_bit(data);
 }
 
 /* Sequence start condition */
 static void spmi_gpio_ssc(struct spmi_gpio *bus)
 {
-	gpiod_direction_output(bus->sdata, 0);
-	gpiod_set_value_cansleep(bus->sclk, 0);
-	gpiod_set_value_cansleep(bus->sdata, 1);
+	spmi_gpio_check(bus, gpiod_direction_output(bus->sdata, 0));
+	spmi_gpio_clk(bus, 0);
+	spmi_gpio_data(bus, 1);
 	spmi_gpio_delay();
-	gpiod_set_value_cansleep(bus->sdata, 0);
+	spmi_gpio_data(bus, 0);
 	spmi_gpio_delay();
 }
 
 static void spmi_gpio_bus_park(struct spmi_gpio *bus)
 {
-	gpiod_set_value_cansleep(bus->sclk, 1);
-	gpiod_set_value_cansleep(bus->sdata, 0);
+	spmi_gpio_clk(bus, 1);
+	spmi_gpio_data(bus, 0);
 	spmi_gpio_delay();
-	gpiod_direction_input(bus->sdata);
-	gpiod_set_value_cansleep(bus->sclk, 0);
+	spmi_gpio_check(bus, gpiod_direction_input(bus->sdata));
+	spmi_gpio_clk(bus, 0);
+	spmi_gpio_delay();
+}
+
+/* The slave parks the bus after it has driven it, so leave SDATA released */
+static void spmi_gpio_slave_park(struct spmi_gpio *bus)
+{
+	spmi_gpio_clk(bus, 1);
+	spmi_gpio_delay();
+	spmi_gpio_clk(bus, 0);
 	spmi_gpio_delay();
 }
 
@@ -116,83 +153,77 @@ static bool spmi_gpio_recv_ack(struct spmi_gpio *bus)
 	bool bit;
 
 	spmi_gpio_bus_park(bus);
-	gpiod_set_value_cansleep(bus->sclk, 1);
+	spmi_gpio_clk(bus, 1);
 	spmi_gpio_delay();
-	gpiod_set_value_cansleep(bus->sclk, 0);
-	bit = !!gpiod_get_value_cansleep(bus->sdata);
+	spmi_gpio_clk(bus, 0);
+	bit = spmi_gpio_sample(bus);
 	spmi_gpio_delay();
-	spmi_gpio_bus_park(bus);
+	spmi_gpio_slave_park(bus);
 
 	return bit;
 }
 
-/*
- * Bus arbitration as the only master, with SDATA released for the priority
- * level
- */
 static void spmi_gpio_arbitrate(struct spmi_gpio *bus)
 {
 	int i;
 
-	gpiod_direction_output(bus->sdata, 0);
-	gpiod_set_value_cansleep(bus->sclk, 0);
-	spmi_gpio_delay();
-	spmi_gpio_delay();
+	udelay(2 * SPMI_GPIO_DELAY_US);
 
-	gpiod_set_value_cansleep(bus->sdata, 1);
-	for (i = 0; i < SPMI_GPIO_ARB_PHASES; i++)
+	spmi_gpio_data(bus, 1);
+	for (i = 0; i < SPMI_GPIO_ARB_HOLD_PHASES; i++)
 		spmi_gpio_delay();
 
-	gpiod_set_value_cansleep(bus->sclk, 1);
+	spmi_gpio_clk(bus, 1);
 	spmi_gpio_delay();
-	gpiod_set_value_cansleep(bus->sclk, 0);
-	spmi_gpio_delay();
-
-	gpiod_set_value_cansleep(bus->sclk, 1);
-	gpiod_set_value_cansleep(bus->sdata, 0);
-	spmi_gpio_delay();
-	gpiod_set_value_cansleep(bus->sclk, 0);
+	spmi_gpio_clk(bus, 0);
 	spmi_gpio_delay();
 
-	gpiod_set_value_cansleep(bus->sclk, 1);
-	gpiod_set_value_cansleep(bus->sdata, 1);
+	spmi_gpio_clk(bus, 1);
+	spmi_gpio_data(bus, 0);
 	spmi_gpio_delay();
-	gpiod_set_value_cansleep(bus->sclk, 0);
-	spmi_gpio_delay();
-
-	gpiod_set_value_cansleep(bus->sclk, 1);
-	gpiod_set_value_cansleep(bus->sdata, 0);
-	gpiod_direction_input(bus->sdata);
-	spmi_gpio_delay();
-	gpiod_set_value_cansleep(bus->sclk, 0);
+	spmi_gpio_clk(bus, 0);
 	spmi_gpio_delay();
 
-	for (i = 0; i < SPMI_GPIO_ARB_CLOCKS; i++) {
-		gpiod_set_value_cansleep(bus->sclk, 1);
+	spmi_gpio_clk(bus, 1);
+	spmi_gpio_data(bus, 1);
+	spmi_gpio_delay();
+	spmi_gpio_clk(bus, 0);
+	spmi_gpio_delay();
+
+	/* Release SDATA for the priority level. */
+	spmi_gpio_clk(bus, 1);
+	spmi_gpio_data(bus, 0);
+	spmi_gpio_check(bus, gpiod_direction_input(bus->sdata));
+	spmi_gpio_delay();
+	spmi_gpio_clk(bus, 0);
+	spmi_gpio_delay();
+
+	for (i = 0; i < SPMI_GPIO_ARB_INPUT_CLOCKS; i++) {
+		spmi_gpio_clk(bus, 1);
 		spmi_gpio_delay();
-		gpiod_set_value_cansleep(bus->sclk, 0);
+		spmi_gpio_clk(bus, 0);
 		spmi_gpio_delay();
 	}
 
-	gpiod_set_value_cansleep(bus->sclk, 1);
-	gpiod_direction_output(bus->sdata, 1);
+	spmi_gpio_clk(bus, 1);
+	spmi_gpio_check(bus, gpiod_direction_output(bus->sdata, 1));
 	spmi_gpio_delay();
-	gpiod_set_value_cansleep(bus->sclk, 0);
+	spmi_gpio_clk(bus, 0);
 	spmi_gpio_delay();
 
-	gpiod_set_value_cansleep(bus->sdata, 0);
+	spmi_gpio_data(bus, 0);
 }
 
 static void spmi_gpio_bus_claim(struct spmi_gpio *bus)
 {
-	gpiod_direction_output(bus->sclk, 0);
-	gpiod_direction_output(bus->sdata, 0);
+	spmi_gpio_check(bus, gpiod_direction_output(bus->sclk, 0));
+	spmi_gpio_check(bus, gpiod_direction_output(bus->sdata, 0));
 }
 
 static void spmi_gpio_bus_release(struct spmi_gpio *bus)
 {
-	gpiod_direction_input(bus->sclk);
-	gpiod_direction_input(bus->sdata);
+	spmi_gpio_check(bus, gpiod_direction_input(bus->sclk));
+	spmi_gpio_check(bus, gpiod_direction_input(bus->sdata));
 }
 
 /* Sends everything before the data, the SPMI core has checked the length */
@@ -216,7 +247,13 @@ static int spmi_gpio_start(struct spmi_gpio *bus, u8 opcode, u8 sid, u16 addr,
 		return -EOPNOTSUPP;
 	}
 
+	bus->error = 0;
 	spmi_gpio_bus_claim(bus);
+	if (bus->error) {
+		spmi_gpio_bus_release(bus);
+		return bus->error;
+	}
+
 	spmi_gpio_arbitrate(bus);
 	spmi_gpio_ssc(bus);
 	spmi_gpio_send_cmd_frame(bus, sid, cmd);
@@ -248,7 +285,7 @@ static int spmi_gpio_write_cmd(struct spmi_controller *ctrl, u8 opcode,
 	ack = spmi_gpio_recv_ack(bus);
 	spmi_gpio_bus_release(bus);
 
-	return ack ? 0 : -EIO;
+	return bus->error ?: (ack ? 0 : -EIO);
 }
 
 static int spmi_gpio_read_cmd(struct spmi_controller *ctrl, u8 opcode, u8 sid,
@@ -270,10 +307,10 @@ static int spmi_gpio_read_cmd(struct spmi_controller *ctrl, u8 opcode, u8 sid,
 		if (!spmi_gpio_recv_frame(bus, &buf[i]))
 			ret = -EIO;
 	}
-	spmi_gpio_bus_park(bus);
+	spmi_gpio_slave_park(bus);
 	spmi_gpio_bus_release(bus);
 
-	return ret;
+	return bus->error ?: ret;
 }
 
 static int spmi_gpio_probe(struct platform_device *pdev)
@@ -325,5 +362,6 @@ static struct platform_driver spmi_gpio_driver = {
 module_platform_driver(spmi_gpio_driver);
 
 MODULE_AUTHOR("Trijal Saha <trijalsaha2012@gmail.com>");
+MODULE_AUTHOR("Luka Gejak <luka.gejak@linux.dev>");
 MODULE_DESCRIPTION("SPMI bus on GPIOs");
 MODULE_LICENSE("GPL");

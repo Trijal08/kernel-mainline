@@ -13,7 +13,8 @@ maintainers:
 description:
   This GNSS receiver is in the package of the Samsung Exynos Modem 5400. The
   host uses it over SPI, with one GPIO in each direction for a handshake. The
-  modem loads its firmware.
+  modem loads its firmware. The receiver can send data during a write, so the
+  SPI controller has to support full duplex transfers.
 
 allOf:
   - $ref: gnss-common.yaml#
@@ -30,12 +31,14 @@ properties:
     maxItems: 1
     description:
       Output of the receiver, which is high while it has data for the host or
-      is ready for data from it. This is also the interrupt.
+      is ready for data from it. This is also the interrupt, for which it
+      has to support a level trigger, and reads in atomic context.
 
   ap2gnss-gpios:
     maxItems: 1
     description:
-      Input of the receiver, which is high while the host is ready.
+      Input of the receiver, which is high while the host is ready. The host
+      has to be able to set it in atomic context.
 
   resets:
     maxItems: 1
@@ -57,6 +60,9 @@ required:
   - gnss2ap-gpios
   - ap2gnss-gpios
   - resets
+  - core-supply
+  - rf-supply
+  - aux-supply
 
 unevaluatedProperties: false
 

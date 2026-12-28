@@ -86,15 +86,21 @@ properties:
 
   ap2cp-wakeup-gpios:
     maxItems: 1
-    description: Output that tells the modem that the host needs the PCIe link
+    description:
+      Output that tells the modem that the host needs the PCIe link. The host
+      has to be able to set it in atomic context.
 
   cp2ap-active-gpios:
     maxItems: 1
-    description: Input that is active while the firmware of the modem runs
+    description:
+      Input that is active while the firmware of the modem runs. It has to
+      support edge interrupts, and reads in atomic context.
 
   cp2ap-wakeup-gpios:
     maxItems: 1
-    description: Input that is active while the modem needs the PCIe link
+    description:
+      Input that is active while the modem needs the PCIe link. It has to
+      support interrupts for both levels, and reads in atomic context.
 
   partial-reset-gpios:
     maxItems: 1
@@ -113,6 +119,18 @@ required:
   - cp2ap-wakeup-gpios
 
 allOf:
+  - if:
+      properties:
+        resets:
+          minItems: 2
+      required:
+        - resets
+    then:
+      properties:
+        reset-names:
+          minItems: 2
+      required:
+        - reset-names
   - if:
       properties:
         compatible:
