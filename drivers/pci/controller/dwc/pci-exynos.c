@@ -295,13 +295,22 @@ static bool exynos_pcie_link_up(struct dw_pcie *pci)
 	return val & PCIE_ELBI_XMLH_LINKUP;
 }
 
-static int exynos5433_pcie_host_init(struct dw_pcie_rp *pp)
+/* Called once the registers are mapped, so that they outlive the handler */
+static int exynos_pcie_request_irq(struct exynos_pcie *ep)
 {
-	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
-	struct exynos_pcie *ep = to_exynos_pcie(pci);
+	struct device *dev = ep->pci.dev;
+	int ret;
 
-	pp->bridge->ops = &exynos_pci_ops;
+	ret = devm_request_irq(dev, ep->pci.pp.irq, ep->drvdata->irq_handler,
+			       IRQF_SHARED, "exynos-pcie", ep);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to request IRQ\n");
 
+	return 0;
+}
+
+static void exynos5433_pcie_core_init(struct exynos_pcie *ep)
+{
 	exynos_pcie_assert_core_reset(ep);
 
 	phy_init(ep->phy);
@@ -309,6 +318,20 @@ static int exynos5433_pcie_host_init(struct dw_pcie_rp *pp)
 
 	exynos_pcie_deassert_core_reset(ep);
 	exynos_pcie_enable_irq_pulse(ep);
+}
+
+static int exynos5433_pcie_host_init(struct dw_pcie_rp *pp)
+{
+	struct exynos_pcie *ep = to_exynos_pcie(to_dw_pcie_from_pp(pp));
+	int ret;
+
+	pp->bridge->ops = &exynos_pci_ops;
+
+	ret = exynos_pcie_request_irq(ep);
+	if (ret)
+		return ret;
+
+	exynos5433_pcie_core_init(ep);
 
 	return 0;
 }
@@ -338,13 +361,6 @@ static int exynos_add_pcie_port(struct exynos_pcie *ep,
 	pp->irq = platform_get_irq(pdev, 0);
 	if (pp->irq < 0)
 		return pp->irq;
-
-	ret = devm_request_irq(dev, pp->irq, ep->drvdata->irq_handler,
-			       IRQF_SHARED, "exynos-pcie", ep);
-	if (ret) {
-		dev_err(dev, "failed to request irq\n");
-		return ret;
-	}
 
 	pp->ops = ep->drvdata->host_ops;
 	pp->msi_irq[0] = -ENODEV;
@@ -400,8 +416,8 @@ static int exynos5433_pcie_resume(struct exynos_pcie *ep)
 	if (ret)
 		return ret;
 
-	/* exynos5433_pcie_host_init controls ep->phy */
-	exynos5433_pcie_host_init(pp);
+	/* exynos5433_pcie_core_init() controls ep->phy */
+	exynos5433_pcie_core_init(ep);
 	dw_pcie_setup_rc(pp);
 	exynos_pcie_start_link(pci);
 	return dw_pcie_wait_for_link(pci);
@@ -762,6 +778,10 @@ static int zuma_pcie_host_init(struct dw_pcie_rp *pp)
 		goto err_power_off;
 
 	ret = zuma_pcie_core_init(ep);
+	if (ret)
+		goto err_phy_exit;
+
+	ret = exynos_pcie_request_irq(ep);
 	if (ret)
 		goto err_phy_exit;
 
