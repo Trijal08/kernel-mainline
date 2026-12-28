@@ -588,7 +588,8 @@ static void gs301_dsim_set_config(struct gs301_dsim *dsim)
 	dsim_rmw(dsim, DSIM_ESCMODE,
 		 DSIM_ESCMODE_STOP_STATE_CNT(DSIM_STOP_STATE_CNT),
 		 DSIM_ESCMODE_STOP_STATE_CNT_MASK | DSIM_ESCMODE_CMD_LPDT);
-	dsim_rmw(dsim, DSIM_OPTION_SUITE, 0,
+	/* or commands wait for as long as the panel holds TE high */
+	dsim_rmw(dsim, DSIM_OPTION_SUITE, DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW,
 		 DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW);
 
 	writel(DSIM_THRESHOLD_LEVEL(width), dsim->regs + DSIM_THRESHOLD);
@@ -694,16 +695,7 @@ static void gs301_dsim_configure(struct gs301_dsim *dsim)
 	if (gs301_dsim_cold_init(dsim))
 		dev_err(dsim->dev, "failed to bring up the link\n");
 
-	/*
-	 * Command-mode transfer TE timing (vendor dsim_reg_set_config subset).
-	 * The bootloader sized this for its one-shot splash write; a continuous
-	 * DECON-driven write_memory needs the transfer gated to the panel's
-	 * TE-safe window or the panel drops each frame. Allow the transfer on TE
-	 * and (re)program the stable-VFP / TE protect+timeout. SFR-only, does not
-	 * touch the D-PHY, so the live HS link survives.
-	 */
-	dsim_rmw(dsim, DSIM_OPTION_SUITE, 0,
-		 DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW);
+	/* Keep each frame inside the time that the panel can take it. */
 	stable_vfp = dsim->hactive * DSIM_STABLE_VFP_VALUE / 100;
 	writel(DSIM_CMD_TE_CTRL0_TIME_STABLE_VFP(stable_vfp),
 	       dsim->regs + DSIM_CMD_TE_CTRL0);
