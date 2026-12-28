@@ -25330,6 +25330,7 @@ L:	netdev@vger.kernel.org
 L:	linux-samsung-soc@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/net/wwan/samsung,s5xxx-modem.yaml
+F:	drivers/net/wwan/s5xxx/
 
 SAMSUNG EXYNOS MODEM POWER SEQUENCING DRIVER
 M:	Trijal Saha <trijalsaha2012@gmail.com>
