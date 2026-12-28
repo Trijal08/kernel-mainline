@@ -2,35 +2,9 @@
 /*
  * Wake gestures hosted by the AoC USF firmware, as input events.
  *
- * The AoC coprocessor keeps watching for user gestures while the AP is
- * suspended: a single tap or a long press on the (powered-down) touch panel,
- * and lift-to-wake from the accelerometer. It reports each as a USF sample,
- * which this driver turns into a key press.
- *
- * Waking comes from pm_wakeup_event() rather than from the key code, so a
- * gesture reaches the AP whatever it reports. The wake gestures report
- * KEY_WAKEUP, so the display comes back the way a power-key press would bring
- * it back.
- *
- * Three things make the gestures actually able to wake the AP:
- *
- * - The stream must be created with USF_MODE_WAKE_GESTURE. The firmware
- *   delivers the streaming modes on com.google.usf.non_wake_up, whose mailbox
- *   doorbell is masked while the AP is suspended, so those samples sit in the
- *   ring until something else wakes it. A wake-gesture stream arrives on
- *   com.google.usf instead, which is not masked.
- *
- * - A stream reports one gesture and is silent after that, so it is created
- *   again after each one.
- *
- * - The session must stay open. A USF sampling session belongs to the AOCC
- *   channel that created it and dies with it, so the channel is held for the
- *   lifetime of the driver rather than opened around each use.
- *
- * Gestures are armed only while the panel is off, both to keep AoC (and the
- * proximity sensor it pulls up to gate them) idle while the screen is on, and
- * because a wake gesture means nothing to a user who is already looking at the
- * display.
+ * The AoC coprocessor watches the touch panel and the accelerometer while the
+ * AP is suspended, and reports each gesture as a USF sample. The gestures are
+ * armed only while the panel is off.
  *
  * Copyright 2026 Steffen Deusch
  */
@@ -58,9 +32,6 @@
 
 #include <linux/soc/google/usf.h>
 
-/* See usf-iio.c: the fast phase waits for the AoC, the slow one for the
- * registry scripts to become reachable in the firmware search path.
- */
 #define AGW_RETRY_MS		1000	/* fast phase cadence */
 #define AGW_RETRY_SLOW_MS	10000	/* once the fast phase is spent */
 #define AGW_FAST_RETRIES	15	/* ~15 s before backing off */
@@ -69,11 +40,7 @@
 #define AGW_WAKE_HOLD_MS	1000	/* keep the AP up long enough to react */
 #define AGW_DOUBLE_TAP_MS	500	/* longest time between two taps */
 
-/*
- * A gesture is an on-change event, not a stream, so the period is a formality;
- * the firmware reports when the gesture happens. This mirrors what the vendor
- * HAL asks for.
- */
+/* Has no effect on a gesture, but the firmware wants one */
 #define AGW_PERIOD_NS		2500000
 
 struct agw_gesture {
@@ -83,13 +50,9 @@ struct agw_gesture {
 };
 
 /*
- * Match sensors by name: USF handles are assigned by the firmware and are not
- * stable across devices or firmware versions. The names are not stable either,
- * so match the shortest distinctive part - the tap sensor is "Proximity Gated
- * Single Tap" on some firmware and "Touch Single Tap Sensor" on others, and
- * only "Single Tap" is common to both.
- *
- * No sensor reports a double tap, so it is two events of the tap sensor.
+ * The handles and the full names of the sensors differ between firmware
+ * versions, so match the part of the name that they have in common. No sensor
+ * reports a double tap, so it is two events of the tap sensor.
  */
 static const struct agw_gesture agw_gestures[] = {
 	{ "single_tap", "Single Tap" },
@@ -101,7 +64,7 @@ static const struct agw_gesture agw_gestures[] = {
 #define AGW_NR_GESTURES ARRAY_SIZE(agw_gestures)
 
 /*
- * The scancodes are the indices above. A gesture without a key is off, and user
+ * The scancodes are the indices above. A gesture without a key is off, user
  * space turns it on by mapping it to one.
  */
 static const struct key_entry agw_keymap[] = {
@@ -139,7 +102,6 @@ struct agw {
 	ktime_t last_tap;
 };
 
-/* Case-insensitive substring test. */
 static bool agw_name_has(const char *name, const char *sub)
 {
 	size_t nlen = strlen(name), slen = strlen(sub);
@@ -153,10 +115,7 @@ static bool agw_name_has(const char *name, const char *sub)
 	return false;
 }
 
-/*
- * Whether this is the second tap. The first one can take longer to get here, as
- * it has to wake the AP, so that the time between them only looks shorter.
- */
+/* The first tap can be late, as it has to wake the AP. */
 static bool agw_second_tap(struct agw *agw)
 {
 	ktime_t now = ktime_get_boottime();
@@ -171,10 +130,7 @@ static bool agw_second_tap(struct agw *agw)
 	return false;
 }
 
-/*
- * A gesture fired. This runs in the AOCC demux thread, so it must not sleep:
- * report the wakeup and the key, and leave the arming state to the work.
- */
+/* Runs in the AOCC demux thread, so it must not sleep. */
 static void agw_sample(void *ctx, const u8 *pay, u32 plen)
 {
 	struct agw *agw = ctx;
@@ -190,12 +146,6 @@ static void agw_sample(void *ctx, const u8 *pay, u32 plen)
 		return;
 
 	for (i = 0; i < AGW_NR_GESTURES; i++) {
-		/*
-		 * Unlocked read: sampling_id is written under the lock but read
-		 * here only to attribute the sample. A stale match at worst
-		 * reports a wake for a gesture that was just disarmed, which is
-		 * the same race the user creates by disarming mid-gesture.
-		 */
 		if (READ_ONCE(agw->sampling_id[i]) != sid)
 			continue;
 
@@ -215,7 +165,7 @@ static void agw_sample(void *ctx, const u8 *pay, u32 plen)
 	}
 }
 
-/* Start or stop one gesture's stream. Caller holds @lock. */
+/* Called with the lock held. */
 static void agw_set_sampling(struct agw *agw, int i, bool on)
 {
 	u32 sid;
@@ -253,11 +203,7 @@ static bool agw_has_key(struct agw *agw, int i)
 	       KEY_RESERVED;
 }
 
-/*
- * Bring the streams in line with the arming state: a gesture samples when it
- * has a key, the panel is off, and the device is allowed to wake the system.
- * Caller holds @lock.
- */
+/* Called with the lock held. */
 static void agw_sync(struct agw *agw)
 {
 	bool arm = agw->ready && agw->panel_off && device_may_wakeup(agw->dev);
@@ -267,7 +213,7 @@ static void agw_sync(struct agw *agw)
 		agw_set_sampling(agw, i, arm && agw_has_key(agw, i));
 }
 
-/* Replace the streams that have reported their gesture. */
+/* A stream reports one gesture and is silent after that, so replace it. */
 static void agw_rearm_work(struct work_struct *work)
 {
 	struct agw *agw = container_of(work, struct agw, rearm_work);
@@ -280,8 +226,6 @@ static void agw_rearm_work(struct work_struct *work)
 	agw_sync(agw);
 	mutex_unlock(&agw->lock);
 }
-
-/* ---- panel following --------------------------------------------------- */
 
 static int agw_panel_prepared(struct drm_panel_follower *follower)
 {
@@ -310,9 +254,6 @@ static const struct drm_panel_follower_funcs agw_follower_funcs = {
 	.panel_unpreparing = agw_panel_unpreparing,
 };
 
-/* ---- bootstrap --------------------------------------------------------- */
-
-/* Find the USF handle for each configured gesture. Returns how many resolved. */
 static int agw_resolve_handles(struct agw *agw)
 {
 	u32 handles[AGW_LIST_MAX];
@@ -380,25 +321,14 @@ static void agw_bootstrap_work(struct work_struct *work)
 	if (agw->ready)
 		return;
 
-	/*
-	 * Opened once and kept: usf_session_open() is idempotent, and closing
-	 * between attempts would tear the AoC-side transport down and stand a
-	 * new one up on every retry.
-	 */
+	/* A stream ends with the session, so keep it open. */
 	ret = usf_session_open(agw->usf);
 	if (ret) {
-		/* AoC / AOCC not up yet: transient, keep retrying. */
 		agw_retry(agw, "AOCC channels not ready");
 		return;
 	}
 
-	/*
-	 * The servers stay dormant until the registry is up, so load it, once,
-	 * for whichever of us gets here first.  Not reaching it yet is the
-	 * ordinary case early on -- the scripts come out of the firmware path,
-	 * which may not be mounted -- so retry rather than give up.  The
-	 * session stays open across the retry, per above.
-	 */
+	/* The file system with the registry may not be mounted yet. */
 	ret = usf_registry_load(agw->usf);
 	if (ret) {
 		agw_retry(agw, "sensor registry not loaded");
@@ -407,7 +337,6 @@ static void agw_bootstrap_work(struct work_struct *work)
 
 	ret = usf_session_bootstrap(agw->usf);
 	if (ret) {
-		/* -EAGAIN: the servers did not come up after the registry. */
 		agw_retry(agw, "USF servers not responding after registry load");
 		return;
 	}
@@ -418,10 +347,7 @@ static void agw_bootstrap_work(struct work_struct *work)
 		return;
 	}
 
-	/*
-	 * Some firmware also has versions of the sensors that ignore a covered
-	 * phone. They take longer to show up, so give them some time.
-	 */
+	/* The sensors that ignore a covered phone can show up later. */
 	if (!agw->gated && agw->retries < AGW_FAST_RETRIES) {
 		agw_retry(agw, "no gestures gated by proximity");
 		return;
@@ -433,9 +359,6 @@ static void agw_bootstrap_work(struct work_struct *work)
 	mutex_unlock(&agw->lock);
 }
 
-/* ---- driver ------------------------------------------------------------ */
-
-/* The AoC carries the USF services; resolve it the way the IIO bridge does. */
 static struct device *agw_get_aoc(struct device *dev)
 {
 	struct platform_device *aoc_pdev;
@@ -503,12 +426,6 @@ static int agw_probe(struct platform_device *pdev)
 			return ret;
 	}
 
-	/*
-	 * Follow the panel: gestures are armed while it is off. Without a panel
-	 * to follow there is no screen-off signal, so nothing arms -- the
-	 * driver stays loaded and inert rather than sampling with the display
-	 * on.
-	 */
 	agw->follower.funcs = &agw_follower_funcs;
 	ret = drm_panel_add_follower(dev, &agw->follower);
 	if (ret == -EPROBE_DEFER)
