@@ -8,7 +8,9 @@ Description:
 		column and a number. Ports of the type "NMEA" are not listed
 		here, as they are GNSS devices.
 
-		Applications should skip the types that they do not know.
+		Applications should skip the types that they do not know. For
+		example, the firmware of the Samsung Exynos Modem 5400 crashes
+		if it gets an AT command on a port of the type "WFC".
 
 		============  =========  ===================================
 		"AT"          at         AT commands
@@ -20,4 +22,19 @@ Description:
 		"FASTBOOT"    fastboot   Fastboot protocol
 		"ADB"         adb        ADB protocol
 		"MIPC"        mipc       MediaTek MIPC diagnostics
+		============  =========  ===================================
+
+		The following types were added later, for Samsung Exynos
+		modems:
+
+		============  =========  ===================================
+		"SIT"         sit        Control
+		"RFS"         rfs        File requests from the modem
+		"OEM-IPC"     oemipc     Requests that are specific to the
+		                         vendor of the device
+		"DM"          dm         Diagnostic log
+		"LOOPBACK"    loopback   Loopback test
+		"RCS"         rcs        Rich Communication Services
+		"WFC"         wfc        Wi-Fi calling
+		"GNSS-DUMP"   gnssdump   Dump of the GNSS receiver
 		============  =========  ===================================
