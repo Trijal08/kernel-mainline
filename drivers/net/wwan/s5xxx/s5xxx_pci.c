@@ -292,8 +292,11 @@ static void s5xxx_report_crash(struct s5xxx_modem *sm)
 		return;
 
 	/* The warm reset does not bring back a link that was down */
-	if (!sm->link_ref)
-		return;
+	if (!sm->link_ref) {
+		if (pm_runtime_get_if_active(sm->dev) <= 0)
+			return;
+		sm->link_ref = true;
+	}
 
 	ret = s5xxx_coredump(sm);
 	if (ret)
