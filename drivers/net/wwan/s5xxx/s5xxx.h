@@ -322,7 +322,7 @@ struct s5xxx_link;
  *			modem is stopped after a crash
  * @gnss_pending:	still waiting for a timed out command
  * @gnss_restart:	restart the receiver after modem recovery
- * @gnss_reply:		reply received
+ * @gnss_reply:		reply received, or the modem crashed
  * @gnss_error:		the reply was lost
  * @gnss_cmd:		low byte of the last command, which the reply repeats
  * @gnss_status:	status in that reply

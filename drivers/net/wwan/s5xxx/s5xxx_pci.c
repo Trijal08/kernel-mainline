@@ -50,6 +50,9 @@ void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 	dev_err(sm->dev, "Modem crashed (%s), error %#x\n", reason,
 		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
 
+	/* No reply will come any more */
+	complete(&sm->gnss_reply);
+
 	/* The boot work still runs before the modem is online, so wake it */
 	if (state == S5XXX_STATE_READY)
 		complete_all(&sm->opened);

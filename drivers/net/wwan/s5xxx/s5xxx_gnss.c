@@ -18,7 +18,8 @@
 
 #include "s5xxx.h"
 
-#define GNSS_REPLY_TIMEOUT	msecs_to_jiffies(2000)
+/* The first reply after a boot of the S5400 takes up to 1.8 s */
+#define GNSS_REPLY_TIMEOUT	msecs_to_jiffies(5000)
 
 #define GNSS_INIT_COUNT		3
 #define GNSS_STATUS_ROUNDS	2
@@ -95,10 +96,11 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 		sm->gnss_pending = false;
 	}
 
+	/* A crash completes this too, so check the state only afterwards */
+	reinit_completion(&sm->gnss_reply);
 	if (READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
 		return -ENODEV;
 
-	reinit_completion(&sm->gnss_reply);
 	WRITE_ONCE(sm->gnss_cmd, *id);
 	ret = s5xxx_ring_send(&sm->rings[S5XXX_RING_RAW], S5XXX_CH_GNSS_BOOT,
 			      &sm->gnss_seq, S5XXX_FRAME_SINGLE, cmd, len);
@@ -109,6 +111,9 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 		sm->gnss_pending = true;
 		return -ETIMEDOUT;
 	}
+
+	if (READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
+		return -ENODEV;
 
 	return sm->gnss_error;
 }
