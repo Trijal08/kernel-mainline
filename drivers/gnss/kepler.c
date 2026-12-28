@@ -449,6 +449,8 @@ static int kepler_probe(struct spi_device *spi)
 	if (!kp)
 		return -ENOMEM;
 
+	/* The receiver can have lost its firmware while there was no driver */
+	kp->no_answer = true;
 	kp->spi = spi;
 	spin_lock_init(&kp->irq_lock);
 	mutex_init(&kp->bus_lock);
