@@ -404,10 +404,9 @@ static int zuma_pcie_phy_reset(struct phy *phy)
 
 	zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_REFCLK,
 			     ZUMA_SOC_REFCLK_TCXO, 0);
-	if (ep->num_lanes == 1)
-		zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_REFCLK,
-				     ZUMA_SOC_REFCLK_EXT_PLL,
-				     ZUMA_SOC_REFCLK_EXT_PLL);
+	zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_REFCLK,
+			     ZUMA_SOC_REFCLK_EXT_PLL,
+			     ZUMA_SOC_REFCLK_EXT_PLL);
 
 	return 0;
 
