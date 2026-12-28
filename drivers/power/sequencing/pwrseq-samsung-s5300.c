@@ -143,8 +143,7 @@ static int pwrseq_s5300_power_off(struct pwrseq_s5300_ctx *ctx)
 	msleep(MODEM_OFF_MS);
 	err = gpiod_set_value_cansleep(ctx->pmic_reset_gpio, 0);
 	msleep(PMIC_OFF_MS);
-	if (!ret && !err)
-		ctx->powered = false;
+	ctx->powered = false;
 
 	return ret ?: err;
 }
@@ -189,7 +188,11 @@ power_off:
 	return ret;
 }
 
-/* The memory survives this, so the bootloader can tell why the modem crashed */
+/*
+ * The memory survives this, so the bootloader can tell why the modem crashed.
+ * PM_WRST_N goes low before CP_WRST_N is released and stays low until the next
+ * power cycle, as in the vendor's sequence.
+ */
 static int pwrseq_s5300_dump_reset(struct pwrseq_s5300_ctx *ctx)
 {
 	int ret;
@@ -252,7 +255,16 @@ static int pwrseq_s5300_pcie_enable(struct pwrseq_device *pwrseq)
 
 static int pwrseq_s5300_pcie_disable(struct pwrseq_device *pwrseq)
 {
-	return pwrseq_s5300_power_off(pwrseq_device_get_drvdata(pwrseq));
+	struct pwrseq_s5300_ctx *ctx = pwrseq_device_get_drvdata(pwrseq);
+
+	/*
+	 * With an error the core would take the modem for powered on and skip
+	 * the next power cycle, which is what gets it back to a known state.
+	 */
+	if (pwrseq_s5300_power_off(ctx))
+		dev_warn(ctx->rcdev.dev, "Failed to power off\n");
+
+	return 0;
 }
 
 static const struct pwrseq_unit_data pwrseq_s5300_pcie_unit_data = {
