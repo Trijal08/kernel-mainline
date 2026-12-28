@@ -280,9 +280,10 @@ void dw_pcie_msi_init(struct dw_pcie_rp *pp)
 
 	/* Initialize IRQ Status array */
 	for (ctrl = 0; ctrl < num_ctrls; ctrl++) {
-		dw_pcie_writel_dbi(pci, PCIE_MSI_INTR0_MASK +
-				    (ctrl * MSI_REG_CTRL_BLOCK_SIZE),
-				    pp->irq_mask[ctrl]);
+		scoped_guard(raw_spinlock_irqsave, &pp->lock)
+			dw_pcie_writel_dbi(pci, PCIE_MSI_INTR0_MASK +
+					   (ctrl * MSI_REG_CTRL_BLOCK_SIZE),
+					   pp->irq_mask[ctrl]);
 		dw_pcie_writel_dbi(pci, PCIE_MSI_INTR0_ENABLE +
 				    (ctrl * MSI_REG_CTRL_BLOCK_SIZE),
 				    ~0);
