@@ -67,7 +67,6 @@ struct gs301_dsim {
 	unsigned int hactive;		/* active width (from mode_set) */
 	unsigned int vactive;		/* active height (from mode_set) */
 	unsigned int vrefresh;		/* active refresh rate (from mode_set) */
-	bool link_owned;		/* this driver brought the DCPHY up */
 	const struct drm_dsc_config *dsc;	/* DSC config (from the panel) */
 };
 
@@ -665,22 +664,6 @@ static int gs301_dsim_cold_init(struct gs301_dsim *dsim)
 	return 0;
 }
 
-
-/*
- * Is the D-PHY PLL already locked?  That means the link is live: either the
- * bootloader left it streaming, or this is a re-entry on a link we brought up
- * ourselves.  Relocking the PLL and resetting the PHY underneath a live link
- * leaves the lanes unable to push a command packet, so every panel DCS times
- * out and the DDIC is never programmed for the stream -- a glitching or black
- * panel.  The full bring-up therefore has to be reserved for a link that is
- * actually down.
- */
-static bool gs301_dsim_pll_is_stable(struct gs301_dsim *dsim)
-{
-	return readl(dsim->phy_regs + DSIM_PHY_PLL_STAT0) &
-	       DSIM_PHY_PLL_STAT0_PLL_LOCK;
-}
-
 /* The time that a frame may start in goes by how often the panel asks. */
 static void gs301_dsim_set_te_window(struct gs301_dsim *dsim)
 {
@@ -697,45 +680,19 @@ static void gs301_dsim_set_te_window(struct gs301_dsim *dsim)
 
 static void gs301_dsim_configure(struct gs301_dsim *dsim)
 {
-	u32 stable_vfp, hs_ready;
+	u32 stable_vfp;
 	u32 hs_mbps = dsim->hs_clk_mbps;
 
 	if (!dsim->regs || !hs_mbps || !dsim->hactive)
 		return;
 
-	if (!dsim->link_owned)
-		dev_info(dsim->dev,
-			 "bootloader left RESOL 0x%08x THRESHOLD 0x%08x NUM_OF_TRANSFER 0x%08x\n",
-			 readl(dsim->regs + DSIM_RESOL),
-			 readl(dsim->regs + DSIM_THRESHOLD),
-			 readl(dsim->regs + DSIM_NUM_OF_TRANSFER));
-
 	/*
-	 * Reprogramming the link registers over a running link, and leaving the
-	 * PHY alone, is only right for a link this driver configured: a mode
-	 * change, or a resume that kept the PHY alive, where relocking the PLL
-	 * underneath it would leave the lanes unable to push a command packet.
-	 *
-	 * A locked PLL on its own does not mean that.  At cold boot the
-	 * bootloader hands the panel over still streaming, with the PHY set up
-	 * for its own configuration, and gs301_dsim_set_config() touches no PHY
-	 * or PLL register -- so taking that path would run the panel at whatever
-	 * rate the bootloader chose instead of the one the panel driver asked
-	 * for.  The DDIC then never recognises the stream, never raises TE, and
-	 * DECON's command-mode trigger never latches: a black panel with the
-	 * shadow update stuck pending.
-	 *
-	 * So bring the DCPHY up from scratch until we have done it once.
+	 * Start from a reset, whoever used the link before. The bootloader may
+	 * have run it at another rate, and one that stopped in the middle of a
+	 * frame takes no commands.
 	 */
-	if (dsim->link_owned && gs301_dsim_pll_is_stable(dsim)) {
-		dev_dbg(dsim->dev, "link up, reconfiguring over it\n");
-		gs301_dsim_set_config(dsim);
-	} else {
-		dev_dbg(dsim->dev, "link %s, bringing the DCPHY up\n",
-			dsim->link_owned ? "down" : "not ours yet");
-		gs301_dsim_cold_init(dsim);
-		dsim->link_owned = true;
-	}
+	if (gs301_dsim_cold_init(dsim))
+		dev_err(dsim->dev, "failed to bring up the link\n");
 
 	/*
 	 * Command-mode transfer TE timing (vendor dsim_reg_set_config subset).
@@ -759,12 +716,6 @@ static void gs301_dsim_configure(struct gs301_dsim *dsim)
 	 */
 	dsim_rmw(dsim, DSIM_CLK_CTRL, DSIM_CLK_CTRL_TX_REQUEST_HSCLK,
 		 DSIM_CLK_CTRL_TX_REQUEST_HSCLK);
-	/* vendor dsim_reg_set_hs_clock() waits for the clock lane here */
-	if (readl_poll_timeout(dsim->regs + DSIM_DPHY_STATUS, hs_ready,
-			       hs_ready & DSIM_DPHY_STATUS_TX_READY_HSCLK,
-			       10, 2000))
-		dev_warn(dsim->dev, "HS clock not ready (DPHY_STATUS 0x%08x)\n",
-			 hs_ready);
 	dsim_rmw(dsim, DSIM_INTMSK, 0,
 		 DSIM_INTMSK_SW_RST_RELEASE | DSIM_INTMSK_SFR_PL_FIFO_EMPTY |
 			 DSIM_INTMSK_SFR_PH_FIFO_EMPTY | DSIM_INTMSK_FRAME_DONE |
