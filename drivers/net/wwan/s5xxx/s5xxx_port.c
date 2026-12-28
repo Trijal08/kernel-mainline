@@ -10,7 +10,9 @@
 #include <linux/bitfield.h>
 #include <linux/device.h>
 #include <linux/err.h>
+#include <linux/jiffies.h>
 #include <linux/sizes.h>
+#include <linux/workqueue.h>
 #include <linux/wwan.h>
 
 #include "s5xxx.h"
@@ -19,6 +21,9 @@
 
 /* Messages to keep for a closed port */
 #define PORT_RX_BACKLOG		64
+
+/* How long the memory of a message can stay in use after it was read */
+#define PORT_RX_REAP_MS		MSEC_PER_SEC
 
 /* A full RAW ring takes some 4 MiB, as the memory of the buffers counts */
 #define PORT_RX_MAX_BYTES	SZ_16M
@@ -98,6 +103,8 @@ static int s5xxx_port_start(struct wwan_port *wwan)
 	guard(mutex)(&port->lock);
 	port->wwan = wwan;
 	port->opened = true;
+	schedule_delayed_work(&port->rx_work,
+			      msecs_to_jiffies(PORT_RX_REAP_MS));
 	if (port->conf->type == WWAN_PORT_RFS)
 		complete_all(&port->sm->opened);
 
@@ -110,6 +117,10 @@ static void s5xxx_port_stop(struct wwan_port *wwan)
 
 	guard(mutex)(&port->lock);
 	port->opened = false;
+
+	/* The WWAN core empties its queue after this */
+	mod_delayed_work(system_percpu_wq, &port->rx_work,
+			 msecs_to_jiffies(PORT_RX_REAP_MS));
 }
 
 static int s5xxx_port_tx(struct wwan_port *wwan, struct sk_buff *skb)
@@ -210,16 +221,46 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 	return msg;
 }
 
-/* The WWAN core frees a message once it is read, and then the clone is alone */
+/*
+ * The WWAN core frees a message once it is read, and then the clone is alone.
+ * With several readers this does not have to be the first one.
+ */
 static void s5xxx_port_rx_reap(struct s5xxx_port *port)
 {
 	struct sk_buff *skb;
+	struct sk_buff *tmp;
 
-	while ((skb = skb_peek(&port->rx_queued)) && !skb_cloned(skb)) {
+	lockdep_assert_held(&port->lock);
+
+	skb_queue_walk_safe(&port->rx_queued, skb, tmp) {
+		if (skb_cloned(skb))
+			continue;
+
 		__skb_unlink(skb, &port->rx_queued);
 		port->rx_bytes -= skb->truesize;
 		consume_skb(skb);
 	}
+}
+
+static void s5xxx_port_rx_work(struct work_struct *work)
+{
+	struct s5xxx_port *port = container_of(to_delayed_work(work),
+					       struct s5xxx_port, rx_work);
+
+	guard(mutex)(&port->lock);
+	s5xxx_port_rx_reap(port);
+
+	/* Nobody reads from a closed port */
+	if (port->opened && !skb_queue_empty(&port->rx_queued))
+		schedule_delayed_work(&port->rx_work,
+				      msecs_to_jiffies(PORT_RX_REAP_MS));
+}
+
+static bool s5xxx_port_rx_full(struct s5xxx_port *port, unsigned int size)
+{
+	return port->rx_bytes + size > PORT_RX_MAX_BYTES ||
+	       (!port->opened &&
+		skb_queue_len(&port->rx_queued) >= PORT_RX_BACKLOG);
 }
 
 static bool s5xxx_port_rx_queue(struct s5xxx_port *port, struct sk_buff *skb)
@@ -227,18 +268,16 @@ static bool s5xxx_port_rx_queue(struct s5xxx_port *port, struct sk_buff *skb)
 	struct sk_buff *clone;
 
 	guard(mutex)(&port->lock);
-	s5xxx_port_rx_reap(port);
 	if (!port->wwan)
 		return false;
 
-	if (!port->opened &&
-	    skb_queue_len(&port->rx_queued) >= PORT_RX_BACKLOG)
-		return false;
-
-	if (port->rx_bytes + skb->truesize > PORT_RX_MAX_BYTES) {
-		dev_warn_ratelimited(port->sm->dev,
-				     "Nobody reads channel %#x, dropped a message\n",
-				     port->conf->ch);
+	if (s5xxx_port_rx_full(port, skb->truesize))
+		s5xxx_port_rx_reap(port);
+	if (s5xxx_port_rx_full(port, skb->truesize)) {
+		if (port->opened)
+			dev_warn_ratelimited(port->sm->dev,
+					     "Channel %#x is full, dropped a message\n",
+					     port->conf->ch);
 		return false;
 	}
 
@@ -249,6 +288,9 @@ static bool s5xxx_port_rx_queue(struct s5xxx_port *port, struct sk_buff *skb)
 	__skb_queue_tail(&port->rx_queued, clone);
 	port->rx_bytes += clone->truesize;
 	wwan_port_rx(port->wwan, skb);
+	if (port->opened)
+		schedule_delayed_work(&port->rx_work,
+				      msecs_to_jiffies(PORT_RX_REAP_MS));
 
 	return true;
 }
@@ -305,6 +347,7 @@ void s5xxx_ports_unregister(struct s5xxx_modem *sm)
 
 		if (port->wwan)
 			wwan_remove_port(port->wwan);
+		cancel_delayed_work_sync(&port->rx_work);
 		port->wwan = NULL;
 		port->seq = 0;
 		__skb_queue_purge(&port->rx_queued);
@@ -327,6 +370,8 @@ void s5xxx_ports_init(struct s5xxx_modem *sm)
 	for (i = 0; i < S5XXX_NUM_PORTS; i++) {
 		mutex_init(&sm->ports[i].lock);
 		__skb_queue_head_init(&sm->ports[i].rx_queued);
+		INIT_DEFERRABLE_WORK(&sm->ports[i].rx_work,
+				     s5xxx_port_rx_work);
 		sm->ports[i].sm = sm;
 		sm->ports[i].conf = &s5xxx_port_confs[i];
 	}

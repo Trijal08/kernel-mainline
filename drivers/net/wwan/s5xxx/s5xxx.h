@@ -245,6 +245,7 @@ struct s5xxx_port_conf;
  * @opened:	whether user space has the port open
  * @rx_queued:	clones of the messages that user space may not have read
  * @rx_bytes:	memory used by them
+ * @rx_work:	frees the clones of the messages that were read
  * @rx_frags:	messages of which the last fragment is missing, by id
  * @rx_left:	fragments that were left after the last one, by id
  */
@@ -259,6 +260,7 @@ struct s5xxx_port {
 	bool opened;
 	struct sk_buff_head rx_queued;
 	unsigned int rx_bytes;
+	struct delayed_work rx_work;
 	struct sk_buff *rx_frags[S5XXX_FRAG_IDS];
 	u8 rx_left[S5XXX_FRAG_IDS];
 };
