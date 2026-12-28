@@ -3356,13 +3356,13 @@ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_HINT, 0x0020, quirk_hotplug_bridge);
 
 /*
  * Boot ROM has no class code and its BARs size as zero, but they work
- * when assigned. These are the sizes once the firmware runs.
+ * when assigned. BAR 0 has the doorbell, at 0x60000 in the modem 5300.
  */
 static void quirk_samsung_modem_bars(struct pci_dev *dev)
 {
 	/* BAR 0 has 64 bits, so there is no BAR 1 */
 	static const resource_size_t sizes[PCI_STD_NUM_BARS] = {
-		[0] = SZ_64K,
+		[0] = SZ_1M,
 		[2] = SZ_1M,
 		[3] = SZ_1M,
 		[4] = SZ_1M,
