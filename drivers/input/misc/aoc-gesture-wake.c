@@ -76,9 +76,8 @@
 #define AGW_PERIOD_NS		2500000
 
 struct agw_gesture {
-	const char *name;	/* sysfs attribute name */
+	const char *name;
 	const char *usf_name;	/* USF sensor name substring to match */
-	bool default_on;
 	bool twice;		/* reported when the sensor fires twice */
 };
 
@@ -89,38 +88,26 @@ struct agw_gesture {
  * Single Tap" on some firmware and "Touch Single Tap Sensor" on others, and
  * only "Single Tap" is common to both.
  *
- * Lift-to-wake defaults off. It fires from the accelerometer alone, so a bag or
- * a nudged desk can trigger it, and an unwanted wake costs battery silently.
- * Tap needs a deliberate touch on the panel, but a pocket can do that too.
- *
- * No sensor reports a double tap, so it is two events of the tap sensor. That
- * defaults on instead of the single tap. The first tap keeps the system awake
- * for as long as the second one may take, and is not reported.
- *
- * Long press defaults off for a different reason: it reports KEY_PROG1, which
- * nothing binds until somebody chooses to, so arming it would keep the AoC and
- * the proximity sensor that gates it busy for an event with no effect. A
- * deliberate hold on a dark panel is its own gesture rather than another way to
- * ask for the display back, so reporting it as KEY_WAKEUP would throw away what
- * the firmware is distinguishing for free; KEY_PROG1 says "programmable" and
- * carries no meaning of its own, which is the honest description of a key whose
- * purpose is for the user to decide.
+ * No sensor reports a double tap, so it is two events of the tap sensor.
  */
 static const struct agw_gesture agw_gestures[] = {
-	{ "single_tap", "Single Tap", false },
-	{ "double_tap", "Single Tap", true, true },
-	{ "long_press", "Long Press", false },
-	{ "lift_to_wake", "Lift to Wake", false },
+	{ "single_tap", "Single Tap" },
+	{ "double_tap", "Single Tap", true },
+	{ "long_press", "Long Press" },
+	{ "lift_to_wake", "Lift to Wake" },
 };
 
 #define AGW_NR_GESTURES ARRAY_SIZE(agw_gestures)
 
-/* The scancodes are the indices above, user space can map them to other keys */
+/*
+ * The scancodes are the indices above. A gesture without a key is off, and user
+ * space turns it on by mapping it to one.
+ */
 static const struct key_entry agw_keymap[] = {
-	{ KE_KEY, 0, { KEY_WAKEUP } },
+	{ KE_KEY, 0, { KEY_RESERVED } },
 	{ KE_KEY, 1, { KEY_WAKEUP } },
-	{ KE_KEY, 2, { KEY_PROG1 } },
-	{ KE_KEY, 3, { KEY_WAKEUP } },
+	{ KE_KEY, 2, { KEY_RESERVED } },
+	{ KE_KEY, 3, { KEY_RESERVED } },
 	{ KE_END }
 };
 
@@ -143,7 +130,6 @@ struct agw {
 	/* Arming state and everything it depends on. */
 	struct mutex lock;
 	bool panel_off;
-	bool enabled[AGW_NR_GESTURES];
 	u32 handle[AGW_NR_GESTURES];	/* 0 = sensor not present */
 	u32 client_id[AGW_NR_GESTURES];
 	u32 sampling_id[AGW_NR_GESTURES];	/* 0 = not sampling */
@@ -260,9 +246,15 @@ static void agw_set_sampling(struct agw *agw, int i, bool on)
 	}
 }
 
+static bool agw_has_key(struct agw *agw, int i)
+{
+	return sparse_keymap_entry_from_scancode(agw->input, i)->keycode !=
+	       KEY_RESERVED;
+}
+
 /*
- * Bring the streams in line with the arming state: a gesture samples when it is
- * enabled, the panel is off, and the device is allowed to wake the system.
+ * Bring the streams in line with the arming state: a gesture samples when it
+ * has a key, the panel is off, and the device is allowed to wake the system.
  * Caller holds @lock.
  */
 static void agw_sync(struct agw *agw)
@@ -271,7 +263,7 @@ static void agw_sync(struct agw *agw)
 	int i;
 
 	for (i = 0; i < AGW_NR_GESTURES; i++)
-		agw_set_sampling(agw, i, arm && agw->enabled[i]);
+		agw_set_sampling(agw, i, arm && agw_has_key(agw, i));
 }
 
 /* Replace the streams that have reported their gesture. */
@@ -287,142 +279,6 @@ static void agw_rearm_work(struct work_struct *work)
 	agw_sync(agw);
 	mutex_unlock(&agw->lock);
 }
-
-/* ---- sysfs ------------------------------------------------------------- */
-
-static int agw_attr_index(struct device_attribute *attr)
-{
-	int i;
-
-	for (i = 0; i < AGW_NR_GESTURES; i++)
-		if (!strcmp(attr->attr.name, agw_gestures[i].name))
-			return i;
-	return -EINVAL;
-}
-
-static ssize_t agw_gesture_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	struct agw *agw = dev_get_drvdata(dev);
-	int i = agw_attr_index(attr);
-
-	if (i < 0)
-		return i;
-	return sysfs_emit(buf, "%d\n", agw->enabled[i]);
-}
-
-static ssize_t agw_gesture_store(struct device *dev,
-				 struct device_attribute *attr,
-				 const char *buf, size_t count)
-{
-	struct agw *agw = dev_get_drvdata(dev);
-	int i = agw_attr_index(attr);
-	bool val;
-	int ret;
-
-	if (i < 0)
-		return i;
-	ret = kstrtobool(buf, &val);
-	if (ret)
-		return ret;
-
-	mutex_lock(&agw->lock);
-	agw->enabled[i] = val;
-	/* Take effect now, not at the next blank. */
-	agw_sync(agw);
-	mutex_unlock(&agw->lock);
-
-	return count;
-}
-
-static DEVICE_ATTR(single_tap, 0644, agw_gesture_show, agw_gesture_store);
-static DEVICE_ATTR(double_tap, 0644, agw_gesture_show, agw_gesture_store);
-static DEVICE_ATTR(long_press, 0644, agw_gesture_show, agw_gesture_store);
-static DEVICE_ATTR(lift_to_wake, 0644, agw_gesture_show, agw_gesture_store);
-
-static ssize_t gestures_show(struct device *dev, struct device_attribute *attr,
-			     char *buf)
-{
-	struct agw *agw = dev_get_drvdata(dev);
-	int i, len = 0;
-
-	/* Only the gestures this device actually found in the USF registry. */
-	for (i = 0; i < AGW_NR_GESTURES; i++)
-		if (agw->handle[i])
-			len += sysfs_emit_at(buf, len, "%s%s",
-					     len ? " " : "",
-					     agw_gestures[i].name);
-	return len + sysfs_emit_at(buf, len, "\n");
-}
-static DEVICE_ATTR_RO(gestures);
-
-static ssize_t armed_show(struct device *dev, struct device_attribute *attr,
-			  char *buf)
-{
-	struct agw *agw = dev_get_drvdata(dev);
-	bool armed = false;
-	int i;
-
-	mutex_lock(&agw->lock);
-	for (i = 0; i < AGW_NR_GESTURES; i++)
-		armed |= !!agw->sampling_id[i];
-	mutex_unlock(&agw->lock);
-
-	return sysfs_emit(buf, "%d\n", armed);
-}
-static DEVICE_ATTR_RO(armed);
-
-/*
- * The USF registry is uploaded by a userspace daemon, so "no sensors yet" is a
- * timing accident rather than a verdict -- this re-runs the search.
- */
-static ssize_t rescan_store(struct device *dev, struct device_attribute *attr,
-			    const char *buf, size_t count)
-{
-	struct agw *agw = dev_get_drvdata(dev);
-	bool val;
-	int ret;
-
-	ret = kstrtobool(buf, &val);
-	if (ret)
-		return ret;
-	if (val && !agw->ready) {
-		agw->retries = 0;
-		mod_delayed_work(system_wq, &agw->bootstrap_work, 0);
-	}
-	return count;
-}
-static DEVICE_ATTR_WO(rescan);
-
-static struct attribute *agw_attrs[] = {
-	&dev_attr_gestures.attr,
-	&dev_attr_rescan.attr,
-	&dev_attr_armed.attr,
-	&dev_attr_single_tap.attr,
-	&dev_attr_double_tap.attr,
-	&dev_attr_long_press.attr,
-	&dev_attr_lift_to_wake.attr,
-	NULL,
-};
-
-static umode_t agw_attr_visible(struct kobject *kobj, struct attribute *attr,
-				int n)
-{
-	struct agw *agw = dev_get_drvdata(kobj_to_dev(kobj));
-	int i;
-
-	/* Hide the switch for a gesture this firmware does not provide. */
-	for (i = 0; i < AGW_NR_GESTURES; i++)
-		if (!strcmp(attr->name, agw_gestures[i].name))
-			return agw->handle[i] ? attr->mode : 0;
-	return attr->mode;
-}
-
-static const struct attribute_group agw_group = {
-	.attrs = agw_attrs,
-	.is_visible = agw_attr_visible,
-};
-__ATTRIBUTE_GROUPS(agw);
 
 /* ---- panel following --------------------------------------------------- */
 
@@ -510,7 +366,7 @@ static void agw_retry(struct agw *agw, const char *why)
 		return;
 	}
 	dev_warn(agw->dev,
-		 "no gestures after %u retries: %s -- write 1 to rescan once the registry is loaded\n",
+		 "no gestures after %u retries: %s\n",
 		 agw->retries, why);
 }
 
@@ -570,14 +426,6 @@ static void agw_bootstrap_work(struct work_struct *work)
 		return;
 	}
 
-	/*
-	 * The attributes are visible only for gestures that resolved, so they
-	 * can only be published once the handles are known.
-	 */
-	ret = sysfs_update_groups(&agw->dev->kobj, agw_groups);
-	if (ret)
-		dev_warn(agw->dev, "sysfs update failed: %d\n", ret);
-
 	mutex_lock(&agw->lock);
 	agw->ready = true;
 	agw_sync(agw);
@@ -615,7 +463,7 @@ static int agw_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct agw *agw;
-	int i, ret;
+	int ret;
 
 	agw = devm_kzalloc(dev, sizeof(*agw), GFP_KERNEL);
 	if (!agw)
@@ -625,8 +473,6 @@ static int agw_probe(struct platform_device *pdev)
 	mutex_init(&agw->lock);
 	INIT_DELAYED_WORK(&agw->bootstrap_work, agw_bootstrap_work);
 	INIT_WORK(&agw->rearm_work, agw_rearm_work);
-	for (i = 0; i < AGW_NR_GESTURES; i++)
-		agw->enabled[i] = agw_gestures[i].default_on;
 	platform_set_drvdata(pdev, agw);
 
 	agw->aoc_dev = agw_get_aoc(dev);
@@ -705,7 +551,6 @@ static struct platform_driver agw_driver = {
 	.driver = {
 		.name = "aoc-gesture-wake",
 		.of_match_table = agw_of_match,
-		.dev_groups = agw_groups,
 	},
 	.probe = agw_probe,
 	.remove = agw_remove,
