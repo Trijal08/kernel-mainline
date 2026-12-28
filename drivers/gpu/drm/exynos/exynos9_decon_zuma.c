@@ -794,7 +794,11 @@ static int zuma_decon_enable(struct decon_context *ctx)
 	zuma_reg_direct_on_off(ctx, true);
 	zuma_reg_update_req_global(ctx);
 	zuma_reg_wait_run_status(ctx, 20 * 1000);
-	zuma_reg_set_trigger(ctx, &cfg->mode, DECON_TRIG_UNMASK);
+
+	/*
+	 * The trigger stays masked until the first flush. The panel is only
+	 * reset and set up after this, and must not get a frame meanwhile.
+	 */
 
 	zuma_reg_set_interrupts(ctx, true);
 
