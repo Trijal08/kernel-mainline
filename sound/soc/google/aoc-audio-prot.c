@@ -11,10 +11,12 @@
 #include <linux/cleanup.h>
 #include <linux/err.h>
 #include <linux/firmware.h>
+#include <linux/hwmon.h>
 #include <linux/of.h>
 #include <linux/overflow.h>
 #include <linux/slab.h>
 #include <linux/string.h>
+#include <linux/units.h>
 #include <sound/soc.h>
 
 #include "aoc-audio.h"
@@ -254,6 +256,61 @@ int aoc_prot_enable(struct aoc_audio *aud)
 	return ret;
 }
 
+static umode_t aoc_prot_hwmon_is_visible(const void *data,
+					 enum hwmon_sensor_types type,
+					 u32 attr, int channel)
+{
+	return 0444;
+}
+
+static int aoc_prot_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
+			       u32 attr, int channel, long *val)
+{
+	struct aoc_audio *aud = dev_get_drvdata(dev);
+	s32 temp;
+	int ret;
+
+	guard(mutex)(&aud->prot_lock);
+
+	if (!aud->prot_loaded)
+		return -ENODATA;
+
+	ret = aoc_audio_tuning_get(aud, AOC_COMPONENT_PROT,
+				   channel ? AOC_PROT_PARAM_TEMP_RIGHT :
+					     AOC_PROT_PARAM_TEMP_LEFT, &temp);
+	if (ret)
+		return ret;
+
+	*val = ((s64)temp * MILLIDEGREE_PER_DEGREE) >> AOC_PROT_FRACTION_BITS;
+	return 0;
+}
+
+static int aoc_prot_hwmon_read_string(struct device *dev,
+				      enum hwmon_sensor_types type, u32 attr,
+				      int channel, const char **str)
+{
+	*str = channel ? "Right voice coil" : "Left voice coil";
+	return 0;
+}
+
+static const struct hwmon_channel_info * const aoc_prot_hwmon_info[] = {
+	HWMON_CHANNEL_INFO(temp,
+			   HWMON_T_INPUT | HWMON_T_LABEL,
+			   HWMON_T_INPUT | HWMON_T_LABEL),
+	NULL
+};
+
+static const struct hwmon_ops aoc_prot_hwmon_ops = {
+	.is_visible = aoc_prot_hwmon_is_visible,
+	.read = aoc_prot_hwmon_read,
+	.read_string = aoc_prot_hwmon_read_string,
+};
+
+static const struct hwmon_chip_info aoc_prot_hwmon_chip_info = {
+	.ops = &aoc_prot_hwmon_ops,
+	.info = aoc_prot_hwmon_info,
+};
+
 /**
  * aoc_prot_init() - find out if the amplifiers need the protection of the AOC
  * @aud: the card.
@@ -265,6 +322,7 @@ int aoc_prot_enable(struct aoc_audio *aud)
 int aoc_prot_init(struct aoc_audio *aud, struct device *dev,
 		  struct device_node *np)
 {
+	struct device *hwmon;
 	int count;
 	int ret;
 
@@ -298,6 +356,15 @@ int aoc_prot_init(struct aoc_audio *aud, struct device *dev,
 		return -ENODEV;
 
 	aud->num_prot_fw = count;
+
+	if (IS_REACHABLE(CONFIG_HWMON)) {
+		hwmon = devm_hwmon_device_register_with_info(dev, "aoc_speaker",
+							     aud,
+							     &aoc_prot_hwmon_chip_info,
+							     NULL);
+		if (IS_ERR(hwmon))
+			return PTR_ERR(hwmon);
+	}
 
 	return 0;
 }

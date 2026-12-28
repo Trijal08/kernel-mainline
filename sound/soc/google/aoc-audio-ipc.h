@@ -190,6 +190,7 @@ struct cmd_audio_output_set_param {
 
 /* The other commands of the "audio_output_tuning" service */
 #define AOC_CMD_AUDIO_OUTPUT_SET_PARAM_BULK_ID		210
+#define AOC_CMD_AUDIO_OUTPUT_GET_PARAM_ID		211
 #define AOC_CMD_AUDIO_OUTPUT_SET_GET_PARAM_BULK_ID	213
 
 #define AOC_SPEAKER_SINK_BLOCK		\
@@ -206,11 +207,14 @@ struct cmd_audio_output_set_param {
 #define AOC_PROT_PARAM_LIBRARY_MODE	0x11
 #define AOC_PROT_PARAM_TUNING_LEFT	0x12
 #define AOC_PROT_PARAM_CALIBRATION	0x14
+#define AOC_PROT_PARAM_TEMP_LEFT	0x16
+#define AOC_PROT_PARAM_TEMP_RIGHT	0x18
 #define AOC_PROT_PARAM_CONFIG		0x19
 
 #define AOC_PROT_LIBRARY_MODE_SPEAKER	2
 #define AOC_PROT_CONFIG_OP_MODE		0x20010f0e
 #define AOC_PROT_OP_MODE_SPEAKER	3
+#define AOC_PROT_FRACTION_BITS		19
 
 /* The data of the bulk commands is in the ring of "audio_bulk_tx". */
 struct cmd_audio_output_set_param_bulk {
