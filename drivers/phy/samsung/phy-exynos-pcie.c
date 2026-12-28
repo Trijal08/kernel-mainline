@@ -55,6 +55,7 @@ struct exynos_pcie_phy {
 	struct regmap *fsysreg;
 	u32 pmu_offset;
 	u32 num_lanes;
+	bool failed;
 };
 
 static void exynos_pcie_phy_writel(void __iomem *base, u32 val, u32 offset)
@@ -252,11 +253,21 @@ static void zuma_phy_update_bits(void __iomem *reg, u32 mask, u32 val)
 	writel((readl(reg) & ~mask) | (val & mask), reg);
 }
 
-static int zuma_phy_wait(void __iomem *reg, u32 mask)
+/* The controller tries again, so only report the first failure */
+static int zuma_phy_wait(struct phy *phy, void __iomem *reg, u32 mask,
+			 const char *name)
 {
+	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
 	u32 val;
+	int ret;
 
-	return readl_poll_timeout(reg, val, val & mask, 10, 100000);
+	ret = readl_poll_timeout(reg, val, val & mask, 10, 100000);
+	if (ret && !ep->failed) {
+		dev_err(&phy->dev, "%s timed out\n", name);
+		ep->failed = true;
+	}
+
+	return ret;
 }
 
 static int zuma_pcie_phy_init(struct phy *phy)
@@ -273,6 +284,13 @@ static int zuma_pcie_phy_exit(struct phy *phy)
 
 	return regmap_clear_bits(ep->pmureg, ep->pmu_offset,
 				 ZUMA_PMU_PHY_ENABLE);
+}
+
+/* The controller's registers run from this clock too */
+static void zuma_phy_select_osc(struct exynos_pcie_phy *ep)
+{
+	zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_CLK,
+			     ZUMA_SOC_CLK_SW_MASK, 0);
 }
 
 /* Start clocks for the controller's reset sequence */
@@ -296,15 +314,13 @@ static int zuma_pcie_phy_reset(struct phy *phy)
 			     ZUMA_UDBG_PLL_RESET_OVERRIDE, 0);
 
 	if (ep->num_lanes > 1)
-		ret = zuma_phy_wait(udbg + ZUMA_UDBG_PLL_X2_STATUS,
-				    ZUMA_UDBG_PLL_X2_LOCKED);
+		ret = zuma_phy_wait(phy, udbg + ZUMA_UDBG_PLL_X2_STATUS,
+				    ZUMA_UDBG_PLL_X2_LOCKED, "external PLL");
 	else
-		ret = zuma_phy_wait(udbg + ZUMA_UDBG_PLL_X1_STATUS,
-				    ZUMA_UDBG_PLL_X1_LOCKED);
-	if (ret) {
-		dev_err(&phy->dev, "external PLL did not lock\n");
-		return ret;
-	}
+		ret = zuma_phy_wait(phy, udbg + ZUMA_UDBG_PLL_X1_STATUS,
+				    ZUMA_UDBG_PLL_X1_LOCKED, "external PLL");
+	if (ret)
+		goto err_clocks;
 
 	zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_REFCLK,
 			     ZUMA_SOC_REFCLK_TCXO |
@@ -314,6 +330,19 @@ static int zuma_pcie_phy_reset(struct phy *phy)
 			     ZUMA_SOC_REFCLK_ENABLE);
 
 	return 0;
+
+err_clocks:
+	if (ep->num_lanes > 1)
+		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_X2,
+				     ZUMA_UDBG_PLL_X2_DISABLE,
+				     ZUMA_UDBG_PLL_X2_DISABLE);
+	else
+		zuma_phy_update_bits(udbg + ZUMA_UDBG_PLL_X1,
+				     ZUMA_UDBG_PLL_X1_ENABLE, 0);
+	writel(0, ep->base + ZUMA_PHY_INPUT_CLK);
+	zuma_phy_select_osc(ep);
+
+	return ret;
 }
 
 static int zuma_pcie_phy_power_on(struct phy *phy)
@@ -346,23 +375,38 @@ static int zuma_pcie_phy_power_on(struct phy *phy)
 
 static int zuma_pcie_phy_calibrate(struct phy *phy)
 {
+	static const char * const oc_names[] = {
+		"offset calibration of lane 0",
+		"offset calibration of lane 1",
+	};
+	static const char * const cdr_names[] = {
+		"clock recovery of lane 0",
+		"clock recovery of lane 1",
+	};
 	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
 	void __iomem *base = ep->base;
 	u32 lane;
 	int ret;
 
-	ret = zuma_phy_wait(base + ZUMA_PHY_PLL, ZUMA_PHY_PLL_LOCKED);
-	for (lane = 0; !ret && lane < ep->num_lanes; lane++) {
-		ret = zuma_phy_wait(base + ZUMA_PHY_CDR, ZUMA_PHY_CDR_LOCKED);
-		if (!ret)
-			ret = zuma_phy_wait(base + ZUMA_PHY_OC,
-					    ZUMA_PHY_OC_DONE);
+	ret = zuma_phy_wait(phy, base + ZUMA_PHY_PLL, ZUMA_PHY_PLL_LOCKED,
+			    "PLL");
+	if (ret)
+		goto out;
+
+	for (lane = 0; lane < ep->num_lanes; lane++) {
+		ret = zuma_phy_wait(phy, base + ZUMA_PHY_CDR,
+				    ZUMA_PHY_CDR_LOCKED, cdr_names[lane]);
+		if (ret)
+			goto out;
+
+		ret = zuma_phy_wait(phy, base + ZUMA_PHY_OC, ZUMA_PHY_OC_DONE,
+				    oc_names[lane]);
+		if (ret)
+			goto out;
+
 		base += ZUMA_PHY_LANE_SIZE;
 	}
-	if (ret) {
-		dev_err(&phy->dev, "calibration did not finish\n");
-		return ret;
-	}
+	ep->failed = false;
 
 	/* Endpoint may use reference clock while link is off */
 	if (ep->num_lanes > 1) {
@@ -372,18 +416,16 @@ static int zuma_pcie_phy_calibrate(struct phy *phy)
 				     ZUMA_UDBG_POWER_GATING_STATE, 0);
 	}
 
+out:
 	writel(0, ep->base + ZUMA_PHY_INPUT_CLK);
 
-	return 0;
+	return ret;
 }
 
 /* PHY clock stops without link; run it from the oscillator */
 static int zuma_pcie_phy_power_off(struct phy *phy)
 {
-	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
-
-	zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_CLK,
-			     ZUMA_SOC_CLK_SW_MASK, 0);
+	zuma_phy_select_osc(phy_get_drvdata(phy));
 
 	return 0;
 }
@@ -459,15 +501,16 @@ static int exynos_pcie_phy_probe(struct platform_device *pdev)
 		if (IS_ERR(exynos_phy->udbg_base))
 			return PTR_ERR(exynos_phy->udbg_base);
 
-		if (of_property_read_u32(dev->of_node, "samsung,pmu-offset",
-					 &exynos_phy->pmu_offset))
-			return dev_err_probe(dev, -EINVAL,
-					     "missing samsung,pmu-offset\n");
+		ret = of_property_read_u32(dev->of_node, "samsung,pmu-offset",
+					   &exynos_phy->pmu_offset);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "failed to read samsung,pmu-offset\n");
 
 		ret = devm_clk_bulk_get_all_enabled(dev, &clks);
 		if (ret < 0)
 			return dev_err_probe(dev, ret,
-					     "failed to get clocks\n");
+					     "failed to get or enable clocks\n");
 
 		exynos_phy->num_lanes = 1;
 		of_property_read_u32(dev->of_node, "num-lanes",
