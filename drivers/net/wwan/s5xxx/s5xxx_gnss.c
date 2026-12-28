@@ -35,9 +35,11 @@
 
 /*
  * A reply is the low byte of the command, the number of bytes that follow, a
- * status and data
+ * status and data. The data of GNSS_CMD_INIT is the number of boots.
  */
-#define GNSS_REPLY_MIN_SIZE	3
+#define GNSS_REPLY_HDR_SIZE	2
+#define GNSS_REPLY_MIN_SIZE	(GNSS_REPLY_HDR_SIZE + 1)
+#define GNSS_REPLY_INIT_SIZE	(GNSS_REPLY_HDR_SIZE + 2)
 
 /* First argument of GNSS_CMD_CONTROL, the second is 0 if there is no name */
 #define GNSS_CONTROL_START	0x00020020
@@ -69,6 +71,8 @@ static void s5xxx_gnss_accept(struct s5xxx_modem *sm, int error)
 /* Without @skb, there was no memory for the reply */
 void s5xxx_gnss_rx(struct s5xxx_modem *sm, const struct sk_buff *skb)
 {
+	unsigned int len;
+
 	guard(spinlock)(&sm->gnss_rx_lock);
 
 	if (!sm->gnss_waiting) {
@@ -97,8 +101,21 @@ void s5xxx_gnss_rx(struct s5xxx_modem *sm, const struct sk_buff *skb)
 	if (sm->gnss_cmd != (GNSS_CMD_INIT & 0xff))
 		sm->gnss_late = 0;
 
+	len = GNSS_REPLY_HDR_SIZE + skb->data[1];
+	if (len < GNSS_REPLY_MIN_SIZE || len > skb->len) {
+		s5xxx_gnss_accept(sm, -EPROTO);
+		return;
+	}
 	sm->gnss_status = skb->data[2];
-	sm->gnss_boots = skb->len > 3 ? skb->data[3] : U8_MAX;
+
+	if (sm->gnss_cmd == (GNSS_CMD_INIT & 0xff) && !sm->gnss_status) {
+		if (len < GNSS_REPLY_INIT_SIZE) {
+			s5xxx_gnss_accept(sm, -EPROTO);
+			return;
+		}
+		sm->gnss_boots = skb->data[3];
+	}
+
 	s5xxx_gnss_accept(sm, 0);
 }
 
