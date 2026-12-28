@@ -28,10 +28,8 @@ static int slot_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 						struct slot_pwrctrl, pwrctrl);
 	int ret;
 
-	if (slot->pwrseq) {
-		pwrseq_enable(slot->pwrseq);
-		return 0;
-	}
+	if (slot->pwrseq)
+		return pwrseq_enable(slot->pwrseq);
 
 	ret = regulator_bulk_enable(slot->num_supplies, slot->supplies);
 	if (ret < 0) {
@@ -47,10 +45,8 @@ static int slot_pwrctrl_power_off(struct pci_pwrctrl *pwrctrl)
 	struct slot_pwrctrl *slot = container_of(pwrctrl,
 						struct slot_pwrctrl, pwrctrl);
 
-	if (slot->pwrseq) {
-		pwrseq_disable(slot->pwrseq);
-		return 0;
-	}
+	if (slot->pwrseq)
+		return pwrseq_disable(slot->pwrseq);
 
 	regulator_bulk_disable(slot->num_supplies, slot->supplies);
 	clk_disable_unprepare(slot->clk);

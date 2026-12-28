@@ -3307,20 +3307,29 @@ static void quirk_hotplug_bridge(struct pci_dev *dev)
 }
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_HINT, 0x0020, quirk_hotplug_bridge);
 
+/* The root ports of Exynos and Google Tensor SoCs have the same ID */
+#define PCI_DEVICE_ID_SAMSUNG_EXYNOS		0xa5a5
+
 /*
- * The boot ROM of the Samsung Exynos Modem 5300 and 5400 has no class code, and
- * its BARs read back as zero when they are sized. The BARs work when they are
- * assigned nevertheless. BAR 0 has the doorbell, which is at 0x60000 in the 5300.
+ * The boot ROM has no class code, and it can report BARs without a size that
+ * work when assigned. BAR 0 needs the doorbell, at 0x60000 in the modem 5300.
+ * Keep it smaller than the others, as they are assigned first by size and the
+ * audio DSP expects BAR 2 at the start of the window.
  */
 static void quirk_samsung_modem_bars(struct pci_dev *dev)
 {
+	/* BAR 0 has 64 bits, so there is no BAR 1 */
 	static const resource_size_t sizes[PCI_STD_NUM_BARS] = {
-		SZ_1M, 0, SZ_1M, SZ_1M, SZ_1M, SZ_1M,
+		[0] = SZ_512K,
+		[2] = SZ_1M,
+		[3] = SZ_1M,
+		[4] = SZ_1M,
+		[5] = SZ_1M,
 	};
 	struct resource *res;
+	bool fallback = false;
 	int i;
 
-	/* Root ports of Samsung SoCs have the same ID */
 	if (pci_pcie_type(dev) != PCI_EXP_TYPE_ENDPOINT ||
 	    dev->class >> 8 != PCI_CLASS_NOT_DEFINED)
 		return;
@@ -3335,14 +3344,18 @@ static void quirk_samsung_modem_bars(struct pci_dev *dev)
 
 		res->flags = IORESOURCE_MEM | IORESOURCE_SIZEALIGN |
 			     IORESOURCE_UNSET;
-		if (!i)
-			res->flags |= IORESOURCE_MEM_64;
+		if (i == 0)
+			res->flags |= IORESOURCE_MEM_64 |
+				      PCI_BASE_ADDRESS_MEM_TYPE_64;
 		resource_set_range(res, 0, sizes[i]);
+		fallback = true;
 	}
 
-	pci_info(dev, "boot ROM does not size its BARs, using fixed sizes\n");
+	if (fallback)
+		pci_info(dev, "BARs without a size, using fixed sizes\n");
 }
-DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SAMSUNG, 0xa5a5, quirk_samsung_modem_bars);
+DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_SAMSUNG, PCI_DEVICE_ID_SAMSUNG_EXYNOS,
+			 quirk_samsung_modem_bars);
 
 /*
  * This is a quirk for the Ricoh MMC controller found as a part of some
