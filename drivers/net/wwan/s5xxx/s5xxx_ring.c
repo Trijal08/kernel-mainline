@@ -93,8 +93,8 @@ static u32 s5xxx_ring_read_ptr(struct s5xxx_ring *ring, u32 ptr)
 
 static void s5xxx_ring_write_ptr(struct s5xxx_ring *ring, u32 ptr, u32 val)
 {
-	/* The other side must see the data before the pointer */
-	wmb();
+	/* Finish the reads and writes of the data before passing it on */
+	mb();
 	writel(val, ring->sm->ipc + ring->conf->ptrs + ptr);
 }
 

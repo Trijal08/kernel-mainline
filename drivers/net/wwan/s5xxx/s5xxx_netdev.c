@@ -284,8 +284,8 @@ static int s5xxx_dl_poll_queue(struct s5xxx_modem *sm, struct napi_struct *napi,
 	if (done) {
 		sm->dl_pos[q] = pos;
 
-		/* The modem must see the descriptors before the pointer */
-		wmb();
+		/* Finish the reads of the packets before giving them back */
+		mb();
 		writel((pos + DL_NUM_DESC - 1) % DL_NUM_DESC,
 		       queue + QUEUE_FORE);
 	}
