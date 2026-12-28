@@ -110,9 +110,6 @@ static void s5xxx_handle_phone_start(struct s5xxx_modem *sm)
 		s5xxx_send_msg(sm, S5XXX_MSG_VALID | S5XXX_MSG_CMD |
 			       S5XXX_CMD_INIT_END);
 	} else if (READ_ONCE(sm->state) == S5XXX_STATE_BOOT) {
-		s5xxx_net_start(sm);
-		s5xxx_rings_reset(sm, S5XXX_IPC_MAGIC_RUN);
-		WRITE_ONCE(sm->state, S5XXX_STATE_READY);
 		complete(&sm->started);
 	}
 }
@@ -151,6 +148,7 @@ static void s5xxx_stop_boot(struct s5xxx_modem *sm)
 /* Boot the modem, but do not let it run yet */
 static int s5xxx_start_boot(struct s5xxx_modem *sm)
 {
+	int irq = pci_irq_vector(sm->pdev, 0);
 	int ret;
 
 	WRITE_ONCE(sm->state, S5XXX_STATE_BOOT);
@@ -165,13 +163,22 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 
 	/* The handler can run on another CPU at once */
 	wmb();
-	enable_irq(pci_irq_vector(sm->pdev, 0));
+	enable_irq(irq);
 
 	ret = s5xxx_boot(sm);
-	if (ret)
+	if (ret) {
 		s5xxx_stop_boot(sm);
+		return ret;
+	}
 
-	return ret;
+	/* The handler must not see the new rings in the old state */
+	disable_irq(irq);
+	s5xxx_net_start(sm);
+	s5xxx_rings_reset(sm, S5XXX_IPC_MAGIC_RUN);
+	WRITE_ONCE(sm->state, S5XXX_STATE_READY);
+	enable_irq(irq);
+
+	return 0;
 }
 
 static int s5xxx_online(struct s5xxx_modem *sm)
