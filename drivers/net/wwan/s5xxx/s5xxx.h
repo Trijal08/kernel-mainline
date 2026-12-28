@@ -15,6 +15,7 @@
 #include <linux/completion.h>
 #include <linux/mutex.h>
 #include <linux/netdevice.h>
+#include <linux/reset-controller.h>
 #include <linux/sizes.h>
 #include <linux/skbuff.h>
 #include <linux/spinlock.h>
@@ -66,6 +67,8 @@ struct wwan_port;
 #define S5XXX_IPC_HANDOVER_SIZE		161U
 #define S5XXX_IPC_BOOT_IMAGE		0x10000
 #define S5XXX_IPC_SRINFO		0x400000
+#define S5XXX_IPC_GNSS			0x800000
+#define S5XXX_IPC_GNSS_SIZE		0x400000
 
 /* Commands, with S5XXX_MSG_VALID and S5XXX_MSG_CMD */
 #define S5XXX_CMD_INIT_START		0x01	/* from the modem */
@@ -101,6 +104,7 @@ struct wwan_port;
 #define S5XXX_CH_OEM_TEST		0x89
 #define S5XXX_CH_PDP0			0xb5
 #define S5XXX_CH_GNSS			0xef
+#define S5XXX_CH_GNSS_BOOT		0xf0
 #define S5XXX_CH_BOOT			0xf1
 #define S5XXX_CH_SIT0			0xf5
 
@@ -164,6 +168,8 @@ enum s5xxx_file {
 	S5XXX_FILE_NV_NORMAL,
 	S5XXX_FILE_NV_PROTECTED,
 	S5XXX_FILE_REPLAY,
+	S5XXX_FILE_GNSS,
+	S5XXX_FILE_GNSS_CONFIG,
 	S5XXX_FILE_RF_CONFIG,
 	S5XXX_NUM_FILES
 };
@@ -343,6 +349,26 @@ struct s5xxx_link;
  * @ul_pos:		next descriptor to fill
  * @ul_active:		the modem takes packets
  * @ul_end_bit:		the modem wants the last descriptor to be marked
+ * @gnss_lock:		serializes booting the GNSS receiver
+ * @gnss_rcdev:		resets, and thereby boots, the GNSS receiver
+ * @gnss_seq:		sequence number of the last command, not in the reply
+ * @gnss_booted:	the last boot of the receiver succeeded, cleared when
+ *			its reset is asserted or the modem is stopped
+ * @gnss_pending:	a command timed out, so wait for its reply first
+ * @gnss_late:		commands without a reply, since the last one that shows
+ *			that the replies match the commands
+ * @gnss_restart:	restart the receiver after modem recovery
+ * @gnss_tries:		failed attempts to do that since the modem booted
+ * @gnss_work:		restarts the receiver
+ * @gnss_reply:		reply received, or the modem crashed
+ * @gnss_rx_lock:	protects @gnss_waiting, @gnss_late and the reply
+ * @gnss_waiting:	a reply to @gnss_cmd is accepted, also while the command
+ *			waits for the ring
+ * @gnss_error:		-ENOMEM if the reply was lost, -EPROTO if it is not
+ *			valid, or 0
+ * @gnss_cmd:		low byte of the last command, which the reply repeats
+ * @gnss_status:	status in that reply
+ * @gnss_boots:		number of earlier boots of the receiver in that reply
  */
 struct s5xxx_modem {
 	struct device *dev;
@@ -411,6 +437,25 @@ struct s5xxx_modem {
 	u32 ul_pos;
 	bool ul_active;
 	bool ul_end_bit;
+
+	/* Serializes booting the receiver */
+	struct mutex gnss_lock;
+	struct reset_controller_dev gnss_rcdev;
+	u8 gnss_seq;
+	bool gnss_booted;
+	bool gnss_pending;
+	unsigned int gnss_late;
+	bool gnss_restart;
+	unsigned int gnss_tries;
+	struct delayed_work gnss_work;
+	struct completion gnss_reply;
+	/* Protects the reply and what it is compared with */
+	spinlock_t gnss_rx_lock;
+	bool gnss_waiting;
+	int gnss_error;
+	u8 gnss_cmd;
+	u8 gnss_status;
+	u8 gnss_boots;
 };
 
 static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
@@ -491,5 +536,11 @@ int s5xxx_net_register(struct s5xxx_modem *sm);
 void s5xxx_net_unregister(struct s5xxx_modem *sm);
 int s5xxx_net_init(struct s5xxx_modem *sm);
 void s5xxx_net_exit(struct s5xxx_modem *sm);
+
+/* s5xxx_gnss.c */
+int s5xxx_gnss_init(struct s5xxx_modem *sm);
+void s5xxx_gnss_restart(struct s5xxx_modem *sm);
+void s5xxx_gnss_stop(struct s5xxx_modem *sm);
+void s5xxx_gnss_rx(struct s5xxx_modem *sm, const struct sk_buff *skb);
 
 #endif /* __S5XXX_H__ */

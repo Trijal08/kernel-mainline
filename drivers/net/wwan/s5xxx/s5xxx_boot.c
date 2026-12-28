@@ -89,6 +89,8 @@ static const char * const s5300_files[S5XXX_NUM_FILES] = {
 	[S5XXX_FILE_NV_NORMAL] = "samsung/s5300/efs/nv_normal.bin",
 	[S5XXX_FILE_NV_PROTECTED] = "samsung/s5300/efs/nv_protected.bin",
 	[S5XXX_FILE_REPLAY] = "samsung/s5300/replay_region.bin",
+	[S5XXX_FILE_GNSS] = "samsung/s5300/kepler.bin",
+	[S5XXX_FILE_GNSS_CONFIG] = "samsung/s5300/kepler_config.bin",
 };
 
 static const struct s5xxx_section s5300_sections[] = {
@@ -114,6 +116,8 @@ static const char * const s5400_files[S5XXX_NUM_FILES] = {
 	[S5XXX_FILE_NV_NORMAL] = "samsung/s5400/efs/nv_normal.bin",
 	[S5XXX_FILE_NV_PROTECTED] = "samsung/s5400/efs/nv_protected.bin",
 	[S5XXX_FILE_REPLAY] = "samsung/s5400/replay_region.bin",
+	[S5XXX_FILE_GNSS] = "samsung/s5400/kepler.bin",
+	[S5XXX_FILE_GNSS_CONFIG] = "samsung/s5400/kepler_config.bin",
 	[S5XXX_FILE_RF_CONFIG] = "samsung/s5400/rf_cfg.bin",
 };
 
@@ -139,7 +143,8 @@ const struct s5xxx_variant s5400_variant = {
 
 /*
  * The main image is large, so the callers read it and the settings in parts.
- * The firmware loader does not cache any of these for a system sleep.
+ * The GNSS image is read at once. The firmware loader does not cache any of
+ * these for a system sleep.
  */
 int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 		    size_t size, size_t offset)
@@ -148,8 +153,11 @@ int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 	const struct firmware *fw;
 	int ret;
 
-	ret = request_partial_firmware_into_buf(&fw, name, sm->dev, buf, size,
-						offset);
+	if (file == S5XXX_FILE_GNSS)
+		ret = request_firmware_into_buf(&fw, name, sm->dev, buf, size);
+	else
+		ret = request_partial_firmware_into_buf(&fw, name, sm->dev, buf,
+							size, offset);
 	if (ret) {
 		dev_err(sm->dev, "Cannot read %s at %zu: %d\n", name, offset,
 			ret);

@@ -53,6 +53,9 @@ static enum s5xxx_state s5xxx_set_crashed(struct s5xxx_modem *sm)
 
 static void s5xxx_boot_again(struct s5xxx_modem *sm, enum s5xxx_state state)
 {
+	/* No reply will come any more */
+	complete(&sm->gnss_reply);
+
 	/* The boot work still runs before the modem is online, so wake it */
 	if (state == S5XXX_STATE_READY)
 		complete_all(&sm->opened);
@@ -284,6 +287,7 @@ static int s5xxx_online(struct s5xxx_modem *sm)
 /* Undo s5xxx_online() and s5xxx_start_boot(), after a change of the state */
 static void s5xxx_stop(struct s5xxx_modem *sm)
 {
+	s5xxx_gnss_stop(sm);
 	s5xxx_pm_stop(sm);
 	s5xxx_stop_boot(sm);
 	s5xxx_net_unregister(sm);
@@ -375,7 +379,10 @@ static void s5xxx_boot_work(struct work_struct *work)
 	if (ret) {
 		dev_err(sm->dev, "Failed to boot the modem: %d\n", ret);
 		s5xxx_retry_boot(sm);
+		return;
 	}
+
+	s5xxx_gnss_restart(sm);
 }
 
 static void __iomem *s5xxx_map_memory(struct s5xxx_modem *sm, const char *name,
@@ -404,7 +411,7 @@ static int s5xxx_map_memories(struct s5xxx_modem *sm)
 	if (IS_ERR(sm->ipc))
 		return dev_err_probe(dev, PTR_ERR(sm->ipc),
 				     "Failed to map memory for messages\n");
-	if (resource_size(&res) < S5XXX_IPC_SRINFO)
+	if (resource_size(&res) < S5XXX_IPC_GNSS + S5XXX_IPC_GNSS_SIZE)
 		return dev_err_probe(dev, -EINVAL,
 				     "Memory for messages is too small\n");
 	sm->ipc_phys = res.start;
@@ -557,6 +564,11 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	s5xxx_rings_init(sm);
 	s5xxx_ports_init(sm);
 	pci_set_drvdata(pdev, sm);
+
+	ret = s5xxx_gnss_init(sm);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "Failed to register the reset\n");
 
 	ret = s5xxx_get_resources(sm);
 	if (ret)
