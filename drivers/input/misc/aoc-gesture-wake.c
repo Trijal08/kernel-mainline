@@ -51,6 +51,7 @@
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/pm_wakeup.h>
+#include <linux/property.h>
 #include <linux/workqueue.h>
 
 #include <drm/drm_panel.h>
@@ -496,9 +497,11 @@ static int agw_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = devm_device_init_wakeup(dev);
-	if (ret)
-		return ret;
+	if (device_property_read_bool(dev, "wakeup-source")) {
+		ret = devm_device_init_wakeup(dev);
+		if (ret)
+			return ret;
+	}
 
 	/*
 	 * Follow the panel: gestures are armed while it is off. Without a panel
