@@ -90,15 +90,6 @@
 					<&cp_pktproc_rmem_reserved>;
 			memory-region-names = "ipc", "msi", "pktproc";
 
-			firmware-name = "google/s5400/modem/images/default/modem.bin",
-					"google/s5400/handover.bin",
-					"google/s5400/efs/nv_normal.bin",
-					"google/s5400/efs/nv_protected.bin",
-					"google/s5400/replay_region.bin",
-					"google/s5400/kepler.bin",
-					"google/s5400/kepler_config.bin",
-					"google/s5400/rf_cfg.bin";
-
 			pinctrl-0 = <&modem_wakeup_in &modem_active_in
 				     &modem_wakeup_out>;
 			pinctrl-names = "default";
