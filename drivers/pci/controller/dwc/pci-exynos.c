@@ -92,6 +92,7 @@
  * DBI registers; AUX_CLK_FREQ takes the aux clock in MHz.  The value is
  * copied from the vendor driver, the clock was not measured.
  */
+#define ZUMA_PCIE_DBI2_OFFSET		0x100000
 #define ZUMA_PCIE_AUX_CLK_FREQ		0xb40
 #define   ZUMA_PCIE_AUX_CLK_FREQ_MHZ	26
 
@@ -546,6 +547,10 @@ static int zuma_pcie_start_link(struct dw_pcie *pci)
 	dw_pcie_writel_dbi(pci, ZUMA_PCIE_AUX_CLK_FREQ,
 			   ZUMA_PCIE_AUX_CLK_FREQ_MHZ);
 
+	/* The BARs of the root port have no function */
+	dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_0, 0);
+	dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_1, 0);
+
 	if (pci->l1ss_support) {
 		l1ss = dw_pcie_find_ext_capability(pci, PCI_EXT_CAP_ID_L1SS);
 		if (l1ss) {
@@ -918,6 +923,7 @@ static int zuma_pcie_host_init(struct dw_pcie_rp *pp)
 
 	pp->bridge->ops = &zuma_pci_ops;
 	pp->bridge->reset_root_port = zuma_pcie_reset_root_port;
+	pci->dbi_base2 = pci->dbi_base + ZUMA_PCIE_DBI2_OFFSET;
 
 	pci->l1ss_support = of_property_read_bool(pci->dev->of_node,
 						  "supports-clkreq");
