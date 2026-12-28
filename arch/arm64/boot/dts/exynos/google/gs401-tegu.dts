@@ -44,6 +44,7 @@
 		compatible = "google,aoc-gesture-wake";
 		google,aoc = <&aoc>;
 		panel = <&panel0>;
+		wakeup-source;
 	};
 
 	disp_vddd: regulator-disp-vddd {
