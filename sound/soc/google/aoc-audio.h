@@ -75,6 +75,8 @@ int aoc_audio_set_param(struct aoc_audio *aud, u8 block, u8 component, u32 key,
 int aoc_audio_set_param_checked(struct aoc_audio *aud, u8 block, u8 component,
 				u32 key, u32 val);
 int aoc_audio_tuning_set(struct aoc_audio *aud, u8 component, u32 key, u32 val);
+int aoc_audio_tuning_get(struct aoc_audio *aud, u8 component, u32 key,
+			 s32 *val);
 int aoc_audio_tuning_bulk(struct aoc_audio *aud, u8 component,
 			  const void *data, size_t len);
 int aoc_audio_tuning_bulk_get(struct aoc_audio *aud, u8 component,
