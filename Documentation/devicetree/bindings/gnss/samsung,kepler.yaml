@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/gnss/samsung,kepler.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung KEPLER GNSS receiver
+
+maintainers:
+  - Luka Gejak <luka.gejak@linux.dev>
+  - Trijal Saha <trijalsaha2012@gmail.com>
+
+description:
+  This GNSS receiver is in the package of the Samsung Exynos Modem 5400, and
+  some boards have it with a Modem 5300. The host uses it over SPI, with one
+  GPIO in each direction for a handshake. The modem loads its firmware. The bus
+  has one data line for each direction. The receiver can send data during a
+  write, so the SPI controller also has to use both of them at the same time.
+
+allOf:
+  - $ref: gnss-common.yaml#
+  - $ref: /schemas/spi/spi-peripheral-props.yaml#
+
+properties:
+  compatible:
+    const: samsung,kepler
+
+  reg:
+    maxItems: 1
+
+  gnss2ap-gpios:
+    maxItems: 1
+    description:
+      Output of the receiver, which is high while it has data for the host or
+      is ready for data from it. This is also the interrupt, for which it
+      has to support a level trigger, and reads in atomic context.
+
+  ap2gnss-gpios:
+    maxItems: 1
+    description:
+      Input of the receiver, which is high while the host is ready. The host
+      has to be able to set it in atomic context.
+
+  resets:
+    maxItems: 1
+    description:
+      Reset by the modem, which loads the firmware of the receiver with it.
+
+  core-supply:
+    description:
+      Supply of the digital part of the receiver, which is turned on first.
+
+  rf-supply:
+    description: Supply of the RF part of the receiver.
+
+  aux-supply:
+    description: Supply of the remaining parts of the receiver.
+
+  spi-rx-bus-width:
+    items:
+      - const: 1
+
+  spi-tx-bus-width:
+    items:
+      - const: 1
+
+required:
+  - compatible
+  - reg
+  - gnss2ap-gpios
+  - ap2gnss-gpios
+  - resets
+  - core-supply
+  - rf-supply
+  - aux-supply
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    spi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        gnss@0 {
+            compatible = "samsung,kepler";
+            reg = <0>;
+            spi-max-frequency = <3125000>;
+            gnss2ap-gpios = <&gpa5 4 GPIO_ACTIVE_HIGH>;
+            ap2gnss-gpios = <&gpp2 3 GPIO_ACTIVE_HIGH>;
+            core-supply = <&ldo9>;
+            rf-supply = <&ldo10>;
+            aux-supply = <&ldo11>;
+            resets = <&modem>;
+        };
+    };
