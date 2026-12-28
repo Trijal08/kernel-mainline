@@ -131,6 +131,15 @@ crashes some seconds after it got an AT command on ``wwan0wfc1``.
 The modem asks for its configuration once. The driver waits up to two
 seconds for an application to open ``wwan0rfs0`` before continuing boot.
 
+Network interfaces
+==================
+
+There can be up to 31 interfaces carrying raw IP packets. The link ID
+is the PDP context number minus one. The WWAN core tries to create
+link 0 by default. Use ip to add a link for the second context::
+
+  ip link add dev wwan0.1 parentdev wwan0 type wwan linkid 1
+
 Message tracing
 ===============
 
