@@ -207,18 +207,21 @@ int s5xxx_ring_send(struct s5xxx_ring *ring, u8 ch, u8 *seq, u16 cfg,
 	return ret;
 }
 
-/* The bootloader answers each frame with @reply, or with an error */
+/* The bootloader answers each frame with one frame, @reply or an error */
 int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 			 u32 len, u32 reply, bool doorbell)
 {
 	u32 tail = s5xxx_ring_read_ptr(ring, RX_HEAD);
 	struct s5xxx_frame_hdr hdr;
+	u32 size = ring->conf->rx_size;
+	u32 frame_len;
 	__le32 val;
+	u32 avail;
 	u32 head;
 	u32 pos;
 	int ret;
 
-	if (tail >= ring->conf->rx_size)
+	if (tail >= size)
 		return -EIO;
 	s5xxx_ring_write_ptr(ring, RX_TAIL, tail);
 
@@ -241,9 +244,21 @@ int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 	if (ret)
 		return ret;
 
+	if (head >= size)
+		return -EIO;
+
+	avail = size - 1 - s5xxx_ring_space(size, head, tail);
+	if (avail < sizeof(hdr) + sizeof(val))
+		return -EPROTO;
+
 	/* Read the data after the pointer */
 	rmb();
 	pos = s5xxx_ring_copy_from(ring, tail, &hdr, sizeof(hdr));
+	frame_len = le16_to_cpu(hdr.len);
+	if (frame_len < sizeof(hdr) + sizeof(val) ||
+	    ALIGN(frame_len, S5XXX_FRAME_ALIGN) > avail)
+		return -EPROTO;
+
 	s5xxx_ring_copy_from(ring, pos, &val, sizeof(val));
 	if (le16_to_cpu(hdr.sync) != S5XXX_FRAME_SYNC ||
 	    hdr.ch != S5XXX_CH_BOOT || le32_to_cpu(val) != reply) {
