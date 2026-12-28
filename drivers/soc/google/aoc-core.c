@@ -31,6 +31,9 @@
 #include <linux/of_reserved_mem.h>
 #include <linux/mfd/syscon.h>
 #include <linux/platform_device.h>
+#include <linux/pm.h>
+#include <linux/pm_wakeup.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/random.h>
 #include <linux/seq_file.h>
@@ -141,6 +144,14 @@
 #define AOC_IOMMU_PA(v)			((((u64)(v) >> 20) & 0xffffff) << 12)
 #define AOC_IOMMU_SZ(v)			((((u64)(v) >> 44) & 0xfffff)  << 12)
 
+/**
+ * struct aoc_soc_data - differences between the SoCs
+ * @non_wake: mailbox channels of services that must not wake the AP.
+ */
+struct aoc_soc_data {
+	u32 non_wake;
+};
+
 struct aoc_data {
 	struct device *dev;
 	struct device *gsa;		/* the GSA that authenticates our image */
@@ -168,8 +179,10 @@ struct aoc_data {
 	struct aoc_mbox_irq {
 		struct aoc_data *aoc;
 		int block;
+		int irq;
 	} mbox_irq[3];
 	atomic_t mbox_irqs;		/* AOC->AP interrupts seen (diagnostic) */
+	const struct aoc_soc_data *soc;
 	struct mutex control_lock;	/* serializes control-service requests */
 
 	/* The core's own console, which is the only view of what it is doing. */
@@ -623,6 +636,7 @@ static bool aoc_check_alive(struct aoc_data *aoc)
  */
 #define AOC_MBOX_BLOCKS		3
 #define AOC_MBOX_CH_PER_BLOCK	16
+#define AOC_MBOX_ALL		GENMASK(15, 0)
 #define MB_INTGR0		0x0020	/* AP -> AOC: generate interrupt */
 #define MB_INTCR1		0x0044	/* AOC -> AP: clear interrupt */
 #define MB_INTMR1		0x0048	/* AOC -> AP: interrupt mask */
@@ -1124,8 +1138,13 @@ static int aoc_ipc_init(struct aoc_data *aoc, struct platform_device *pdev)
 				       "aoc-mbox", &aoc->mbox_irq[b]);
 		if (ret)
 			return ret;
+		aoc->mbox_irq[b].irq = irq;
 	}
-	return 0;
+
+	if (!device_property_read_bool(aoc->dev, "wakeup-source"))
+		return 0;
+
+	return devm_device_init_wakeup(aoc->dev);
 }
 
 /*
@@ -1521,6 +1540,7 @@ static int aoc_probe(struct platform_device *pdev)
 	if (!aoc)
 		return -ENOMEM;
 	aoc->dev = dev;
+	aoc->soc = device_get_match_data(dev);
 	INIT_DELAYED_WORK(&aoc->log_work, aoc_log_work);
 	mutex_init(&aoc->control_lock);
 	platform_set_drvdata(pdev, aoc);
@@ -1676,8 +1696,64 @@ static void aoc_remove(struct platform_device *pdev)
 }
 
 
+/* The mailboxes wake the AP on their own, whatever the GIC is set to. */
+static int aoc_suspend(struct device *dev)
+{
+	struct aoc_data *aoc = dev_get_drvdata(dev);
+	bool wake = device_may_wakeup(dev);
+	int b, ret;
+
+	for (b = 0; b < AOC_MBOX_BLOCKS; b++) {
+		if (!aoc->mbox_irq[b].irq)
+			continue;
+
+		if (wake) {
+			ret = enable_irq_wake(aoc->mbox_irq[b].irq);
+			if (ret)
+				goto err_undo;
+		}
+		writel(wake ? aoc->soc->non_wake : AOC_MBOX_ALL,
+		       aoc->mbox[b] + MB_INTMR1);
+	}
+
+	return 0;
+
+err_undo:
+	while (b--) {
+		if (!aoc->mbox_irq[b].irq)
+			continue;
+		writel(0, aoc->mbox[b] + MB_INTMR1);
+		disable_irq_wake(aoc->mbox_irq[b].irq);
+	}
+
+	return ret;
+}
+
+static int aoc_resume(struct device *dev)
+{
+	struct aoc_data *aoc = dev_get_drvdata(dev);
+	int b;
+
+	for (b = 0; b < AOC_MBOX_BLOCKS; b++) {
+		if (!aoc->mbox_irq[b].irq)
+			continue;
+
+		writel(0, aoc->mbox[b] + MB_INTMR1);
+		if (device_may_wakeup(dev))
+			disable_irq_wake(aoc->mbox_irq[b].irq);
+	}
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(aoc_pm_ops, aoc_suspend, aoc_resume);
+
+static const struct aoc_soc_data gs301_aoc_data = {
+	.non_wake = GENMASK(15, 12),
+};
+
 static const struct of_device_id aoc_of_match[] = {
-	{ .compatible = "google,aoc" },
+	{ .compatible = "google,gs301-aoc", .data = &gs301_aoc_data },
 	{}
 };
 MODULE_DEVICE_TABLE(of, aoc_of_match);
@@ -1689,6 +1765,7 @@ static struct platform_driver aoc_driver = {
 		.name = "google-aoc",
 		.of_match_table = aoc_of_match,
 		.dev_groups = aoc_dev_groups,
+		.pm = pm_sleep_ptr(&aoc_pm_ops),
 	},
 };
 module_platform_driver(aoc_driver);
