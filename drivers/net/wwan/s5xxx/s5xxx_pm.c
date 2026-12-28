@@ -43,6 +43,13 @@
 /* The modem usually asks for the link some milliseconds after the host */
 #define LINK_WAKE_TIMEOUT_MS	(5 * MSEC_PER_SEC)
 
+/*
+ * A modem that has not read everything is told again each second. It is only
+ * booted again after a long time, as it may have no use for packets for now.
+ */
+#define STALL_REPEAT_MS		MSEC_PER_SEC
+#define STALL_TIMEOUT_MS	(60 * MSEC_PER_SEC)
+
 /* The modem samples @ap2cp_wakeup around a change of the link */
 #define WAKEUP_DELAY_US		(5 * USEC_PER_MSEC)
 
@@ -300,9 +307,9 @@ static int s5xxx_flush_msgs(struct s5xxx_modem *sm)
 }
 
 /* If the link is down, defer the message until the modem wakes up. */
-void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg)
+static void s5xxx_send_msg_locked(struct s5xxx_modem *sm, u32 msg)
 {
-	guard(spinlock_bh)(&sm->db_lock);
+	lockdep_assert_held(&sm->db_lock);
 
 	if (!s5xxx_msg_pending(sm))
 		sm->db_deadline = jiffies +
@@ -320,6 +327,12 @@ void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg)
 			dev_err_ratelimited(sm->dev, "Failed to request link\n");
 		mod_delayed_work(system_freezable_wq, &sm->pm_work, 0);
 	}
+}
+
+void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg)
+{
+	guard(spinlock_bh)(&sm->db_lock);
+	s5xxx_send_msg_locked(sm, msg);
 }
 
 void s5xxx_mark_busy(struct s5xxx_modem *sm)
@@ -344,6 +357,39 @@ static bool s5xxx_link_is_busy(struct s5xxx_modem *sm)
 	return s5xxx_msg_pending(sm) || s5xxx_net_tx_pending(sm);
 }
 
+/* Called while the modem has something to read, but does not want the link */
+static void s5xxx_check_stall(struct s5xxx_modem *sm)
+{
+	u32 pos = s5xxx_net_tx_tail(sm);
+	int i;
+
+	lockdep_assert_held(&sm->db_lock);
+
+	for (i = 0; i < S5XXX_NUM_RINGS; i++)
+		pos += s5xxx_ring_tx_tail(&sm->rings[i]);
+
+	if (!sm->stalled || pos != sm->stall_pos) {
+		sm->stalled = true;
+		sm->stall_pos = pos;
+		sm->stall_since = jiffies;
+		sm->stall_told = jiffies;
+		return;
+	}
+
+	if (time_after(jiffies, sm->stall_since +
+		       msecs_to_jiffies(STALL_TIMEOUT_MS))) {
+		s5xxx_crashed(sm, "does not read");
+		return;
+	}
+
+	if (time_after(jiffies, sm->stall_told +
+		       msecs_to_jiffies(STALL_REPEAT_MS))) {
+		sm->stall_told = jiffies;
+		s5xxx_send_msg_locked(sm, S5XXX_MSG_VALID | S5XXX_MSG_SEND_RAW |
+				      S5XXX_MSG_SEND_FMT);
+	}
+}
+
 /*
  * Tell the modem that the link goes down. With @sleep, the latency does not
  * matter.
@@ -358,7 +404,13 @@ static bool s5xxx_link_release(struct s5xxx_modem *sm, bool sleep)
 		dev_err_ratelimited(sm->dev, "Failed to read wake GPIO: %d\n",
 				    wakeup);
 
-	if (wakeup || s5xxx_link_is_busy(sm))
+	if (!wakeup && s5xxx_link_is_busy(sm)) {
+		s5xxx_check_stall(sm);
+		return false;
+	}
+
+	sm->stalled = false;
+	if (wakeup)
 		return false;
 
 	if (!sleep && sm->link_armed &&
@@ -554,6 +606,7 @@ void s5xxx_pm_reset(struct s5xxx_modem *sm)
 	sm->busy_until = jiffies;
 	sm->pending_cmd = 0;
 	sm->pending_msgs = 0;
+	sm->stalled = false;
 	spin_unlock_bh(&sm->db_lock);
 
 	sm->relink_errors = 0;

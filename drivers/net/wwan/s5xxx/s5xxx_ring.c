@@ -387,6 +387,12 @@ bool s5xxx_ring_pending(struct s5xxx_ring *ring)
 	       s5xxx_ring_read_ptr(ring, TX_TAIL);
 }
 
+/* How far the modem has read */
+u32 s5xxx_ring_tx_tail(struct s5xxx_ring *ring)
+{
+	return s5xxx_ring_read_ptr(ring, TX_TAIL);
+}
+
 static void s5xxx_ring_deliver(struct s5xxx_ring *ring,
 			       const struct s5xxx_frame_hdr *hdr,
 			       struct sk_buff *skb)

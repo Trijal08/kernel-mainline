@@ -306,6 +306,11 @@ struct s5xxx_link;
  * @db_deadline:	when the modem must have answered, in jiffies
  * @link_armed:		the modem has had the link down since it booted
  * @relink_errors:	failed attempts to get the link back
+ * @stalled:		the modem has not read everything, but does not want
+ *			the link
+ * @stall_pos:		sum of the positions up to which it has read
+ * @stall_since:	when that has changed last, in jiffies
+ * @stall_told:		when it was told about it last, in jiffies
  * @busy_until:		keep the link until then, in jiffies
  * @pm_work:		gets or puts @link_ref as the modem asks
  * @rings:		message rings
@@ -384,6 +389,10 @@ struct s5xxx_modem {
 	unsigned long db_deadline;
 	bool link_armed;
 	unsigned int relink_errors;
+	bool stalled;
+	u32 stall_pos;
+	unsigned long stall_since;
+	unsigned long stall_told;
 	unsigned long busy_until;
 	struct delayed_work pm_work;
 
@@ -469,6 +478,7 @@ int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 int s5xxx_ring_queue(struct s5xxx_ring *ring, struct s5xxx_port *port,
 		     struct sk_buff *skb);
 bool s5xxx_ring_pending(struct s5xxx_ring *ring);
+u32 s5xxx_ring_tx_tail(struct s5xxx_ring *ring);
 void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs);
 void s5xxx_rings_reset(struct s5xxx_modem *sm, u32 magic);
 void s5xxx_rings_stop(struct s5xxx_modem *sm);
@@ -490,6 +500,7 @@ void s5xxx_net_publish_rings(struct s5xxx_modem *sm);
 void s5xxx_net_start(struct s5xxx_modem *sm);
 void s5xxx_net_stop(struct s5xxx_modem *sm);
 bool s5xxx_net_tx_pending(struct s5xxx_modem *sm);
+u32 s5xxx_net_tx_tail(struct s5xxx_modem *sm);
 int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
 		 struct sk_buff *skb);
 void s5xxx_net_rx_lost(struct s5xxx_modem *sm, u8 ch);

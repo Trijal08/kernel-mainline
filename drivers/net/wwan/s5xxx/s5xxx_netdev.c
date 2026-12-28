@@ -378,6 +378,12 @@ bool s5xxx_net_tx_pending(struct s5xxx_modem *sm)
 	       readl(queue + QUEUE_FORE) != readl(queue + QUEUE_REAR);
 }
 
+/* How far the modem has read */
+u32 s5xxx_net_tx_tail(struct s5xxx_modem *sm)
+{
+	return readl(sm->pktproc + UL_QUEUE(1) + QUEUE_REAR);
+}
+
 static int s5xxx_ul_queue(struct s5xxx_modem *sm, u8 ch,
 			  const struct sk_buff *skb)
 {
