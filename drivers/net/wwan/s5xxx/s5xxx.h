@@ -326,11 +326,16 @@ struct s5xxx_link;
  * @gnss_seq:		sequence number of the last command, not in the reply
  * @gnss_booted:	the last boot of the receiver succeeded, cleared when
  *			its reset is asserted or the modem is stopped
- * @gnss_pending:	still waiting for a timed out command
+ * @gnss_pending:	a command timed out, so wait for its reply first
+ * @gnss_late:		commands without a reply, since the last one that shows
+ *			that the replies match the commands
  * @gnss_restart:	restart the receiver after modem recovery
  * @gnss_tries:		failed attempts to do that since the modem booted
  * @gnss_work:		restarts the receiver
  * @gnss_reply:		reply received, or the modem crashed
+ * @gnss_rx_lock:	protects @gnss_waiting, @gnss_late and the reply
+ * @gnss_waiting:	a reply to @gnss_cmd is accepted, also while the command
+ *			waits for the ring
  * @gnss_error:		-ENOMEM if the reply was lost, -EPROTO if it is not
  *			valid, or 0
  * @gnss_cmd:		low byte of the last command, which the reply repeats
@@ -407,10 +412,14 @@ struct s5xxx_modem {
 	u8 gnss_seq;
 	bool gnss_booted;
 	bool gnss_pending;
+	unsigned int gnss_late;
 	bool gnss_restart;
 	unsigned int gnss_tries;
 	struct delayed_work gnss_work;
 	struct completion gnss_reply;
+	/* Protects the reply and what it is compared with */
+	spinlock_t gnss_rx_lock;
+	bool gnss_waiting;
 	int gnss_error;
 	u8 gnss_cmd;
 	u8 gnss_status;

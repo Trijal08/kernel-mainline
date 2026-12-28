@@ -16,6 +16,7 @@
 #include <linux/reset-controller.h>
 #include <linux/skbuff.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
 #include <linux/workqueue.h>
 
 #include "s5xxx.h"
@@ -64,24 +65,48 @@ struct s5xxx_gnss_cmd {
 
 static void s5xxx_gnss_accept(struct s5xxx_modem *sm, int error)
 {
+	lockdep_assert_held(&sm->gnss_rx_lock);
+
 	sm->gnss_error = error;
+	sm->gnss_waiting = false;
 	complete(&sm->gnss_reply);
 }
 
-/* Without @skb, there was no memory for the reply */
+/*
+ * Without @skb, there was no memory for a reply. It is not known to which
+ * command it belongs, so fail the one that waits.
+ */
 void s5xxx_gnss_rx(struct s5xxx_modem *sm, const struct sk_buff *skb)
 {
 	unsigned int len;
+
+	guard(spinlock)(&sm->gnss_rx_lock);
+
+	if (!sm->gnss_waiting) {
+		/* This ends the wait in s5xxx_gnss_reset() for a late reply */
+		if (sm->gnss_late) {
+			sm->gnss_late--;
+			complete(&sm->gnss_reply);
+		}
+		return;
+	}
 
 	if (!skb) {
 		s5xxx_gnss_accept(sm, -ENOMEM);
 		return;
 	}
 
-	if (skb->data[0] != READ_ONCE(sm->gnss_cmd)) {
+	if (skb->data[0] != sm->gnss_cmd) {
 		dev_warn_ratelimited(sm->dev, "Unexpected GNSS reply\n");
 		return;
 	}
+
+	/*
+	 * Replies come in order and each boot starts with GNSS_CMD_INIT, so
+	 * with the reply to another command, there are no earlier ones left
+	 */
+	if (sm->gnss_cmd != (GNSS_CMD_INIT & 0xff))
+		sm->gnss_late = 0;
 
 	if (skb->len < GNSS_REPLY_MIN_SIZE) {
 		s5xxx_gnss_accept(sm, -EPROTO);
@@ -111,36 +136,43 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 	const u8 *id = cmd;
 	int ret;
 
-	/*
-	 * Drain a late reply. Replies come in order, so one that is later still
-	 * can only be mistaken for one to the first GNSS_CMD_INIT.
-	 */
-	if (sm->gnss_pending) {
+	/* A crash completes this too, so check the state only afterwards */
+	scoped_guard(spinlock, &sm->gnss_rx_lock) {
+		reinit_completion(&sm->gnss_reply);
+		sm->gnss_cmd = *id;
+		sm->gnss_waiting = true;
+	}
+
+	if (READ_ONCE(sm->state) == S5XXX_STATE_ONLINE)
+		ret = s5xxx_ring_send(&sm->rings[S5XXX_RING_RAW],
+				      S5XXX_CH_GNSS_BOOT, &sm->gnss_seq,
+				      S5XXX_FRAME_SINGLE, cmd, len);
+	else
+		ret = -ENODEV;
+	if (!ret)
 		wait_for_completion_timeout(&sm->gnss_reply,
 					    GNSS_REPLY_TIMEOUT);
-		sm->gnss_pending = false;
-	}
 
-	/* A crash completes this too, so check the state only afterwards */
-	reinit_completion(&sm->gnss_reply);
-	if (READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
-		return -ENODEV;
-
-	WRITE_ONCE(sm->gnss_cmd, *id);
-	ret = s5xxx_ring_send(&sm->rings[S5XXX_RING_RAW], S5XXX_CH_GNSS_BOOT,
-			      &sm->gnss_seq, S5XXX_FRAME_SINGLE, cmd, len);
-	if (ret)
+	guard(spinlock)(&sm->gnss_rx_lock);
+	if (ret) {
+		/* Any reply was a late one, as this command was not sent */
+		if (!sm->gnss_waiting && sm->gnss_late)
+			sm->gnss_late--;
+		sm->gnss_waiting = false;
 		return ret;
-
-	if (!wait_for_completion_timeout(&sm->gnss_reply, GNSS_REPLY_TIMEOUT)) {
-		sm->gnss_pending = true;
-		return -ETIMEDOUT;
 	}
 
+	if (!sm->gnss_waiting)
+		return sm->gnss_error;
+
+	sm->gnss_waiting = false;
 	if (READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
 		return -ENODEV;
 
-	return sm->gnss_error;
+	sm->gnss_pending = true;
+	sm->gnss_late++;
+
+	return -ETIMEDOUT;
 }
 
 /* Not for GNSS_CMD_CONTROL, see s5xxx_gnss_control() */
@@ -198,10 +230,27 @@ static int s5xxx_gnss_control(struct s5xxx_modem *sm, u32 arg0, u32 arg1)
 
 static int s5xxx_gnss_reset(struct s5xxx_modem *sm)
 {
+	unsigned int count;
+	unsigned int i;
 	int ret;
-	int i;
 
-	for (i = 0; i < GNSS_INIT_COUNT; i++) {
+	/* The modem does not echo @gnss_seq, so wait for a late reply first */
+	if (sm->gnss_pending) {
+		wait_for_completion_timeout(&sm->gnss_reply,
+					    GNSS_REPLY_TIMEOUT);
+		sm->gnss_pending = false;
+	}
+
+	/*
+	 * Replies to earlier commands can be taken for the first ones. The
+	 * count starts again with the reply to a command that is not
+	 * GNSS_CMD_INIT, or with the next boot of the modem. Do not limit it,
+	 * or the number of boots can be that of an old reply.
+	 */
+	scoped_guard(spinlock, &sm->gnss_rx_lock)
+		count = GNSS_INIT_COUNT + sm->gnss_late;
+
+	for (i = 0; i < count; i++) {
 		ret = s5xxx_gnss_cmd(sm, GNSS_CMD_INIT);
 		if (ret)
 			return ret;
@@ -424,6 +473,8 @@ void s5xxx_gnss_stop(struct s5xxx_modem *sm)
 
 	guard(mutex)(&sm->gnss_lock);
 
+	scoped_guard(spinlock, &sm->gnss_rx_lock)
+		sm->gnss_late = 0;
 	sm->gnss_pending = false;
 	sm->gnss_restart |= sm->gnss_booted;
 	sm->gnss_seq = 0;
@@ -433,6 +484,7 @@ void s5xxx_gnss_stop(struct s5xxx_modem *sm)
 int s5xxx_gnss_init(struct s5xxx_modem *sm)
 {
 	mutex_init(&sm->gnss_lock);
+	spin_lock_init(&sm->gnss_rx_lock);
 	init_completion(&sm->gnss_reply);
 	INIT_DELAYED_WORK(&sm->gnss_work, s5xxx_gnss_work);
 
