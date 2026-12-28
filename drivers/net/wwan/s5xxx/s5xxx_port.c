@@ -36,26 +36,23 @@ struct s5xxx_port_conf {
 	u16 frame_size;
 };
 
+#define OEM_IPC_PORT(n) \
+	{ S5XXX_CH_OEM0 + (n), WWAN_PORT_OEM_IPC, S5XXX_RING_FMT, \
+	  S5XXX_FRAG_SIZE }
+
 static const struct s5xxx_port_conf s5xxx_port_confs[S5XXX_NUM_PORTS] = {
 	{ S5XXX_CH_AT, WWAN_PORT_AT, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
 	{ S5XXX_CH_SIT0, WWAN_PORT_SIT, S5XXX_RING_FMT, FMT_FRAME_SIZE },
 	{ S5XXX_CH_SIT0 + 1, WWAN_PORT_SIT, S5XXX_RING_FMT, FMT_FRAME_SIZE },
 	{ S5XXX_CH_RFS, WWAN_PORT_RFS, S5XXX_RING_RAW, SZ_4K },
-	{ S5XXX_CH_OEM0, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT, S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 1, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 2, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 3, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 4, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 5, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 6, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
-	{ S5XXX_CH_OEM0 + 7, WWAN_PORT_OEM_IPC, S5XXX_RING_FMT,
-	  S5XXX_FRAG_SIZE },
+	OEM_IPC_PORT(0),
+	OEM_IPC_PORT(1),
+	OEM_IPC_PORT(2),
+	OEM_IPC_PORT(3),
+	OEM_IPC_PORT(4),
+	OEM_IPC_PORT(5),
+	OEM_IPC_PORT(6),
+	OEM_IPC_PORT(7),
 	{ S5XXX_CH_OEM_TEST, WWAN_PORT_OEM_IPC, S5XXX_RING_RAW,
 	  S5XXX_FRAG_SIZE },
 	{ S5XXX_CH_DM, WWAN_PORT_DM, S5XXX_RING_RAW, S5XXX_FRAG_SIZE },
@@ -150,8 +147,8 @@ static const struct wwan_port_ops s5xxx_port_ops = {
 };
 
 /*
- * Each fragment has the number of those that follow. An error pointer drops the
- * rest of a message.
+ * Each fragment carries the number of fragments left in the message. An error
+ * pointer drops the rest of a message.
  */
 static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 					  struct sk_buff *skb)
