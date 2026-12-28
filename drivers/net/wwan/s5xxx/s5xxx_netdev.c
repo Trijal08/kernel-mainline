@@ -194,6 +194,15 @@ void s5xxx_net_stop(struct s5xxx_modem *sm)
 	napi_disable(&sm->napi);
 }
 
+/* The caller holds the RCU read lock */
+static struct s5xxx_link *s5xxx_link_find(struct s5xxx_modem *sm, u8 ch)
+{
+	if (ch < S5XXX_CH_PDP0 || ch >= S5XXX_CH_PDP0 + S5XXX_NUM_LINKS)
+		return NULL;
+
+	return rcu_dereference(sm->links[ch - S5XXX_CH_PDP0]);
+}
+
 /* Returns an error if there is no interface for the channel */
 int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
 		 struct sk_buff *skb)
@@ -201,12 +210,9 @@ int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
 	struct s5xxx_link *link;
 	struct net_device *dev;
 
-	if (ch < S5XXX_CH_PDP0 || ch >= S5XXX_CH_PDP0 + S5XXX_NUM_LINKS)
-		return -EINVAL;
-
 	guard(rcu)();
 
-	link = rcu_dereference(sm->links[ch - S5XXX_CH_PDP0]);
+	link = s5xxx_link_find(sm, ch);
 	if (!link)
 		return -ENODEV;
 	dev = link->netdev;
@@ -235,6 +241,17 @@ int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
 	return 0;
 }
 
+static void s5xxx_dl_count_drop(struct s5xxx_modem *sm, u8 ch)
+{
+	struct s5xxx_link *link;
+
+	guard(rcu)();
+
+	link = s5xxx_link_find(sm, ch);
+	if (link)
+		dev_dstats_rx_dropped(link->netdev);
+}
+
 static void s5xxx_dl_packet(struct s5xxx_modem *sm, struct napi_struct *napi,
 			    u32 slot)
 {
@@ -245,12 +262,15 @@ static void s5xxx_dl_packet(struct s5xxx_modem *sm, struct napi_struct *napi,
 
 	if (!len || len > DL_MAX_PACKET) {
 		dev_err_ratelimited(sm->dev, "invalid packet length %u\n", len);
+		s5xxx_dl_count_drop(sm, ch);
 		return;
 	}
 
 	skb = napi_alloc_skb(napi, len);
-	if (!skb)
+	if (!skb) {
+		s5xxx_dl_count_drop(sm, ch);
 		return;
+	}
 
 	memcpy_fromio(skb_put(skb, len),
 		      sm->pktproc + DL_BUFS + slot * DL_BUF_SIZE, len);
@@ -353,8 +373,14 @@ static int s5xxx_ul_queue(struct s5xxx_modem *sm, u8 ch,
 
 	lockdep_assert_held(&sm->ul_lock);
 
-	if (!sm->ul_active || len > UL_BUF_SIZE || rear >= UL_NUM_DESC ||
-	    !s5xxx_ring_space(UL_NUM_DESC, sm->ul_pos, rear))
+	if (!sm->ul_active || len > UL_BUF_SIZE)
+		return -EINVAL;
+	if (rear >= UL_NUM_DESC) {
+		dev_err_ratelimited(sm->dev, "invalid uplink pointer %#x\n",
+				    rear);
+		return -EIO;
+	}
+	if (!s5xxx_ring_space(UL_NUM_DESC, sm->ul_pos, rear))
 		return -ENOSPC;
 
 	memcpy_toio(sm->pktproc + buf, skb->data, skb->len);
@@ -464,7 +490,7 @@ static void s5xxx_link_dellink(void *ctxt, struct net_device *dev,
 
 	RCU_INIT_POINTER(link->sm->links[link->id], NULL);
 
-	/* This includes synchronize_net() */
+	/* The core waits for the readers when it unregisters the queued devices */
 	unregister_netdevice_queue(dev, head);
 }
 
