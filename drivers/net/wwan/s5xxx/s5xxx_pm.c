@@ -56,6 +56,7 @@
 #define WAKEUP_DELAY_US		(5 * USEC_PER_MSEC)
 
 #define LINK_POLL_US		USEC_PER_MSEC
+#define LOCK_POLL_US		USEC_PER_MSEC
 #define LINK_OFF_TIMEOUT_US	USEC_PER_SEC
 #define LINK_RENEW_TIMEOUT_US	(4 * USEC_PER_SEC)
 
@@ -114,11 +115,24 @@ static int s5xxx_link_reset_locked(struct s5xxx_modem *sm)
 	return 0;
 }
 
-/* User space must not access the config space of either device in a reset */
-static void s5xxx_config_lock(struct s5xxx_modem *sm)
+/*
+ * User space must not access the config space of either device in a reset. The
+ * PCI core holds the locks while s5xxx_reset_prepare() waits for the callers.
+ */
+static int s5xxx_config_lock(struct s5xxx_modem *sm)
 {
-	pci_cfg_access_lock(pci_upstream_bridge(sm->pdev));
+	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
+	bool locked;
+
+	read_poll_timeout(pci_cfg_access_trylock, locked,
+			  locked || READ_ONCE(sm->pci_reset), LOCK_POLL_US, 0,
+			  false, bridge);
+	if (!locked)
+		return -EBUSY;
+
 	pci_cfg_access_lock(sm->pdev);
+
+	return 0;
 }
 
 static void s5xxx_config_unlock(struct s5xxx_modem *sm)
@@ -131,7 +145,10 @@ static int s5xxx_link_reset(struct s5xxx_modem *sm)
 {
 	int ret;
 
-	s5xxx_config_lock(sm);
+	ret = s5xxx_config_lock(sm);
+	if (ret)
+		return ret;
+
 	ret = s5xxx_link_reset_locked(sm);
 	s5xxx_config_unlock(sm);
 
@@ -174,7 +191,10 @@ static int s5xxx_link_get(struct s5xxx_modem *sm)
 {
 	int ret;
 
-	s5xxx_config_lock(sm);
+	ret = s5xxx_config_lock(sm);
+	if (ret)
+		return ret;
+
 	ret = s5xxx_link_get_locked(sm);
 	s5xxx_config_unlock(sm);
 
@@ -254,7 +274,10 @@ int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset)
 	}
 
 	/* The modem has no config space from here until the link is reset */
-	s5xxx_config_lock(sm);
+	ret = s5xxx_config_lock(sm);
+	if (ret)
+		return ret;
+
 	for (i = 0; i < RESET_TRIES; i++) {
 		ret = reset_control_reset(reset);
 		if (ret)
