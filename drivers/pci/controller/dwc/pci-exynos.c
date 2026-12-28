@@ -221,13 +221,8 @@ static bool exynos_pcie_link_up(struct dw_pcie *pci)
 	return val & PCIE_ELBI_XMLH_LINKUP;
 }
 
-static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
+static void exynos_pcie_core_init(struct exynos_pcie *ep)
 {
-	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
-	struct exynos_pcie *ep = to_exynos_pcie(pci);
-
-	pp->bridge->ops = &exynos_pci_ops;
-
 	exynos_pcie_assert_core_reset(ep);
 
 	phy_init(ep->phy);
@@ -235,6 +230,23 @@ static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 
 	exynos_pcie_deassert_core_reset(ep);
 	exynos_pcie_enable_irq_pulse(ep);
+}
+
+static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
+{
+	struct exynos_pcie *ep = to_exynos_pcie(to_dw_pcie_from_pp(pp));
+	struct device *dev = ep->pci.dev;
+	int ret;
+
+	pp->bridge->ops = &exynos_pci_ops;
+
+	/* The registers are mapped now, and outlive the handler */
+	ret = devm_request_irq(dev, pp->irq, exynos_pcie_irq_handler,
+			       IRQF_SHARED, "exynos-pcie", ep);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to request IRQ\n");
+
+	exynos_pcie_core_init(ep);
 
 	return 0;
 }
@@ -254,13 +266,6 @@ static int exynos_add_pcie_port(struct exynos_pcie *ep,
 	pp->irq = platform_get_irq(pdev, 0);
 	if (pp->irq < 0)
 		return pp->irq;
-
-	ret = devm_request_irq(dev, pp->irq, exynos_pcie_irq_handler,
-			       IRQF_SHARED, "exynos-pcie", ep);
-	if (ret) {
-		dev_err(dev, "failed to request irq\n");
-		return ret;
-	}
 
 	pp->ops = &exynos_pcie_host_ops;
 	pp->msi_irq[0] = -ENODEV;
@@ -363,8 +368,8 @@ static int exynos_pcie_resume_noirq(struct device *dev)
 	if (ret)
 		return ret;
 
-	/* exynos_pcie_host_init controls ep->phy */
-	exynos_pcie_host_init(pp);
+	/* exynos_pcie_core_init() controls ep->phy */
+	exynos_pcie_core_init(ep);
 	dw_pcie_setup_rc(pp);
 	exynos_pcie_start_link(pci);
 	return dw_pcie_wait_for_link(pci);
