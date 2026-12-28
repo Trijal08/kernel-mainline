@@ -46,13 +46,22 @@ properties:
       Reset by the modem, which loads the firmware of the receiver with it.
 
   core-supply:
-    description: Supply of the digital part of the receiver.
+    description:
+      Supply of the digital part of the receiver, which is turned on first.
 
   rf-supply:
     description: Supply of the RF part of the receiver.
 
   aux-supply:
     description: Supply of the remaining parts of the receiver.
+
+  spi-rx-bus-width:
+    items:
+      - const: 1
+
+  spi-tx-bus-width:
+    items:
+      - const: 1
 
 required:
   - compatible
