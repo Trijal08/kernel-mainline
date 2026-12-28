@@ -77,18 +77,11 @@ static int s5xxx_load_config(struct s5xxx_modem *sm)
 	return pci_load_saved_state(sm->pdev, sm->pdev_cfg);
 }
 
-/*
- * Do not use pci_reset_bus(), which would save the config space, as the modem
- * has lost it
- */
-int s5xxx_link_reset(struct s5xxx_modem *sm)
+static int s5xxx_link_reset_locked(struct s5xxx_modem *sm)
 {
-	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
 	int ret;
 
-	pci_cfg_access_lock(bridge);
-	ret = pci_bridge_secondary_bus_reset(bridge);
-	pci_cfg_access_unlock(bridge);
+	ret = pci_bridge_secondary_bus_reset(pci_upstream_bridge(sm->pdev));
 	if (ret)
 		return ret;
 
@@ -106,6 +99,24 @@ int s5xxx_link_reset(struct s5xxx_modem *sm)
 	pci_restore_state(sm->pdev);
 
 	return 0;
+}
+
+/*
+ * Do not use pci_reset_bus(), which would save the config space, as the modem
+ * has lost it. User space must not read that of either device meanwhile.
+ */
+int s5xxx_link_reset(struct s5xxx_modem *sm)
+{
+	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
+	int ret;
+
+	pci_cfg_access_lock(bridge);
+	pci_cfg_access_lock(sm->pdev);
+	ret = s5xxx_link_reset_locked(sm);
+	pci_cfg_access_unlock(sm->pdev);
+	pci_cfg_access_unlock(bridge);
+
+	return ret;
 }
 
 /*
