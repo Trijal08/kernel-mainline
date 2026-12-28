@@ -55,6 +55,8 @@ struct gnss_device {
 	char *write_buf;
 };
 
+struct gnss_device *gnss_allocate_device_with_fifo(struct device *parent,
+						   unsigned int read_fifo_size);
 struct gnss_device *gnss_allocate_device(struct device *parent);
 void gnss_put_device(struct gnss_device *gdev);
 int gnss_register_device(struct gnss_device *gdev);
