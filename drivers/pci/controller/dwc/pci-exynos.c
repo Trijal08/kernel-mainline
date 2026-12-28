@@ -744,11 +744,16 @@ static void zuma_pcie_enter_l2(struct exynos_pcie *ep)
 
 	writel(readl(elbi + ZUMA_PCIE_IRQ0), elbi + ZUMA_PCIE_IRQ0);
 
-	/* PME_Turn_Off can only be sent in L0 */
 	writel(1, elbi + ZUMA_PCIE_APP_REQ_EXIT_L1);
 	val = readl(elbi + ZUMA_PCIE_L1_EXIT_CTRL);
 	val &= ~ZUMA_PCIE_L1_EXIT_AUTO;
 	writel(val, elbi + ZUMA_PCIE_L1_EXIT_CTRL);
+
+	/* PME_Turn_Off can only be sent in L0 */
+	if (zuma_pcie_wait_l0(pci, ZUMA_PCIE_L2_TIMEOUT_US)) {
+		dev_dbg(pci->dev, "link did not return to L0\n");
+		return;
+	}
 
 	writel(1, elbi + ZUMA_PCIE_XMIT_PME_TURNOFF);
 	if (readl_poll_timeout(elbi + ZUMA_PCIE_IRQ0, val,
