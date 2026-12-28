@@ -28,7 +28,8 @@ DECLARE_EVENT_CLASS(s5xxx_frame,
 		__entry->ch = ch;
 		__entry->cfg = cfg;
 		__entry->len = len;
-		memcpy(__get_dynamic_array(data), data, __get_dynamic_array_len(data));
+		memcpy(__get_dynamic_array(data), data,
+		       __get_dynamic_array_len(data));
 	),
 	TP_printk("%s ch %#x cfg %#x len %u data %s", __get_str(device),
 		  __entry->ch, __entry->cfg, __entry->len,

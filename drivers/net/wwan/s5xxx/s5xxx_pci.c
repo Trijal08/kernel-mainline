@@ -38,18 +38,21 @@
 #define BOOT_RETRY_MIN_MS	(30 * MSEC_PER_SEC)
 #define BOOT_RETRY_MAX_MS	(960 * MSEC_PER_SEC)
 
-void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
+/* Returns the old state, and only changes it if the modem was running */
+static enum s5xxx_state s5xxx_set_crashed(struct s5xxx_modem *sm)
 {
 	enum s5xxx_state state = READ_ONCE(sm->state);
 
 	do {
 		if (state != S5XXX_STATE_READY && state != S5XXX_STATE_ONLINE)
-			return;
+			break;
 	} while (!try_cmpxchg(&sm->state, &state, S5XXX_STATE_CRASHED));
 
-	dev_err(sm->dev, "Modem crashed (%s), error %#x\n", reason,
-		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
+	return state;
+}
 
+static void s5xxx_boot_again(struct s5xxx_modem *sm, enum s5xxx_state state)
+{
 	/* No reply will come any more */
 	complete(&sm->gnss_reply);
 
@@ -58,6 +61,30 @@ void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 		complete_all(&sm->opened);
 	else
 		queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
+}
+
+void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
+{
+	enum s5xxx_state state = s5xxx_set_crashed(sm);
+
+	if (state != S5XXX_STATE_READY && state != S5XXX_STATE_ONLINE)
+		return;
+
+	dev_err(sm->dev, "Modem crashed (%s), error %#x\n", reason,
+		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
+	s5xxx_boot_again(sm, state);
+}
+
+/* Boot a modem that has lost its firmware, but did not crash */
+void s5xxx_restart(struct s5xxx_modem *sm)
+{
+	enum s5xxx_state state = s5xxx_set_crashed(sm);
+
+	if (state != S5XXX_STATE_READY && state != S5XXX_STATE_ONLINE)
+		return;
+
+	sm->restarted = true;
+	s5xxx_boot_again(sm, state);
 }
 
 static irqreturn_t s5xxx_active_irq(int irq, void *data)
@@ -125,6 +152,18 @@ static void s5xxx_handle_phone_start(struct s5xxx_modem *sm)
 	}
 }
 
+static void s5xxx_handle_crash(struct s5xxx_modem *sm, const char *reason)
+{
+	/* The command comes only once, so keep it for s5xxx_start_boot() */
+	if (READ_ONCE(sm->state) == S5XXX_STATE_BOOT) {
+		sm->boot_crashed = true;
+		complete(&sm->started);
+		return;
+	}
+
+	s5xxx_crashed(sm, reason);
+}
+
 static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 {
 	struct s5xxx_modem *sm = data;
@@ -136,9 +175,9 @@ static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 	if (test_and_clear_bit(S5XXX_CMD_PHONE_START, sm->irq_cmds))
 		s5xxx_handle_phone_start(sm);
 	if (test_and_clear_bit(S5XXX_CMD_CRASH_RESET, sm->irq_cmds))
-		s5xxx_crashed(sm, "CRASH_RESET");
+		s5xxx_handle_crash(sm, "CRASH_RESET");
 	if (test_and_clear_bit(S5XXX_CMD_CRASH_EXIT, sm->irq_cmds))
-		s5xxx_crashed(sm, "CRASH_EXIT");
+		s5xxx_handle_crash(sm, "CRASH_EXIT");
 
 	if (msgs && s5xxx_is_ready(sm)) {
 		s5xxx_ring_rx(&sm->rings[S5XXX_RING_RAW], msgs);
@@ -148,12 +187,18 @@ static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static void s5xxx_stop_boot(struct s5xxx_modem *sm)
+/* Called with the interrupt disabled */
+static void s5xxx_stop_boot_irq_off(struct s5xxx_modem *sm)
 {
-	disable_irq(pci_irq_vector(sm->pdev, 0));
 	s5xxx_rings_stop(sm);
 	s5xxx_net_stop(sm);
 	cancel_delayed_work_sync(&sm->pm_work);
+}
+
+static void s5xxx_stop_boot(struct s5xxx_modem *sm)
+{
+	disable_irq(pci_irq_vector(sm->pdev, 0));
+	s5xxx_stop_boot_irq_off(sm);
 }
 
 /* Boot the modem, but do not let it run yet */
@@ -167,6 +212,8 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 	reinit_completion(&sm->opened);
 	bitmap_zero(sm->irq_cmds, S5XXX_MSG_CMD_MASK + 1);
 	atomic_set(&sm->irq_msgs, 0);
+	sm->boot_crashed = false;
+	sm->restarted = false;
 	s5xxx_pm_reset(sm);
 
 	/* An interrupt from before the reset must not find an old command */
@@ -184,6 +231,12 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 
 	/* The handler must not see the new rings in the old state */
 	disable_irq(irq);
+	if (sm->boot_crashed) {
+		dev_err(sm->dev, "The firmware crashed while it started\n");
+		s5xxx_stop_boot_irq_off(sm);
+		return -ECONNRESET;
+	}
+
 	s5xxx_net_start(sm);
 	s5xxx_rings_reset(sm, S5XXX_IPC_MAGIC_RUN);
 	WRITE_ONCE(sm->state, S5XXX_STATE_READY);
@@ -245,7 +298,8 @@ static void s5xxx_stop(struct s5xxx_modem *sm)
 
 /*
  * The system can sleep in the meantime. The modem is reset before the next
- * boot, so its state does not matter, and that also gets back a lost link.
+ * boot, so its state does not matter, and that also gets back a lost link. So
+ * do not keep the link for a wait of up to 16 minutes.
  */
 static void s5xxx_retry_boot(struct s5xxx_modem *sm)
 {
@@ -258,6 +312,8 @@ static void s5xxx_retry_boot(struct s5xxx_modem *sm)
 			 delay / MSEC_PER_SEC);
 
 	WRITE_ONCE(sm->state, S5XXX_STATE_OFF);
+	if (delay)
+		s5xxx_link_put(sm);
 	queue_delayed_work(system_freezable_wq, &sm->boot_work,
 			   msecs_to_jiffies(delay));
 }
@@ -316,11 +372,13 @@ static void s5xxx_boot_work(struct work_struct *work)
 	int ret;
 
 	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED) {
-		if (time_after_eq(jiffies, sm->online_since +
+		if (sm->restarted ||
+		    time_after_eq(jiffies, sm->online_since +
 				  msecs_to_jiffies(STABLE_BOOT_MS)))
 			sm->retry_delay = 0;
 		s5xxx_stop(sm);
-		s5xxx_report_crash(sm);
+		if (!sm->restarted)
+			s5xxx_report_crash(sm);
 		if (sm->retry_delay) {
 			/*
 			 * Get the modem to its boot ROM now, as the reset of a
@@ -328,8 +386,7 @@ static void s5xxx_boot_work(struct work_struct *work)
 			 */
 			ret = s5xxx_reset(sm, sm->modem_reset);
 			if (ret)
-				dev_warn(sm->dev, "Failed to reset the modem: %d\n",
-					 ret);
+				dev_warn(sm->dev, "Failed to reset: %d\n", ret);
 			s5xxx_retry_boot(sm);
 			return;
 		}
@@ -515,7 +572,7 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (pci_pcie_type(pdev) != PCI_EXP_TYPE_ENDPOINT)
 		return -ENODEV;
 
-	sm = devm_kzalloc_obj(dev, *sm, GFP_KERNEL);
+	sm = devm_kzalloc_obj(dev, *sm);
 	if (!sm)
 		return -ENOMEM;
 
@@ -626,6 +683,32 @@ static void s5xxx_remove(struct pci_dev *pdev)
 	s5xxx_net_exit(sm);
 }
 
+/* User space can reset the modem, which then needs its firmware again */
+static void s5xxx_reset_prepare(struct pci_dev *pdev)
+{
+	struct s5xxx_modem *sm = pci_get_drvdata(pdev);
+
+	WRITE_ONCE(sm->pci_reset, true);
+	s5xxx_shutdown(pdev);
+}
+
+/* The boot ROM only tolerates one link reset, so reset the modem as well */
+static void s5xxx_reset_done(struct pci_dev *pdev)
+{
+	struct s5xxx_modem *sm = pci_get_drvdata(pdev);
+
+	sm->boot_tried = true;
+	sm->retry_delay = 0;
+	WRITE_ONCE(sm->pci_reset, false);
+	enable_delayed_work(&sm->boot_work);
+	queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
+}
+
+static const struct pci_error_handlers s5xxx_err_handler = {
+	.reset_prepare = s5xxx_reset_prepare,
+	.reset_done = s5xxx_reset_done,
+};
+
 static const struct pci_device_id s5xxx_pci_ids[] = {
 	{ PCI_DEVICE(PCI_VENDOR_ID_SAMSUNG, 0xa5a5) },
 	{ }
@@ -645,6 +728,7 @@ static struct pci_driver s5xxx_driver = {
 	.probe = s5xxx_probe,
 	.remove = s5xxx_remove,
 	.shutdown = s5xxx_shutdown,
+	.err_handler = &s5xxx_err_handler,
 	.driver = {
 		.of_match_table = s5xxx_of_match,
 		.pm = pm_ptr(&s5xxx_pm_ops),

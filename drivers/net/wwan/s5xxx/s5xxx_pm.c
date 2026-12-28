@@ -26,6 +26,7 @@
 #include <linux/pm_wakeirq.h>
 #include <linux/pm_wakeup.h>
 #include <linux/reset.h>
+#include <linux/string.h>
 #include <linux/suspend.h>
 #include <linux/timekeeping.h>
 
@@ -43,10 +44,19 @@
 /* The modem usually asks for the link some milliseconds after the host */
 #define LINK_WAKE_TIMEOUT_MS	(5 * MSEC_PER_SEC)
 
+/*
+ * A modem that has not read everything is told again at most once a second. It
+ * is booted again if one of the queues was not read from for a long time. Both
+ * are only checked when the driver tries to release the link.
+ */
+#define STALL_REPEAT_MS		MSEC_PER_SEC
+#define STALL_TIMEOUT_MS	(60 * MSEC_PER_SEC)
+
 /* The modem samples @ap2cp_wakeup around a change of the link */
 #define WAKEUP_DELAY_US		(5 * USEC_PER_MSEC)
 
 #define LINK_POLL_US		USEC_PER_MSEC
+#define LOCK_POLL_US		USEC_PER_MSEC
 #define LINK_OFF_TIMEOUT_US	USEC_PER_SEC
 #define LINK_RENEW_TIMEOUT_US	(4 * USEC_PER_SEC)
 
@@ -54,8 +64,8 @@
 #define SLEEP_TIMEOUT_US	(2 * USEC_PER_SEC)
 
 /*
- * A modem 5400 crashed 3 seconds after its boot, when a system sleep was
- * aborted. The rest is margin.
+ * A modem 5400 has crashed when the system started to sleep in the first
+ * seconds after its boot. The limit is not known, this is a lot more.
  */
 #define POST_BOOT_SUSPEND_DELAY_MS	(30 * MSEC_PER_SEC)
 
@@ -79,16 +89,13 @@ static int s5xxx_load_config(struct s5xxx_modem *sm)
 
 /*
  * Do not use pci_reset_bus(), which would save the config space, as the modem
- * has lost it
+ * has lost it.
  */
-int s5xxx_link_reset(struct s5xxx_modem *sm)
+static int s5xxx_link_reset_locked(struct s5xxx_modem *sm)
 {
-	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
 	int ret;
 
-	pci_cfg_access_lock(bridge);
-	ret = pci_bridge_secondary_bus_reset(bridge);
-	pci_cfg_access_unlock(bridge);
+	ret = pci_bridge_secondary_bus_reset(pci_upstream_bridge(sm->pdev));
 	if (ret)
 		return ret;
 
@@ -109,10 +116,50 @@ int s5xxx_link_reset(struct s5xxx_modem *sm)
 }
 
 /*
+ * User space must not access the config space of either device in a reset. The
+ * PCI core holds the locks while s5xxx_reset_prepare() waits for the callers.
+ */
+static int s5xxx_config_lock(struct s5xxx_modem *sm)
+{
+	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
+	bool locked;
+
+	read_poll_timeout(pci_cfg_access_trylock, locked,
+			  locked || READ_ONCE(sm->pci_reset), LOCK_POLL_US, 0,
+			  false, bridge);
+	if (!locked)
+		return -EBUSY;
+
+	pci_cfg_access_lock(sm->pdev);
+
+	return 0;
+}
+
+static void s5xxx_config_unlock(struct s5xxx_modem *sm)
+{
+	pci_cfg_access_unlock(sm->pdev);
+	pci_cfg_access_unlock(pci_upstream_bridge(sm->pdev));
+}
+
+static int s5xxx_link_reset(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	ret = s5xxx_config_lock(sm);
+	if (ret)
+		return ret;
+
+	ret = s5xxx_link_reset_locked(sm);
+	s5xxx_config_unlock(sm);
+
+	return ret;
+}
+
+/*
  * The modem only answers after @ap2cp_wakeup. After a system sleep, the PCI
  * core sees active devices without a link.
  */
-static int s5xxx_link_get(struct s5xxx_modem *sm)
+static int s5xxx_link_get_locked(struct s5xxx_modem *sm)
 {
 	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
 	int ret;
@@ -129,7 +176,7 @@ static int s5xxx_link_get(struct s5xxx_modem *sm)
 		return ret;
 
 	if (!pci_device_is_present(sm->pdev))
-		ret = s5xxx_link_reset(sm);
+		ret = s5xxx_link_reset_locked(sm);
 	if (!ret)
 		ret = pm_runtime_resume_and_get(sm->dev);
 	if (!ret)
@@ -140,7 +187,21 @@ static int s5xxx_link_get(struct s5xxx_modem *sm)
 	return ret;
 }
 
-static void s5xxx_link_put(struct s5xxx_modem *sm)
+static int s5xxx_link_get(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	ret = s5xxx_config_lock(sm);
+	if (ret)
+		return ret;
+
+	ret = s5xxx_link_get_locked(sm);
+	s5xxx_config_unlock(sm);
+
+	return ret;
+}
+
+void s5xxx_link_put(struct s5xxx_modem *sm)
 {
 	if (!sm->link_ref)
 		return;
@@ -212,23 +273,29 @@ int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset)
 			return ret;
 	}
 
+	/* The modem has no config space from here until the link is reset */
+	ret = s5xxx_config_lock(sm);
+	if (ret)
+		return ret;
+
 	for (i = 0; i < RESET_TRIES; i++) {
 		ret = reset_control_reset(reset);
 		if (ret)
-			return ret;
+			break;
 
 		/* The boot ROM reads the memory as soon as it has the link */
 		ret = s5xxx_load_config(sm);
 		if (ret)
-			return ret;
+			break;
 
 		if (sm->link_ref)
-			ret = s5xxx_link_reset(sm);
+			ret = s5xxx_link_reset_locked(sm);
 		else
-			ret = s5xxx_link_get(sm);
+			ret = s5xxx_link_get_locked(sm);
 		if (!ret || reset == sm->dump_reset)
 			break;
 	}
+	s5xxx_config_unlock(sm);
 
 	return ret;
 }
@@ -253,23 +320,69 @@ int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val)
 	return -ENOTCONN;
 }
 
-/* If the link is down, defer the doorbell until the modem wakes up. */
+static bool s5xxx_msg_pending(struct s5xxx_modem *sm)
+{
+	return sm->pending_cmd || sm->pending_msgs;
+}
+
+/*
+ * There is one word for all messages, and it is not known when the modem has
+ * read it. The command goes first, as the modem repeats PHONE_START if it
+ * misses INIT_END.
+ */
+static int s5xxx_flush_msgs(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	lockdep_assert_held(&sm->db_lock);
+
+	if (sm->pending_cmd) {
+		writel(sm->pending_cmd, sm->ipc + S5XXX_IPC_AP2CP_MSG);
+		ret = s5xxx_ring_doorbell(sm, S5XXX_DB_MSG);
+		if (ret)
+			return ret;
+		sm->pending_cmd = 0;
+	}
+
+	if (sm->pending_msgs) {
+		writel(sm->pending_msgs, sm->ipc + S5XXX_IPC_AP2CP_MSG);
+		ret = s5xxx_ring_doorbell(sm, S5XXX_DB_MSG);
+		if (ret)
+			return ret;
+		sm->pending_msgs = 0;
+	}
+
+	return 0;
+}
+
+/* If the link is down, defer the message until the modem wakes up. */
+static void s5xxx_send_msg_locked(struct s5xxx_modem *sm, u32 msg)
+{
+	lockdep_assert_held(&sm->db_lock);
+
+	if (!s5xxx_msg_pending(sm))
+		sm->db_deadline = jiffies +
+				  msecs_to_jiffies(LINK_WAKE_TIMEOUT_MS);
+
+	/* Commands use the same bits as the other messages */
+	if (msg & S5XXX_MSG_CMD)
+		sm->pending_cmd = msg;
+	else
+		sm->pending_msgs |= msg;
+
+	if (!sm->link_up || s5xxx_flush_msgs(sm)) {
+		sm->link_up = false;
+		if (gpiod_set_value(sm->ap2cp_wakeup, 1))
+			dev_err_ratelimited(sm->dev,
+					    "Failed to request link\n");
+		mod_delayed_work(system_freezable_wq, &sm->pm_work, 0);
+	}
+}
+
 void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg)
 {
 	guard(spinlock_bh)(&sm->db_lock);
-
-	writel(msg, sm->ipc + S5XXX_IPC_AP2CP_MSG);
-
-	if (!sm->link_up || s5xxx_ring_doorbell(sm, S5XXX_DB_MSG)) {
-		sm->link_up = false;
-		if (!sm->db_pending)
-			sm->db_deadline = jiffies +
-				msecs_to_jiffies(LINK_WAKE_TIMEOUT_MS);
-		sm->db_pending = true;
-		if (gpiod_set_value(sm->ap2cp_wakeup, 1))
-			dev_err_ratelimited(sm->dev, "Failed to request link\n");
-		mod_delayed_work(system_freezable_wq, &sm->pm_work, 0);
-	}
+	s5xxx_send_msg_locked(sm, msg);
 }
 
 void s5xxx_mark_busy(struct s5xxx_modem *sm)
@@ -291,7 +404,87 @@ static bool s5xxx_link_is_busy(struct s5xxx_modem *sm)
 		if (s5xxx_ring_pending(&sm->rings[i]))
 			return true;
 
-	return sm->db_pending || s5xxx_net_tx_pending(sm);
+	return s5xxx_msg_pending(sm) || s5xxx_net_tx_pending(sm);
+}
+
+static void s5xxx_clear_stalls(struct s5xxx_modem *sm)
+{
+	sm->stalled = false;
+	memset(sm->ring_stalls, 0, sizeof(sm->ring_stalls));
+	memset(&sm->ul_stall, 0, sizeof(sm->ul_stall));
+}
+
+static bool s5xxx_queue_stalled(struct s5xxx_modem *sm,
+				struct s5xxx_stall *stall, const char *name,
+				u32 head, u32 tail)
+{
+	if (head == tail) {
+		stall->pending = false;
+		return false;
+	}
+
+	if (!stall->pending || tail != stall->tail) {
+		stall->pending = true;
+		stall->tail = tail;
+		stall->since = jiffies;
+		return false;
+	}
+
+	if (time_before_eq(jiffies, stall->since +
+			   msecs_to_jiffies(STALL_TIMEOUT_MS)))
+		return false;
+
+	dev_err(sm->dev, "%s stalled, written up to %u and read up to %u\n",
+		name, head, tail);
+
+	return true;
+}
+
+/* Called while the modem has something to read, but does not want the link */
+static void s5xxx_check_stall(struct s5xxx_modem *sm)
+{
+	static const char * const names[S5XXX_NUM_RINGS] = {
+		[S5XXX_RING_FMT] = "FMT ring",
+		[S5XXX_RING_RAW] = "RAW ring",
+	};
+	bool stalled = false;
+	u32 head;
+	u32 tail;
+	int i;
+
+	lockdep_assert_held(&sm->db_lock);
+
+	for (i = 0; i < S5XXX_NUM_RINGS; i++) {
+		s5xxx_ring_tx_ptrs(&sm->rings[i], &head, &tail);
+		stalled |= s5xxx_queue_stalled(sm, &sm->ring_stalls[i],
+					       names[i], head, tail);
+	}
+
+	if (s5xxx_net_tx_pending(sm)) {
+		s5xxx_net_tx_ptrs(sm, &head, &tail);
+		stalled |= s5xxx_queue_stalled(sm, &sm->ul_stall, "Uplink",
+					       head, tail);
+	} else {
+		sm->ul_stall.pending = false;
+	}
+
+	if (stalled) {
+		s5xxx_crashed(sm, "stalled queue");
+		return;
+	}
+
+	if (!sm->stalled) {
+		sm->stalled = true;
+		sm->stall_told = jiffies;
+		return;
+	}
+
+	if (time_after(jiffies, sm->stall_told +
+		       msecs_to_jiffies(STALL_REPEAT_MS))) {
+		sm->stall_told = jiffies;
+		s5xxx_send_msg_locked(sm, S5XXX_MSG_VALID | S5XXX_MSG_SEND_RAW |
+				      S5XXX_MSG_SEND_FMT);
+	}
 }
 
 /*
@@ -308,8 +501,16 @@ static bool s5xxx_link_release(struct s5xxx_modem *sm, bool sleep)
 		dev_err_ratelimited(sm->dev, "Failed to read wake GPIO: %d\n",
 				    wakeup);
 
-	if (wakeup || s5xxx_link_is_busy(sm))
+	if (!wakeup && s5xxx_link_is_busy(sm)) {
+		s5xxx_check_stall(sm);
 		return false;
+	}
+
+	/* A queue that is stuck does not count as read when the modem wakes */
+	sm->stalled = false;
+	if (wakeup)
+		return false;
+	s5xxx_clear_stalls(sm);
 
 	if (!sleep && sm->link_armed &&
 	    time_before(jiffies, READ_ONCE(sm->busy_until)))
@@ -333,10 +534,7 @@ static int s5xxx_link_ready(struct s5xxx_modem *sm)
 	ret = s5xxx_ring_doorbell(sm, S5XXX_DB_LINK_ACK);
 	if (!ret) {
 		sm->link_armed = true;
-		if (sm->db_pending)
-			ret = s5xxx_ring_doorbell(sm, S5XXX_DB_MSG);
-		if (!ret)
-			sm->db_pending = false;
+		ret = s5xxx_flush_msgs(sm);
 	}
 	sm->link_up = !ret;
 
@@ -382,7 +580,7 @@ static int s5xxx_link_request(struct s5xxx_modem *sm)
 	int ret;
 
 	guard(spinlock_bh)(&sm->db_lock);
-	if (!sm->db_pending)
+	if (!s5xxx_msg_pending(sm))
 		return 0;
 
 	ret = gpiod_set_value(sm->ap2cp_wakeup, 1);
@@ -505,7 +703,9 @@ void s5xxx_pm_reset(struct s5xxx_modem *sm)
 	sm->link_up = true;
 	sm->link_armed = false;
 	sm->busy_until = jiffies;
-	sm->db_pending = false;
+	sm->pending_cmd = 0;
+	sm->pending_msgs = 0;
+	s5xxx_clear_stalls(sm);
 	spin_unlock_bh(&sm->db_lock);
 
 	sm->relink_errors = 0;
@@ -553,6 +753,7 @@ static int s5xxx_pm_suspend(struct device *dev)
 	struct s5xxx_modem *sm = dev_get_drvdata(dev);
 	bool idle;
 	int ret;
+	int err;
 
 	/* The modem can only be booted again when the system is awake */
 	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED)
@@ -582,17 +783,23 @@ static int s5xxx_pm_suspend(struct device *dev)
 		return 0;
 	}
 
-	gpiod_set_value_cansleep(sm->ap2cp_active, 1);
+	if (gpiod_set_value_cansleep(sm->ap2cp_active, 1))
+		dev_warn(dev, "Failed to signal resume\n");
 restore:
 	if (gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1))
 		dev_warn(dev, "Failed to request link\n");
 	if (pci_set_power_state(sm->pdev, PCI_D0)) {
 		dev_err(dev, "Failed to return to D0\n");
+		s5xxx_crashed(sm, "failed suspend");
 		return ret;
 	}
 	pci_restore_state(sm->pdev);
 wake:
-	s5xxx_link_wake(sm);
+	/* If this fails, the next message or request gets the link back */
+	err = s5xxx_link_wake(sm);
+	if (err)
+		dev_warn(dev, "Failed to wake the link: %d\n", err);
+
 	return ret;
 }
 
@@ -650,6 +857,25 @@ static int s5xxx_pm_resume(struct device *dev)
 	return 0;
 }
 
+/*
+ * The modem has lost its firmware and is booted again after the resume. While
+ * the image is made, s5xxx_pm_prepare() keeps the link up, the interrupts are
+ * off, and the modem only writes to reserved memory that is not in the image.
+ */
+static int s5xxx_pm_restore(struct device *dev)
+{
+	struct s5xxx_modem *sm = dev_get_drvdata(dev);
+
+	if (gpiod_set_value_cansleep(sm->ap2cp_active, 1))
+		dev_warn(dev, "Failed to signal resume\n");
+
+	/* The state in the image can be older than the last boot */
+	sm->boot_tried = true;
+	s5xxx_restart(sm);
+
+	return 0;
+}
+
 /* Let the modem sleep again if it is idle */
 static void s5xxx_pm_complete(struct device *dev)
 {
@@ -696,6 +922,39 @@ void s5xxx_pm_enable(struct s5xxx_modem *sm)
 	pm_runtime_use_autosuspend(sm->dev);
 }
 
+static void s5xxx_clear_wakeup_capable(void *dev)
+{
+	device_set_wakeup_capable(dev, false);
+}
+
+static void s5xxx_disable_wakeup(void *dev)
+{
+	device_wakeup_disable(dev);
+}
+
+/* The PCI core has set the capability already if the modem supports PME */
+static int s5xxx_init_wakeup(struct device *dev)
+{
+	int ret;
+
+	if (!device_can_wakeup(dev)) {
+		device_set_wakeup_capable(dev, true);
+		ret = devm_add_action_or_reset(dev, s5xxx_clear_wakeup_capable,
+					       dev);
+		if (ret)
+			return ret;
+	}
+
+	if (device_may_wakeup(dev))
+		return 0;
+
+	ret = device_wakeup_enable(dev);
+	if (ret)
+		return ret;
+
+	return devm_add_action_or_reset(dev, s5xxx_disable_wakeup, dev);
+}
+
 int s5xxx_pm_init(struct s5xxx_modem *sm)
 {
 	struct device *dev = sm->dev;
@@ -719,9 +978,9 @@ int s5xxx_pm_init(struct s5xxx_modem *sm)
 		return dev_err_probe(dev, ret,
 				     "Failed to request wakeup interrupt\n");
 
-	ret = devm_device_init_wakeup(dev);
+	ret = s5xxx_init_wakeup(dev);
 	if (ret)
-		return ret;
+		return dev_err_probe(dev, ret, "Failed to enable wakeup\n");
 
 	return devm_pm_set_wake_irq(dev, sm->wakeup_irq);
 }
@@ -729,7 +988,9 @@ int s5xxx_pm_init(struct s5xxx_modem *sm)
 const struct dev_pm_ops s5xxx_pm_ops = {
 	.prepare = pm_sleep_ptr(s5xxx_pm_prepare),
 	.complete = pm_sleep_ptr(s5xxx_pm_complete),
-	SYSTEM_SLEEP_PM_OPS(s5xxx_pm_suspend, s5xxx_pm_resume)
+	.suspend = pm_sleep_ptr(s5xxx_pm_suspend),
+	.resume = pm_sleep_ptr(s5xxx_pm_resume),
+	.restore = pm_sleep_ptr(s5xxx_pm_restore),
 	.suspend_noirq = pm_sleep_ptr(s5xxx_pm_suspend_noirq),
 	RUNTIME_PM_OPS(s5xxx_pm_runtime_suspend, s5xxx_pm_runtime_resume, NULL)
 };
