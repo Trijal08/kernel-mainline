@@ -18,6 +18,7 @@
 #include "fwil_types.h"
 #include "p2p.h"
 #include "cfg80211.h"
+#include "common.h"
 #include "feature.h"
 
 /* parameters used for p2p escan */
@@ -92,6 +93,8 @@
 #define P2PSD_ACTION_ID_GAS_CRESP	0x0d	/* GAS Comeback Response AF */
 
 #define BRCMF_P2P_DISABLE_TIMEOUT	msecs_to_jiffies(500)
+/* The firmware sends the event before it completes the command */
+#define BRCMF_P2P_DEV_EVENT_TIMEOUT	msecs_to_jiffies(200)
 
 /* Mask for retry counter of custom dwell time */
 #define CUSTOM_RETRY_MASK 0xff000000
@@ -2161,6 +2164,40 @@ static int brcmf_p2p_release_p2p_if(struct brcmf_cfg80211_vif *vif)
 	return brcmf_fil_iovar_data_set(ifp, "p2p_ifdel", addr, ETH_ALEN);
 }
 
+/*
+ * Newer firmware does not announce the discovery interface with an event, but
+ * tells its index when asked, like the older one.
+ */
+static int brcmf_p2p_add_discovery_if(struct brcmf_p2p_info *p2p,
+				      struct brcmf_cfg80211_vif *vif)
+{
+	struct brcmf_pub *drvr = p2p->cfg->pub;
+	struct brcmf_if *ifp;
+	u32 bsscfgidx;
+	int err;
+
+	/* This one needs a network device, which only the event creates */
+	if (drvr->settings->p2p_enable)
+		return -EIO;
+
+	ifp = p2p->bss_idx[P2PAPI_BSSCFG_PRIMARY].vif->ifp;
+	err = brcmf_fil_iovar_int_get(ifp, "p2p_dev", &bsscfgidx);
+	if (err)
+		return err;
+	if (!bsscfgidx || bsscfgidx >= BRCMF_MAX_IFS)
+		return -EIO;
+
+	ifp = brcmf_add_if(drvr, bsscfgidx, 0, true, NULL, NULL);
+	if (IS_ERR(ifp))
+		return PTR_ERR(ifp);
+
+	ifp->vif = vif;
+	vif->ifp = ifp;
+	p2p->p2pdev_no_event = true;
+
+	return 0;
+}
+
 /**
  * brcmf_p2p_create_p2pdev() - create a P2P_DEVICE virtual interface.
  *
@@ -2214,13 +2251,17 @@ static struct wireless_dev *brcmf_p2p_create_p2pdev(struct brcmf_p2p_info *p2p,
 
 	/* wait for firmware event */
 	err = brcmf_cfg80211_wait_vif_event(p2p->cfg, BRCMF_E_IF_ADD,
-					    BRCMF_VIF_EVENT_TIMEOUT);
+					    BRCMF_P2P_DEV_EVENT_TIMEOUT);
 	brcmf_cfg80211_arm_vif_event(p2p->cfg, NULL);
 	brcmf_fweh_p2pdev_setup(pri_ifp, false);
+	p2p->p2pdev_no_event = false;
 	if (!err) {
-		bphy_err(drvr, "timeout occurred\n");
-		err = -EIO;
-		goto fail;
+		err = brcmf_p2p_add_discovery_if(p2p, p2p_vif);
+		if (err) {
+			bphy_err(drvr, "no discovery interface: %d\n", err);
+			brcmf_fil_iovar_int_set(pri_ifp, "p2p_disc", 0);
+			goto fail;
+		}
 	}
 
 	/* discovery interface created */
@@ -2432,7 +2473,8 @@ int brcmf_p2p_del_vif(struct wiphy *wiphy, struct wireless_dev *wdev)
 		brcmf_vif_clear_mgmt_ies(vif);
 		err = brcmf_p2p_release_p2p_if(vif);
 	}
-	if (!err) {
+	if (!err && !(iftype == NL80211_IFTYPE_P2P_DEVICE &&
+		      p2p->p2pdev_no_event)) {
 		/* wait for firmware event */
 		err = brcmf_cfg80211_wait_vif_event(cfg, BRCMF_E_IF_DEL,
 						    BRCMF_VIF_EVENT_TIMEOUT);
