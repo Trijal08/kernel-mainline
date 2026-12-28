@@ -695,6 +695,25 @@ static int s5xxx_pm_resume(struct device *dev)
 	return 0;
 }
 
+/*
+ * The modem has lost its firmware and is booted again after the resume. While
+ * the image is made, s5xxx_pm_prepare() keeps the link up, the interrupts are
+ * off, and the modem only writes to reserved memory that is not in the image.
+ */
+static int s5xxx_pm_restore(struct device *dev)
+{
+	struct s5xxx_modem *sm = dev_get_drvdata(dev);
+
+	if (gpiod_set_value_cansleep(sm->ap2cp_active, 1))
+		dev_warn(dev, "Failed to signal resume\n");
+
+	/* The state in the image can be older than the last boot */
+	sm->boot_tried = true;
+	s5xxx_restart(sm);
+
+	return 0;
+}
+
 /* Let the modem sleep again if it is idle */
 static void s5xxx_pm_complete(struct device *dev)
 {
@@ -807,7 +826,9 @@ int s5xxx_pm_init(struct s5xxx_modem *sm)
 const struct dev_pm_ops s5xxx_pm_ops = {
 	.prepare = pm_sleep_ptr(s5xxx_pm_prepare),
 	.complete = pm_sleep_ptr(s5xxx_pm_complete),
-	SYSTEM_SLEEP_PM_OPS(s5xxx_pm_suspend, s5xxx_pm_resume)
+	.suspend = pm_sleep_ptr(s5xxx_pm_suspend),
+	.resume = pm_sleep_ptr(s5xxx_pm_resume),
+	.restore = pm_sleep_ptr(s5xxx_pm_restore),
 	.suspend_noirq = pm_sleep_ptr(s5xxx_pm_suspend_noirq),
 	RUNTIME_PM_OPS(s5xxx_pm_runtime_suspend, s5xxx_pm_runtime_resume, NULL)
 };

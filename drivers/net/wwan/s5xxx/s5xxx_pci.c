@@ -38,18 +38,21 @@
 #define BOOT_RETRY_MIN_MS	(30 * MSEC_PER_SEC)
 #define BOOT_RETRY_MAX_MS	(960 * MSEC_PER_SEC)
 
-void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
+/* Returns the old state, and only changes it if the modem was running */
+static enum s5xxx_state s5xxx_set_crashed(struct s5xxx_modem *sm)
 {
 	enum s5xxx_state state = READ_ONCE(sm->state);
 
 	do {
 		if (state != S5XXX_STATE_READY && state != S5XXX_STATE_ONLINE)
-			return;
+			break;
 	} while (!try_cmpxchg(&sm->state, &state, S5XXX_STATE_CRASHED));
 
-	dev_err(sm->dev, "Modem crashed (%s), error %#x\n", reason,
-		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
+	return state;
+}
 
+static void s5xxx_boot_again(struct s5xxx_modem *sm, enum s5xxx_state state)
+{
 	/* No reply will come any more */
 	complete(&sm->gnss_reply);
 
@@ -58,6 +61,30 @@ void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 		complete_all(&sm->opened);
 	else
 		queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
+}
+
+void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
+{
+	enum s5xxx_state state = s5xxx_set_crashed(sm);
+
+	if (state != S5XXX_STATE_READY && state != S5XXX_STATE_ONLINE)
+		return;
+
+	dev_err(sm->dev, "Modem crashed (%s), error %#x\n", reason,
+		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
+	s5xxx_boot_again(sm, state);
+}
+
+/* Boot a modem that has lost its firmware, but did not crash */
+void s5xxx_restart(struct s5xxx_modem *sm)
+{
+	enum s5xxx_state state = s5xxx_set_crashed(sm);
+
+	if (state != S5XXX_STATE_READY && state != S5XXX_STATE_ONLINE)
+		return;
+
+	sm->restarted = true;
+	s5xxx_boot_again(sm, state);
 }
 
 static irqreturn_t s5xxx_active_irq(int irq, void *data)
@@ -186,6 +213,7 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 	bitmap_zero(sm->irq_cmds, S5XXX_MSG_CMD_MASK + 1);
 	atomic_set(&sm->irq_msgs, 0);
 	sm->boot_crashed = false;
+	sm->restarted = false;
 	s5xxx_pm_reset(sm);
 
 	/* An interrupt from before the reset must not find an old command */
@@ -344,11 +372,13 @@ static void s5xxx_boot_work(struct work_struct *work)
 	int ret;
 
 	if (READ_ONCE(sm->state) == S5XXX_STATE_CRASHED) {
-		if (time_after_eq(jiffies, sm->online_since +
+		if (sm->restarted ||
+		    time_after_eq(jiffies, sm->online_since +
 				  msecs_to_jiffies(STABLE_BOOT_MS)))
 			sm->retry_delay = 0;
 		s5xxx_stop(sm);
-		s5xxx_report_crash(sm);
+		if (!sm->restarted)
+			s5xxx_report_crash(sm);
 		if (sm->retry_delay) {
 			/*
 			 * Get the modem to its boot ROM now, as the reset of a
