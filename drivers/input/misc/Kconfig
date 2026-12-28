@@ -1037,6 +1037,7 @@ config INPUT_AOC_GESTURE_WAKE
 	tristate "Google AoC wake gestures"
 	depends on GOOGLE_AOC_USF
 	depends on OF
+	select INPUT_SPARSEKMAP
 	help
 	  Report the wake gestures watched by the AoC coprocessor on Google
 	  Tensor devices -- single tap on the powered-down touch panel, and
