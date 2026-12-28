@@ -13,6 +13,7 @@
  */
 
 #include <linux/array_size.h>
+#include <linux/build_bug.h>
 #include <linux/cleanup.h>
 #include <linux/device.h>
 #include <linux/devcoredump.h>
@@ -61,13 +62,17 @@ struct s5xxx_dl_data {
 	__le32 total;
 	__le32 offset;
 	u8 data[];
-} __packed;
+};
+
+static_assert(sizeof(struct s5xxx_dl_data) == 12);
 
 struct s5xxx_dl_verify {
 	__le16 cmd;
 	__le16 reserved;
 	__le32 crc;
-} __packed;
+};
+
+static_assert(sizeof(struct s5xxx_dl_verify) == 8);
 
 /* Entry of the table of contents, of which the first describes the table */
 struct s5xxx_toc_entry {
@@ -77,14 +82,18 @@ struct s5xxx_toc_entry {
 	__le32 size;
 	__le32 crc;
 	__le32 misc;
-} __packed;
+};
+
+static_assert(sizeof(struct s5xxx_toc_entry) == 32);
 
 /* The bootloader writes this, followed by @len bytes of text */
 struct s5xxx_crash_hdr {
 	char magic[8];
 	__le32 reserved[2];
 	__le32 len;
-} __packed;
+};
+
+static_assert(sizeof(struct s5xxx_crash_hdr) == 20);
 
 static const struct s5xxx_section s5300_sections[] = {
 	{ .name = NULL },
