@@ -56,8 +56,7 @@ Normal and protected settings
   two files with settings and calibration of the device
 
 Leave out optional files that the device does not have, but do not make
-them empty. The kernel then warns that it cannot load them, which does no
-harm.
+them empty.
 
 Replay region (optional)
   State of the firmware from an earlier boot, 512 KiB. This is a GNU tar

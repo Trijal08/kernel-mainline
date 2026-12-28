@@ -8,6 +8,7 @@
 
 #include <linux/cleanup.h>
 #include <linux/device.h>
+#include <linux/firmware.h>
 #include <linux/io.h>
 #include <linux/jiffies.h>
 #include <linux/module.h>
@@ -211,15 +212,14 @@ static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 	    config_size > size - sizeof(image->magic))
 		return -EINVAL;
 
-	__le32 *override __free(kvfree) = kvmalloc(config_size, GFP_KERNEL);
-	if (!override)
-		return -ENOMEM;
+	const struct firmware *fw __free(firmware) = NULL;
 
-	ret = s5xxx_read_file(sm, S5XXX_FILE_GNSS_CONFIG, override, config_size, 0);
-	if (ret >= 0) {
-		if (ret != config_size || *override != image->config_size)
+	ret = s5xxx_request_optional(sm, S5XXX_FILE_GNSS_CONFIG, &fw);
+	if (!ret) {
+		if (fw->size != config_size ||
+		    memcmp(fw->data, config, sizeof(image->config_size)))
 			return -EINVAL;
-		config = override;
+		config = fw->data;
 	} else if (ret != -ENOENT) {
 		return ret;
 	}

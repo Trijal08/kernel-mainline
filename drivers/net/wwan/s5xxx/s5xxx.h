@@ -24,6 +24,7 @@
 #include <linux/workqueue.h>
 
 struct device;
+struct firmware;
 struct gpio_desc;
 struct pci_dev;
 struct pci_saved_state;
@@ -423,6 +424,8 @@ int s5xxx_boot(struct s5xxx_modem *sm);
 int s5xxx_coredump(struct s5xxx_modem *sm);
 int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 		    size_t size, size_t offset);
+int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
+			   const struct firmware **fw);
 
 /* s5xxx_pm.c */
 extern const struct dev_pm_ops s5xxx_pm_ops;

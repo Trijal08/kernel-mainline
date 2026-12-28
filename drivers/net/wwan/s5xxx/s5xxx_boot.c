@@ -147,20 +147,38 @@ int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 	if (ret)
 		return ret;
 
-	if (file == S5XXX_FILE_GNSS || file == S5XXX_FILE_GNSS_CONFIG)
+	if (file == S5XXX_FILE_GNSS)
 		ret = request_firmware_into_buf(&fw, name, sm->dev, buf, size);
 	else
 		ret = request_partial_firmware_into_buf(&fw, name, sm->dev, buf,
 							size, offset);
 	if (ret) {
-		if (ret != -ENOENT || (file != S5XXX_FILE_REPLAY &&
-				       file != S5XXX_FILE_GNSS_CONFIG))
-			dev_err(sm->dev, "Cannot read %s at %zu: %d\n", name, offset, ret);
+		dev_err(sm->dev, "Cannot read %s at %zu: %d\n", name, offset,
+			ret);
 		return ret;
 	}
 
 	ret = fw->size;
 	release_firmware(fw);
+
+	return ret;
+}
+
+/* Returns -ENOENT without a message if there is no such file */
+int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
+			   const struct firmware **fw)
+{
+	const char *name;
+	int ret;
+
+	ret = of_property_read_string_index(sm->dev->of_node, "firmware-name",
+					    file, &name);
+	if (ret)
+		return ret;
+
+	ret = request_firmware_direct(fw, name, sm->dev);
+	if (ret && ret != -ENOENT)
+		dev_err(sm->dev, "Cannot read %s: %d\n", name, ret);
 
 	return ret;
 }
@@ -320,16 +338,26 @@ static int s5xxx_read_section(struct s5xxx_modem *sm,
 			      const struct s5xxx_section *section, void *data,
 			      u32 len, size_t offset)
 {
+	const struct firmware *fw;
 	int ret;
 
-	ret = s5xxx_read_file(sm, section->file, data, len, offset);
-	if (ret == -ENOENT && section->optional)
-		ret = 0;
-	if (ret < 0)
-		return ret;
-	if (ret < len && !section->optional)
-		return -EINVAL;
-	memset(data + ret, 0, len - ret);
+	if (!section->optional) {
+		ret = s5xxx_read_file(sm, section->file, data, len, offset);
+		if (ret < 0)
+			return ret;
+
+		return ret < len ? -EINVAL : 0;
+	}
+
+	memset(data, 0, len);
+	ret = s5xxx_request_optional(sm, section->file, &fw);
+	if (ret)
+		return ret == -ENOENT ? 0 : ret;
+
+	if (offset < fw->size)
+		memcpy(data, fw->data + offset,
+		       min_t(size_t, len, fw->size - offset));
+	release_firmware(fw);
 
 	return 0;
 }
