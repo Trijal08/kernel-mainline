@@ -427,6 +427,10 @@ static const struct snd_kcontrol_new aoc_controls[] = {
 		.tlv.p = aoc_mic_capture_tlv,
 		.private_value = AOC_PARAM_KEY_DB,
 	},
+};
+
+/* These need amplifiers with the controls of aoc_amp_vol_ctl[]. */
+static const struct snd_kcontrol_new aoc_route_vol_controls[] = {
 	{
 		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
 		.name = "Earpiece Playback Volume",
@@ -1362,7 +1366,16 @@ static int aoc_card_late_probe(struct snd_soc_card *card)
 		}
 	}
 
-	return ret;
+	if (ret)
+		return ret;
+
+	for (i = 0; i < ARRAY_SIZE(aoc_amp_vol_ctl); i++) {
+		if (!snd_soc_card_get_kcontrol(card, aoc_amp_vol_ctl[i]))
+			return 0;
+	}
+
+	return snd_soc_add_card_controls(card, aoc_route_vol_controls,
+					 ARRAY_SIZE(aoc_route_vol_controls));
 }
 
 /* The mailbox interrupt of the AOC must not find a card that is gone. */
