@@ -68,7 +68,10 @@ static const struct regmap_config pwrseq_s5300_regmap_config = {
 	.max_register = 0x29a,
 };
 
-/* Leaves the low power mode of the clock buffer */
+/*
+ * Leaves the low power mode of the clock buffer. The names of the registers are
+ * not known. The vendor only does this for the modem 5400.
+ */
 static const struct reg_sequence pwrseq_s5400_clkbuf_on_seq[] = {
 	REG_SEQ0(0x211, 0x47),
 	REG_SEQ0(0x236, 0x0e),
@@ -263,13 +266,15 @@ static int pwrseq_s5300_pcie_enable(struct pwrseq_device *pwrseq)
 static int pwrseq_s5300_pcie_disable(struct pwrseq_device *pwrseq)
 {
 	struct pwrseq_s5300_ctx *ctx = pwrseq_device_get_drvdata(pwrseq);
+	int ret;
 
 	/*
 	 * With an error the core would take the modem for powered on and skip
 	 * the next power cycle, which is what gets it back to a known state.
 	 */
-	if (pwrseq_s5300_power_off(ctx))
-		dev_warn(ctx->rcdev.dev, "Failed to power off\n");
+	ret = pwrseq_s5300_power_off(ctx);
+	if (ret)
+		dev_warn(ctx->rcdev.dev, "Failed to power off: %d\n", ret);
 
 	return 0;
 }
@@ -306,12 +311,17 @@ static int pwrseq_s5300_match(struct pwrseq_device *pwrseq, struct device *dev)
 static int pwrseq_s5300_reset(struct reset_controller_dev *rcdev,
 			      unsigned long id)
 {
-	struct pwrseq_s5300_ctx *ctx = container_of(rcdev, struct pwrseq_s5300_ctx, rcdev);
+	struct pwrseq_s5300_ctx *ctx =
+		container_of(rcdev, struct pwrseq_s5300_ctx, rcdev);
 
-	if (id == PWRSEQ_S5300_RESET_DUMP)
+	switch (id) {
+	case PWRSEQ_S5300_RESET_POWER:
+		return pwrseq_s5300_power_cycle(ctx);
+	case PWRSEQ_S5300_RESET_DUMP:
 		return pwrseq_s5300_dump_reset(ctx);
-
-	return pwrseq_s5300_power_cycle(ctx);
+	default:
+		return -EINVAL;
+	}
 }
 
 static const struct reset_control_ops pwrseq_s5300_reset_ops = {
@@ -459,19 +469,23 @@ static void pwrseq_s5300_shutdown(struct platform_device *pdev)
 {
 	struct pwrseq_s5300_ctx *ctx = platform_get_drvdata(pdev);
 	const struct reg_sequence *seq = pwrseq_s5300_clkbuf_off_seq;
+	size_t num_regs = ARRAY_SIZE(pwrseq_s5300_clkbuf_off_seq);
+	int ret;
 
 	if (!ctx->powered)
 		return;
 
-	if (!gpiod_set_value_cansleep(ctx->reset_gpio, 1)) {
-		msleep(CLKBUF_RESET_MS);
-		pwrseq_s5300_clkbuf_write_seq(ctx, "shutdown", seq,
-					      ARRAY_SIZE(pwrseq_s5300_clkbuf_off_seq));
+	ret = gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+	if (ret) {
+		dev_warn(&pdev->dev, "Failed to assert reset: %d\n", ret);
 	} else {
-		dev_warn(&pdev->dev, "Failed to assert reset\n");
+		msleep(CLKBUF_RESET_MS);
+		pwrseq_s5300_clkbuf_write_seq(ctx, "shutdown", seq, num_regs);
 	}
-	if (pwrseq_s5300_power_off(ctx))
-		dev_warn(&pdev->dev, "Failed to power off\n");
+
+	ret = pwrseq_s5300_power_off(ctx);
+	if (ret)
+		dev_warn(&pdev->dev, "Failed to power off: %d\n", ret);
 }
 
 static const struct of_device_id pwrseq_s5300_of_match[] = {
