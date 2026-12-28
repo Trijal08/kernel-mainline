@@ -100,6 +100,9 @@
 #define ZUMA_PCIE_AUX_CLK_FREQ		0xb40
 #define   ZUMA_PCIE_AUX_CLK_FREQ_MHZ	26
 
+/* Advertised time for the endpoint to wait after CLKREQ#, from the vendor */
+#define ZUMA_PCIE_T_POWER_ON_US		200
+
 /* The times and the number of attempts are from the vendor driver */
 #define ZUMA_PCIE_PERST_WAIT_US		(20 * USEC_PER_MSEC)
 #define ZUMA_PCIE_SOFT_RESET_US		USEC_PER_MSEC
@@ -579,6 +582,9 @@ static int zuma_pcie_start_link(struct dw_pcie *pci)
 
 	dw_pcie_dbi_ro_wr_dis(pci);
 
+	if (IS_ENABLED(CONFIG_PCIEASPM) && pci->l1ss_support)
+		dw_pcie_program_t_power_on(pci, ZUMA_PCIE_T_POWER_ON_US);
+
 	/* A short time in L0 before L1 costs throughput, so use the longest */
 	dw_pcie_writel_dbi(pci, PORT_AFAC,
 			   dw_pcie_readl_dbi(pci, PORT_AFAC) |
@@ -967,6 +973,8 @@ static int zuma_pcie_host_init(struct dw_pcie_rp *pp)
 	pp->bridge->ops = &zuma_pci_ops;
 	pp->bridge->reset_root_port = zuma_pcie_reset_root_port;
 
+	pci->l1ss_support = of_property_read_bool(pci->dev->of_node,
+						  "supports-clkreq");
 	ep->device_has_reset = zuma_pcie_device_has_reset(pci->dev->of_node);
 
 	ret = pci_pwrctrl_create_devices(pci->dev);
