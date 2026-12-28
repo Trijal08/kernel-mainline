@@ -1365,6 +1365,16 @@ static int aoc_card_late_probe(struct snd_soc_card *card)
 	return ret;
 }
 
+/* The mailbox interrupt of the AOC must not find a card that is gone. */
+static void aoc_audio_put_aoc(struct aoc_audio *aud)
+{
+	if (aud->ctrl)
+		aoc_service_set_handler(aud->ctrl, NULL, NULL);
+	if (aud->ctrl_in)
+		aoc_service_set_handler(aud->ctrl_in, NULL, NULL);
+	put_device(aud->aoc_dev);
+}
+
 static int aoc_audio_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1477,7 +1487,7 @@ static int aoc_audio_probe(struct platform_device *pdev)
 	return 0;
 
 err_put:
-	put_device(aud->aoc_dev);
+	aoc_audio_put_aoc(aud);
 	return ret;
 }
 
@@ -1486,11 +1496,7 @@ static void aoc_audio_remove(struct platform_device *pdev)
 	struct snd_soc_card *card = platform_get_drvdata(pdev);
 	struct aoc_audio *aud = container_of(card, struct aoc_audio, card);
 
-	if (aud->ctrl)
-		aoc_service_set_handler(aud->ctrl, NULL, NULL);
-	if (aud->ctrl_in)
-		aoc_service_set_handler(aud->ctrl_in, NULL, NULL);
-	put_device(aud->aoc_dev);
+	aoc_audio_put_aoc(aud);
 }
 
 static const struct of_device_id aoc_audio_of_match[] = {
