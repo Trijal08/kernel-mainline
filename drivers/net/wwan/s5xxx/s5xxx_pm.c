@@ -755,6 +755,39 @@ void s5xxx_pm_enable(struct s5xxx_modem *sm)
 	pm_runtime_use_autosuspend(sm->dev);
 }
 
+static void s5xxx_clear_wakeup_capable(void *dev)
+{
+	device_set_wakeup_capable(dev, false);
+}
+
+static void s5xxx_disable_wakeup(void *dev)
+{
+	device_wakeup_disable(dev);
+}
+
+/* The PCI core has set the capability already if the modem supports PME */
+static int s5xxx_init_wakeup(struct device *dev)
+{
+	int ret;
+
+	if (!device_can_wakeup(dev)) {
+		device_set_wakeup_capable(dev, true);
+		ret = devm_add_action_or_reset(dev, s5xxx_clear_wakeup_capable,
+					       dev);
+		if (ret)
+			return ret;
+	}
+
+	if (device_may_wakeup(dev))
+		return 0;
+
+	ret = device_wakeup_enable(dev);
+	if (ret)
+		return ret;
+
+	return devm_add_action_or_reset(dev, s5xxx_disable_wakeup, dev);
+}
+
 int s5xxx_pm_init(struct s5xxx_modem *sm)
 {
 	struct device *dev = sm->dev;
@@ -778,9 +811,9 @@ int s5xxx_pm_init(struct s5xxx_modem *sm)
 		return dev_err_probe(dev, ret,
 				     "Failed to request wakeup interrupt\n");
 
-	ret = devm_device_init_wakeup(dev);
+	ret = s5xxx_init_wakeup(dev);
 	if (ret)
-		return ret;
+		return dev_err_probe(dev, ret, "Failed to enable wakeup\n");
 
 	return devm_pm_set_wake_irq(dev, sm->wakeup_irq);
 }
