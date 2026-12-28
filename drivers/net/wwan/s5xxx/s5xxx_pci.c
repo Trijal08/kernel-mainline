@@ -79,6 +79,10 @@ static irqreturn_t s5xxx_irq(int irq, void *data)
 	if (READ_ONCE(sm->state) == S5XXX_STATE_OFF)
 		return IRQ_NONE;
 
+	/* Packets do not always come with a message */
+	if (READ_ONCE(sm->state) == S5XXX_STATE_ONLINE)
+		napi_schedule(&sm->napi);
+
 	msg = readl(sm->ipc + S5XXX_IPC_CP2AP_MSG);
 	if (!(msg & S5XXX_MSG_VALID))
 		return IRQ_HANDLED;
@@ -97,6 +101,8 @@ static void s5xxx_handle_init_start(struct s5xxx_modem *sm)
 	s5xxx_crashed(sm, "INIT_START");
 	if (READ_ONCE(sm->state) != S5XXX_STATE_BOOT)
 		return;
+
+	s5xxx_net_publish_rings(sm);
 
 	/* The modem does not use the rings without S5XXX_CAP_UL_PKTPROC */
 	writel(S5XXX_CAP_UL_PKTPROC | S5XXX_CAP_EXT_CHANNELS,
@@ -155,6 +161,7 @@ static irqreturn_t s5xxx_irq_thread(int irq, void *data)
 static void s5xxx_stop_boot_irq_off(struct s5xxx_modem *sm)
 {
 	s5xxx_rings_stop(sm);
+	s5xxx_net_stop(sm);
 	cancel_delayed_work_sync(&sm->pm_work);
 }
 
@@ -199,6 +206,7 @@ static int s5xxx_start_boot(struct s5xxx_modem *sm)
 		return -ECONNRESET;
 	}
 
+	s5xxx_net_start(sm);
 	s5xxx_rings_reset(sm, S5XXX_IPC_MAGIC_RUN);
 	WRITE_ONCE(sm->state, S5XXX_STATE_READY);
 	enable_irq(irq);
@@ -211,6 +219,9 @@ static int s5xxx_online(struct s5xxx_modem *sm)
 	int ret;
 
 	ret = s5xxx_ports_register(sm);
+	if (ret)
+		return ret;
+	ret = s5xxx_net_register(sm);
 	if (ret)
 		return ret;
 	ret = s5xxx_pm_start(sm);
@@ -246,6 +257,7 @@ static void s5xxx_stop(struct s5xxx_modem *sm)
 {
 	s5xxx_pm_stop(sm);
 	s5xxx_stop_boot(sm);
+	s5xxx_net_unregister(sm);
 	s5xxx_ports_unregister(sm);
 
 	/* A port can have queued a message after the rings were stopped */
@@ -294,6 +306,7 @@ static int s5xxx_boot_once(struct s5xxx_modem *sm)
 	if (ret) {
 		WRITE_ONCE(sm->state, S5XXX_STATE_OFF);
 		s5xxx_stop_boot(sm);
+		s5xxx_net_unregister(sm);
 		s5xxx_ports_unregister(sm);
 		s5xxx_rings_stop(sm);
 	}
@@ -373,6 +386,14 @@ static int s5xxx_map_memories(struct s5xxx_modem *sm)
 	if (resource_size(&res) < S5XXX_BOOT_STATUS_END)
 		return dev_err_probe(dev, -EINVAL,
 				     "Boot status region too small\n");
+
+	sm->pktproc = s5xxx_map_memory(sm, "pktproc", &res);
+	if (IS_ERR(sm->pktproc))
+		return dev_err_probe(dev, PTR_ERR(sm->pktproc),
+				     "Failed to map memory for packets\n");
+	if (resource_size(&res) < S5XXX_PKTPROC_SIZE)
+		return dev_err_probe(dev, -EINVAL,
+				     "Memory for packets is too small\n");
 
 	return 0;
 }
@@ -531,17 +552,21 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		return dev_err_probe(dev, -ENODEV, "Doorbell BAR too small\n");
 	sm->doorbell += sm->variant->doorbell;
 
-	ret = s5xxx_pm_init(sm);
+	ret = s5xxx_net_init(sm);
 	if (ret)
 		return ret;
+
+	ret = s5xxx_pm_init(sm);
+	if (ret)
+		goto err_net_exit;
 
 	ret = s5xxx_request_irqs(sm);
 	if (ret)
-		return ret;
+		goto err_net_exit;
 
 	ret = s5xxx_save_config(sm);
 	if (ret)
-		return ret;
+		goto err_net_exit;
 
 	sm->d3cold_delay = pdev->d3cold_delay;
 	pdev->d3cold_delay = 0;
@@ -554,6 +579,11 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
 
 	return 0;
+
+err_net_exit:
+	s5xxx_net_exit(sm);
+
+	return ret;
 }
 
 static void s5xxx_shutdown(struct pci_dev *pdev)
@@ -583,6 +613,7 @@ static void s5xxx_remove(struct pci_dev *pdev)
 
 	kfree(sm->bridge_cfg);
 	kfree(sm->pdev_cfg);
+	s5xxx_net_exit(sm);
 }
 
 static const struct pci_device_id s5xxx_pci_ids[] = {

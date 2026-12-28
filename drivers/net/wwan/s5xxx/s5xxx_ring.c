@@ -410,6 +410,10 @@ static void s5xxx_ring_deliver(struct s5xxx_ring *ring,
 		return;
 	}
 
+	/* Some packets come this way and not through the packet queues */
+	if (!s5xxx_net_rx(sm, NULL, hdr->ch, skb))
+		return;
+
 	dev_dbg_ratelimited(sm->dev, "%u bytes on unused channel %#x\n",
 			    skb->len, hdr->ch);
 	kfree_skb(skb);
@@ -424,6 +428,8 @@ static void s5xxx_ring_lost(struct s5xxx_ring *ring,
 	port = s5xxx_port_find(ring->sm, hdr->ch);
 	if (port)
 		s5xxx_port_rx(port, le16_to_cpu(hdr->cfg), NULL);
+	else
+		s5xxx_net_rx_lost(ring->sm, hdr->ch);
 }
 
 /* Handle the messages S5XXX_MSG_SEND_* and S5XXX_MSG_REQ_ACK_* */
