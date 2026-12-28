@@ -312,6 +312,7 @@ out_unlock:
 
 /* ------- WWAN port management ------- */
 
+/* Omit WWAN_PORT_NMEA since it is registered as a GNSS device. */
 static const struct {
 	const char * const name;	/* Port type name */
 	const char * const devsuf;	/* Port device name suffix */
@@ -352,7 +353,38 @@ static const struct {
 		.name = "MIPC",
 		.devsuf = "mipc",
 	},
-	/* WWAN_PORT_NMEA is exported via the GNSS subsystem */
+	[WWAN_PORT_SIT] = {
+		.name = "SIT",
+		.devsuf = "sit",
+	},
+	[WWAN_PORT_RFS] = {
+		.name = "RFS",
+		.devsuf = "rfs",
+	},
+	[WWAN_PORT_OEM_IPC] = {
+		.name = "OEM-IPC",
+		.devsuf = "oemipc",
+	},
+	[WWAN_PORT_DM] = {
+		.name = "DM",
+		.devsuf = "dm",
+	},
+	[WWAN_PORT_LOOPBACK] = {
+		.name = "LOOPBACK",
+		.devsuf = "loopback",
+	},
+	[WWAN_PORT_RCS] = {
+		.name = "RCS",
+		.devsuf = "rcs",
+	},
+	[WWAN_PORT_WFC] = {
+		.name = "WFC",
+		.devsuf = "wfc",
+	},
+	[WWAN_PORT_GNSS_DUMP] = {
+		.name = "GNSS-DUMP",
+		.devsuf = "gnssdump",
+	},
 };
 
 static ssize_t type_show(struct device *dev, struct device_attribute *attr,
