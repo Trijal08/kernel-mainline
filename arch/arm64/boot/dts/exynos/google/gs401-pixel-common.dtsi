@@ -1111,7 +1111,7 @@
 		exton-gpios = <&gpp13 1 GPIO_ACTIVE_HIGH>;
 		ready-gpios = <&gpn4 0 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
 		irq-gpios = <&gpn5 0 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
-		wakeup-gpios = <&gpp15 1 GPIO_ACTIVE_HIGH>;
+		wakeup-gpios = <&gpa5 7 GPIO_ACTIVE_HIGH>;
 	};
 };
 
