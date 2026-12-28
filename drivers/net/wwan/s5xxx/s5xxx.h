@@ -162,7 +162,6 @@ enum s5xxx_state {
 
 struct s5xxx_modem;
 
-/* Index of the files in the property firmware-name */
 enum s5xxx_file {
 	S5XXX_FILE_MODEM,
 	S5XXX_FILE_HANDOVER,
@@ -172,6 +171,7 @@ enum s5xxx_file {
 	S5XXX_FILE_GNSS,
 	S5XXX_FILE_GNSS_CONFIG,
 	S5XXX_FILE_RF_CONFIG,
+	S5XXX_NUM_FILES
 };
 
 /**
@@ -190,6 +190,7 @@ struct s5xxx_section {
 
 /**
  * struct s5xxx_variant - differences between the modems
+ * @files:		names of the firmware files, by &enum s5xxx_file
  * @sections:		firmware images in the order of loading
  * @num_sections:	number of @sections
  * @bl1_size:		size of the first of the two images that the boot ROM
@@ -197,6 +198,7 @@ struct s5xxx_section {
  * @doorbell:		offset of the doorbell register in its BAR
  */
 struct s5xxx_variant {
+	const char * const *files;
 	const struct s5xxx_section *sections;
 	unsigned int num_sections;
 	size_t bl1_size;
@@ -237,14 +239,16 @@ struct s5xxx_port_conf;
  * struct s5xxx_port - channel with a WWAN port
  * @sm:		modem
  * @conf:	channel and properties of the port
- * @lock:		serializes port access and queue accounting
+ * @lock:	serializes port access and queue accounting
  * @wwan:	WWAN port while registered
  * @seq:	frame counter
  * @frag_id:	id of the last message sent in fragments
  * @tx_queued:	number of messages in the queue of the ring
  * @opened:	whether user space has the port open
  * @rx_queued:	clones of the messages that user space may not have read
- * @rx_bytes:	memory used by them
+ * @rx_closed:	those that were not read when the port was closed
+ * @rx_bytes:	memory used by both
+ * @rx_work:	frees the clones of the messages that were read
  * @rx_frags:	messages of which the last fragment is missing, by id
  * @rx_left:	fragments that were left after the last one, by id
  */
@@ -258,12 +262,26 @@ struct s5xxx_port {
 	unsigned int tx_queued;
 	bool opened;
 	struct sk_buff_head rx_queued;
+	struct sk_buff_head rx_closed;
 	unsigned int rx_bytes;
+	struct delayed_work rx_work;
 	struct sk_buff *rx_frags[S5XXX_FRAG_IDS];
 	u8 rx_left[S5XXX_FRAG_IDS];
 };
 
 struct s5xxx_link;
+
+/**
+ * struct s5xxx_stall - progress of the modem in one queue
+ * @pending:	it had something to read when this was checked last
+ * @tail:	how far it had read
+ * @since:	when it was first seen there, in jiffies
+ */
+struct s5xxx_stall {
+	bool pending;
+	u32 tail;
+	unsigned long since;
+};
 
 /**
  * struct s5xxx_modem - driver data
@@ -291,19 +309,29 @@ struct s5xxx_link;
  * @boot_tried:		the modem has to be reset before the next boot
  * @retry_delay:	delay of the next retry, in milliseconds
  * @boot_seq:		counter of the frames to the bootloader
+ * @boot_crashed:	the firmware crashed before the modem was ready
+ * @restarted:		the modem is booted again, but has not crashed
  * @online_since:	when the modem came online, in jiffies
- * @started:		the modem has sent PHONE_START
+ * @started:		the modem has sent PHONE_START, or has crashed before
  * @opened:		user space has opened the port for files, or the modem
  *			crashed before it was online
  * @irq_cmds:		commands for the interrupt thread
  * @irq_msgs:		other messages for the interrupt thread
+ * @pci_reset:		the PCI core resets the modem and holds the config locks
  * @link_ref:		holds a runtime PM reference, for the boot or the modem
  * @db_lock:		protects the doorbell and link flags
  * @link_up:		the link can be used
- * @db_pending:		the doorbell has to be rung when the link is up
- * @db_deadline:	when the modem must have answered, in jiffies
+ * @pending_cmd:	command that the modem has not been told yet, or 0
+ * @pending_msgs:	other messages that it has not been told yet, or 0
+ * @db_deadline:	when the pending messages must have been sent, in jiffies
  * @link_armed:		the modem has had the link down since it booted
  * @relink_errors:	failed attempts to get the link back
+ * @stalled:		the modem has not read everything, but does not want
+ *			the link
+ * @stall_told:		when that was first seen or the last try to tell it
+ *			again, in jiffies
+ * @ring_stalls:	progress of the modem in @rings
+ * @ul_stall:		progress of the modem in the uplink queue
  * @busy_until:		keep the link until then, in jiffies
  * @pm_work:		gets or puts @link_ref as the modem asks
  * @rings:		message rings
@@ -320,13 +348,21 @@ struct s5xxx_link;
  * @ul_end_bit:		the modem wants the last descriptor to be marked
  * @gnss_lock:		serializes booting the GNSS receiver
  * @gnss_rcdev:		resets, and thereby boots, the GNSS receiver
- * @gnss_seq:		sequence number of the last command
+ * @gnss_seq:		sequence number of the last command, not in the reply
  * @gnss_booted:	the last boot of the receiver succeeded, cleared when
- *			the modem is stopped after a crash
- * @gnss_pending:	still waiting for a timed out command
+ *			its reset is asserted or the modem is stopped
+ * @gnss_pending:	a command timed out, so wait for its reply first
+ * @gnss_late:		commands without a reply, since the last one that shows
+ *			that the replies match the commands
  * @gnss_restart:	restart the receiver after modem recovery
+ * @gnss_tries:		failed attempts to do that since the modem booted
+ * @gnss_work:		restarts the receiver
  * @gnss_reply:		reply received, or the modem crashed
- * @gnss_error:		the reply was lost
+ * @gnss_rx_lock:	protects @gnss_waiting, @gnss_late and the reply
+ * @gnss_waiting:	a reply to @gnss_cmd is accepted, also while the command
+ *			waits for the ring
+ * @gnss_error:		-ENOMEM if the reply was lost, -EPROTO if it is not
+ *			valid, or 0
  * @gnss_cmd:		low byte of the last command, which the reply repeats
  * @gnss_status:	status in that reply
  * @gnss_boots:		number of earlier boots of the receiver in that reply
@@ -360,20 +396,28 @@ struct s5xxx_modem {
 	bool boot_tried;
 	unsigned int retry_delay;
 	u8 boot_seq;
+	bool boot_crashed;
+	bool restarted;
 	unsigned long online_since;
 	struct completion started;
 	struct completion opened;
 	DECLARE_BITMAP(irq_cmds, S5XXX_MSG_CMD_MASK + 1);
 	atomic_t irq_msgs;
 
+	bool pci_reset;
 	bool link_ref;
 	/* Protects the doorbell and the state of the link */
 	spinlock_t db_lock;
 	bool link_up;
-	bool db_pending;
+	u32 pending_cmd;
+	u32 pending_msgs;
 	unsigned long db_deadline;
 	bool link_armed;
 	unsigned int relink_errors;
+	bool stalled;
+	unsigned long stall_told;
+	struct s5xxx_stall ring_stalls[S5XXX_NUM_RINGS];
+	struct s5xxx_stall ul_stall;
 	unsigned long busy_until;
 	struct delayed_work pm_work;
 
@@ -398,8 +442,14 @@ struct s5xxx_modem {
 	u8 gnss_seq;
 	bool gnss_booted;
 	bool gnss_pending;
+	unsigned int gnss_late;
 	bool gnss_restart;
+	unsigned int gnss_tries;
+	struct delayed_work gnss_work;
 	struct completion gnss_reply;
+	/* Protects the reply and what it is compared with */
+	spinlock_t gnss_rx_lock;
+	bool gnss_waiting;
 	int gnss_error;
 	u8 gnss_cmd;
 	u8 gnss_status;
@@ -415,6 +465,7 @@ static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
 
 /* s5xxx_pci.c */
 void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason);
+void s5xxx_restart(struct s5xxx_modem *sm);
 
 /* s5xxx_boot.c */
 extern const struct s5xxx_variant s5300_variant;
@@ -430,7 +481,7 @@ int s5xxx_request_optional(struct s5xxx_modem *sm, enum s5xxx_file file,
 /* s5xxx_pm.c */
 extern const struct dev_pm_ops s5xxx_pm_ops;
 
-int s5xxx_link_reset(struct s5xxx_modem *sm);
+void s5xxx_link_put(struct s5xxx_modem *sm);
 int s5xxx_link_renew(struct s5xxx_modem *sm);
 int s5xxx_reset(struct s5xxx_modem *sm, struct reset_control *reset);
 int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val);
@@ -452,6 +503,7 @@ int s5xxx_ring_send_boot(struct s5xxx_ring *ring, u8 *seq, const void *data,
 int s5xxx_ring_queue(struct s5xxx_ring *ring, struct s5xxx_port *port,
 		     struct sk_buff *skb);
 bool s5xxx_ring_pending(struct s5xxx_ring *ring);
+void s5xxx_ring_tx_ptrs(struct s5xxx_ring *ring, u32 *head, u32 *tail);
 void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs);
 void s5xxx_rings_reset(struct s5xxx_modem *sm, u32 magic);
 void s5xxx_rings_stop(struct s5xxx_modem *sm);
@@ -473,8 +525,10 @@ void s5xxx_net_publish_rings(struct s5xxx_modem *sm);
 void s5xxx_net_start(struct s5xxx_modem *sm);
 void s5xxx_net_stop(struct s5xxx_modem *sm);
 bool s5xxx_net_tx_pending(struct s5xxx_modem *sm);
+void s5xxx_net_tx_ptrs(struct s5xxx_modem *sm, u32 *head, u32 *tail);
 int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
 		 struct sk_buff *skb);
+void s5xxx_net_rx_lost(struct s5xxx_modem *sm, u8 ch);
 int s5xxx_net_register(struct s5xxx_modem *sm);
 void s5xxx_net_unregister(struct s5xxx_modem *sm);
 int s5xxx_net_init(struct s5xxx_modem *sm);

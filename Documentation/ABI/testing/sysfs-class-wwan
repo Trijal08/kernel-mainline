@@ -1,0 +1,32 @@
+What:		/sys/class/wwan/wwan<N><port><M>/type
+Date:		May 2021
+KernelVersion:	5.14
+Contact:	netdev@vger.kernel.org
+Description:
+		The type of the WWAN port, which tells the protocol that it
+		carries. The same name in lower case and without a hyphen is
+		in the name of the port. Applications should only write to
+		ports of a type that they know.
+
+			============	=======================================
+			"AT"		AT commands
+			"MBIM"		Mobile Broadband Interface Model
+			"QMI"		Qualcomm modem control
+			"QCDM"		Qualcomm modem diagnostics
+			"FIREHOSE"	XML based command protocol
+			"XMMRPC"	Intel XMM modem control
+			"FASTBOOT"	Fastboot protocol
+			"ADB"		ADB protocol
+			"MIPC"		MediaTek MIPC diagnostics
+			"SIT"		Samsung Exynos modem control
+			"RFS"		Samsung Exynos modem file requests
+			"OEM-IPC"	Samsung Exynos modem messages that are
+					specific to the vendor of the device
+			"DM"		Samsung Exynos modem diagnostic log
+			"LOOPBACK"	Samsung Exynos modem loopback test
+			"RCS"		Samsung Exynos modem Rich Communication
+					Services
+			"WFC"		Samsung Exynos modem Wi-Fi calling
+			"GNSS-DUMP"	Samsung Exynos modem dump of its GNSS
+					receiver
+			============	=======================================
