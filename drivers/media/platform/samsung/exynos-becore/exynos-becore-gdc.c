@@ -47,6 +47,9 @@
 #define GDC_DEF_W		1920u
 #define GDC_DEF_H		1440u
 
+/* The rows of the back end's pictures, which are what the GDC warps */
+#define GDC_STRIDE_ALIGN	64
+
 #define GDC_RESET_TIMEOUT_US	10000
 
 /* Both axes' grids, one header for every sixteen words */
@@ -412,7 +415,8 @@ static void gdc_init_pix_fmt(struct v4l2_pix_format_mplane *pix_fmt)
 	pix_fmt->quantization =
 		V4L2_MAP_QUANTIZATION_DEFAULT(false, pix_fmt->colorspace,
 					      pix_fmt->ycbcr_enc);
-	v4l2_fill_pixfmt_mp(pix_fmt, formats[0].fourcc, GDC_DEF_W, GDC_DEF_H);
+	v4l2_fill_pixfmt_mp_aligned(pix_fmt, formats[0].fourcc, GDC_DEF_W,
+				    GDC_DEF_H, GDC_STRIDE_ALIGN);
 }
 
 static int gdc_open(struct file *file)
@@ -560,7 +564,8 @@ static int gdc_try_fmt(struct file *file, struct v4l2_format *f)
 
 	v4l2_apply_frmsize_constraints(&pix->width, &pix->height,
 				       &gdc_frmsize_stepwise);
-	v4l2_fill_pixfmt_mp(pix, fmt->fourcc, pix->width, pix->height);
+	v4l2_fill_pixfmt_mp_aligned(pix, fmt->fourcc, pix->width, pix->height,
+				    GDC_STRIDE_ALIGN);
 	pix->field = V4L2_FIELD_NONE;
 
 	if (pix->colorspace == V4L2_COLORSPACE_DEFAULT)
