@@ -276,13 +276,11 @@ static int s5xxx_gnss_boot_locked(struct s5xxx_modem *sm, bool force)
 
 	ret = s5xxx_read_file(sm, S5XXX_FILE_GNSS, data, S5XXX_IPC_GNSS_SIZE,
 			      0);
-	if (ret < 0)
-		return ret;
+	if (ret >= 0)
+		ret = s5xxx_gnss_start(sm, data, ret);
 
-	ret = s5xxx_gnss_start(sm, data, ret);
-
-	/* The modem can crash after the last reply */
-	if (!ret && READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
+	/* The modem can crash at any time, also after the last reply */
+	if (READ_ONCE(sm->state) != S5XXX_STATE_ONLINE)
 		ret = -EAGAIN;
 	sm->gnss_booted = !ret;
 
@@ -305,12 +303,9 @@ void s5xxx_gnss_restart(struct s5xxx_modem *sm)
 
 	ret = s5xxx_gnss_boot_locked(sm, false);
 
-	/* The modem crashed again, so do this after its next boot */
-	if (ret == -EAGAIN)
-		return;
-
-	sm->gnss_restart = false;
-	if (ret)
+	/* Try again after the next boot of the modem */
+	sm->gnss_restart = ret;
+	if (ret && ret != -EAGAIN)
 		dev_warn(sm->dev, "Failed to restart GNSS: %d\n", ret);
 }
 
