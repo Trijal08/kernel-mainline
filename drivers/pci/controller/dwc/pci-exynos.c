@@ -986,8 +986,17 @@ static void zuma_pcie_host_deinit(struct dw_pcie_rp *pp)
 static int zuma_pcie_msi_init(struct dw_pcie_rp *pp)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+	struct device_node *np = pci->dev->of_node;
+	bool reserved = of_property_present(np, "memory-region");
 	struct resource res;
 	int ret;
+
+	if (reserved) {
+		ret = of_reserved_mem_region_to_resource(np, 0, &res);
+		if (ret)
+			return dev_err_probe(pci->dev, ret,
+					     "failed to get the MSI memory\n");
+	}
 
 	ret = dw_pcie_msi_host_init(pp);
 	if (ret)
@@ -995,8 +1004,8 @@ static int zuma_pcie_msi_init(struct dw_pcie_rp *pp)
 
 	pp->use_imsi_rx = true;
 
-	/* MSI page must be RAM; endpoints write other data there */
-	if (!of_reserved_mem_region_to_resource(pci->dev->of_node, 0, &res))
+	/* Some endpoints write other data next to their MSI address */
+	if (reserved)
 		pp->msi_data = res.start;
 
 	return 0;
