@@ -24,11 +24,19 @@ enum {
 	AOC_LINK_COUNT,
 };
 
+struct device_node;
+
 struct aoc_audio {
 	struct device *aoc_dev;			/* the AOC platform device */
 	struct snd_soc_card card;
 	struct aoc_service *ctrl;		/* audio_output_control channel */
 	struct aoc_service *ctrl_in;		/* audio_input_control channel */
+	struct aoc_service *tuning;		/* audio_output_tuning channel */
+	struct aoc_service *bulk;		/* audio_bulk_tx ring */
+	struct mutex prot_lock;			/* protects prot_loaded and bulk */
+	const char **prot_fw;			/* files of the protection */
+	unsigned int num_prot_fw;
+	bool prot_loaded;
 	struct mutex cmd_lock;			/* serialises control commands */
 	struct completion cmd_done;		/* a control reply arrived */
 	int mic_hw_gain_cb;			/* mic preamp gain, centibels */
@@ -64,6 +72,13 @@ int aoc_audio_mic_gain(struct aoc_audio *aud);
 int aoc_audio_bind(struct aoc_audio *aud, u8 src, u8 dst, bool on);
 int aoc_audio_set_param(struct aoc_audio *aud, u8 block, u8 component, u32 key,
 			u32 val);
+int aoc_audio_set_param_checked(struct aoc_audio *aud, u8 block, u8 component,
+				u32 key, u32 val);
+int aoc_audio_tuning_set(struct aoc_audio *aud, u8 component, u32 key, u32 val);
+int aoc_audio_tuning_bulk(struct aoc_audio *aud, u8 component,
+			  const void *data, size_t len);
+int aoc_audio_tuning_bulk_get(struct aoc_audio *aud, u8 component,
+			      const void *data, size_t len);
 int aoc_audio_out_volume(struct aoc_audio *aud, u8 src, u8 dst, u32 vol);
 int aoc_audio_dsp_mode(struct aoc_audio *aud, u8 mode);
 int aoc_audio_modem(struct aoc_audio *aud, bool on);
@@ -71,5 +86,10 @@ int aoc_voice_mic_set(struct aoc_audio *aud, bool on);
 int aoc_voice_replay_pre(struct aoc_audio *aud);
 int aoc_voice_replay_post_bind(struct aoc_audio *aud);
 void aoc_voice_replay_teardown(struct aoc_audio *aud);
+
+int aoc_prot_init(struct aoc_audio *aud, struct device *dev,
+		  struct device_node *np);
+int aoc_prot_load(struct aoc_audio *aud);
+int aoc_prot_enable(struct aoc_audio *aud);
 
 #endif /* __AOC_AUDIO_H__ */
