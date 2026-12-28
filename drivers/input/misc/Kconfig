@@ -1039,11 +1039,10 @@ config INPUT_AOC_GESTURE_WAKE
 	depends on OF
 	select INPUT_SPARSEKMAP
 	help
-	  Report the wake gestures watched by the AoC coprocessor on Google
-	  Tensor devices -- single or double tap on the powered-down touch
-	  panel, and lift-to-wake -- as KEY_WAKEUP, so the display comes back
-	  the way a power-key press brings it back.  The gestures are armed only while
-	  the panel is off, and can be enabled individually through sysfs.
+	  Report the wake gestures that the AoC coprocessor on Google Tensor
+	  devices watches while the panel is off: single and double tap, long
+	  press and lift to wake. Only the double tap is on by default, the
+	  others are turned on by mapping them to a key.
 
 	  To compile this driver as a module, choose M here: the module will
 	  be called aoc-gesture-wake.
