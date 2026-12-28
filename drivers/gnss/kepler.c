@@ -290,7 +290,10 @@ static irqreturn_t kepler_irq_thread(int irq, void *data)
 		kepler_rx_deliver(kp, kp->rx_buf, filled);
 		filled = 0;
 
-		/* The receiver takes a write now, without another interrupt */
+		/*
+		 * The receiver takes a write right after it has sent data, also
+		 * if gnss2ap is already low again
+		 */
 		if (atomic_read(&kp->tx_pending)) {
 			kp->rx_handover = true;
 			atomic_set(&kp->rx_active, 0);
@@ -300,7 +303,7 @@ static irqreturn_t kepler_irq_thread(int irq, void *data)
 						!atomic_read(&kp->tx_pending),
 						KEPLER_WRITE_TIMEOUT))
 				dev_warn_ratelimited(&kp->spi->dev,
-						     "write has not released the bus\n");
+						     "writes have kept the bus for too long\n");
 
 			mutex_lock(&kp->bus_lock);
 			kp->rx_handover = false;
@@ -352,42 +355,18 @@ static void kepler_close(struct gnss_device *gdev)
 	kepler_stop(kp);
 }
 
-static int kepler_write_raw(struct gnss_device *gdev,
-			    const unsigned char *buf, size_t count)
+static int kepler_transfer(struct kepler_gnss *kp, const void *tx, void *rx,
+			   unsigned int len)
 {
-	struct kepler_gnss *kp = gnss_get_drvdata(gdev);
-	struct spi_transfer xfer = { };
-	unsigned int len;
-	void *tx;
-	void *rx;
+	struct spi_transfer xfer = {
+		.tx_buf = tx,
+		.rx_buf = rx,
+		.len = len,
+	};
 	int ret;
 
-	/* Not every controller can tell the status */
-	ret = reset_control_status(kp->reset);
-	if (ret < 0 && ret != -ENOTSUPP)
-		return ret;
-	if (ret > 0)
-		return -EIO;
+	lockdep_assert_held(&kp->bus_lock);
 
-	len = round_up(count, KEPLER_FRAME_ALIGN);
-
-	tx = kzalloc(len, GFP_KERNEL);
-	rx = kzalloc(len, GFP_KERNEL);
-	if (!tx || !rx) {
-		ret = -ENOMEM;
-		goto out_free;
-	}
-
-	memcpy(tx, buf, count);
-	/* This event can expire before the ready timeout. */
-	__pm_wakeup_event(kp->ws, KEPLER_WAKE_MS);
-
-	ret = kepler_host_ready_get(kp);
-	if (ret)
-		goto out_free;
-
-	atomic_set(&kp->tx_pending, 1);
-	mutex_lock(&kp->bus_lock);
 	if (kp->rx_handover) {
 		kp->rx_handover = false;
 	} else {
@@ -400,35 +379,64 @@ static int kepler_write_raw(struct gnss_device *gdev,
 		ret = kepler_wait_ready(kp);
 		scoped_guard(spinlock_irq, &kp->irq_lock)
 			kp->wait_ready = false;
-		if (ret) {
-			if (ret == -ETIMEDOUT)
-				WRITE_ONCE(kp->no_answer, true);
-			goto out_unlock;
-		}
+		if (ret == -ETIMEDOUT)
+			WRITE_ONCE(kp->no_answer, true);
+		if (ret)
+			return ret;
 	}
 
-	xfer.tx_buf = tx;
-	xfer.rx_buf = rx;
-	xfer.len = len;
 	ret = spi_sync_transfer(kp->spi, &xfer, 1);
 	if (ret)
-		goto out_unlock;
+		return ret;
 
 	WRITE_ONCE(kp->no_answer, false);
 	kepler_rx_deliver(kp, rx, len);
-	ret = count;
 
-out_unlock:
+	return 0;
+}
+
+/* The receiver sends as much as it gets, which the reader has to expect */
+static int kepler_write_raw(struct gnss_device *gdev,
+			    const unsigned char *buf, size_t count)
+{
+	struct kepler_gnss *kp = gnss_get_drvdata(gdev);
+	unsigned int len = round_up(count, KEPLER_FRAME_ALIGN);
+	int ret;
+
+	/* Not every controller can tell the status */
+	ret = reset_control_status(kp->reset);
+	if (ret < 0 && ret != -ENOTSUPP)
+		return ret;
+	if (ret > 0)
+		return -EIO;
+
+	void *tx __free(kfree) = kzalloc(len, GFP_KERNEL);
+	if (!tx)
+		return -ENOMEM;
+
+	void *rx __free(kfree) = kzalloc(len, GFP_KERNEL);
+	if (!rx)
+		return -ENOMEM;
+
+	memcpy(tx, buf, count);
+
+	/* This event can expire before the ready timeout. */
+	__pm_wakeup_event(kp->ws, KEPLER_WAKE_MS);
+
+	ret = kepler_host_ready_get(kp);
+	if (ret)
+		return ret;
+
+	atomic_set(&kp->tx_pending, 1);
+	mutex_lock(&kp->bus_lock);
+	ret = kepler_transfer(kp, tx, rx, len);
 	kepler_host_ready_put(kp);
 	atomic_set(&kp->tx_pending, 0);
 	mutex_unlock(&kp->bus_lock);
 	wake_up(&kp->tx_done);
 	kepler_irq_enable(kp);
-out_free:
-	kfree(tx);
-	kfree(rx);
 
-	return ret;
+	return ret ?: count;
 }
 
 static const struct gnss_operations kepler_gnss_ops = {
@@ -450,7 +458,7 @@ static int kepler_probe(struct spi_device *spi)
 	unsigned long trigger;
 	int ret;
 
-	kp = devm_kzalloc(dev, sizeof(*kp), GFP_KERNEL);
+	kp = devm_kzalloc_obj(dev, *kp, GFP_KERNEL);
 	if (!kp)
 		return -ENOMEM;
 
