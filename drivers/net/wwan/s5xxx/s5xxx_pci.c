@@ -681,6 +681,32 @@ static void s5xxx_remove(struct pci_dev *pdev)
 	s5xxx_net_exit(sm);
 }
 
+/* User space can reset the modem, which then needs its firmware again */
+static void s5xxx_reset_prepare(struct pci_dev *pdev)
+{
+	struct s5xxx_modem *sm = pci_get_drvdata(pdev);
+
+	WRITE_ONCE(sm->pci_reset, true);
+	s5xxx_shutdown(pdev);
+}
+
+/* The boot ROM only tolerates one link reset, so reset the modem as well */
+static void s5xxx_reset_done(struct pci_dev *pdev)
+{
+	struct s5xxx_modem *sm = pci_get_drvdata(pdev);
+
+	sm->boot_tried = true;
+	sm->retry_delay = 0;
+	WRITE_ONCE(sm->pci_reset, false);
+	enable_delayed_work(&sm->boot_work);
+	queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
+}
+
+static const struct pci_error_handlers s5xxx_err_handler = {
+	.reset_prepare = s5xxx_reset_prepare,
+	.reset_done = s5xxx_reset_done,
+};
+
 static const struct pci_device_id s5xxx_pci_ids[] = {
 	{ PCI_DEVICE(PCI_VENDOR_ID_SAMSUNG, 0xa5a5) },
 	{ }
@@ -700,6 +726,7 @@ static struct pci_driver s5xxx_driver = {
 	.probe = s5xxx_probe,
 	.remove = s5xxx_remove,
 	.shutdown = s5xxx_shutdown,
+	.err_handler = &s5xxx_err_handler,
 	.driver = {
 		.of_match_table = s5xxx_of_match,
 		.pm = pm_ptr(&s5xxx_pm_ops),

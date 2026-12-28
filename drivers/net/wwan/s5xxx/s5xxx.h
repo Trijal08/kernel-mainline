@@ -322,6 +322,7 @@ struct s5xxx_link;
  *			crashed before it was online
  * @irq_cmds:		commands for the interrupt thread
  * @irq_msgs:		other messages for the interrupt thread
+ * @pci_reset:		the PCI core resets the modem and holds the config locks
  * @link_lock:		serializes getting and putting @link_ref
  * @link_ref:		holds a runtime PM reference, for the boot or the modem
  * @db_lock:		protects the doorbell and link flags
@@ -408,6 +409,7 @@ struct s5xxx_modem {
 	DECLARE_BITMAP(irq_cmds, S5XXX_MSG_CMD_MASK + 1);
 	atomic_t irq_msgs;
 
+	bool pci_reset;
 	/* Serializes the changes of link_ref and of its reference */
 	struct mutex link_lock;
 	bool link_ref;
