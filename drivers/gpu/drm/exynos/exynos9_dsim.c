@@ -562,6 +562,30 @@ static int gs301_dsim_dphy_enable_lanes(struct gs301_dsim *dsim)
 MODULE_PARM_DESC(comp_align,
 		 "0 = vendor DSC line width formula (default); N = round the DECON compressed slice width up to N");
 
+/* How long the link may pause within a frame, from what a frame leaves over. */
+static void gs301_dsim_set_underrun(struct gs301_dsim *dsim, u32 width)
+{
+	u32 vrefresh = dsim->vrefresh ?: DSIM_DEFAULT_VREFRESH;
+	u64 bytes = (u64)dsim->vactive * (width * 3 + DSIM_PACKET_HEADER_LEN);
+	u64 frame_ns, transfer_ns, lp_ref;
+
+	frame_ns = div_u64(100ULL * NSEC_PER_SEC,
+			   vrefresh * (100 + DSIM_TE_VARIATION));
+	frame_ns -= DSIM_TE_IDLE_NS;
+	transfer_ns = div_u64(bytes * 8 * 1000,
+			      dsim->lanes * dsim->hs_clk_mbps);
+	if (transfer_ns >= frame_ns) {
+		dev_warn(dsim->dev, "the link is too slow for this mode\n");
+		return;
+	}
+
+	/* in hundreds of word clock cycles, of 16 bits each */
+	lp_ref = DIV_ROUND_UP_ULL((frame_ns - transfer_ns) * dsim->hs_clk_mbps,
+				  16 * 1000 * 100);
+	writel(DSIM_UNDERRUN_CTRL_CM_UNDERRUN_LP_REF(lp_ref),
+	       dsim->regs + DSIM_UNDERRUN_CTRL);
+}
+
 /* Program the command-mode + DSC link config (vendor set_config subset) */
 static void gs301_dsim_set_config(struct gs301_dsim *dsim)
 {
@@ -592,6 +616,7 @@ static void gs301_dsim_set_config(struct gs301_dsim *dsim)
 	dsim_rmw(dsim, DSIM_OPTION_SUITE, DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW,
 		 DSIM_OPTION_SUITE_OPT_TE_ON_CMD_ALLOW);
 
+	gs301_dsim_set_underrun(dsim, width);
 	writel(DSIM_THRESHOLD_LEVEL(width), dsim->regs + DSIM_THRESHOLD);
 	writel(DSIM_RESOL_VRESOL(dsim->vactive) | DSIM_RESOL_HRESOL(width),
 	       dsim->regs + DSIM_RESOL);
