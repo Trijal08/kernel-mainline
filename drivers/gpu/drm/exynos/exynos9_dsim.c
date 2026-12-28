@@ -866,11 +866,17 @@ static int gs301_dsim_host_detach(struct mipi_dsi_host *host,
 static void gs301_dsim_drain_rxfifo(struct gs301_dsim *dsim)
 {
 	unsigned int i;
+	u32 val;
 
 	for (i = 0; i < 64; i++) {
 		if (readl(dsim->regs + DSIM_FIFOCTRL) & DSIM_FIFOCTRL_EMPTY_RX)
 			return;
-		readl(dsim->regs + DSIM_RXFIFO);
+
+		/* the panel reports its errors after the response to a read */
+		val = readl(dsim->regs + DSIM_RXFIFO);
+		if ((val & 0xff) == MIPI_DSI_RX_ACKNOWLEDGE_AND_ERROR_REPORT)
+			dev_warn(dsim->dev, "panel error report 0x%04x\n",
+				 (val >> 8) & 0xffff);
 	}
 	dev_warn(dsim->dev, "rx fifo would not drain\n");
 }
