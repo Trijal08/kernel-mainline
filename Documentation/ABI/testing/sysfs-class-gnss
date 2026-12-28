@@ -10,6 +10,7 @@ Description:
 			"NMEA"		NMEA 0183
 			"SiRF"		SiRF Binary
 			"UBX"		UBX
+			"MTK"		MediaTek PMTK
 			======		===========
 
 		Note that also non-"NMEA" type receivers typically support a
