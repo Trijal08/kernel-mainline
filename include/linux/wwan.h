@@ -21,13 +21,16 @@
  * @WWAN_PORT_MIPC: MTK MIPC diagnostic interface
  * @WWAN_PORT_NMEA: embedded GNSS receiver with NMEA output
  * @WWAN_PORT_SIT: Samsung Exynos modem control (calls, SMS, SIM, data)
- * @WWAN_PORT_RFS: Samsung Exynos modem access to its files on the host
- * @WWAN_PORT_OEM_IPC: Samsung Exynos modem requests to the device's vendor
+ * @WWAN_PORT_RFS: Samsung Exynos modem requests to read and write the files
+ *		   with its settings, which are on the host
+ * @WWAN_PORT_OEM_IPC: Samsung Exynos modem messages that are specific to the
+ *		       vendor of the device
  * @WWAN_PORT_DM: Samsung Exynos modem diagnostic log
  * @WWAN_PORT_LOOPBACK: Samsung Exynos modem loopback test
  * @WWAN_PORT_RCS: Samsung Exynos modem Rich Communication Services
  * @WWAN_PORT_WFC: Samsung Exynos modem Wi-Fi calling
- * @WWAN_PORT_GNSS: Samsung Exynos modem dump of its GNSS receiver
+ * @WWAN_PORT_GNSS_DUMP: Samsung Exynos modem dump of its GNSS receiver, for
+ *			 debugging
  *
  * @WWAN_PORT_MAX: Highest supported port types
  * @WWAN_PORT_UNKNOWN: Special value to indicate an unknown port type
@@ -51,7 +54,7 @@ enum wwan_port_type {
 	WWAN_PORT_LOOPBACK,
 	WWAN_PORT_RCS,
 	WWAN_PORT_WFC,
-	WWAN_PORT_GNSS,
+	WWAN_PORT_GNSS_DUMP,
 
 	/* Add new port types above this line */
 

@@ -72,20 +72,20 @@ Control ports
 
 For modem ``wwan0`` the port names and sysfs types are as follows.
 
-============================  ========  =============================
-Port                          Type      Use
-============================  ========  =============================
-wwan0at0                      AT        AT commands
-wwan0sit0 and wwan0sit1       SIT       Control for the two SIM cards
-wwan0rfs0                     RFS       File requests from the modem
-wwan0oemipc0 to wwan0oemipc7  OEM-IPC   Vendor requests
-wwan0oemipc8                  OEM-IPC   Test of the vendor requests
-wwan0dm0                      DM        Diagnostic log
-wwan0loopback0                LOOPBACK  Loopback test
-wwan0rcs0 and wwan0rcs1       RCS       Rich Communication Services
-wwan0wfc0 and wwan0wfc1       WFC       Wi-Fi calling
-wwan0gnss0                    GNSS      Dump of the GNSS receiver
-============================  ========  =============================
+============================  =========  =============================
+Port                          Type       Use
+============================  =========  =============================
+wwan0at0                      AT         AT commands
+wwan0sit0 and wwan0sit1       SIT        Control for the two SIM cards
+wwan0rfs0                     RFS        File requests from the modem
+wwan0oemipc0 to wwan0oemipc7  OEM-IPC    Vendor requests
+wwan0oemipc8                  OEM-IPC    Test of the vendor requests
+wwan0dm0                      DM         Diagnostic log
+wwan0loopback0                LOOPBACK   Loopback test
+wwan0rcs0 and wwan0rcs1       RCS        Rich Communication Services
+wwan0wfc0 and wwan0wfc1       WFC        Wi-Fi calling
+wwan0gnssdump0                GNSS-DUMP  Dump of the GNSS receiver
+============================  =========  =============================
 
 Each read returns at most one message. A short read leaves the rest for
 the next read. Each write queues one message. Transmission can still time
