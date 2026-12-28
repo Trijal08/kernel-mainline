@@ -4809,7 +4809,8 @@
 		};
 
 		pcie_0_phy: phy@12140000 {
-			compatible = "google,zuma-pcie-phy";
+			compatible = "google,zumapro-pcie-phy",
+				     "google,zuma-pcie-phy";
 			reg = <0x12140000 0x3000>,
 			      <0x12120000 0x5000>,
 			      <0x12110000 0x5000>,
@@ -4825,7 +4826,8 @@
 		};
 
 		pcie_0: pcie@12100000 {
-			compatible = "google,zuma-pcie";
+			compatible = "google,zumapro-pcie",
+				     "google,zuma-pcie";
 			reg = <0x12100000 0x2000>,
 			      <0x12400000 0x381000>,
 			      <0x40ffe000 0x2000>;
@@ -4860,7 +4862,8 @@
 		};
 
 		pcie_1_phy: phy@13160000 {
-			compatible = "google,zuma-pcie-phy";
+			compatible = "google,zumapro-pcie-phy",
+				     "google,zuma-pcie-phy";
 			reg = <0x13160000 0x3000>,
 			      <0x13140000 0x5000>,
 			      <0x13130000 0x5000>,
@@ -4877,7 +4880,8 @@
 		};
 
 		pcie_1: pcie@13120000 {
-			compatible = "google,zuma-pcie";
+			compatible = "google,zumapro-pcie",
+				     "google,zuma-pcie";
 			reg = <0x13120000 0x2000>,
 			      <0x13400000 0x381000>,
 			      <0x60ffe000 0x2000>;
