@@ -320,15 +320,17 @@ static int s5xxx_dl_poll(struct napi_struct *napi, int budget)
 	int done = 0;
 
 	for (q = 0; q < S5XXX_NUM_DL_QUEUES && done < budget; q++) {
-		done += s5xxx_dl_poll_queue(sm, napi, sm->dl_next, budget - done);
+		done += s5xxx_dl_poll_queue(sm, napi, sm->dl_next,
+					    budget - done);
 		sm->dl_next = (sm->dl_next + 1) % S5XXX_NUM_DL_QUEUES;
 	}
 
 	if (done && done < budget) {
-		/* Publish FORE before checking for packets that raced the poll. */
+		/* Publish FORE before checking for packets that came since */
 		mb();
 		for (q = 0; q < S5XXX_NUM_DL_QUEUES; q++) {
-			u32 rear = readl(sm->pktproc + DL_QUEUE(q) + QUEUE_REAR);
+			u32 rear = readl(sm->pktproc + DL_QUEUE(q) +
+					 QUEUE_REAR);
 
 			if (rear < DL_NUM_DESC && rear != sm->dl_pos[q])
 				return budget;
@@ -499,7 +501,7 @@ static void s5xxx_link_dellink(void *ctxt, struct net_device *dev,
 
 	RCU_INIT_POINTER(link->sm->links[link->id], NULL);
 
-	/* The core waits for the readers when it unregisters the queued devices */
+	/* The core waits for the readers when it unregisters the devices */
 	unregister_netdevice_queue(dev, head);
 }
 

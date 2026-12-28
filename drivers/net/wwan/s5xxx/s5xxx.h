@@ -321,8 +321,8 @@ struct s5xxx_link;
  * @gnss_lock:		serializes booting the GNSS receiver
  * @gnss_rcdev:		resets, and thereby boots, the GNSS receiver
  * @gnss_seq:		sequence number of the last command
- * @gnss_booted:	the last boot of the receiver succeeded, cleared when the
- *			modem is stopped after a crash
+ * @gnss_booted:	the last boot of the receiver succeeded, cleared when
+ *			the modem is stopped after a crash
  * @gnss_pending:	still waiting for a timed out command
  * @gnss_restart:	restart the receiver after modem recovery
  * @gnss_reply:		reply received, or the modem crashed

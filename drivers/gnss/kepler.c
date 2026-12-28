@@ -169,7 +169,8 @@ static void kepler_host_ready_put(struct kepler_gnss *kp)
 {
 	guard(spinlock_irqsave)(&kp->irq_lock);
 	if (!--kp->host_ready && gpiod_set_value(kp->ap2gnss, 0))
-		dev_err_ratelimited(&kp->spi->dev, "Failed to release host line\n");
+		dev_err_ratelimited(&kp->spi->dev,
+				    "Failed to release host line\n");
 }
 
 /*
@@ -483,7 +484,8 @@ static int kepler_probe(struct spi_device *spi)
 				     "failed to get ap2gnss GPIO\n");
 
 	if (gpiod_cansleep(kp->gnss2ap) || gpiod_cansleep(kp->ap2gnss))
-		return dev_err_probe(dev, -EINVAL, "Handshake GPIOs must support atomic access\n");
+		return dev_err_probe(dev, -EINVAL,
+				     "Handshake GPIOs must support atomic access\n");
 
 	kp->reset = devm_reset_control_get_exclusive(dev, NULL);
 	if (IS_ERR(kp->reset))
@@ -498,9 +500,11 @@ static int kepler_probe(struct spi_device *spi)
 	if (IS_ENABLED(CONFIG_PM_SLEEP) && !kp->ws)
 		return -ENOMEM;
 
-	trigger = gpiod_is_active_low(kp->gnss2ap) ? IRQF_TRIGGER_LOW : IRQF_TRIGGER_HIGH;
+	trigger = gpiod_is_active_low(kp->gnss2ap) ? IRQF_TRIGGER_LOW :
+						     IRQF_TRIGGER_HIGH;
 	ret = devm_request_threaded_irq(dev, kp->irq, kepler_irq_hard,
-					kepler_irq_thread, trigger | IRQF_NO_AUTOEN,
+					kepler_irq_thread,
+					trigger | IRQF_NO_AUTOEN,
 					"gnss-kepler", kp);
 	if (ret) {
 		dev_err_probe(dev, ret, "failed to request IRQ\n");

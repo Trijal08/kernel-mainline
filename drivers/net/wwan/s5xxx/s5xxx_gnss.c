@@ -196,7 +196,9 @@ static int s5xxx_gnss_reset(struct s5xxx_modem *sm)
 static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 {
 	static const u32 status_seq[] = {
-		GNSS_CONTROL_STATUS1, GNSS_CONTROL_STATUS2, GNSS_CONTROL_STATUS2,
+		GNSS_CONTROL_STATUS1,
+		GNSS_CONTROL_STATUS2,
+		GNSS_CONTROL_STATUS2,
 	};
 	struct s5xxx_gnss_image *image = data;
 	const void *config = &image->config_size;
@@ -249,7 +251,8 @@ static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 
 			/* Even if it works, only GNSS_CONTROL_START has 1 */
 			if (sm->gnss_status) {
-				dev_err(sm->dev, "The GNSS receiver did not start\n");
+				dev_err(sm->dev,
+					"The GNSS receiver did not start\n");
 				return -EIO;
 			}
 		}

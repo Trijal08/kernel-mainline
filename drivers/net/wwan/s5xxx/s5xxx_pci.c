@@ -66,7 +66,8 @@ static irqreturn_t s5xxx_active_irq(int irq, void *data)
 	int active = gpiod_get_value(sm->cp2ap_active);
 
 	if (active < 0)
-		dev_err_ratelimited(sm->dev, "Failed to read active: %d\n", active);
+		dev_err_ratelimited(sm->dev, "Failed to read active: %d\n",
+				    active);
 	else if (!active && READ_ONCE(sm->state) == S5XXX_STATE_ONLINE)
 		s5xxx_crashed(sm, "CP2AP_ACTIVE interrupt");
 
@@ -243,8 +244,8 @@ static void s5xxx_stop(struct s5xxx_modem *sm)
 }
 
 /*
- * The system can sleep in the meantime. The modem is reset before the next boot,
- * so its state does not matter, and that also gets the link back if it is lost.
+ * The system can sleep in the meantime. The modem is reset before the next
+ * boot, so its state does not matter, and that also gets back a lost link.
  */
 static void s5xxx_retry_boot(struct s5xxx_modem *sm)
 {
@@ -383,7 +384,8 @@ static int s5xxx_map_memories(struct s5xxx_modem *sm)
 		return dev_err_probe(dev, PTR_ERR(sm->boot),
 				     "Failed to map memory for boot status\n");
 	if (resource_size(&res) < S5XXX_BOOT_STATUS_END)
-		return dev_err_probe(dev, -EINVAL, "Boot status region too small\n");
+		return dev_err_probe(dev, -EINVAL,
+				     "Boot status region too small\n");
 
 	sm->pktproc = s5xxx_map_memory(sm, "pktproc", &res);
 	if (IS_ERR(sm->pktproc))
@@ -431,9 +433,11 @@ static int s5xxx_get_resources(struct s5xxx_modem *sm)
 		return dev_err_probe(dev, PTR_ERR(sm->cp2ap_active),
 				     "Failed to get cp2ap-active GPIO\n");
 
-	if (gpiod_cansleep(sm->ap2cp_wakeup) || gpiod_cansleep(sm->cp2ap_wakeup) ||
+	if (gpiod_cansleep(sm->ap2cp_wakeup) ||
+	    gpiod_cansleep(sm->cp2ap_wakeup) ||
 	    gpiod_cansleep(sm->cp2ap_active))
-		return dev_err_probe(dev, -EINVAL, "Link GPIOs must support atomic access\n");
+		return dev_err_probe(dev, -EINVAL,
+				     "Link GPIOs must support atomic access\n");
 
 	/* The firmware resets itself when this is asserted */
 	gpio = devm_gpiod_get_optional(dev, "partial-reset", GPIOD_OUT_LOW);

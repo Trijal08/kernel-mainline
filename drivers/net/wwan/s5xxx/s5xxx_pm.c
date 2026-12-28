@@ -305,7 +305,9 @@ static bool s5xxx_link_release(struct s5xxx_modem *sm, bool sleep)
 	guard(spinlock_bh)(&sm->db_lock);
 	wakeup = gpiod_get_value(sm->cp2ap_wakeup);
 	if (wakeup < 0)
-		dev_err_ratelimited(sm->dev, "Failed to read wake GPIO: %d\n", wakeup);
+		dev_err_ratelimited(sm->dev, "Failed to read wake GPIO: %d\n",
+				    wakeup);
+
 	if (wakeup || s5xxx_link_is_busy(sm))
 		return false;
 
@@ -638,7 +640,8 @@ static int s5xxx_pm_resume(struct device *dev)
 	if (gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1))
 		dev_warn(dev, "Failed to request link\n");
 
-	if (pm_runtime_suspended(dev) && pci_load_saved_state(sm->pdev, sm->pdev_cfg))
+	if (pm_runtime_suspended(dev) &&
+	    pci_load_saved_state(sm->pdev, sm->pdev_cfg))
 		dev_warn(dev, "Failed to load PCI state\n");
 
 	/* If this fails, s5xxx_pm_work() tries it again */
@@ -680,7 +683,8 @@ static int s5xxx_pm_runtime_resume(struct device *dev)
 	if (!s5xxx_is_ready(sm))
 		return 0;
 
-	if (gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1) || s5xxx_link_ready(sm))
+	if (gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1) ||
+	    s5xxx_link_ready(sm))
 		mod_delayed_work(system_freezable_wq, &sm->pm_work, 0);
 
 	return 0;
