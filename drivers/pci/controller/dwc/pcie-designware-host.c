@@ -85,6 +85,7 @@ void dw_handle_msi_irq(struct dw_pcie_rp *pp)
 			generic_handle_demux_domain_irq(pp->msi_irq_domain, irq_off + pos);
 	}
 }
+EXPORT_SYMBOL_GPL(dw_handle_msi_irq);
 
 /* Chained MSI interrupt service routine */
 static void dw_chained_msi_isr(struct irq_desc *desc)
@@ -251,11 +252,12 @@ void dw_pcie_msi_init(struct dw_pcie_rp *pp)
 
 	num_ctrls = pp->num_vectors / MAX_MSI_IRQS_PER_CTRL;
 
-	/* Initialize IRQ Status array */
+	/* Restore the masks and enable all MSIs */
 	for (ctrl = 0; ctrl < num_ctrls; ctrl++) {
-		dw_pcie_writel_dbi(pci, PCIE_MSI_INTR0_MASK +
-				    (ctrl * MSI_REG_CTRL_BLOCK_SIZE),
-				    pp->irq_mask[ctrl]);
+		scoped_guard(raw_spinlock_irqsave, &pp->lock)
+			dw_pcie_writel_dbi(pci, PCIE_MSI_INTR0_MASK +
+					   (ctrl * MSI_REG_CTRL_BLOCK_SIZE),
+					   pp->irq_mask[ctrl]);
 		dw_pcie_writel_dbi(pci, PCIE_MSI_INTR0_ENABLE +
 				    (ctrl * MSI_REG_CTRL_BLOCK_SIZE),
 				    ~0);
@@ -1169,8 +1171,10 @@ int dw_pcie_setup_rc(struct dw_pcie_rp *pp)
 	 */
 	if (pp->bridge->child_ops == &dw_child_pcie_ops || pp->ecam_enabled) {
 		ret = dw_pcie_iatu_setup(pp);
-		if (ret)
+		if (ret) {
+			dw_pcie_dbi_ro_wr_dis(pci);
 			return ret;
+		}
 	}
 
 	dw_pcie_writel_dbi(pci, PCI_BASE_ADDRESS_0, 0);
