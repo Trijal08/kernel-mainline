@@ -290,7 +290,8 @@ struct s5xxx_link;
  * @boot_seq:		counter of the frames to the bootloader
  * @online_since:	when the modem came online, in jiffies
  * @started:		the modem has sent PHONE_START
- * @opened:		user space has opened the port for files
+ * @opened:		user space has opened the port for files, or the modem
+ *			crashed before it was online
  * @irq_cmds:		commands for the interrupt thread
  * @irq_msgs:		other messages for the interrupt thread
  * @link_ref:		holds a runtime PM reference, for the boot or the modem

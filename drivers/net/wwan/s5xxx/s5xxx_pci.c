@@ -41,13 +41,21 @@
 
 void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 {
-	if (cmpxchg(&sm->state, S5XXX_STATE_ONLINE,
-		    S5XXX_STATE_CRASHED) != S5XXX_STATE_ONLINE)
-		return;
+	enum s5xxx_state state = READ_ONCE(sm->state);
+
+	do {
+		if (state != S5XXX_STATE_READY && state != S5XXX_STATE_ONLINE)
+			return;
+	} while (!try_cmpxchg(&sm->state, &state, S5XXX_STATE_CRASHED));
 
 	dev_err(sm->dev, "modem crashed (%s), error %#x\n", reason,
 		readl(sm->boot + S5XXX_BOOT_ERR_REPORT));
-	queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
+
+	/* The boot work still runs before the modem is online, so wake it */
+	if (state == S5XXX_STATE_READY)
+		complete_all(&sm->opened);
+	else
+		queue_delayed_work(system_freezable_wq, &sm->boot_work, 0);
 }
 
 static irqreturn_t s5xxx_active_irq(int irq, void *data)
@@ -57,7 +65,7 @@ static irqreturn_t s5xxx_active_irq(int irq, void *data)
 
 	if (active < 0)
 		dev_err_ratelimited(sm->dev, "Failed to read active: %d\n", active);
-	else if (!active)
+	else if (!active && READ_ONCE(sm->state) == S5XXX_STATE_ONLINE)
 		s5xxx_crashed(sm, "CP2AP_ACTIVE interrupt");
 
 	return IRQ_HANDLED;
@@ -200,7 +208,12 @@ static int s5xxx_online(struct s5xxx_modem *sm)
 				    msecs_to_jiffies(OPEN_TIMEOUT_MS));
 
 	s5xxx_pm_delay_suspend(sm);
-	WRITE_ONCE(sm->state, S5XXX_STATE_ONLINE);
+	if (cmpxchg(&sm->state, S5XXX_STATE_READY,
+		    S5XXX_STATE_ONLINE) != S5XXX_STATE_READY) {
+		s5xxx_pm_stop(sm);
+		return -ECONNRESET;
+	}
+
 	s5xxx_send_msg(sm,
 		       S5XXX_MSG_VALID | S5XXX_MSG_CMD | S5XXX_CMD_INIT_END);
 
