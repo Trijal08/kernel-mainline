@@ -61,8 +61,8 @@
 #define SLEEP_TIMEOUT_US	(2 * USEC_PER_SEC)
 
 /*
- * A modem 5400 crashed 3 seconds after its boot, when a system sleep was
- * aborted. The rest is margin.
+ * A modem 5400 can crash if the system starts to sleep in the first seconds
+ * after its boot. The rest is margin.
  */
 #define POST_BOOT_SUSPEND_DELAY_MS	(30 * MSEC_PER_SEC)
 
@@ -324,7 +324,8 @@ static void s5xxx_send_msg_locked(struct s5xxx_modem *sm, u32 msg)
 	if (!sm->link_up || s5xxx_flush_msgs(sm)) {
 		sm->link_up = false;
 		if (gpiod_set_value(sm->ap2cp_wakeup, 1))
-			dev_err_ratelimited(sm->dev, "Failed to request link\n");
+			dev_err_ratelimited(sm->dev,
+					    "Failed to request link\n");
 		mod_delayed_work(system_freezable_wq, &sm->pm_work, 0);
 	}
 }

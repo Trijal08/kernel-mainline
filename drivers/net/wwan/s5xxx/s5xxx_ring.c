@@ -360,8 +360,8 @@ static void s5xxx_ring_tx_work(struct work_struct *work)
 		ret = s5xxx_ring_send_skb(ring, port, skb);
 		if (ret) {
 			dev_err_ratelimited(sm->dev,
-					    "Failed to send %u bytes on channel %#x: %d\n",
-					    skb->len, s5xxx_port_channel(port),
+					    "Channel %#x lost %u bytes: %d\n",
+					    s5xxx_port_channel(port), skb->len,
 					    ret);
 			kfree_skb(skb);
 		} else {
@@ -486,7 +486,7 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 		    len < sizeof(hdr) ||
 		    ALIGN(len, S5XXX_FRAME_ALIGN) >= size) {
 			dev_err_ratelimited(dev,
-					    "Invalid frame, dropping %u bytes\n",
+					    "Invalid frame, lost %u bytes\n",
 					    avail);
 			tail = head;
 			break;

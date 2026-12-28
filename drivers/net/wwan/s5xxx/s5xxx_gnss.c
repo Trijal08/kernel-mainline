@@ -21,7 +21,7 @@
 
 #include "s5xxx.h"
 
-/* The first reply after a boot of the S5400 takes up to 1.8 s */
+/* The first reply after a boot of the modem takes much longer than others */
 #define GNSS_REPLY_TIMEOUT	msecs_to_jiffies(5000)
 
 #define GNSS_RESTART_TRIES	5
@@ -207,7 +207,10 @@ static int s5xxx_gnss_load(struct s5xxx_modem *sm, u32 addr, const void *data,
 	return s5xxx_gnss_send_check(sm, &msg, sizeof(msg));
 }
 
-/* The sequence is that of the vendor's daemon */
+/*
+ * All requests have the same low byte, so their replies look the same. The
+ * sequence is that of the vendor's daemon, also where it repeats a request.
+ */
 static int s5xxx_gnss_control(struct s5xxx_modem *sm, u32 arg0, u32 arg1)
 {
 	struct s5xxx_gnss_cmd msg = {

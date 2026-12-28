@@ -167,9 +167,9 @@ static const struct wwan_port_ops s5xxx_port_ops = {
 };
 
 /*
- * Each fragment carries the number of fragments left in the message, and the
- * modem only marks the first one as such. An error pointer drops the rest of a
- * message.
+ * Each fragment carries the number of fragments left in the message, which is
+ * 0 for the one with S5XXX_FRAME_LAST. A new message can have the ID of one
+ * that is not complete. An error pointer drops the rest of a message.
  */
 static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 					  struct sk_buff *skb)
@@ -284,7 +284,7 @@ static bool s5xxx_port_rx_queue(struct s5xxx_port *port, struct sk_buff *skb)
 	if (s5xxx_port_rx_full(port, skb->truesize)) {
 		if (port->opened)
 			dev_warn_ratelimited(port->sm->dev,
-					     "Channel %#x is full, dropped a message\n",
+					     "Channel %#x is full\n",
 					     port->conf->ch);
 		return false;
 	}

@@ -351,8 +351,7 @@ static void s5xxx_boot_work(struct work_struct *work)
 			 */
 			ret = s5xxx_reset(sm, sm->modem_reset);
 			if (ret)
-				dev_warn(sm->dev, "Failed to reset the modem: %d\n",
-					 ret);
+				dev_warn(sm->dev, "Failed to reset: %d\n", ret);
 			s5xxx_retry_boot(sm);
 			return;
 		}
@@ -538,7 +537,7 @@ static int s5xxx_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (pci_pcie_type(pdev) != PCI_EXP_TYPE_ENDPOINT)
 		return -ENODEV;
 
-	sm = devm_kzalloc_obj(dev, *sm, GFP_KERNEL);
+	sm = devm_kzalloc_obj(dev, *sm);
 	if (!sm)
 		return -ENOMEM;
 
