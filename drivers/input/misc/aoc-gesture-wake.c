@@ -12,13 +12,16 @@
  * KEY_WAKEUP, so the display comes back the way a power-key press would bring
  * it back.
  *
- * Two things make the gestures actually able to wake the AP:
+ * Three things make the gestures actually able to wake the AP:
  *
  * - The stream must be created with USF_MODE_WAKE_GESTURE. The firmware
  *   delivers the streaming modes on com.google.usf.non_wake_up, whose mailbox
  *   doorbell is masked while the AP is suspended, so those samples sit in the
  *   ring until something else wakes it. A wake-gesture stream arrives on
  *   com.google.usf instead, which is not masked.
+ *
+ * - A stream reports one gesture and is silent after that, so it is created
+ *   again after each one.
  *
  * - The session must stay open. A USF sampling session belongs to the AOCC
  *   channel that created it and dies with it, so the channel is held for the
@@ -34,6 +37,7 @@
 
 #define pr_fmt(fmt) "aoc-gesture-wake: " fmt
 
+#include <linux/bitops.h>
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/input.h>
@@ -110,6 +114,8 @@ struct agw {
 	struct device *aoc_dev;
 
 	struct delayed_work bootstrap_work;
+	struct work_struct rearm_work;
+	unsigned long fired;		/* gestures to arm again */
 	unsigned int retries;
 	bool ready;			/* USF bootstrapped, handles resolved */
 
@@ -141,7 +147,7 @@ static bool agw_name_has(const char *name, const char *sub)
 
 /*
  * A gesture fired. This runs in the AOCC demux thread, so it must not sleep:
- * report the wakeup and the key, and leave the arming state alone.
+ * report the wakeup and the key, and leave the arming state to the work.
  */
 static void agw_sample(void *ctx, const u8 *pay, u32 plen)
 {
@@ -166,6 +172,9 @@ static void agw_sample(void *ctx, const u8 *pay, u32 plen)
 		 */
 		if (READ_ONCE(agw->sampling_id[i]) != sid)
 			continue;
+
+		set_bit(i, &agw->fired);
+		schedule_work(&agw->rearm_work);
 
 		dev_dbg(agw->dev, "%s gesture\n", agw_gestures[i].name);
 		pm_wakeup_event(agw->dev, AGW_WAKE_HOLD_MS);
@@ -221,6 +230,20 @@ static void agw_sync(struct agw *agw)
 
 	for (i = 0; i < AGW_NR_GESTURES; i++)
 		agw_set_sampling(agw, i, arm && agw->enabled[i]);
+}
+
+/* Replace the streams that have reported their gesture. */
+static void agw_rearm_work(struct work_struct *work)
+{
+	struct agw *agw = container_of(work, struct agw, rearm_work);
+	int i;
+
+	mutex_lock(&agw->lock);
+	for (i = 0; i < AGW_NR_GESTURES; i++)
+		if (test_and_clear_bit(i, &agw->fired))
+			agw_set_sampling(agw, i, false);
+	agw_sync(agw);
+	mutex_unlock(&agw->lock);
 }
 
 /* ---- sysfs ------------------------------------------------------------- */
@@ -542,6 +565,7 @@ static int agw_probe(struct platform_device *pdev)
 	agw->dev = dev;
 	mutex_init(&agw->lock);
 	INIT_DELAYED_WORK(&agw->bootstrap_work, agw_bootstrap_work);
+	INIT_WORK(&agw->rearm_work, agw_rearm_work);
 	for (i = 0; i < AGW_NR_GESTURES; i++)
 		agw->enabled[i] = agw_gestures[i].default_on;
 	platform_set_drvdata(pdev, agw);
@@ -602,9 +626,11 @@ static void agw_remove(struct platform_device *pdev)
 		drm_panel_remove_follower(&agw->follower);
 
 	mutex_lock(&agw->lock);
+	agw->ready = false;
 	for (i = 0; i < AGW_NR_GESTURES; i++)
 		agw_set_sampling(agw, i, false);
 	mutex_unlock(&agw->lock);
+	cancel_work_sync(&agw->rearm_work);
 
 	usf_session_close(agw->usf);
 	put_device(agw->aoc_dev);
