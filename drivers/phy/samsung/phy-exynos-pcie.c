@@ -183,12 +183,12 @@ static const struct exynos_pcie_phy_drvdata exynos5433_pcie_phy_drvdata = {
 #define   ZUMA_UDBG_PLL_X1_LOCKED	BIT(2)
 #define ZUMA_UDBG_POWER_GATING		0xc800
 #define   ZUMA_UDBG_POWER_GATING_STATE	GENMASK(6, 5)
+#define   ZUMA_UDBG_POWER_GATING_X1	0x421
 
 #define ZUMA_SOC_CLK			0x4000
 #define   ZUMA_SOC_CLK_PHY		0x15
 #define   ZUMA_SOC_CLK_SW_MASK		GENMASK(1, 0)	/* 0: oscillator */
 #define ZUMA_SOC_REFCLK			0x4004
-#define   ZUMA_SOC_REFCLK_ENABLE	GENMASK(1, 0)
 #define   ZUMA_SOC_REFCLK_TCXO		BIT(2)
 #define   ZUMA_SOC_REFCLK_EXT_PLL	GENMASK(5, 4)
 
@@ -219,6 +219,10 @@ static const struct zuma_phy_reg zuma_pma_lane[] = {
 	{ 0x1ABC, 0x00 }, { 0x1AF8, 0x90 }, { 0x1B34, 0x03 }, { 0x1BB0, 0x03 },
 	{ 0x1BB4, 0x03 }, { 0x1BC0, 0x06 }, { 0x1BC4, 0x06 }, { 0x1BE8, 0x01 },
 	{ 0x1BF8, 0x04 }, { 0x1C98, 0x00 }, { 0x1CA4, 0x81 },
+};
+
+static const struct zuma_phy_reg zuma_pma_x2[] = {
+	{ 0x0510, 0x81 },
 };
 
 static const struct zuma_phy_reg zuma_pma_x1[] = {
@@ -323,11 +327,11 @@ static int zuma_pcie_phy_reset(struct phy *phy)
 		goto err_clocks;
 
 	zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_REFCLK,
-			     ZUMA_SOC_REFCLK_TCXO |
-			     ZUMA_SOC_REFCLK_EXT_PLL |
-			     ZUMA_SOC_REFCLK_ENABLE,
-			     ZUMA_SOC_REFCLK_EXT_PLL |
-			     ZUMA_SOC_REFCLK_ENABLE);
+			     ZUMA_SOC_REFCLK_TCXO, 0);
+	if (ep->num_lanes == 1)
+		zuma_phy_update_bits(ep->soc_base + ZUMA_SOC_REFCLK,
+				     ZUMA_SOC_REFCLK_EXT_PLL,
+				     ZUMA_SOC_REFCLK_EXT_PLL);
 
 	return 0;
 
@@ -350,6 +354,9 @@ static int zuma_pcie_phy_power_on(struct phy *phy)
 	struct exynos_pcie_phy *ep = phy_get_drvdata(phy);
 	u32 lane;
 
+	if (ep->num_lanes > 1)
+		zuma_phy_write_table(ep->base, zuma_pma_x2,
+				     ARRAY_SIZE(zuma_pma_x2));
 	zuma_phy_write_table(ep->base, zuma_pma_common,
 			     ARRAY_SIZE(zuma_pma_common));
 	for (lane = 0; lane < ep->num_lanes; lane++)
@@ -408,12 +415,15 @@ static int zuma_pcie_phy_calibrate(struct phy *phy)
 	}
 	ep->failed = false;
 
-	/* Endpoint may use reference clock while link is off */
 	if (ep->num_lanes > 1) {
 		zuma_phy_update_bits(ep->udbg_base + ZUMA_UDBG_PLL_X2,
-				     ZUMA_UDBG_PLL_X2_L2_GATING, 0);
+				     ZUMA_UDBG_PLL_X2_L2_GATING,
+				     ZUMA_UDBG_PLL_X2_L2_GATING);
 		zuma_phy_update_bits(ep->udbg_base + ZUMA_UDBG_POWER_GATING,
 				     ZUMA_UDBG_POWER_GATING_STATE, 0);
+	} else {
+		writel(ZUMA_UDBG_POWER_GATING_X1,
+		       ep->udbg_base + ZUMA_UDBG_POWER_GATING);
 	}
 
 out:
