@@ -488,6 +488,7 @@ static int tegu_panel_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
 	struct tegu_refresh *refresh;
+	struct gpio_desc *vddd_gpio;
 	struct tegu_panel *ctx;
 	int ret;
 
@@ -508,6 +509,12 @@ static int tegu_panel_probe(struct mipi_dsi_device *dsi)
 					    tegu_supplies, &ctx->supplies);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to get supplies\n");
+
+	/* high for the normal VDDD voltage, low for the one of low-power mode */
+	vddd_gpio = devm_gpiod_get_optional(dev, "vddd", GPIOD_OUT_HIGH);
+	if (IS_ERR(vddd_gpio))
+		return dev_err_probe(dev, PTR_ERR(vddd_gpio),
+				     "failed to get vddd gpio\n");
 
 	/* out of reset, as the bootloader leaves the panel on */
 	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
