@@ -12,7 +12,9 @@ maintainers:
 
 description:
   The S5910 is an SPMI device that buffers the reference clock of a Samsung
-  Exynos modem. The host configures the buffer while the modem is in reset.
+  Exynos modem. The host configures the buffer while the modem is in reset. It
+  puts the buffer of a modem 5300 or 5400 into a low power mode at shutdown, and
+  that of a modem 5400 has to leave this mode before the modem is turned on.
 
 properties:
   compatible:

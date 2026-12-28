@@ -40,12 +40,15 @@ properties:
     maxItems: 1
     description:
       PM_WRST_N of the modem's PMIC. The host sets it high before it turns
-      the modem on, and low after it has turned the modem off.
+      the modem on, and low after it has turned the modem off. For a warm
+      reset it is set low while the modem has power, before CP_WRST_N is
+      released, and stays low until the next power cycle.
 
   dump-gpios:
     maxItems: 1
-    description: AP2CP_DUMP_NOTI, makes the boot ROM dump the memory after a
-      warm reset
+    description:
+      AP2CP_DUMP_NOTI, tells the modem that a warm reset is for a crash
+      report, which the bootloader makes from the memory that was kept
 
   samsung,clock-buffer:
     $ref: /schemas/types.yaml#/definitions/phandle
