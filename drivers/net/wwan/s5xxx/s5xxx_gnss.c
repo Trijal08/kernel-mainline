@@ -403,6 +403,20 @@ static int s5xxx_gnss_rcdev_deassert(struct reset_controller_dev *rcdev,
 					    gnss_rcdev), false);
 }
 
+/* The caller may turn the supplies off, so do not rely on the firmware */
+static int s5xxx_gnss_rcdev_assert(struct reset_controller_dev *rcdev,
+				   unsigned long id)
+{
+	struct s5xxx_modem *sm = container_of(rcdev, struct s5xxx_modem,
+					      gnss_rcdev);
+
+	guard(mutex)(&sm->gnss_lock);
+	sm->gnss_booted = false;
+	sm->gnss_restart = false;
+
+	return 0;
+}
+
 /* Asserted means that the receiver has to be booted, not the line level */
 static int s5xxx_gnss_rcdev_status(struct reset_controller_dev *rcdev,
 				   unsigned long id)
@@ -418,6 +432,7 @@ static int s5xxx_gnss_rcdev_status(struct reset_controller_dev *rcdev,
 
 static const struct reset_control_ops s5xxx_gnss_reset_ops = {
 	.reset = s5xxx_gnss_rcdev_reset,
+	.assert = s5xxx_gnss_rcdev_assert,
 	.deassert = s5xxx_gnss_rcdev_deassert,
 	.status = s5xxx_gnss_rcdev_status,
 };
