@@ -147,8 +147,9 @@ static const struct wwan_port_ops s5xxx_port_ops = {
 };
 
 /*
- * Each fragment carries the number of fragments left in the message. An error
- * pointer drops the rest of a message.
+ * Each fragment carries the number of fragments left in the message, and the
+ * modem only marks the first one as such. An error pointer drops the rest of a
+ * message.
  */
 static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 					  struct sk_buff *skb)
@@ -160,7 +161,7 @@ static struct sk_buff *s5xxx_port_rx_frag(struct s5xxx_port *port, u16 cfg,
 	struct sk_buff *msg = *slot;
 
 	/* Start over, or drop the rest if the start or a part is missing */
-	if (!msg || left + 1 != port->rx_left[id]) {
+	if (cfg & S5XXX_FRAME_FIRST || !msg || left + 1 != port->rx_left[id]) {
 		if (!IS_ERR(msg))
 			kfree_skb(msg);
 		msg = cfg & S5XXX_FRAME_FIRST ? NULL : ERR_PTR(-EPROTO);
