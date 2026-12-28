@@ -43,6 +43,7 @@
 #include <linux/input.h>
 #include <linux/input/sparse-keymap.h>
 #include <linux/kernel.h>
+#include <linux/ktime.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -65,6 +66,7 @@
 #define AGW_MAX_RETRIES		75	/* ~10 min in total */
 #define AGW_LIST_MAX		64	/* enumerated sensor handles */
 #define AGW_WAKE_HOLD_MS	1000	/* keep the AP up long enough to react */
+#define AGW_DOUBLE_TAP_MS	500	/* longest time between two taps */
 
 /*
  * A gesture is an on-change event, not a stream, so the period is a formality;
@@ -77,6 +79,7 @@ struct agw_gesture {
 	const char *name;	/* sysfs attribute name */
 	const char *usf_name;	/* USF sensor name substring to match */
 	bool default_on;
+	bool twice;		/* reported when the sensor fires twice */
 };
 
 /*
@@ -88,7 +91,11 @@ struct agw_gesture {
  *
  * Lift-to-wake defaults off. It fires from the accelerometer alone, so a bag or
  * a nudged desk can trigger it, and an unwanted wake costs battery silently.
- * Tap needs a deliberate touch on the panel and defaults on.
+ * Tap needs a deliberate touch on the panel, but a pocket can do that too.
+ *
+ * No sensor reports a double tap, so it is two events of the tap sensor. That
+ * defaults on instead of the single tap. The first tap keeps the system awake
+ * for as long as the second one may take, and is not reported.
  *
  * Long press defaults off for a different reason: it reports KEY_PROG1, which
  * nothing binds until somebody chooses to, so arming it would keep the AoC and
@@ -100,7 +107,8 @@ struct agw_gesture {
  * purpose is for the user to decide.
  */
 static const struct agw_gesture agw_gestures[] = {
-	{ "single_tap", "Single Tap", true },
+	{ "single_tap", "Single Tap", false },
+	{ "double_tap", "Single Tap", true, true },
 	{ "long_press", "Long Press", false },
 	{ "lift_to_wake", "Lift to Wake", false },
 };
@@ -110,8 +118,9 @@ static const struct agw_gesture agw_gestures[] = {
 /* The scancodes are the indices above, user space can map them to other keys */
 static const struct key_entry agw_keymap[] = {
 	{ KE_KEY, 0, { KEY_WAKEUP } },
-	{ KE_KEY, 1, { KEY_PROG1 } },
-	{ KE_KEY, 2, { KEY_WAKEUP } },
+	{ KE_KEY, 1, { KEY_WAKEUP } },
+	{ KE_KEY, 2, { KEY_PROG1 } },
+	{ KE_KEY, 3, { KEY_WAKEUP } },
 	{ KE_END }
 };
 
@@ -138,6 +147,9 @@ struct agw {
 	u32 handle[AGW_NR_GESTURES];	/* 0 = sensor not present */
 	u32 client_id[AGW_NR_GESTURES];
 	u32 sampling_id[AGW_NR_GESTURES];	/* 0 = not sampling */
+
+	/* Only used by the AOCC demux thread. */
+	ktime_t last_tap;
 };
 
 /* Case-insensitive substring test. */
@@ -151,6 +163,24 @@ static bool agw_name_has(const char *name, const char *sub)
 	for (i = 0; i + slen <= nlen; i++)
 		if (!strncasecmp(name + i, sub, slen))
 			return true;
+	return false;
+}
+
+/*
+ * Whether this is the second tap. The first one can take longer to get here, as
+ * it has to wake the AP, so that the time between them only looks shorter.
+ */
+static bool agw_second_tap(struct agw *agw)
+{
+	ktime_t now = ktime_get_boottime();
+	ktime_t last = agw->last_tap;
+
+	if (last && ktime_ms_delta(now, last) <= AGW_DOUBLE_TAP_MS) {
+		agw->last_tap = 0;
+		return true;
+	}
+	agw->last_tap = now;
+
 	return false;
 }
 
@@ -184,6 +214,12 @@ static void agw_sample(void *ctx, const u8 *pay, u32 plen)
 
 		set_bit(i, &agw->fired);
 		schedule_work(&agw->rearm_work);
+
+		if (agw_gestures[i].twice && !agw_second_tap(agw)) {
+			dev_dbg(agw->dev, "first tap\n");
+			pm_wakeup_event(agw->dev, AGW_DOUBLE_TAP_MS);
+			return;
+		}
 
 		dev_dbg(agw->dev, "%s gesture\n", agw_gestures[i].name);
 		pm_wakeup_event(agw->dev, AGW_WAKE_HOLD_MS);
@@ -300,6 +336,7 @@ static ssize_t agw_gesture_store(struct device *dev,
 }
 
 static DEVICE_ATTR(single_tap, 0644, agw_gesture_show, agw_gesture_store);
+static DEVICE_ATTR(double_tap, 0644, agw_gesture_show, agw_gesture_store);
 static DEVICE_ATTR(long_press, 0644, agw_gesture_show, agw_gesture_store);
 static DEVICE_ATTR(lift_to_wake, 0644, agw_gesture_show, agw_gesture_store);
 
@@ -362,6 +399,7 @@ static struct attribute *agw_attrs[] = {
 	&dev_attr_rescan.attr,
 	&dev_attr_armed.attr,
 	&dev_attr_single_tap.attr,
+	&dev_attr_double_tap.attr,
 	&dev_attr_long_press.attr,
 	&dev_attr_lift_to_wake.attr,
 	NULL,
@@ -441,7 +479,7 @@ static int agw_resolve_handles(struct agw *agw)
 			if (agw->handle[g] && !gated)
 				continue;
 			agw->handle[g] = handles[i];
-			agw->client_id[g] = 0xC0DE0000u | handles[i];
+			agw->client_id[g] = 0xC0DE0000u | g << 12 | handles[i];
 			dev_dbg(agw->dev, "%s: USF '%s' (handle 0x%x)\n",
 				agw_gestures[g].name, name, handles[i]);
 		}
