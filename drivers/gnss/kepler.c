@@ -554,8 +554,15 @@ err_ws:
 static void kepler_remove(struct spi_device *spi)
 {
 	struct kepler_gnss *kp = spi_get_drvdata(spi);
+	int ret;
 
 	gnss_deregister_device(kp->gdev);
+
+	/* The supplies may go off now, and with them the firmware */
+	ret = reset_control_assert(kp->reset);
+	if (ret)
+		dev_warn(&spi->dev, "failed to assert reset: %d\n", ret);
+
 	gnss_put_device(kp->gdev);
 	wakeup_source_unregister(kp->ws);
 }
