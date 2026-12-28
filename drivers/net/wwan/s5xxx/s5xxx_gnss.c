@@ -56,14 +56,22 @@ struct s5xxx_gnss_cmd {
 	__le32 args[3];
 } __packed;
 
+/* Without @skb, there was no memory for the reply */
 void s5xxx_gnss_rx(struct s5xxx_modem *sm, const struct sk_buff *skb)
 {
+	if (!skb) {
+		sm->gnss_error = -ENOMEM;
+		complete(&sm->gnss_reply);
+		return;
+	}
+
 	if (skb->len < GNSS_REPLY_MIN_SIZE ||
 	    skb->data[0] != READ_ONCE(sm->gnss_cmd)) {
 		dev_warn_ratelimited(sm->dev, "unexpected GNSS reply\n");
 		return;
 	}
 
+	sm->gnss_error = 0;
 	sm->gnss_status = skb->data[2];
 	sm->gnss_state = skb->len > 3 ? skb->data[3] : U8_MAX;
 	complete(&sm->gnss_reply);
@@ -74,10 +82,13 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 	const u8 *id = cmd;
 	int ret;
 
-	/* Drain a late reply before reusing the completion. */
+	/*
+	 * Drain a late reply. Replies come in order, so one that is later still
+	 * can only be mistaken for one to the first GNSS_CMD_INIT.
+	 */
 	if (sm->gnss_pending) {
-		if (!wait_for_completion_timeout(&sm->gnss_reply, GNSS_REPLY_TIMEOUT))
-			return -ETIMEDOUT;
+		wait_for_completion_timeout(&sm->gnss_reply,
+					    GNSS_REPLY_TIMEOUT);
 		sm->gnss_pending = false;
 	}
 
@@ -96,7 +107,7 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 		return -ETIMEDOUT;
 	}
 
-	return 0;
+	return sm->gnss_error;
 }
 
 /* Not for GNSS_CONTROL_START, whose status is 1 although the receiver starts */

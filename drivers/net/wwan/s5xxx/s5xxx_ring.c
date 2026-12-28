@@ -415,6 +415,22 @@ static void s5xxx_ring_deliver(struct s5xxx_ring *ring,
 	kfree_skb(skb);
 }
 
+/* There is no memory for a frame, so tell those who wait for it */
+static void s5xxx_ring_lost(struct s5xxx_ring *ring,
+			    const struct s5xxx_frame_hdr *hdr)
+{
+	struct s5xxx_port *port;
+
+	if (hdr->ch == S5XXX_CH_GNSS_BOOT) {
+		s5xxx_gnss_rx(ring->sm, NULL);
+		return;
+	}
+
+	port = s5xxx_port_find(ring->sm, hdr->ch);
+	if (port)
+		s5xxx_port_rx(port, le16_to_cpu(hdr->cfg), NULL);
+}
+
 /* Handle the messages S5XXX_MSG_SEND_* and S5XXX_MSG_REQ_ACK_* */
 void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 {
@@ -468,10 +484,7 @@ void s5xxx_ring_rx(struct s5xxx_ring *ring, u32 msgs)
 
 		skb = alloc_skb(len, GFP_KERNEL);
 		if (!skb) {
-			struct s5xxx_port *port = s5xxx_port_find(ring->sm, hdr.ch);
-
-			if (port)
-				s5xxx_port_rx(port, le16_to_cpu(hdr.cfg), NULL);
+			s5xxx_ring_lost(ring, &hdr);
 			continue;
 		}
 
