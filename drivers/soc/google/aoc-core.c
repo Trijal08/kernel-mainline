@@ -625,6 +625,7 @@ static bool aoc_check_alive(struct aoc_data *aoc)
 #define SVC_TYPE_RING		1
 #define SVC_IRQ_MASK		0x00f80000
 #define SVC_IRQ_SHIFT		19
+#define SVC_RING_PUSH		BIT(24)	/* signal the reader of a ring write */
 
 #define AOC_MSG_HDR_SIZE	8	/* struct aoc_ipc_message_header (queues) */
 
@@ -871,6 +872,24 @@ static int aoc_ring_read(struct aoc_data *aoc, void *svc, void *buf, size_t max)
 	return to_read;
 }
 
+/* Copy to the write offset of a ring (AP -> AOC), and advance it. */
+static void aoc_ring_put(struct aoc_data *aoc, void *svc, const u8 *src,
+			 u32 len)
+{
+	u8 *r = svc_region(svc, AOC_DOWN);
+	u8 *ring = (u8 *)aoc->ipc + ipc_r32(r + REG_OFFSET);
+	u32 size = ipc_r32(r + REG_SIZE);
+	u32 tx = ipc_r32(r + REG_TX);
+	u32 wp = ipc_r32(r + REG_WP);
+	u32 part = min(len, size - wp);
+
+	memcpy(ring + wp, src, part);
+	memcpy(ring, src + part, len - part);
+	wmb();					/* data before the advanced index */
+	ipc_w32(r + REG_TX, tx + len);
+	ipc_w32(r + REG_WP, (wp + len) % size);
+}
+
 /* Fill a ring (AP -> AOC).  Returns the count written or a negative errno. */
 static int aoc_ring_write(struct aoc_data *aoc, void *svc,
 			  const void *buf, size_t len)
@@ -879,9 +898,6 @@ static int aoc_ring_write(struct aoc_data *aoc, void *svc,
 	u32 size = ipc_r32((u8 *)r + REG_SIZE);
 	u32 tx = ipc_r32((u8 *)r + REG_TX);
 	u32 rx = ipc_r32((u8 *)r + REG_RX);
-	u32 wp = ipc_r32((u8 *)r + REG_WP);
-	u8 *ring = (u8 *)aoc->ipc + ipc_r32((u8 *)r + REG_OFFSET);
-	const u8 *src = buf;
 	u32 to_write;
 
 	if (!size)
@@ -894,17 +910,8 @@ static int aoc_ring_write(struct aoc_data *aoc, void *svc,
 	to_write = min((u32)len, size - (tx - rx));
 	if (!to_write)
 		return 0;			/* full: the reader is behind */
-	if (wp + to_write <= size) {
-		memcpy(ring + wp, src, to_write);
-	} else {
-		u32 part = size - wp;
 
-		memcpy(ring + wp, src, part);
-		memcpy(ring, src + part, to_write - part);
-	}
-	wmb();					/* data before the advanced index */
-	ipc_w32((u8 *)r + REG_TX, tx + to_write);
-	ipc_w32((u8 *)r + REG_WP, (wp + to_write) % size);
+	aoc_ring_put(aoc, svc, buf, to_write);
 	return to_write;
 }
 
@@ -1001,6 +1008,19 @@ int aoc_service_write(struct aoc_service *svc, const void *buf, size_t len)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(aoc_service_write);
+
+int aoc_service_replace(struct aoc_service *svc, const void *buf, size_t len)
+{
+	if (!len || len != aoc_service_ring_size(svc, true))
+		return -EINVAL;
+
+	aoc_ring_put(svc->aoc, svc->hdr, buf, len);
+	if (svc_flags(svc->hdr) & SVC_RING_PUSH)
+		aoc_signal(svc->aoc, svc->mbox);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(aoc_service_replace);
 
 bool aoc_service_can_read(struct aoc_service *svc)
 {
