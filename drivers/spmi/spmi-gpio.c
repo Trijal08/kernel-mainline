@@ -138,6 +138,15 @@ static void spmi_gpio_bus_park(struct spmi_gpio *bus)
 	spmi_gpio_delay();
 }
 
+/* The slave parks the bus after it has driven it, so leave SDATA released */
+static void spmi_gpio_slave_park(struct spmi_gpio *bus)
+{
+	spmi_gpio_clk(bus, 1);
+	spmi_gpio_delay();
+	spmi_gpio_clk(bus, 0);
+	spmi_gpio_delay();
+}
+
 /* Returns true if the slave acknowledged */
 static bool spmi_gpio_recv_ack(struct spmi_gpio *bus)
 {
@@ -149,7 +158,7 @@ static bool spmi_gpio_recv_ack(struct spmi_gpio *bus)
 	spmi_gpio_clk(bus, 0);
 	bit = spmi_gpio_sample(bus);
 	spmi_gpio_delay();
-	spmi_gpio_bus_park(bus);
+	spmi_gpio_slave_park(bus);
 
 	return bit;
 }
@@ -298,7 +307,7 @@ static int spmi_gpio_read_cmd(struct spmi_controller *ctrl, u8 opcode, u8 sid,
 		if (!spmi_gpio_recv_frame(bus, &buf[i]))
 			ret = -EIO;
 	}
-	spmi_gpio_bus_park(bus);
+	spmi_gpio_slave_park(bus);
 	spmi_gpio_bus_release(bus);
 
 	return bus->error ?: ret;
