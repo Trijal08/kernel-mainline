@@ -50,8 +50,21 @@
 #define PCIE_ELBI_SLV_ARMISC		0x120
 #define PCIE_ELBI_SLV_DBI_ENABLE	BIT(21)
 
+struct exynos_pcie;
+
+struct exynos_pcie_drvdata {
+	const struct dw_pcie_ops	*dw_pcie_ops;
+	const struct dw_pcie_host_ops	*host_ops;
+	irq_handler_t			irq_handler;
+	int (*get_resources)(struct exynos_pcie *ep);
+	void (*put_resources)(struct exynos_pcie *ep);
+	int (*suspend)(struct exynos_pcie *ep);
+	int (*resume)(struct exynos_pcie *ep);
+};
+
 struct exynos_pcie {
 	struct dw_pcie			pci;
+	const struct exynos_pcie_drvdata *drvdata;
 	struct clk_bulk_data		*clks;
 	struct phy			*phy;
 	struct regulator_bulk_data	supplies[2];
@@ -143,7 +156,7 @@ static void exynos_pcie_clear_irq_pulse(struct exynos_pcie *ep)
 	exynos_pcie_writel(pci->elbi_base, val, PCIE_IRQ_PULSE);
 }
 
-static irqreturn_t exynos_pcie_irq_handler(int irq, void *arg)
+static irqreturn_t exynos5433_pcie_irq_handler(int irq, void *arg)
 {
 	struct exynos_pcie *ep = arg;
 
@@ -221,7 +234,21 @@ static bool exynos_pcie_link_up(struct dw_pcie *pci)
 	return val & PCIE_ELBI_XMLH_LINKUP;
 }
 
-static void exynos_pcie_core_init(struct exynos_pcie *ep)
+/* Called once the registers are mapped, so that they outlive the handler */
+static int exynos_pcie_request_irq(struct exynos_pcie *ep)
+{
+	struct device *dev = ep->pci.dev;
+	int ret;
+
+	ret = devm_request_irq(dev, ep->pci.pp.irq, ep->drvdata->irq_handler,
+			       IRQF_SHARED, "exynos-pcie", ep);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to request IRQ\n");
+
+	return 0;
+}
+
+static void exynos5433_pcie_core_init(struct exynos_pcie *ep)
 {
 	exynos_pcie_assert_core_reset(ep);
 
@@ -232,26 +259,23 @@ static void exynos_pcie_core_init(struct exynos_pcie *ep)
 	exynos_pcie_enable_irq_pulse(ep);
 }
 
-static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
+static int exynos5433_pcie_host_init(struct dw_pcie_rp *pp)
 {
 	struct exynos_pcie *ep = to_exynos_pcie(to_dw_pcie_from_pp(pp));
-	struct device *dev = ep->pci.dev;
 	int ret;
 
 	pp->bridge->ops = &exynos_pci_ops;
 
-	/* The registers are mapped now, and outlive the handler */
-	ret = devm_request_irq(dev, pp->irq, exynos_pcie_irq_handler,
-			       IRQF_SHARED, "exynos-pcie", ep);
+	ret = exynos_pcie_request_irq(ep);
 	if (ret)
-		return dev_err_probe(dev, ret, "failed to request IRQ\n");
+		return ret;
 
-	exynos_pcie_core_init(ep);
+	exynos5433_pcie_core_init(ep);
 
 	return 0;
 }
 
-static void exynos_pcie_host_deinit(struct dw_pcie_rp *pp)
+static void exynos5433_pcie_host_deinit(struct dw_pcie_rp *pp)
 {
 	struct exynos_pcie *ep = to_exynos_pcie(to_dw_pcie_from_pp(pp));
 
@@ -260,13 +284,13 @@ static void exynos_pcie_host_deinit(struct dw_pcie_rp *pp)
 	phy_exit(ep->phy);
 }
 
-static const struct dw_pcie_host_ops exynos_pcie_host_ops = {
-	.init = exynos_pcie_host_init,
-	.deinit = exynos_pcie_host_deinit,
+static const struct dw_pcie_host_ops exynos5433_pcie_host_ops = {
+	.init = exynos5433_pcie_host_init,
+	.deinit = exynos5433_pcie_host_deinit,
 };
 
 static int exynos_add_pcie_port(struct exynos_pcie *ep,
-				       struct platform_device *pdev)
+				struct platform_device *pdev)
 {
 	struct dw_pcie *pci = &ep->pci;
 	struct dw_pcie_rp *pp = &pci->pp;
@@ -277,23 +301,75 @@ static int exynos_add_pcie_port(struct exynos_pcie *ep,
 	if (pp->irq < 0)
 		return pp->irq;
 
-	pp->ops = &exynos_pcie_host_ops;
+	pp->ops = ep->drvdata->host_ops;
 	pp->msi_irq[0] = -ENODEV;
 
 	ret = dw_pcie_host_init(pp);
-	if (ret) {
-		dev_err(dev, "failed to initialize host\n");
-		return ret;
-	}
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to initialize host\n");
 
 	return 0;
 }
 
-static const struct dw_pcie_ops dw_pcie_ops = {
+static const struct dw_pcie_ops exynos5433_dw_pcie_ops = {
 	.read_dbi = exynos_pcie_read_dbi,
 	.write_dbi = exynos_pcie_write_dbi,
 	.link_up = exynos_pcie_link_up,
 	.start_link = exynos_pcie_start_link,
+};
+
+static int exynos5433_pcie_get_resources(struct exynos_pcie *ep)
+{
+	int ret;
+
+	ep->supplies[0].supply = "vdd18";
+	ep->supplies[1].supply = "vdd10";
+	ret = devm_regulator_bulk_get(ep->pci.dev, ARRAY_SIZE(ep->supplies),
+				      ep->supplies);
+	if (ret)
+		return ret;
+
+	return regulator_bulk_enable(ARRAY_SIZE(ep->supplies), ep->supplies);
+}
+
+static void exynos5433_pcie_put_resources(struct exynos_pcie *ep)
+{
+	regulator_bulk_disable(ARRAY_SIZE(ep->supplies), ep->supplies);
+}
+
+static int exynos5433_pcie_suspend(struct exynos_pcie *ep)
+{
+	exynos5433_pcie_host_deinit(&ep->pci.pp);
+	regulator_bulk_disable(ARRAY_SIZE(ep->supplies), ep->supplies);
+
+	return 0;
+}
+
+static int exynos5433_pcie_resume(struct exynos_pcie *ep)
+{
+	struct dw_pcie *pci = &ep->pci;
+	struct dw_pcie_rp *pp = &pci->pp;
+	int ret;
+
+	ret = regulator_bulk_enable(ARRAY_SIZE(ep->supplies), ep->supplies);
+	if (ret)
+		return ret;
+
+	/* exynos5433_pcie_core_init() controls ep->phy */
+	exynos5433_pcie_core_init(ep);
+	dw_pcie_setup_rc(pp);
+	exynos_pcie_start_link(pci);
+	return dw_pcie_wait_for_link(pci);
+}
+
+static const struct exynos_pcie_drvdata exynos5433_pcie_drvdata = {
+	.dw_pcie_ops	= &exynos5433_dw_pcie_ops,
+	.host_ops	= &exynos5433_pcie_host_ops,
+	.irq_handler	= exynos5433_pcie_irq_handler,
+	.get_resources	= exynos5433_pcie_get_resources,
+	.put_resources	= exynos5433_pcie_put_resources,
+	.suspend	= pm_sleep_ptr(exynos5433_pcie_suspend),
+	.resume		= pm_sleep_ptr(exynos5433_pcie_resume),
 };
 
 static int exynos_pcie_probe(struct platform_device *pdev)
@@ -307,8 +383,9 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 	if (!ep)
 		return -ENOMEM;
 
+	ep->drvdata = of_device_get_match_data(dev);
 	ep->pci.dev = dev;
-	ep->pci.ops = &dw_pcie_ops;
+	ep->pci.ops = ep->drvdata->dw_pcie_ops;
 
 	ep->phy = devm_of_phy_get(dev, np, NULL);
 	if (IS_ERR(ep->phy))
@@ -318,18 +395,11 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 	if (ret < 0)
 		return ret;
 
-	ep->supplies[0].supply = "vdd18";
-	ep->supplies[1].supply = "vdd10";
-	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(ep->supplies),
-				      ep->supplies);
-	if (ret)
-		return ret;
-
-	ret = regulator_bulk_enable(ARRAY_SIZE(ep->supplies), ep->supplies);
-	if (ret)
-		return ret;
-
 	platform_set_drvdata(pdev, ep);
+
+	ret = ep->drvdata->get_resources(ep);
+	if (ret)
+		return ret;
 
 	ret = exynos_add_pcie_port(ep, pdev);
 	if (ret < 0)
@@ -338,7 +408,8 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 	return 0;
 
 fail_probe:
-	regulator_bulk_disable(ARRAY_SIZE(ep->supplies), ep->supplies);
+	if (ep->drvdata->put_resources)
+		ep->drvdata->put_resources(ep);
 
 	return ret;
 }
@@ -348,35 +419,22 @@ static void exynos_pcie_remove(struct platform_device *pdev)
 	struct exynos_pcie *ep = platform_get_drvdata(pdev);
 
 	dw_pcie_host_deinit(&ep->pci.pp);
-	regulator_bulk_disable(ARRAY_SIZE(ep->supplies), ep->supplies);
+	if (ep->drvdata->put_resources)
+		ep->drvdata->put_resources(ep);
 }
 
 static int exynos_pcie_suspend_noirq(struct device *dev)
 {
 	struct exynos_pcie *ep = dev_get_drvdata(dev);
 
-	exynos_pcie_host_deinit(&ep->pci.pp);
-	regulator_bulk_disable(ARRAY_SIZE(ep->supplies), ep->supplies);
-
-	return 0;
+	return ep->drvdata->suspend(ep);
 }
 
 static int exynos_pcie_resume_noirq(struct device *dev)
 {
 	struct exynos_pcie *ep = dev_get_drvdata(dev);
-	struct dw_pcie *pci = &ep->pci;
-	struct dw_pcie_rp *pp = &pci->pp;
-	int ret;
 
-	ret = regulator_bulk_enable(ARRAY_SIZE(ep->supplies), ep->supplies);
-	if (ret)
-		return ret;
-
-	/* exynos_pcie_core_init() controls ep->phy */
-	exynos_pcie_core_init(ep);
-	dw_pcie_setup_rc(pp);
-	exynos_pcie_start_link(pci);
-	return dw_pcie_wait_for_link(pci);
+	return ep->drvdata->resume(ep);
 }
 
 static const struct dev_pm_ops exynos_pcie_pm_ops = {
@@ -385,7 +443,10 @@ static const struct dev_pm_ops exynos_pcie_pm_ops = {
 };
 
 static const struct of_device_id exynos_pcie_of_match[] = {
-	{ .compatible = "samsung,exynos5433-pcie", },
+	{
+		.compatible = "samsung,exynos5433-pcie",
+		.data = &exynos5433_pcie_drvdata,
+	},
 	{ },
 };
 
@@ -395,7 +456,7 @@ static struct platform_driver exynos_pcie_driver = {
 	.driver = {
 		.name	= "exynos-pcie",
 		.of_match_table = exynos_pcie_of_match,
-		.pm		= &exynos_pcie_pm_ops,
+		.pm		= pm_sleep_ptr(&exynos_pcie_pm_ops),
 	},
 };
 module_platform_driver(exynos_pcie_driver);
