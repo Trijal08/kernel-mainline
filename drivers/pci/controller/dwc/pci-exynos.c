@@ -111,6 +111,7 @@ struct exynos_pcie_drvdata {
 	const struct dw_pcie_ops	*dw_pcie_ops;
 	const struct dw_pcie_host_ops	*host_ops;
 	irq_handler_t			irq_handler;
+	unsigned long			irq_flags;
 	int (*get_resources)(struct exynos_pcie *ep);
 	void (*put_resources)(struct exynos_pcie *ep);
 	int (*suspend)(struct exynos_pcie *ep);
@@ -125,9 +126,10 @@ struct exynos_pcie {
 	struct phy			*phy;
 	struct regulator_bulk_data	supplies[2];	/* exynos5433 */
 	struct gpio_desc		*perst;
-	bool				link_off;
-	bool				in_reset;
-	bool				resume_link;
+	bool				core_off;
+	bool				in_reset;	/* under pp.lock */
+	bool				irq_ready;
+	bool				resume_core;
 	bool				runtime_pm;
 };
 
@@ -302,7 +304,7 @@ static int exynos_pcie_request_irq(struct exynos_pcie *ep)
 	int ret;
 
 	ret = devm_request_irq(dev, ep->pci.pp.irq, ep->drvdata->irq_handler,
-			       IRQF_SHARED, "exynos-pcie", ep);
+			       ep->drvdata->irq_flags, "exynos-pcie", ep);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to request IRQ\n");
 
@@ -427,6 +429,7 @@ static const struct exynos_pcie_drvdata exynos5433_pcie_drvdata = {
 	.dw_pcie_ops	= &exynos5433_dw_pcie_ops,
 	.host_ops	= &exynos5433_pcie_host_ops,
 	.irq_handler	= exynos5433_pcie_irq_handler,
+	.irq_flags	= IRQF_SHARED,
 	.get_resources	= exynos5433_pcie_get_resources,
 	.put_resources	= exynos5433_pcie_put_resources,
 	.suspend	= pm_sleep_ptr(exynos5433_pcie_suspend),
@@ -436,14 +439,11 @@ static const struct exynos_pcie_drvdata exynos5433_pcie_drvdata = {
 static irqreturn_t zuma_pcie_irq_handler(int irq, void *arg)
 {
 	struct exynos_pcie *ep = arg;
-	struct dw_pcie_rp *pp;
-	struct dw_pcie *pci;
+	struct dw_pcie *pci = &ep->pci;
+	struct dw_pcie_rp *pp = &pci->pp;
 	u32 val, ctrl, off;
 
-	pci = &ep->pci;
-	pp = &pci->pp;
-
-	if (READ_ONCE(ep->in_reset))
+	if (!READ_ONCE(ep->irq_ready))
 		return IRQ_NONE;
 
 	val = readl(pci->elbi_base + ZUMA_PCIE_IRQ2);
@@ -468,12 +468,38 @@ static irqreturn_t zuma_pcie_irq_handler(int irq, void *arg)
 	return IRQ_HANDLED;
 }
 
+/* Returns once the handler does not use the registers any more */
+static void zuma_pcie_irq_off(struct exynos_pcie *ep)
+{
+	writel(0, ep->pci.elbi_base + ZUMA_PCIE_IRQ2_EN);
+	WRITE_ONCE(ep->irq_ready, false);
+	synchronize_irq(ep->pci.pp.irq);
+}
+
+static void zuma_pcie_set_in_reset(struct exynos_pcie *ep, bool in_reset)
+{
+	guard(raw_spinlock_irqsave)(&ep->pci.pp.lock);
+	WRITE_ONCE(ep->in_reset, in_reset);
+}
+
+/* MSIs can be masked at any time, dw_pcie_msi_init() writes the mask again */
+static void zuma_pcie_write_dbi(struct dw_pcie *pci, void __iomem *base,
+				u32 reg, size_t size, u32 val)
+{
+	struct exynos_pcie *ep = to_exynos_pcie(pci);
+
+	if (!READ_ONCE(ep->in_reset))
+		dw_pcie_write(base + reg, size, val);
+}
+
 static enum dw_pcie_ltssm zuma_pcie_get_ltssm(struct dw_pcie *pci)
 {
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
 
-	/* Registers are not clocked while PHY is off */
-	if (ep->link_off)
+	guard(raw_spinlock_irqsave)(&pci->pp.lock);
+
+	/* The state is not clocked while the PHY is off */
+	if (ep->core_off || ep->in_reset)
 		return DW_PCIE_LTSSM_DETECT_QUIET;
 
 	return FIELD_GET(ZUMA_PCIE_LTSSM_STATE_MASK,
@@ -523,8 +549,14 @@ static int zuma_pcie_start_link(struct dw_pcie *pci)
 			   dw_pcie_readl_dbi(pci, PORT_AFAC) |
 			   PORT_AFAC_L1_ELM);
 
+	/* Without MSIs there is nothing to handle */
+	if (pci->pp.use_imsi_rx) {
+		WRITE_ONCE(ep->irq_ready, true);
+		writel(ZUMA_PCIE_IRQ2_MSI_RISING,
+		       pci->elbi_base + ZUMA_PCIE_IRQ2_EN);
+	}
+
 	writel(1, pci->elbi_base + ZUMA_PCIE_APP_LTSSM_ENABLE);
-	WRITE_ONCE(ep->in_reset, false);
 
 	return 0;
 }
@@ -533,11 +565,15 @@ static void zuma_pcie_stop_link(struct dw_pcie *pci)
 {
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
 
-	if (!ep->link_off)
-		writel(0, pci->elbi_base + ZUMA_PCIE_APP_LTSSM_ENABLE);
+	if (ep->core_off)
+		return;
+
+	zuma_pcie_irq_off(ep);
+	writel(0, pci->elbi_base + ZUMA_PCIE_APP_LTSSM_ENABLE);
 }
 
 static const struct dw_pcie_ops zuma_dw_pcie_ops = {
+	.write_dbi = zuma_pcie_write_dbi,
 	.link_up = zuma_pcie_link_up,
 	.get_ltssm = zuma_pcie_get_ltssm,
 	.start_link = zuma_pcie_start_link,
@@ -561,16 +597,34 @@ static void __iomem *zuma_pcie_own_conf_map_bus(struct pci_bus *bus,
 	struct dw_pcie *pci = to_dw_pcie_from_pp(bus->sysdata);
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
 
-	if (READ_ONCE(ep->in_reset))
+	if (ep->in_reset)
 		return NULL;
 
 	return dw_pcie_own_conf_map_bus(bus, devfn, where);
 }
 
+static int zuma_pcie_rd_own_conf(struct pci_bus *bus, unsigned int devfn,
+				 int where, int size, u32 *val)
+{
+	struct dw_pcie_rp *pp = bus->sysdata;
+
+	guard(raw_spinlock_irqsave)(&pp->lock);
+	return pci_generic_config_read(bus, devfn, where, size, val);
+}
+
+static int zuma_pcie_wr_own_conf(struct pci_bus *bus, unsigned int devfn,
+				 int where, int size, u32 val)
+{
+	struct dw_pcie_rp *pp = bus->sysdata;
+
+	guard(raw_spinlock_irqsave)(&pp->lock);
+	return pci_generic_config_write(bus, devfn, where, size, val);
+}
+
 static struct pci_ops zuma_pci_ops = {
 	.map_bus = zuma_pcie_own_conf_map_bus,
-	.read = pci_generic_config_read,
-	.write = pci_generic_config_write,
+	.read = zuma_pcie_rd_own_conf,
+	.write = zuma_pcie_wr_own_conf,
 };
 
 static int zuma_pcie_core_init(struct exynos_pcie *ep)
@@ -579,12 +633,12 @@ static int zuma_pcie_core_init(struct exynos_pcie *ep)
 	u32 val;
 	int ret;
 
-	WRITE_ONCE(ep->in_reset, true);
+	zuma_pcie_set_in_reset(ep, true);
 
 	/* PHY needs input clock before its resets */
 	ret = phy_reset(ep->phy);
 	if (ret)
-		return ret;
+		goto err_leave_reset;
 
 	writel(ZUMA_PCIE_DEVICE_TYPE_RC, elbi + ZUMA_PCIE_DEVICE_TYPE);
 	zuma_pcie_soft_reset(ep, ZUMA_PCIE_SOFT_RESET_PWR);
@@ -600,9 +654,9 @@ static int zuma_pcie_core_init(struct exynos_pcie *ep)
 
 	ret = phy_power_on(ep->phy);
 	if (ret)
-		return ret;
+		goto err_leave_reset;
 
-	ep->link_off = false;
+	ep->core_off = false;
 
 	writel(1, elbi + ZUMA_PCIE_PMA_RST_PHY);
 	usleep_range(10, 20);
@@ -632,25 +686,32 @@ static int zuma_pcie_core_init(struct exynos_pcie *ep)
 
 	writel(0, elbi + ZUMA_PCIE_IRQ0_EN);
 	writel(0, elbi + ZUMA_PCIE_IRQ1_EN);
-	writel(ZUMA_PCIE_IRQ2_MSI_RISING, elbi + ZUMA_PCIE_IRQ2_EN);
+	writel(0, elbi + ZUMA_PCIE_IRQ2_EN);
+	zuma_pcie_set_in_reset(ep, false);
 
 	return 0;
+
+err_leave_reset:
+	zuma_pcie_set_in_reset(ep, false);
+
+	return ret;
 }
 
 static void zuma_pcie_core_off(struct exynos_pcie *ep)
 {
-	if (ep->link_off)
+	if (ep->core_off)
 		return;
 
-	WRITE_ONCE(ep->in_reset, true);
+	zuma_pcie_irq_off(ep);
+	zuma_pcie_set_in_reset(ep, true);
 	gpiod_set_value_cansleep(ep->perst, 1);
 
 	/* Move registers to a running clock */
 	phy_power_off(ep->phy);
 	writel(0, ep->pci.elbi_base + ZUMA_PCIE_APP_LTSSM_ENABLE);
 	zuma_pcie_soft_reset(ep, ZUMA_PCIE_SOFT_RESET_PWR);
-	ep->link_off = true;
-	WRITE_ONCE(ep->in_reset, false);
+	ep->core_off = true;
+	zuma_pcie_set_in_reset(ep, false);
 }
 
 static void zuma_pcie_host_post_init(struct dw_pcie_rp *pp)
@@ -840,7 +901,7 @@ static int zuma_pcie_get_resources(struct exynos_pcie *ep)
 	struct device *dev = ep->pci.dev;
 	int ret;
 
-	ep->link_off = true;
+	ep->core_off = true;
 	ep->perst = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(ep->perst))
 		return dev_err_probe(dev, PTR_ERR(ep->perst),
@@ -855,7 +916,7 @@ static int zuma_pcie_get_resources(struct exynos_pcie *ep)
 
 static int zuma_pcie_suspend(struct exynos_pcie *ep)
 {
-	ep->resume_link = !ep->link_off;
+	ep->resume_core = !ep->core_off;
 	zuma_pcie_link_off(ep);
 
 	return phy_exit(ep->phy);
@@ -871,7 +932,7 @@ static int zuma_pcie_resume(struct exynos_pcie *ep)
 	if (ret)
 		return ret;
 
-	if (!ep->resume_link)
+	if (!ep->resume_core)
 		return 0;
 
 	/* With runtime PM, the endpoint driver can reset the bus */
@@ -907,6 +968,7 @@ static const struct exynos_pcie_drvdata zuma_pcie_drvdata = {
 	.dw_pcie_ops	= &zuma_dw_pcie_ops,
 	.host_ops	= &zuma_pcie_host_ops,
 	.irq_handler	= zuma_pcie_irq_handler,
+	.irq_flags	= IRQF_SHARED | IRQF_NO_THREAD,
 	.get_resources	= zuma_pcie_get_resources,
 	.suspend	= pm_sleep_ptr(zuma_pcie_suspend),
 	.resume		= pm_sleep_ptr(zuma_pcie_resume),
