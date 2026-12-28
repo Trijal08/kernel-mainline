@@ -301,7 +301,8 @@ struct s5xxx_link;
  * @link_ref:		holds a runtime PM reference, for the boot or the modem
  * @db_lock:		protects the doorbell and link flags
  * @link_up:		the link can be used
- * @db_pending:		the doorbell has to be rung when the link is up
+ * @pending_cmd:	command that the modem has not been told yet, or 0
+ * @pending_msgs:	other messages that it has not been told yet, or 0
  * @db_deadline:	when the modem must have answered, in jiffies
  * @link_armed:		the modem has had the link down since it booted
  * @relink_errors:	failed attempts to get the link back
@@ -372,7 +373,8 @@ struct s5xxx_modem {
 	/* Protects the doorbell and the state of the link */
 	spinlock_t db_lock;
 	bool link_up;
-	bool db_pending;
+	u32 pending_cmd;
+	u32 pending_msgs;
 	unsigned long db_deadline;
 	bool link_armed;
 	unsigned int relink_errors;

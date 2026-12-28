@@ -253,19 +253,58 @@ int s5xxx_ring_doorbell(struct s5xxx_modem *sm, u32 val)
 	return -ENOTCONN;
 }
 
-/* If the link is down, defer the doorbell until the modem wakes up. */
+static bool s5xxx_msg_pending(struct s5xxx_modem *sm)
+{
+	return sm->pending_cmd || sm->pending_msgs;
+}
+
+/*
+ * There is one word for all messages, and it is not known when the modem has
+ * read it. The command goes first, as the modem repeats PHONE_START if it
+ * misses INIT_END.
+ */
+static int s5xxx_flush_msgs(struct s5xxx_modem *sm)
+{
+	int ret;
+
+	lockdep_assert_held(&sm->db_lock);
+
+	if (sm->pending_cmd) {
+		writel(sm->pending_cmd, sm->ipc + S5XXX_IPC_AP2CP_MSG);
+		ret = s5xxx_ring_doorbell(sm, S5XXX_DB_MSG);
+		if (ret)
+			return ret;
+		sm->pending_cmd = 0;
+	}
+
+	if (sm->pending_msgs) {
+		writel(sm->pending_msgs, sm->ipc + S5XXX_IPC_AP2CP_MSG);
+		ret = s5xxx_ring_doorbell(sm, S5XXX_DB_MSG);
+		if (ret)
+			return ret;
+		sm->pending_msgs = 0;
+	}
+
+	return 0;
+}
+
+/* If the link is down, defer the message until the modem wakes up. */
 void s5xxx_send_msg(struct s5xxx_modem *sm, u32 msg)
 {
 	guard(spinlock_bh)(&sm->db_lock);
 
-	writel(msg, sm->ipc + S5XXX_IPC_AP2CP_MSG);
+	if (!s5xxx_msg_pending(sm))
+		sm->db_deadline = jiffies +
+				  msecs_to_jiffies(LINK_WAKE_TIMEOUT_MS);
 
-	if (!sm->link_up || s5xxx_ring_doorbell(sm, S5XXX_DB_MSG)) {
+	/* Commands use the same bits as the other messages */
+	if (msg & S5XXX_MSG_CMD)
+		sm->pending_cmd = msg;
+	else
+		sm->pending_msgs |= msg;
+
+	if (!sm->link_up || s5xxx_flush_msgs(sm)) {
 		sm->link_up = false;
-		if (!sm->db_pending)
-			sm->db_deadline = jiffies +
-				msecs_to_jiffies(LINK_WAKE_TIMEOUT_MS);
-		sm->db_pending = true;
 		if (gpiod_set_value(sm->ap2cp_wakeup, 1))
 			dev_err_ratelimited(sm->dev, "Failed to request link\n");
 		mod_delayed_work(system_freezable_wq, &sm->pm_work, 0);
@@ -291,7 +330,7 @@ static bool s5xxx_link_is_busy(struct s5xxx_modem *sm)
 		if (s5xxx_ring_pending(&sm->rings[i]))
 			return true;
 
-	return sm->db_pending || s5xxx_net_tx_pending(sm);
+	return s5xxx_msg_pending(sm) || s5xxx_net_tx_pending(sm);
 }
 
 /*
@@ -333,10 +372,7 @@ static int s5xxx_link_ready(struct s5xxx_modem *sm)
 	ret = s5xxx_ring_doorbell(sm, S5XXX_DB_LINK_ACK);
 	if (!ret) {
 		sm->link_armed = true;
-		if (sm->db_pending)
-			ret = s5xxx_ring_doorbell(sm, S5XXX_DB_MSG);
-		if (!ret)
-			sm->db_pending = false;
+		ret = s5xxx_flush_msgs(sm);
 	}
 	sm->link_up = !ret;
 
@@ -382,7 +418,7 @@ static int s5xxx_link_request(struct s5xxx_modem *sm)
 	int ret;
 
 	guard(spinlock_bh)(&sm->db_lock);
-	if (!sm->db_pending)
+	if (!s5xxx_msg_pending(sm))
 		return 0;
 
 	ret = gpiod_set_value(sm->ap2cp_wakeup, 1);
@@ -505,7 +541,8 @@ void s5xxx_pm_reset(struct s5xxx_modem *sm)
 	sm->link_up = true;
 	sm->link_armed = false;
 	sm->busy_until = jiffies;
-	sm->db_pending = false;
+	sm->pending_cmd = 0;
+	sm->pending_msgs = 0;
 	spin_unlock_bh(&sm->db_lock);
 
 	sm->relink_errors = 0;
