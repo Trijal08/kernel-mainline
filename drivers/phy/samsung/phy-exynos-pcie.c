@@ -37,16 +37,8 @@
 /* PMU PCIE PHY isolation control */
 #define EXYNOS5433_PMU_PCIE_PHY_OFFSET		0x730
 
-struct exynos_pcie_phy;
-
-struct exynos_pcie_phy_drvdata {
-	const struct phy_ops *ops;
-	bool multi_region;
-};
-
 /* For Exynos pcie phy */
 struct exynos_pcie_phy {
-	const struct exynos_pcie_phy_drvdata *drvdata;
 	void __iomem *base;
 	void __iomem *pcs_base;
 	void __iomem *soc_base;
@@ -56,6 +48,12 @@ struct exynos_pcie_phy {
 	u32 pmu_offset;
 	u32 num_lanes;
 	bool failed;
+};
+
+struct exynos_pcie_phy_drvdata {
+	const struct phy_ops *ops;
+	int (*get_resources)(struct platform_device *pdev,
+			     struct exynos_pcie_phy *ep);
 };
 
 static void exynos_pcie_phy_writel(void __iomem *base, u32 val, u32 offset)
@@ -150,9 +148,27 @@ static const struct phy_ops exynos5433_phy_ops = {
 	.owner		= THIS_MODULE,
 };
 
+static int exynos5433_pcie_phy_get_resources(struct platform_device *pdev,
+					     struct exynos_pcie_phy *ep)
+{
+	struct device *dev = &pdev->dev;
+
+	ep->base = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(ep->base))
+		return PTR_ERR(ep->base);
+
+	ep->fsysreg = syscon_regmap_lookup_by_phandle(dev->of_node,
+						      "samsung,fsys-sysreg");
+	if (IS_ERR(ep->fsysreg))
+		return dev_err_probe(dev, PTR_ERR(ep->fsysreg),
+				     "failed to get FSYS sysreg\n");
+
+	return 0;
+}
+
 static const struct exynos_pcie_phy_drvdata exynos5433_pcie_phy_drvdata = {
 	.ops		= &exynos5433_phy_ops,
-	.multi_region	= false,
+	.get_resources	= exynos5433_pcie_phy_get_resources,
 };
 
 /* Configure the PHY while the controller holds it in reset */
@@ -509,9 +525,53 @@ static const struct phy_ops zuma_phy_ops = {
 	.owner		= THIS_MODULE,
 };
 
+static int zuma_pcie_phy_get_resources(struct platform_device *pdev,
+				       struct exynos_pcie_phy *ep)
+{
+	struct device *dev = &pdev->dev;
+	struct clk_bulk_data *clks;
+	int ret;
+
+	ep->base = devm_platform_ioremap_resource_byname(pdev, "phy");
+	if (IS_ERR(ep->base))
+		return PTR_ERR(ep->base);
+
+	ep->pcs_base = devm_platform_ioremap_resource_byname(pdev, "pcs");
+	if (IS_ERR(ep->pcs_base))
+		return PTR_ERR(ep->pcs_base);
+
+	ep->soc_base = devm_platform_ioremap_resource_byname(pdev, "soc");
+	if (IS_ERR(ep->soc_base))
+		return PTR_ERR(ep->soc_base);
+
+	ep->udbg_base = devm_platform_ioremap_resource_byname(pdev, "udbg");
+	if (IS_ERR(ep->udbg_base))
+		return PTR_ERR(ep->udbg_base);
+
+	ret = of_property_read_u32(dev->of_node, "samsung,pmu-offset",
+				   &ep->pmu_offset);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "failed to read samsung,pmu-offset\n");
+
+	ret = of_property_read_u32(dev->of_node, "num-lanes", &ep->num_lanes);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to read num-lanes\n");
+	if (ep->num_lanes != 1 && ep->num_lanes != 2)
+		return dev_err_probe(dev, -EINVAL, "invalid num-lanes %u\n",
+				     ep->num_lanes);
+
+	ret = devm_clk_bulk_get_all_enabled(dev, &clks);
+	if (ret < 0)
+		return dev_err_probe(dev, ret,
+				     "failed to get or enable clocks\n");
+
+	return 0;
+}
+
 static const struct exynos_pcie_phy_drvdata zuma_pcie_phy_drvdata = {
 	.ops		= &zuma_phy_ops,
-	.multi_region	= true,
+	.get_resources	= zuma_pcie_phy_get_resources,
 };
 
 static const struct of_device_id exynos_pcie_phy_match[] = {
@@ -528,19 +588,19 @@ static const struct of_device_id exynos_pcie_phy_match[] = {
 
 static int exynos_pcie_phy_probe(struct platform_device *pdev)
 {
+	const struct exynos_pcie_phy_drvdata *drvdata;
 	struct device *dev = &pdev->dev;
 	struct exynos_pcie_phy *exynos_phy;
 	struct phy *generic_phy;
 	struct phy_provider *phy_provider;
-	struct clk_bulk_data *clks;
 	int ret;
 
 	exynos_phy = devm_kzalloc_obj(dev, *exynos_phy);
 	if (!exynos_phy)
 		return -ENOMEM;
 
-	exynos_phy->drvdata = of_device_get_match_data(dev);
-	if (!exynos_phy->drvdata)
+	drvdata = of_device_get_match_data(dev);
+	if (!drvdata)
 		return -EINVAL;
 
 	exynos_phy->pmureg = syscon_regmap_lookup_by_phandle(dev->of_node,
@@ -549,62 +609,11 @@ static int exynos_pcie_phy_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(exynos_phy->pmureg),
 				     "PMU regmap lookup failed\n");
 
-	if (exynos_phy->drvdata->multi_region) {
-		exynos_phy->base =
-			devm_platform_ioremap_resource_byname(pdev, "phy");
-		if (IS_ERR(exynos_phy->base))
-			return PTR_ERR(exynos_phy->base);
+	ret = drvdata->get_resources(pdev, exynos_phy);
+	if (ret)
+		return ret;
 
-		exynos_phy->pcs_base =
-			devm_platform_ioremap_resource_byname(pdev, "pcs");
-		if (IS_ERR(exynos_phy->pcs_base))
-			return PTR_ERR(exynos_phy->pcs_base);
-
-		exynos_phy->soc_base =
-			devm_platform_ioremap_resource_byname(pdev, "soc");
-		if (IS_ERR(exynos_phy->soc_base))
-			return PTR_ERR(exynos_phy->soc_base);
-
-		exynos_phy->udbg_base =
-			devm_platform_ioremap_resource_byname(pdev, "udbg");
-		if (IS_ERR(exynos_phy->udbg_base))
-			return PTR_ERR(exynos_phy->udbg_base);
-
-		ret = of_property_read_u32(dev->of_node, "samsung,pmu-offset",
-					   &exynos_phy->pmu_offset);
-		if (ret)
-			return dev_err_probe(dev, ret,
-					     "failed to read samsung,pmu-offset\n");
-
-		ret = devm_clk_bulk_get_all_enabled(dev, &clks);
-		if (ret < 0)
-			return dev_err_probe(dev, ret,
-					     "failed to get or enable clocks\n");
-
-		ret = of_property_read_u32(dev->of_node, "num-lanes",
-					   &exynos_phy->num_lanes);
-		if (ret)
-			return dev_err_probe(dev, ret,
-					     "failed to read num-lanes\n");
-		if (exynos_phy->num_lanes != 1 && exynos_phy->num_lanes != 2)
-			return dev_err_probe(dev, -EINVAL,
-					     "invalid num-lanes %u\n",
-					     exynos_phy->num_lanes);
-	} else {
-		exynos_phy->base = devm_platform_ioremap_resource(pdev, 0);
-		if (IS_ERR(exynos_phy->base))
-			return PTR_ERR(exynos_phy->base);
-
-		exynos_phy->fsysreg =
-			syscon_regmap_lookup_by_phandle(dev->of_node,
-							"samsung,fsys-sysreg");
-		if (IS_ERR(exynos_phy->fsysreg))
-			return dev_err_probe(dev, PTR_ERR(exynos_phy->fsysreg),
-					     "failed to get FSYS sysreg\n");
-	}
-
-	generic_phy = devm_phy_create(dev, dev->of_node,
-				      exynos_phy->drvdata->ops);
+	generic_phy = devm_phy_create(dev, dev->of_node, drvdata->ops);
 	if (IS_ERR(generic_phy)) {
 		dev_err(dev, "failed to create PHY\n");
 		return PTR_ERR(generic_phy);
