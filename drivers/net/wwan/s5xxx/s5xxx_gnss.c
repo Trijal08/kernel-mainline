@@ -30,7 +30,10 @@
 #define GNSS_CMD_LOAD		0x0e05
 #define GNSS_CMD_CONTROL	0x0e09
 
-/* A reply is the low byte of the command, a length, a status and data */
+/*
+ * A reply is the low byte of the command, the number of bytes that follow, a
+ * status and data
+ */
 #define GNSS_REPLY_MIN_SIZE	3
 
 /* First data byte of the reply to GNSS_CMD_INIT */
@@ -45,11 +48,11 @@
 #define GNSS_CONTROL_STATUS1	0x00240000
 #define GNSS_CONTROL_STATUS2	0x00230000
 
-/* Start of the image, which is followed by its configuration */
+/* The configuration is a part of the image and starts with its own size */
 struct s5xxx_gnss_image {
 	__le32 magic;
-	__le32 config_size;	/* with this member */
-} __packed;
+	__le32 config_size;
+};
 
 struct s5xxx_gnss_cmd {
 	__le16 cmd;
@@ -110,7 +113,7 @@ static int s5xxx_gnss_send(struct s5xxx_modem *sm, const void *cmd, u32 len)
 	return sm->gnss_error;
 }
 
-/* Not for GNSS_CONTROL_START, whose status is 1 although the receiver starts */
+/* Not for GNSS_CMD_CONTROL, see s5xxx_gnss_control() */
 static int s5xxx_gnss_send_check(struct s5xxx_modem *sm, const void *cmd,
 				 u32 len)
 {
@@ -149,6 +152,10 @@ static int s5xxx_gnss_load(struct s5xxx_modem *sm, u32 addr, const void *data,
 	return s5xxx_gnss_send_check(sm, &msg, sizeof(msg));
 }
 
+/*
+ * The sequence is that of the vendor's daemon. The meaning of the status in
+ * these replies is not known, only that it is 1 if the receiver starts.
+ */
 static int s5xxx_gnss_control(struct s5xxx_modem *sm, u32 arg0, u32 arg1)
 {
 	struct s5xxx_gnss_cmd msg = {
@@ -198,7 +205,6 @@ static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 	static const u32 status_seq[] = {
 		GNSS_CONTROL_STATUS1, GNSS_CONTROL_STATUS2, GNSS_CONTROL_STATUS2,
 	};
-	__le32 *override __free(kvfree) = NULL;
 	struct s5xxx_gnss_image *image = data;
 	const void *config = &image->config_size;
 	u32 config_size;
@@ -213,7 +219,7 @@ static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 	    config_size > size - sizeof(image->magic))
 		return -EINVAL;
 
-	override = kvmalloc(config_size, GFP_KERNEL);
+	__le32 *override __free(kvfree) = kvmalloc(config_size, GFP_KERNEL);
 	if (!override)
 		return -ENOMEM;
 
@@ -256,7 +262,6 @@ static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 
 static int s5xxx_gnss_boot_locked(struct s5xxx_modem *sm, bool force)
 {
-	void *data __free(kvfree) = NULL;
 	int ret;
 
 	lockdep_assert_held(&sm->gnss_lock);
@@ -268,7 +273,7 @@ static int s5xxx_gnss_boot_locked(struct s5xxx_modem *sm, bool force)
 	if (sm->gnss_booted && !force)
 		return 0;
 
-	data = kvmalloc(S5XXX_IPC_GNSS_SIZE, GFP_KERNEL);
+	void *data __free(kvfree) = kvmalloc(S5XXX_IPC_GNSS_SIZE, GFP_KERNEL);
 	if (!data)
 		return -ENOMEM;
 
