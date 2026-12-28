@@ -404,6 +404,12 @@ static void s5xxx_ring_deliver(struct s5xxx_ring *ring,
 
 	trace_s5xxx_rx(sm->dev, hdr->ch, cfg, skb->data, skb->len);
 
+	if (hdr->ch == S5XXX_CH_GNSS_BOOT) {
+		s5xxx_gnss_rx(sm, skb);
+		consume_skb(skb);
+		return;
+	}
+
 	port = s5xxx_port_find(sm, hdr->ch);
 	if (port) {
 		s5xxx_port_rx(port, cfg, skb);
@@ -424,6 +430,11 @@ static void s5xxx_ring_lost(struct s5xxx_ring *ring,
 			    const struct s5xxx_frame_hdr *hdr)
 {
 	struct s5xxx_port *port;
+
+	if (hdr->ch == S5XXX_CH_GNSS_BOOT) {
+		s5xxx_gnss_rx(ring->sm, NULL);
+		return;
+	}
 
 	port = s5xxx_port_find(ring->sm, hdr->ch);
 	if (port)

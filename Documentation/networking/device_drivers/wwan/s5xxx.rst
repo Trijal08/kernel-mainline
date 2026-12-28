@@ -71,11 +71,13 @@ Replay region (optional)
   The firmware wrote ``replay/dds.bin`` to the partition
   ``modem_userdata``. Set the time of the member to the current time.
 
-GNSS firmware (optional)
-  firmware of the GNSS receiver
+GNSS firmware
+  Required only to start the receiver. The image must fit in the 4 MiB
+  shared memory region reserved for GNSS.
 
 GNSS configuration (optional)
-  configuration of the GNSS receiver, which replaces the one in its firmware
+  This replaces the configuration in the image. Its size must match the
+  original, including the four bytes that hold the size.
 
 RF configuration (5400 only)
   configuration of the RF part
@@ -117,6 +119,12 @@ write returns. A write can fail with EAGAIN if several applications write
 to the same port, and can then be repeated. The maximum write size is
 521216 bytes for ``wwan0sit*``, ``wwan0oemipc0`` to ``wwan0oemipc7`` and
 ``wwan0wfc0``, 4096 for ``wwan0rfs0`` and 2036 for the others.
+
+Data of the GNSS receiver does not come from ``wwan0gnssdump0``, but from
+the GNSS device of its own driver. After a crash of the modem, the driver
+tries up to five times to start the receiver for an application that has
+this device open. If all of them fail, there is no more data, but reads do
+not return an error. Close the device and open it again to try once more.
 
 Only the AT port takes AT commands. Applications that probe ports must
 skip the types they do not know, as the firmware of the modem 5400

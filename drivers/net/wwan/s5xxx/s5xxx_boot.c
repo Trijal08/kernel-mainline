@@ -135,8 +135,11 @@ int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,
 	if (ret)
 		return ret;
 
-	ret = request_partial_firmware_into_buf(&fw, name, sm->dev, buf, size,
-						offset);
+	if (file == S5XXX_FILE_GNSS)
+		ret = request_firmware_into_buf(&fw, name, sm->dev, buf, size);
+	else
+		ret = request_partial_firmware_into_buf(&fw, name, sm->dev, buf,
+							size, offset);
 	if (ret) {
 		dev_err(sm->dev, "Cannot read %s at %zu: %d\n", name, offset,
 			ret);
