@@ -386,12 +386,22 @@ int s5xxx_ring_queue(struct s5xxx_ring *ring, struct s5xxx_port *port,
 	return 0;
 }
 
+/* How far the driver has written and the modem has read, in bytes */
+void s5xxx_ring_tx_ptrs(struct s5xxx_ring *ring, u32 *head, u32 *tail)
+{
+	*head = s5xxx_ring_read_ptr(ring, TX_HEAD);
+	*tail = s5xxx_ring_read_ptr(ring, TX_TAIL);
+}
+
 /* Whether there is something that the modem has not read yet */
 bool s5xxx_ring_pending(struct s5xxx_ring *ring)
 {
-	return !skb_queue_empty(&ring->txq) ||
-	       s5xxx_ring_read_ptr(ring, TX_HEAD) !=
-	       s5xxx_ring_read_ptr(ring, TX_TAIL);
+	u32 head;
+	u32 tail;
+
+	s5xxx_ring_tx_ptrs(ring, &head, &tail);
+
+	return !skb_queue_empty(&ring->txq) || head != tail;
 }
 
 static void s5xxx_ring_deliver(struct s5xxx_ring *ring,

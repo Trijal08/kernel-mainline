@@ -369,13 +369,27 @@ static void s5xxx_ul_flush(struct s5xxx_modem *sm)
 	s5xxx_send_msg(sm, S5XXX_MSG_VALID | S5XXX_MSG_SEND_RAW);
 }
 
-/* Does not take ul_lock, as the uplink takes db_lock while it has that one */
-bool s5xxx_net_tx_pending(struct s5xxx_modem *sm)
+/* How far the driver has written and the modem has read, in descriptors */
+void s5xxx_net_tx_ptrs(struct s5xxx_modem *sm, u32 *head, u32 *tail)
 {
 	void __iomem *queue = sm->pktproc + UL_QUEUE(1);
 
-	return READ_ONCE(sm->ul_active) &&
-	       readl(queue + QUEUE_FORE) != readl(queue + QUEUE_REAR);
+	*head = readl(queue + QUEUE_FORE);
+	*tail = readl(queue + QUEUE_REAR);
+}
+
+/* Does not take ul_lock, as the uplink takes db_lock while it has that one */
+bool s5xxx_net_tx_pending(struct s5xxx_modem *sm)
+{
+	u32 head;
+	u32 tail;
+
+	if (!READ_ONCE(sm->ul_active))
+		return false;
+
+	s5xxx_net_tx_ptrs(sm, &head, &tail);
+
+	return head != tail;
 }
 
 static int s5xxx_ul_queue(struct s5xxx_modem *sm, u8 ch,
