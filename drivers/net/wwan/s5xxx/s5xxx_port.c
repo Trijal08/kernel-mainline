@@ -25,8 +25,13 @@
 /* How long the memory of a message can stay in use after it was read */
 #define PORT_RX_REAP_MS		MSEC_PER_SEC
 
-/* A full RAW ring takes some 4 MiB, as the memory of the buffers counts */
-#define PORT_RX_MAX_BYTES	SZ_16M
+/*
+ * The driver can queue a full RAW ring at once. This holds 2 MiB, but with the
+ * overhead of the buffers it can use more than 4 MiB for short messages. Only
+ * the diagnostic log has such bursts one after the other.
+ */
+#define PORT_RX_MAX_BYTES	SZ_8M
+#define PORT_RX_MAX_BYTES_DM	SZ_16M
 
 /* Leave space to distinguish a full ring from an empty one. */
 #define FMT_FRAME_SIZE		(SZ_4K - sizeof(struct s5xxx_frame_hdr) - \
@@ -258,7 +263,10 @@ static void s5xxx_port_rx_work(struct work_struct *work)
 
 static bool s5xxx_port_rx_full(struct s5xxx_port *port, unsigned int size)
 {
-	return port->rx_bytes + size > PORT_RX_MAX_BYTES ||
+	unsigned int max = port->conf->type == WWAN_PORT_DM ?
+			   PORT_RX_MAX_BYTES_DM : PORT_RX_MAX_BYTES;
+
+	return port->rx_bytes + size > max ||
 	       (!port->opened &&
 		skb_queue_len(&port->rx_queued) >= PORT_RX_BACKLOG);
 }
