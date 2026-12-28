@@ -94,7 +94,6 @@
  * DBI registers. The frequency of the auxiliary clock is that of the vendor
  * driver, the clock was not measured.
  */
-#define ZUMA_PCIE_DBI2_OFFSET		0x100000
 #define ZUMA_PCIE_AUX_CLK_FREQ		0xb40
 #define   ZUMA_PCIE_AUX_CLK_FREQ_MHZ	26
 
@@ -551,10 +550,6 @@ static int zuma_pcie_start_link(struct dw_pcie *pci)
 	dw_pcie_writel_dbi(pci, ZUMA_PCIE_AUX_CLK_FREQ,
 			   ZUMA_PCIE_AUX_CLK_FREQ_MHZ);
 
-	/* The BARs of the root port have no function */
-	dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_0, 0);
-	dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_1, 0);
-
 	dw_pcie_dbi_ro_wr_dis(pci);
 
 	if (IS_ENABLED(CONFIG_PCIEASPM) && pci->l1ss_support)
@@ -619,10 +614,21 @@ static void __iomem *zuma_pcie_own_conf_map_bus(struct pci_bus *bus,
 	return dw_pcie_own_conf_map_bus(bus, devfn, where);
 }
 
+/* The BARs of the root port have no function, but report a size */
+static bool zuma_pcie_is_bar(int where)
+{
+	return where >= PCI_BASE_ADDRESS_0 && where < PCI_BASE_ADDRESS_2;
+}
+
 static int zuma_pcie_rd_own_conf(struct pci_bus *bus, unsigned int devfn,
 				 int where, int size, u32 *val)
 {
 	struct dw_pcie_rp *pp = bus->sysdata;
+
+	if (zuma_pcie_is_bar(where)) {
+		*val = 0;
+		return PCIBIOS_SUCCESSFUL;
+	}
 
 	guard(raw_spinlock_irqsave)(&pp->lock);
 	return pci_generic_config_read(bus, devfn, where, size, val);
@@ -632,6 +638,9 @@ static int zuma_pcie_wr_own_conf(struct pci_bus *bus, unsigned int devfn,
 				 int where, int size, u32 val)
 {
 	struct dw_pcie_rp *pp = bus->sysdata;
+
+	if (zuma_pcie_is_bar(where))
+		return PCIBIOS_SUCCESSFUL;
 
 	guard(raw_spinlock_irqsave)(&pp->lock);
 	return pci_generic_config_write(bus, devfn, where, size, val);
@@ -921,7 +930,6 @@ static int zuma_pcie_host_init(struct dw_pcie_rp *pp)
 
 	pp->bridge->ops = &zuma_pci_ops;
 	pp->bridge->reset_root_port = zuma_pcie_reset_root_port;
-	pci->dbi_base2 = pci->dbi_base + ZUMA_PCIE_DBI2_OFFSET;
 
 	pci->l1ss_support = of_property_read_bool(pci->dev->of_node,
 						  "supports-clkreq");
