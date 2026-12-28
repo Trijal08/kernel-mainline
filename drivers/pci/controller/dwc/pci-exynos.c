@@ -111,8 +111,8 @@ struct exynos_pcie_drvdata {
 	const struct dw_pcie_ops	*dw_pcie_ops;
 	const struct dw_pcie_host_ops	*host_ops;
 	irq_handler_t			irq_handler;
-	int (*init)(struct exynos_pcie *ep);
-	void (*exit)(struct exynos_pcie *ep);
+	int (*get_resources)(struct exynos_pcie *ep);
+	void (*put_resources)(struct exynos_pcie *ep);
 	int (*suspend)(struct exynos_pcie *ep);
 	int (*resume)(struct exynos_pcie *ep);
 };
@@ -217,7 +217,7 @@ static void exynos_pcie_clear_irq_pulse(struct exynos_pcie *ep)
 	exynos_pcie_writel(pci->elbi_base, val, PCIE_IRQ_PULSE);
 }
 
-static irqreturn_t exynos_pcie_irq_handler(int irq, void *arg)
+static irqreturn_t exynos5433_pcie_irq_handler(int irq, void *arg)
 {
 	struct exynos_pcie *ep = arg;
 
@@ -295,7 +295,7 @@ static bool exynos_pcie_link_up(struct dw_pcie *pci)
 	return val & PCIE_ELBI_XMLH_LINKUP;
 }
 
-static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
+static int exynos5433_pcie_host_init(struct dw_pcie_rp *pp)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
@@ -313,7 +313,7 @@ static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 	return 0;
 }
 
-static void exynos_pcie_host_deinit(struct dw_pcie_rp *pp)
+static void exynos5433_pcie_host_deinit(struct dw_pcie_rp *pp)
 {
 	struct exynos_pcie *ep = to_exynos_pcie(to_dw_pcie_from_pp(pp));
 
@@ -322,9 +322,9 @@ static void exynos_pcie_host_deinit(struct dw_pcie_rp *pp)
 	phy_exit(ep->phy);
 }
 
-static const struct dw_pcie_host_ops exynos_pcie_host_ops = {
-	.init = exynos_pcie_host_init,
-	.deinit = exynos_pcie_host_deinit,
+static const struct dw_pcie_host_ops exynos5433_pcie_host_ops = {
+	.init = exynos5433_pcie_host_init,
+	.deinit = exynos5433_pcie_host_deinit,
 };
 
 static int exynos_add_pcie_port(struct exynos_pcie *ep,
@@ -356,14 +356,14 @@ static int exynos_add_pcie_port(struct exynos_pcie *ep,
 	return 0;
 }
 
-static const struct dw_pcie_ops dw_pcie_ops = {
+static const struct dw_pcie_ops exynos5433_dw_pcie_ops = {
 	.read_dbi = exynos_pcie_read_dbi,
 	.write_dbi = exynos_pcie_write_dbi,
 	.link_up = exynos_pcie_link_up,
 	.start_link = exynos_pcie_start_link,
 };
 
-static int exynos5433_pcie_init(struct exynos_pcie *ep)
+static int exynos5433_pcie_get_resources(struct exynos_pcie *ep)
 {
 	int ret;
 
@@ -377,14 +377,14 @@ static int exynos5433_pcie_init(struct exynos_pcie *ep)
 	return regulator_bulk_enable(ARRAY_SIZE(ep->supplies), ep->supplies);
 }
 
-static void exynos5433_pcie_exit(struct exynos_pcie *ep)
+static void exynos5433_pcie_put_resources(struct exynos_pcie *ep)
 {
 	regulator_bulk_disable(ARRAY_SIZE(ep->supplies), ep->supplies);
 }
 
 static int exynos5433_pcie_suspend(struct exynos_pcie *ep)
 {
-	exynos_pcie_host_deinit(&ep->pci.pp);
+	exynos5433_pcie_host_deinit(&ep->pci.pp);
 	regulator_bulk_disable(ARRAY_SIZE(ep->supplies), ep->supplies);
 
 	return 0;
@@ -400,21 +400,21 @@ static int exynos5433_pcie_resume(struct exynos_pcie *ep)
 	if (ret)
 		return ret;
 
-	/* exynos_pcie_host_init controls ep->phy */
-	exynos_pcie_host_init(pp);
+	/* exynos5433_pcie_host_init controls ep->phy */
+	exynos5433_pcie_host_init(pp);
 	dw_pcie_setup_rc(pp);
 	exynos_pcie_start_link(pci);
 	return dw_pcie_wait_for_link(pci);
 }
 
 static const struct exynos_pcie_drvdata exynos5433_pcie_drvdata = {
-	.dw_pcie_ops	= &dw_pcie_ops,
-	.host_ops	= &exynos_pcie_host_ops,
-	.irq_handler	= exynos_pcie_irq_handler,
-	.init		= exynos5433_pcie_init,
-	.exit		= exynos5433_pcie_exit,
-	.suspend	= exynos5433_pcie_suspend,
-	.resume		= exynos5433_pcie_resume,
+	.dw_pcie_ops	= &exynos5433_dw_pcie_ops,
+	.host_ops	= &exynos5433_pcie_host_ops,
+	.irq_handler	= exynos5433_pcie_irq_handler,
+	.get_resources	= exynos5433_pcie_get_resources,
+	.put_resources	= exynos5433_pcie_put_resources,
+	.suspend	= pm_sleep_ptr(exynos5433_pcie_suspend),
+	.resume		= pm_sleep_ptr(exynos5433_pcie_resume),
 };
 
 static irqreturn_t zuma_pcie_irq_handler(int irq, void *arg)
@@ -815,7 +815,7 @@ static const struct dw_pcie_host_ops zuma_pcie_host_ops = {
 	.msi_init = zuma_pcie_msi_init,
 };
 
-static int zuma_pcie_init(struct exynos_pcie *ep)
+static int zuma_pcie_get_resources(struct exynos_pcie *ep)
 {
 	struct device *dev = ep->pci.dev;
 	int ret;
@@ -887,9 +887,9 @@ static const struct exynos_pcie_drvdata zuma_pcie_drvdata = {
 	.dw_pcie_ops	= &zuma_dw_pcie_ops,
 	.host_ops	= &zuma_pcie_host_ops,
 	.irq_handler	= zuma_pcie_irq_handler,
-	.init		= zuma_pcie_init,
-	.suspend	= zuma_pcie_suspend,
-	.resume		= zuma_pcie_resume,
+	.get_resources	= zuma_pcie_get_resources,
+	.suspend	= pm_sleep_ptr(zuma_pcie_suspend),
+	.resume		= pm_sleep_ptr(zuma_pcie_resume),
 };
 
 static int exynos_pcie_probe(struct platform_device *pdev)
@@ -921,7 +921,7 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 	/* Hold active until bus devices are known */
 	pm_runtime_get_noresume(dev);
 
-	ret = ep->drvdata->init(ep);
+	ret = ep->drvdata->get_resources(ep);
 	if (ret)
 		goto err_put;
 
@@ -934,8 +934,8 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 	return 0;
 
 fail_probe:
-	if (ep->drvdata->exit)
-		ep->drvdata->exit(ep);
+	if (ep->drvdata->put_resources)
+		ep->drvdata->put_resources(ep);
 err_put:
 	pm_runtime_put_noidle(dev);
 
@@ -947,8 +947,8 @@ static void exynos_pcie_remove(struct platform_device *pdev)
 	struct exynos_pcie *ep = platform_get_drvdata(pdev);
 
 	dw_pcie_host_deinit(&ep->pci.pp);
-	if (ep->drvdata->exit)
-		ep->drvdata->exit(ep);
+	if (ep->drvdata->put_resources)
+		ep->drvdata->put_resources(ep);
 }
 
 static int exynos_pcie_suspend_noirq(struct device *dev)
