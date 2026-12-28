@@ -13,7 +13,8 @@ the modem. On the Google Tensor SoCs, the ``memory-region`` of the host and
 the ``msi`` entry of the modem have to point to one page of 4 KiB. It has
 to be aligned to 4 KiB and below 4 GiB.
 
-The kernel needs REGULATOR on boards that switch the supplies of the modem.
+The kernel needs REGULATOR on boards that switch the supplies of the modem
+or of the GNSS receiver.
 
 The host controller must support PCI power control and runtime suspend.
 Connect the root port to the modem PMU through the device tree graph.
@@ -81,6 +82,14 @@ Replay region (``replay_region.bin``, optional)
   The firmware wrote ``replay/dds.bin`` to the partition
   ``modem_userdata``. Set the time of the member to the current time.
 
+GNSS firmware (``kepler.bin``)
+  Required only to start the receiver. The image must fit in the 4 MiB
+  shared memory region reserved for GNSS.
+
+GNSS configuration (``kepler_config.bin``, optional)
+  This replaces the configuration in the image. Its size must match the
+  original, including the four bytes that hold the size.
+
 RF configuration (``rf_cfg.bin``, 5400 only)
   configuration of the RF part
 
@@ -123,6 +132,15 @@ happens with O_NONBLOCK while 16 messages wait to be sent, or if several
 applications write to the same port. The maximum write size is 521216 bytes
 for ``wwan0sit*``, ``wwan0oemipc0`` to ``wwan0oemipc7`` and ``wwan0wfc0``,
 4096 for ``wwan0rfs0`` and 2036 for the others.
+
+Data of the GNSS receiver does not come from ``wwan0gnssdump0``, but from
+the GNSS device of its own driver. If the receiver ran before a crash of
+the modem, the driver starts it again afterwards, even if no application
+has the device open any more. It tries this up to five times, and waits ten
+seconds after each failed attempt. If all of them fail, there is no more
+data, but reads do not return an error. Close the device and open it again
+to try once more. If the driver of the modem is unbound, the GNSS device
+goes away and comes back with it.
 
 Only the AT port takes AT commands. Applications that probe ports must
 skip the types they do not know, as the firmware of the modem 5400
