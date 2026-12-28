@@ -129,9 +129,10 @@ struct exynos_pcie {
 	bool				core_off;
 	bool				in_reset;	/* under pp.lock */
 	bool				irq_ready;
+	bool				phy_ready;
 	bool				resume_core;
+	bool				device_has_reset;
 	int				link_speed;	/* best one so far */
-	bool				runtime_pm;
 };
 
 static void exynos_pcie_writel(void __iomem *base, u32 val, u32 reg)
@@ -640,6 +641,36 @@ static struct pci_ops zuma_pci_ops = {
 	.write = zuma_pcie_wr_own_conf,
 };
 
+static int zuma_pcie_phy_init(struct exynos_pcie *ep)
+{
+	int ret;
+
+	if (ep->phy_ready)
+		return 0;
+
+	ret = phy_init(ep->phy);
+	if (ret)
+		return ret;
+	ep->phy_ready = true;
+
+	return 0;
+}
+
+static int zuma_pcie_phy_exit(struct exynos_pcie *ep)
+{
+	int ret;
+
+	if (!ep->phy_ready)
+		return 0;
+
+	ret = phy_exit(ep->phy);
+	if (ret)
+		return ret;
+	ep->phy_ready = false;
+
+	return 0;
+}
+
 static int zuma_pcie_core_init(struct exynos_pcie *ep)
 {
 	void __iomem *elbi = ep->pci.elbi_base;
@@ -822,6 +853,14 @@ static int zuma_pcie_link_on(struct exynos_pcie *ep, int attempts)
 	bool retry_speed = true;
 	int ret, i;
 
+	/* The clocks are off after a failed power cycle */
+	if (ep->core_off && ep->in_reset)
+		return -EIO;
+
+	ret = zuma_pcie_phy_init(ep);
+	if (ret)
+		return ret;
+
 	for (i = 1; i <= attempts; i++) {
 		zuma_pcie_link_off(ep);
 
@@ -860,6 +899,17 @@ static int zuma_pcie_reset_root_port(struct pci_host_bridge *bridge,
 	return zuma_pcie_link_on(to_exynos_pcie(pci), ZUMA_PCIE_LINK_ATTEMPTS);
 }
 
+/* The driver of such a device also gets the link back */
+static bool zuma_pcie_device_has_reset(struct device_node *np)
+{
+	for_each_child_of_node_scoped(np, port)
+		for_each_child_of_node_scoped(port, child)
+			if (of_property_present(child, "resets"))
+				return true;
+
+	return false;
+}
+
 static int zuma_pcie_host_init(struct dw_pcie_rp *pp)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
@@ -871,6 +921,7 @@ static int zuma_pcie_host_init(struct dw_pcie_rp *pp)
 
 	pci->l1ss_support = of_property_read_bool(pci->dev->of_node,
 						  "supports-clkreq");
+	ep->device_has_reset = zuma_pcie_device_has_reset(pci->dev->of_node);
 
 	ret = pci_pwrctrl_create_devices(pci->dev);
 	if (ret)
@@ -880,7 +931,7 @@ static int zuma_pcie_host_init(struct dw_pcie_rp *pp)
 	if (ret)
 		goto err_destroy;
 
-	ret = phy_init(ep->phy);
+	ret = zuma_pcie_phy_init(ep);
 	if (ret)
 		goto err_power_off;
 
@@ -896,7 +947,7 @@ static int zuma_pcie_host_init(struct dw_pcie_rp *pp)
 
 err_phy_exit:
 	zuma_pcie_core_off(ep);
-	phy_exit(ep->phy);
+	zuma_pcie_phy_exit(ep);
 err_power_off:
 	pci_pwrctrl_power_off_devices(pci->dev);
 err_destroy:
@@ -920,7 +971,8 @@ static void zuma_pcie_host_deinit(struct dw_pcie_rp *pp)
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
 
 	zuma_pcie_core_off(ep);
-	phy_exit(ep->phy);
+	if (zuma_pcie_phy_exit(ep))
+		dev_warn(pci->dev, "failed to turn the PHY off\n");
 	pci_pwrctrl_power_off_devices(pci->dev);
 	pci_pwrctrl_destroy_devices(pci->dev);
 }
@@ -969,54 +1021,110 @@ static int zuma_pcie_get_resources(struct exynos_pcie *ep)
 	return 0;
 }
 
+static int zuma_pcie_max_delay(struct pci_dev *pdev, void *data)
+{
+	unsigned int *delay = data;
+
+	if (!pci_is_root_bus(pdev->bus))
+		*delay = max(*delay, pdev->d3cold_delay);
+
+	return 0;
+}
+
+/* The PCI core only waits for the devices after a bus reset or D3cold */
+static int zuma_pcie_resume_link(struct exynos_pcie *ep, int attempts)
+{
+	unsigned int delay = 0;
+	int ret;
+
+	ret = zuma_pcie_link_on(ep, attempts);
+	if (ret)
+		return ret;
+
+	pci_walk_bus(ep->pci.pp.bridge->bus, zuma_pcie_max_delay, &delay);
+	if (delay)
+		msleep(delay);
+
+	return 0;
+}
+
+static int zuma_pcie_restore(struct exynos_pcie *ep)
+{
+	int ret;
+
+	if (!ep->device_has_reset)
+		return zuma_pcie_resume_link(ep, ZUMA_PCIE_LINK_ATTEMPTS);
+
+	/* The device may need a signal from its driver first */
+	ret = zuma_pcie_resume_link(ep, 1);
+
+	return ret == -ENOLINK ? 0 : ret;
+}
+
+static int zuma_pcie_power_cycle(struct exynos_pcie *ep)
+{
+	struct device *dev = ep->pci.dev;
+	int ret;
+
+	ret = zuma_pcie_phy_exit(ep);
+	if (ret)
+		return ret;
+
+	pci_pwrctrl_power_off_devices(dev);
+	zuma_pcie_set_in_reset(ep, true);
+	clk_bulk_disable_unprepare(ep->num_clks, ep->clks);
+
+	/* Without the clocks, the registers stay unavailable */
+	ret = clk_bulk_prepare_enable(ep->num_clks, ep->clks);
+	if (ret)
+		return ret;
+	zuma_pcie_set_in_reset(ep, false);
+
+	ret = pci_pwrctrl_power_on_devices(dev);
+	if (ret)
+		return ret;
+
+	return zuma_pcie_resume_link(ep, ZUMA_PCIE_LINK_ATTEMPTS);
+}
+
 static int zuma_pcie_suspend(struct exynos_pcie *ep)
 {
+	int ret;
+
 	ep->resume_core = !ep->core_off;
 	zuma_pcie_link_off(ep);
 
-	return phy_exit(ep->phy);
+	ret = zuma_pcie_phy_exit(ep);
+	if (!ret)
+		return 0;
+
+	/* There is no resume after an error */
+	if (ep->resume_core && zuma_pcie_restore(ep))
+		dev_err(ep->pci.dev, "failed to restore the link\n");
+
+	return ret;
 }
 
 static int zuma_pcie_resume(struct exynos_pcie *ep)
 {
-	struct dw_pcie *pci = &ep->pci;
 	int ret;
 
-	/* The PHY does not work after the sleep without this */
-	ret = phy_init(ep->phy);
+	/* The PHY loses its state in the sleep, also if the core was off */
+	ret = zuma_pcie_phy_init(ep);
 	if (ret)
 		return ret;
 
 	if (!ep->resume_core)
 		return 0;
 
-	/* With runtime PM, the endpoint driver can reset the bus */
-	if (ep->runtime_pm) {
-		zuma_pcie_link_on(ep, 1);
-		return 0;
-	}
-
-	if (!zuma_pcie_link_on(ep, ZUMA_PCIE_LINK_ATTEMPTS))
-		return 0;
-
-	dev_warn(pci->dev, "link did not come back, power cycling it\n");
-	phy_exit(ep->phy);
-	pci_pwrctrl_power_off_devices(pci->dev);
-	clk_bulk_disable_unprepare(ep->num_clks, ep->clks);
-
-	ret = clk_bulk_prepare_enable(ep->num_clks, ep->clks);
-	if (ret)
+	ret = zuma_pcie_restore(ep);
+	if (!ret || ep->device_has_reset)
 		return ret;
 
-	ret = pci_pwrctrl_power_on_devices(pci->dev);
-	if (ret)
-		return ret;
+	dev_warn(ep->pci.dev, "failed to start the link: %d, power cycling\n",
+		 ret);
 
-	ret = phy_init(ep->phy);
-	if (ret)
-		return ret;
-
-	return zuma_pcie_link_on(ep, ZUMA_PCIE_LINK_ATTEMPTS);
+	return zuma_pcie_power_cycle(ep);
 }
 
 static const struct exynos_pcie_drvdata zuma_pcie_drvdata = {
@@ -1107,14 +1215,14 @@ static int zuma_pcie_runtime_suspend(struct device *dev)
 	struct exynos_pcie *ep = dev_get_drvdata(dev);
 
 	zuma_pcie_link_off(ep);
-	ep->runtime_pm = true;
 
 	return 0;
 }
 
 static int zuma_pcie_runtime_resume(struct device *dev)
 {
-	return zuma_pcie_link_on(dev_get_drvdata(dev), ZUMA_PCIE_LINK_ATTEMPTS);
+	return zuma_pcie_resume_link(dev_get_drvdata(dev),
+				     ZUMA_PCIE_LINK_ATTEMPTS);
 }
 
 static const struct dev_pm_ops exynos_pcie_pm_ops = {
