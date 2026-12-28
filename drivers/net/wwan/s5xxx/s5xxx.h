@@ -354,6 +354,9 @@ static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
 	return state == S5XXX_STATE_READY || state == S5XXX_STATE_ONLINE;
 }
 
+/* s5xxx_pci.c */
+void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason);
+
 /* s5xxx_boot.c */
 extern const struct s5xxx_variant s5300_variant;
 extern const struct s5xxx_variant s5400_variant;
