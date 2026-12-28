@@ -7,6 +7,9 @@ Samsung Exynos Modem 5300/5400 driver
 The s5xxx_modem driver boots the Samsung Exynos Modem 5300 and 5400 over
 PCIe. User space handles the control protocols.
 
+The kernel needs OF_RESERVED_MEM for the shared memory, and REGULATOR on
+boards that switch the supplies of the modem or of the GNSS receiver.
+
 The host controller must support PCI power control and runtime suspend.
 Connect the root port to the modem PMU through the device tree graph.
 Enable PCI_PWRCTRL_GENERIC for the root port and provide the PMU supply,
@@ -22,9 +25,10 @@ Firmware
 
 Provide the uncompressed files before the driver binds, and keep them, as
 the driver reads them again after a crash. A copy in the initramfs alone
-is not enough. Most of them are specific to the board or device. Keep the
-names in ``firmware-name`` in the following order, including names for
-optional files.
+is not enough. The driver reads the main image and the settings in several
+parts, so do not change the files while the modem boots. Most of them are
+specific to the board or device. Keep the names in ``firmware-name`` in the
+following order, including names for optional files.
 
 If the boot fails or the modem crashes, the driver resets the modem and
 boots it again at once. If this happens again before the modem was online
@@ -98,14 +102,20 @@ wwan0gnssdump0                GNSS-DUMP  Dump of the GNSS receiver
 
 Each read returns at most one message. A short read leaves the rest for
 the next read. The driver keeps up to 64 messages of a closed port, and
-up to 16 MiB of any port. It drops newer ones, as the modem cannot be told
-to wait.
+up to 16 MiB of ``wwan0dm0`` or 8 MiB of any other port. It drops newer
+ones, as the modem cannot be told to wait. The limits are for complete
+messages. The parts of messages that are not complete yet need additional
+memory on the ports with long messages, up to 521216 bytes for each of
+them.
 
 Each write queues one message. Transmission can still time out after the
 write returns. A write can fail with EAGAIN if several applications write
 to the same port, and can then be repeated. The maximum write size is
 521216 bytes for ``wwan0sit*``, ``wwan0oemipc0`` to ``wwan0oemipc7`` and
 ``wwan0wfc0``, 4096 for ``wwan0rfs0`` and 2036 for the others.
+
+Data of the GNSS receiver does not come from ``wwan0gnssdump0``, but from
+the GNSS device of its own driver.
 
 Only the AT port takes AT commands. Applications that probe ports must
 skip the types they do not know, as the firmware of the modem 5400
@@ -130,12 +140,16 @@ If the device tree describes the ``dump`` reset, the driver asks the
 bootloader for a report before it boots a crashed modem again. The report
 is text with the cause of the crash, the call stack and registers. It is
 in ``/sys/class/devcoredump/devcd*/data`` for five minutes, or until
-something is written to that file. There is no report if the link was
-down when the modem crashed.
+something is written to that file.
 
-To throw the reports away until the next boot of the system, use the
-following command. The driver still gets the report from the bootloader,
-which takes up to a few seconds::
+The kernel needs DEV_COREDUMP for this. There is no report if the link was
+down when the modem crashed, or if the modem crashed before the driver had
+finished the boot. While an earlier report is still there, the new one is
+dropped.
+
+To throw the reports of all devices away until the next boot of the
+system, use the following command. The driver still gets the report from
+the bootloader, which takes up to a few seconds::
 
   echo 1 > /sys/class/devcoredump/disabled
 
