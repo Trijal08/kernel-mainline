@@ -37,11 +37,6 @@
  */
 #define GNSS_REPLY_MIN_SIZE	3
 
-/* First data byte of the reply to GNSS_CMD_INIT */
-#define GNSS_STATE_OFF		0
-#define GNSS_STATE_RUNNING	1
-#define GNSS_STATE_RESET	2
-
 /* First argument of GNSS_CMD_CONTROL, the second is 0 if there is no name */
 #define GNSS_CONTROL_START	0x00020020
 #define  GNSS_CONTROL_START_ARG	0x60000001
@@ -77,7 +72,7 @@ void s5xxx_gnss_rx(struct s5xxx_modem *sm, const struct sk_buff *skb)
 
 	sm->gnss_error = 0;
 	sm->gnss_status = skb->data[2];
-	sm->gnss_state = skb->len > 3 ? skb->data[3] : U8_MAX;
+	sm->gnss_boots = skb->len > 3 ? skb->data[3] : U8_MAX;
 	complete(&sm->gnss_reply);
 }
 
@@ -157,10 +152,7 @@ static int s5xxx_gnss_load(struct s5xxx_modem *sm, u32 addr, const void *data,
 	return s5xxx_gnss_send_check(sm, &msg, sizeof(msg));
 }
 
-/*
- * The sequence is that of the vendor's daemon. The meaning of the status in
- * these replies is not known, only that it is 1 if the receiver starts.
- */
+/* The sequence is that of the vendor's daemon */
 static int s5xxx_gnss_control(struct s5xxx_modem *sm, u32 arg0, u32 arg1)
 {
 	struct s5xxx_gnss_cmd msg = {
@@ -182,19 +174,14 @@ static int s5xxx_gnss_reset(struct s5xxx_modem *sm)
 			return ret;
 	}
 
-	switch (sm->gnss_state) {
-	case GNSS_STATE_RESET:
-		/* Load the firmware without another reset cycle. */
-		return 0;
-	case GNSS_STATE_RUNNING:
+	/*
+	 * The modem crashes if a running receiver is reset. A receiver that
+	 * hangs does not stop, but can be reset.
+	 */
+	if (sm->gnss_boots)
 		ret = s5xxx_gnss_control(sm, GNSS_CONTROL_STOP, 0);
-		break;
-	case GNSS_STATE_OFF:
+	else
 		ret = s5xxx_gnss_cmd(sm, GNSS_CMD_POWER_ON);
-		break;
-	default:
-		return -EPROTO;
-	}
 	if (ret)
 		return ret;
 
@@ -259,6 +246,12 @@ static int s5xxx_gnss_start(struct s5xxx_modem *sm, void *data, u32 size)
 			ret = s5xxx_gnss_control(sm, status_seq[i], 0);
 			if (ret)
 				return ret;
+
+			/* Even if it works, only GNSS_CONTROL_START has 1 */
+			if (sm->gnss_status) {
+				dev_err(sm->dev, "The GNSS receiver did not start\n");
+				return -EIO;
+			}
 		}
 	}
 

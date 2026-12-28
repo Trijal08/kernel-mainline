@@ -326,7 +326,7 @@ struct s5xxx_link;
  * @gnss_error:		the reply was lost
  * @gnss_cmd:		low byte of the last command, which the reply repeats
  * @gnss_status:	status in that reply
- * @gnss_state:		state of the receiver in that reply
+ * @gnss_boots:		number of earlier boots of the receiver in that reply
  */
 struct s5xxx_modem {
 	struct device *dev;
@@ -400,7 +400,7 @@ struct s5xxx_modem {
 	int gnss_error;
 	u8 gnss_cmd;
 	u8 gnss_status;
-	u8 gnss_state;
+	u8 gnss_boots;
 };
 
 static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
