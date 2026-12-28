@@ -188,6 +188,68 @@ struct cmd_audio_output_set_param {
 	__le32 val;
 } __packed;
 
+/* The other commands of the "audio_output_tuning" service */
+#define AOC_CMD_AUDIO_OUTPUT_SET_PARAM_BULK_ID		210
+#define AOC_CMD_AUDIO_OUTPUT_SET_GET_PARAM_BULK_ID	213
+
+#define AOC_SPEAKER_SINK_BLOCK		\
+	(AOC_AUDIO_SINK_BLOCK_ID_BASE + AOC_SINK_SPEAKER)
+
+/* Components of a sink's block */
+#define AOC_COMPONENT_POST		2	/* ASP_ID_WAVES */
+#define AOC_COMPONENT_PROT		29	/* ASP_ID_PROT */
+
+#define AOC_PARAM_KEY_ASP_MODE		0
+#define AOC_ASP_MODE_ON			1
+
+/* Parameters of the speaker protection */
+#define AOC_PROT_PARAM_LIBRARY_MODE	0x11
+#define AOC_PROT_PARAM_TUNING_LEFT	0x12
+#define AOC_PROT_PARAM_CALIBRATION	0x14
+#define AOC_PROT_PARAM_CONFIG		0x19
+
+#define AOC_PROT_LIBRARY_MODE_SPEAKER	2
+#define AOC_PROT_CONFIG_OP_MODE		0x20010f0e
+#define AOC_PROT_OP_MODE_SPEAKER	3
+
+/* The data of the bulk commands is in the ring of "audio_bulk_tx". */
+struct cmd_audio_output_set_param_bulk {
+	struct aoc_cmd_hdr hdr;
+	u8 block;
+	u8 component;
+	__le32 tx_offset;
+	__le32 tx_address;
+	__le32 tx_size;
+} __packed;
+
+struct cmd_audio_output_set_get_param_bulk {
+	struct aoc_cmd_hdr hdr;
+	u8 block;
+	u8 component;
+	__le16 tx_offset;
+	__le16 rx_offset;
+	__le32 tx_address;
+	__le32 rx_address;
+	__le16 tx_size;
+	__le16 rx_size;
+} __packed;
+
+struct aoc_audio_param_hdr {
+	__le32 id;
+	__le32 len;
+} __packed;
+
+struct aoc_audio_param {
+	struct aoc_audio_param_hdr hdr;
+	u8 data[];
+} __packed;
+
+struct aoc_prot_op_mode {
+	struct aoc_audio_param_hdr hdr;
+	__le32 selector;
+	__le32 value;
+} __packed;
+
 /*
  * Capture is the mirror of playback: the AOC records from the mics into an
  * audio_captureN ring (AOC_UP: the AOC writes, the AP reads), configured and
