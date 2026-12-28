@@ -41,6 +41,7 @@
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/input.h>
+#include <linux/input/sparse-keymap.h>
 #include <linux/kernel.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
@@ -75,7 +76,6 @@
 struct agw_gesture {
 	const char *name;	/* sysfs attribute name */
 	const char *usf_name;	/* USF sensor name substring to match */
-	u32 keycode;		/* what the gesture reports */
 	bool default_on;
 };
 
@@ -100,12 +100,20 @@ struct agw_gesture {
  * purpose is for the user to decide.
  */
 static const struct agw_gesture agw_gestures[] = {
-	{ "single_tap", "Single Tap", KEY_WAKEUP, true },
-	{ "long_press", "Long Press", KEY_PROG1, false },
-	{ "lift_to_wake", "Lift to Wake", KEY_WAKEUP, false },
+	{ "single_tap", "Single Tap", true },
+	{ "long_press", "Long Press", false },
+	{ "lift_to_wake", "Lift to Wake", false },
 };
 
 #define AGW_NR_GESTURES ARRAY_SIZE(agw_gestures)
+
+/* The scancodes are the indices above, user space can map them to other keys */
+static const struct key_entry agw_keymap[] = {
+	{ KE_KEY, 0, { KEY_WAKEUP } },
+	{ KE_KEY, 1, { KEY_PROG1 } },
+	{ KE_KEY, 2, { KEY_WAKEUP } },
+	{ KE_END }
+};
 
 struct agw {
 	struct device *dev;
@@ -179,10 +187,7 @@ static void agw_sample(void *ctx, const u8 *pay, u32 plen)
 
 		dev_dbg(agw->dev, "%s gesture\n", agw_gestures[i].name);
 		pm_wakeup_event(agw->dev, AGW_WAKE_HOLD_MS);
-		input_report_key(agw->input, agw_gestures[i].keycode, 1);
-		input_sync(agw->input);
-		input_report_key(agw->input, agw_gestures[i].keycode, 0);
-		input_sync(agw->input);
+		sparse_keymap_report_event(agw->input, i, 1, true);
 		return;
 	}
 }
@@ -600,9 +605,9 @@ static int agw_probe(struct platform_device *pdev)
 	agw->input->name = "AoC gesture wake";
 	agw->input->phys = "aoc-gesture-wake/input0";
 	agw->input->id.bustype = BUS_HOST;
-	for (i = 0; i < AGW_NR_GESTURES; i++)
-		input_set_capability(agw->input, EV_KEY,
-				     agw_gestures[i].keycode);
+	ret = sparse_keymap_setup(agw->input, agw_keymap, NULL);
+	if (ret)
+		return ret;
 	ret = input_register_device(agw->input);
 	if (ret)
 		return ret;
