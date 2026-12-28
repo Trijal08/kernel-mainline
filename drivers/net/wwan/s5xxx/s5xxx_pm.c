@@ -394,7 +394,7 @@ static bool s5xxx_link_is_busy(struct s5xxx_modem *sm)
 		if (s5xxx_ring_pending(&sm->rings[i]))
 			return true;
 
-	return s5xxx_msg_pending(sm);
+	return s5xxx_msg_pending(sm) || s5xxx_net_tx_pending(sm);
 }
 
 static void s5xxx_clear_stalls(struct s5xxx_modem *sm)
@@ -404,6 +404,7 @@ static void s5xxx_clear_stalls(struct s5xxx_modem *sm)
 	sm->stalled = false;
 	for (i = 0; i < S5XXX_NUM_RINGS; i++)
 		sm->rings[i].stall.pending = false;
+	sm->ul_stall.pending = false;
 }
 
 /*
@@ -462,6 +463,14 @@ static void s5xxx_check_stall(struct s5xxx_modem *sm)
 		s5xxx_ring_tx_ptrs(&sm->rings[i], &head, &tail);
 		stalled |= s5xxx_queue_stalled(sm, &sm->rings[i].stall,
 					       names[i], head, tail);
+	}
+
+	if (s5xxx_net_tx_pending(sm)) {
+		s5xxx_net_tx_ptrs(sm, &head, &tail);
+		stalled |= s5xxx_queue_stalled(sm, &sm->ul_stall, "Uplink",
+					       head, tail);
+	} else {
+		sm->ul_stall.pending = false;
 	}
 
 	if (stalled) {

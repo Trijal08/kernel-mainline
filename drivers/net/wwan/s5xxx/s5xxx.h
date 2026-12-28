@@ -14,6 +14,7 @@
 #include <linux/bits.h>
 #include <linux/completion.h>
 #include <linux/mutex.h>
+#include <linux/netdevice.h>
 #include <linux/sizes.h>
 #include <linux/skbuff.h>
 #include <linux/spinlock.h>
@@ -104,6 +105,11 @@ struct wwan_port;
 #define S5XXX_CH_SIT0			0xf5
 
 #define S5XXX_NUM_PORTS			20
+#define S5XXX_NUM_LINKS			31
+#define S5XXX_NUM_DL_QUEUES		4
+
+/* Size of the shared memory for IP packets, the modem expects this layout */
+#define S5XXX_PKTPROC_SIZE		SZ_32M
 
 /**
  * struct s5xxx_frame_hdr - header of each frame in the message rings
@@ -274,6 +280,8 @@ struct s5xxx_port {
 	u8 rx_left[S5XXX_FRAG_IDS];
 };
 
+struct s5xxx_link;
+
 /**
  * struct s5xxx_modem - driver data
  * @dev:		device
@@ -290,6 +298,7 @@ struct s5xxx_port {
  * @ipc:		shared memory for messages
  * @ipc_phys:		its address
  * @boot:		shared memory with the boot status
+ * @pktproc:		shared memory for IP packets
  * @d3cold_delay:	original PCI delay
  * @bridge_cfg:		config space of the root port
  * @pdev_cfg:		config space of the modem, which it loses with the link
@@ -319,10 +328,21 @@ struct s5xxx_port {
  *			the link
  * @stall_told:		when that was first seen or the last try to tell it
  *			again, in jiffies
+ * @ul_stall:		progress of the modem in the uplink queue
  * @busy_until:		keep the link until then, in jiffies
  * @pm_work:		gets or puts @link_ref as the modem asks
  * @rings:		message rings
  * @ports:		channels with a WWAN port
+ * @napi_dev:		device for @napi
+ * @napi:		polls the downlink
+ * @links:		network interfaces
+ * @net_registered:	the interfaces can be created
+ * @dl_next:		first downlink queue to poll
+ * @dl_pos:		next descriptor to read, by queue
+ * @ul_lock:		protects the uplink queue and its state
+ * @ul_pos:		next descriptor to fill
+ * @ul_active:		the modem takes packets
+ * @ul_end_bit:		the modem wants the last descriptor to be marked
  */
 struct s5xxx_modem {
 	struct device *dev;
@@ -341,6 +361,7 @@ struct s5xxx_modem {
 	void __iomem *ipc;
 	phys_addr_t ipc_phys;
 	void __iomem *boot;
+	void __iomem *pktproc;
 
 	unsigned int d3cold_delay;
 	struct pci_saved_state *bridge_cfg;
@@ -372,11 +393,24 @@ struct s5xxx_modem {
 	unsigned int relink_errors;
 	bool stalled;
 	unsigned long stall_told;
+	struct s5xxx_stall ul_stall;
 	unsigned long busy_until;
 	struct delayed_work pm_work;
 
 	struct s5xxx_ring rings[S5XXX_NUM_RINGS];
 	struct s5xxx_port ports[S5XXX_NUM_PORTS];
+
+	struct net_device *napi_dev;
+	struct napi_struct napi;
+	struct s5xxx_link __rcu *links[S5XXX_NUM_LINKS];
+	bool net_registered;
+	unsigned int dl_next;
+	u32 dl_pos[S5XXX_NUM_DL_QUEUES];
+	/* Protects the uplink queue */
+	spinlock_t ul_lock;
+	u32 ul_pos;
+	bool ul_active;
+	bool ul_end_bit;
 };
 
 static inline bool s5xxx_is_ready(struct s5xxx_modem *sm)
@@ -442,5 +476,20 @@ void s5xxx_port_tx_done(struct s5xxx_port *port);
 void s5xxx_ports_init(struct s5xxx_modem *sm);
 int s5xxx_ports_register(struct s5xxx_modem *sm);
 void s5xxx_ports_unregister(struct s5xxx_modem *sm);
+
+/* s5xxx_netdev.c */
+void s5xxx_net_setup_rings(struct s5xxx_modem *sm);
+void s5xxx_net_publish_rings(struct s5xxx_modem *sm);
+void s5xxx_net_start(struct s5xxx_modem *sm);
+void s5xxx_net_stop(struct s5xxx_modem *sm);
+bool s5xxx_net_tx_pending(struct s5xxx_modem *sm);
+void s5xxx_net_tx_ptrs(struct s5xxx_modem *sm, u32 *head, u32 *tail);
+int s5xxx_net_rx(struct s5xxx_modem *sm, struct napi_struct *napi, u8 ch,
+		 struct sk_buff *skb);
+void s5xxx_net_rx_lost(struct s5xxx_modem *sm, u8 ch);
+int s5xxx_net_register(struct s5xxx_modem *sm);
+void s5xxx_net_unregister(struct s5xxx_modem *sm);
+int s5xxx_net_init(struct s5xxx_modem *sm);
+void s5xxx_net_exit(struct s5xxx_modem *sm);
 
 #endif /* __S5XXX_H__ */
