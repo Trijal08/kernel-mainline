@@ -98,7 +98,7 @@ wwan0gnssdump0                GNSS-DUMP  Dump of the GNSS receiver
 
 Each read returns at most one message. A short read leaves the rest for
 the next read. The driver keeps up to 64 messages of a closed port, and
-up to 4 MiB of any port. It drops newer ones, as the modem cannot be told
+up to 16 MiB of any port. It drops newer ones, as the modem cannot be told
 to wait.
 
 Each write queues one message. Transmission can still time out after the

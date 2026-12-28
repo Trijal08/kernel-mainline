@@ -17,9 +17,11 @@
 
 #define PORT_TX_QUEUE_LEN	16
 
-/* Messages to keep for a closed port, and memory for those of any port */
+/* Messages to keep for a closed port */
 #define PORT_RX_BACKLOG		64
-#define PORT_RX_MAX_BYTES	SZ_4M
+
+/* A full RAW ring takes some 4 MiB, as the memory of the buffers counts */
+#define PORT_RX_MAX_BYTES	SZ_16M
 
 /* Leave space to distinguish a full ring from an empty one. */
 #define FMT_FRAME_SIZE		(SZ_4K - sizeof(struct s5xxx_frame_hdr) - \
