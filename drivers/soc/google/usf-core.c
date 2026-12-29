@@ -63,6 +63,7 @@ struct usf_session {
 	u32 registry;
 	u32 sensor_mgr;
 	u32 sample_chan;
+	u32 display;
 };
 
 static void usf_session_rx(void *ctx, const void *payload, size_t len)
@@ -324,6 +325,7 @@ void usf_session_close(struct usf_session *s)
 	}
 	s->sensor_mgr = 0;
 	s->sample_chan = 0;
+	s->display = 0;
 	s->registry = 0;
 }
 EXPORT_SYMBOL_GPL(usf_session_close);
@@ -547,6 +549,44 @@ int usf_session_start_sampling(struct usf_session *s, u32 handle,
 	return 0;
 }
 EXPORT_SYMBOL_GPL(usf_session_start_sampling);
+
+/*
+ * Tell the firmware what the panel does. The light sensor below it chooses its
+ * timing and its gain from this, and gives no samples without it. It also takes
+ * away the light that the panel itself sends into the sensor, which is @glow, in
+ * thousandths of the unit of its calibration. @luma is how bright the picture
+ * above the sensor is, in thousandths of 0 to 255.
+ */
+int usf_session_set_display(struct usf_session *s, u32 brightness,
+			    u32 refresh_hz, enum usf_display_state state,
+			    u32 glow, u32 luma)
+{
+	const u8 *req, *resp;
+	size_t reqlen;
+	u32 txn, rlen;
+	int ret;
+
+	/* The caller tries again later, so it says if this fails for long */
+	if (!s->display) {
+		ret = usf_find_server(s, usf_uuid_display_info, &s->display);
+		if (ret)
+			return ret;
+		if (!s->display)
+			return -ENOENT;
+	}
+
+	mutex_lock(&s->ctl_lock);
+	txn = s->txn++;
+	ret = usf_build_display_info(s->fbb, txn, s->display, brightness,
+				     refresh_hz, state, glow, luma, &req,
+				     &reqlen);
+	if (!ret)
+		ret = usf_ctl(s, txn, req, reqlen, &resp, &rlen);
+	mutex_unlock(&s->ctl_lock);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(usf_session_set_display);
 
 int usf_session_stop_sampling(struct usf_session *s, u32 handle,
 			      u32 sampling_id)

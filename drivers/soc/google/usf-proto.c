@@ -8,10 +8,12 @@
  * vtable field-id, so builder-assigned voffsets need not match the HAL's.
  */
 
+#include <linux/bitops.h>
 #include <linux/errno.h>
 #include <linux/export.h>
 #include <linux/kernel.h>
 #include <linux/limits.h>
+#include <linux/math64.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/types.h>
@@ -31,6 +33,10 @@ const u8 usf_uuid_sample_channel[16] = {
 const u8 usf_uuid_registry[16] = {
 	0xd7, 0x6a, 0x14, 0xcc, 0x26, 0x4d, 0xee, 0xa1,
 	0xc6, 0x40, 0x6f, 0x8b, 0x46, 0x16, 0x82, 0xc0,
+};
+const u8 usf_uuid_display_info[16] = {
+	0xa8, 0x8e, 0xc6, 0x24, 0x10, 0x40, 0x2a, 0xed,
+	0xca, 0xb9, 0xa5, 0xaa, 0xd6, 0xa2, 0xee, 0xd2,
 };
 
 /* ------------------------------------------------------------------ *
@@ -381,6 +387,65 @@ int usf_build_create_sampling(struct usf_fbb *b, u32 txn, u32 sensor_handle,
 		return -EOVERFLOW;
 	memcpy(b->scratch_body, body, blen);
 	return build_request(b, USF_MSG_CREATE_SAMPLING, txn, sensor_handle,
+			     b->scratch_body, blen, out, out_len);
+}
+
+static u32 fbb_create_u32_vector(struct usf_fbb *b, const u32 *vals, u32 n)
+{
+	u32 i;
+
+	for (i = n; i > 0; i--)
+		fbb_push_u32(b, vals[i - 1]);
+	fbb_push_u32(b, n);
+
+	return (u32)b->used;
+}
+
+/* A float32 of @milli thousandths, without using the FPU */
+static u32 usf_milli_to_f32(u32 milli)
+{
+	u64 fixed = div_u64((u64)milli << 32, 1000);	/* 32.32 bits */
+	int msb = fls64(fixed) - 1;
+
+	if (msb < 0)
+		return 0;
+
+	fixed = msb > 23 ? fixed >> (msb - 23) : fixed << (23 - msb);
+	return (msb - 32 + 127) << 23 | (fixed & GENMASK(22, 0));
+}
+
+int usf_build_display_info(struct usf_fbb *b, u32 txn, u32 server,
+			   u32 brightness, u32 refresh_hz,
+			   enum usf_display_state state, u32 glow, u32 luma,
+			   const u8 **out, size_t *out_len)
+{
+	/* One value for each colour that is told apart, which is only one here */
+	const u32 lumas[3] = { usf_milli_to_f32(luma) };
+	const u32 glows[1] = { usf_milli_to_f32(glow) };
+	const u8 *body;
+	size_t blen;
+	u32 bt, lv, gv;
+
+	fbb_init(b);
+	gv = fbb_create_u32_vector(b, glows, ARRAY_SIZE(glows));
+	lv = fbb_create_u32_vector(b, lumas, ARRAY_SIZE(lumas));
+	fbb_start_table(b);
+	fbb_add_i32(b, 0, brightness);		/* fid0 level of the panel */
+	fbb_add_i32(b, 2, refresh_hz);		/* fid2 refresh rate */
+	fbb_add_i32(b, 4, glows[0]);		/* fid4 its light in the sensor */
+	fbb_add_i32(b, 5, lumas[0]);		/* fid5 brightness of the picture */
+	fbb_add_i32(b, 7, refresh_hz);		/* fid7 rate of the sync signal */
+	fbb_add_offset(b, 10, lv);		/* fid10 fid5 again, from version 1 on */
+	fbb_add_offset(b, 11, gv);		/* fid11 fid4 again, from version 1 on */
+	fbb_add_bool(b, 1, state);		/* fid1 state:ubyte */
+	fbb_add_bool(b, 3, 0);			/* fid3 display:ubyte */
+	fbb_add_bool(b, 9, 2);			/* fid9 version:ubyte */
+	bt = fbb_end_table(b);
+	fbb_finish(b, bt, &body, &blen);
+	if (b->overflow || blen > b->cap)
+		return -EOVERFLOW;
+	memcpy(b->scratch_body, body, blen);
+	return build_request(b, USF_MSG_DISPLAY_INFO, txn, server,
 			     b->scratch_body, blen, out, out_len);
 }
 
