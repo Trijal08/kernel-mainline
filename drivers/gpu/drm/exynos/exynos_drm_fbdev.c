@@ -44,16 +44,38 @@ static void exynos_drm_fb_destroy(struct fb_info *info)
 	drm_client_release(&fb_helper->client);
 }
 
+FB_GEN_DEFAULT_DEFERRED_DMAMEM_OPS(exynos_drm_fb,
+				   drm_fb_helper_damage_range,
+				   drm_fb_helper_damage_area);
+
 static const struct fb_ops exynos_drm_fb_ops = {
 	.owner		= THIS_MODULE,
-	__FB_DEFAULT_DMAMEM_OPS_RDWR,
+	__FB_DEFAULT_DEFERRED_OPS_RDWR(exynos_drm_fb),
 	DRM_FB_HELPER_DEFAULT_OPS,
-	__FB_DEFAULT_DMAMEM_OPS_DRAW,
+	__FB_DEFAULT_DEFERRED_OPS_DRAW(exynos_drm_fb),
 	.fb_mmap        = exynos_drm_fb_mmap,
 	.fb_destroy	= exynos_drm_fb_destroy,
 };
 
+/* A command mode panel only shows what is sent to it. Others need no commit. */
+static int exynos_drm_fb_dirty(struct drm_fb_helper *helper,
+			       struct drm_clip_rect *clip)
+{
+	struct drm_crtc *crtc;
+
+	if (!(clip->x1 < clip->x2 && clip->y1 < clip->y2))
+		return 0;
+
+	drm_for_each_crtc(crtc, helper->dev)
+		if (to_exynos_crtc(crtc)->i80_mode)
+			return helper->fb->funcs->dirty(helper->fb, NULL, 0, 0,
+							clip, 1);
+
+	return 0;
+}
+
 static const struct drm_fb_helper_funcs exynos_drm_fbdev_helper_funcs = {
+	.fb_dirty = exynos_drm_fb_dirty,
 };
 
 int exynos_drm_fbdev_driver_fbdev_probe(struct drm_fb_helper *helper,
