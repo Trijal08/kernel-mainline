@@ -201,14 +201,15 @@ clear:
 	return ret;
 }
 
-/* GetServer(uuid) -> server handle (0 = not found / error). */
-static u32 usf_get_server(struct usf_session *s, const u8 uuid[16],
-			  const char *label)
+/* GetServer(uuid) -> server handle (0 = not found). */
+static int usf_find_server(struct usf_session *s, const u8 uuid[16], u32 *handle)
 {
 	const u8 *req, *resp, *body;
 	size_t reqlen;
-	u32 rlen, blen, txn, handle = 0;
+	u32 rlen, blen, txn;
 	int ret;
+
+	*handle = 0;
 
 	mutex_lock(&s->ctl_lock);
 	txn = s->txn++;
@@ -218,16 +219,32 @@ static u32 usf_get_server(struct usf_session *s, const u8 uuid[16],
 	if (!ret) {
 		body = usf_resp_body(resp, rlen, &blen);
 		if (body)
-			handle = usf_fb_u32(body, blen, 0, 0);
+			*handle = usf_fb_u32(body, blen, 0, 0);
 	}
 	mutex_unlock(&s->ctl_lock);
 
+	return ret;
+}
+
+/* The same, and says how it went (0 = not found / error). */
+static u32 usf_get_server(struct usf_session *s, const u8 uuid[16],
+			  const char *label)
+{
+	u32 handle;
+	int ret;
+
+	ret = usf_find_server(s, uuid, &handle);
 	if (ret)
 		dev_warn(s->dev, "GetServer(%s) failed: %d\n", label, ret);
 	else
 		dev_info(s->dev, "GetServer(%s) -> handle %u%s\n", label,
 			 handle, handle ? "" : " (NOT FOUND)");
 	return handle;
+}
+
+static void usf_session_free_fbb(void *fbb)
+{
+	usf_fbb_free(fbb);
 }
 
 struct usf_session *usf_session_alloc(struct device *dev,
@@ -237,6 +254,7 @@ struct usf_session *usf_session_alloc(struct device *dev,
 				      void *ctx)
 {
 	struct usf_session *s;
+	int ret;
 
 	s = devm_kzalloc(dev, sizeof(*s), GFP_KERNEL);
 	if (!s)
@@ -252,6 +270,10 @@ struct usf_session *usf_session_alloc(struct device *dev,
 	s->fbb = usf_fbb_alloc(USF_FBB_CAP);
 	if (!s->fbb)
 		return ERR_PTR(-ENOMEM);
+
+	ret = devm_add_action_or_reset(dev, usf_session_free_fbb, s->fbb);
+	if (ret)
+		return ERR_PTR(ret);
 
 	mutex_init(&s->ctl_lock);
 	spin_lock_init(&s->resp_lock);
