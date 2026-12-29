@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/google/google,gs301-aoc.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Always-On Compute (AOC) coprocessor of Google Tensor SoCs
+
+maintainers:
+  - Arjun Talekar <arjun22talekar@gmail.com>
+
+description:
+  The AOC runs a firmware of its own and has the sensors, the audio and the
+  Bluetooth transport of the phone behind it.
+
+properties:
+  compatible:
+    const: google,gs301-aoc
+
+  reg:
+    items:
+      - description: Mailboxes of the A32 core
+      - description: Mailboxes of the F1 core
+      - description: Mailboxes of the P6 core
+      - description: Power request block
+      - description: SSMT with the partition IDs of the AOC's own DMA
+
+  reg-names:
+    items:
+      - const: mbox-a32
+      - const: mbox-f1
+      - const: mbox-p6
+      - const: req
+      - const: ssmt
+
+  interrupts:
+    maxItems: 3
+
+  interrupt-names:
+    items:
+      - const: aoc_a32
+      - const: aoc_f1
+      - const: aoc_p6
+
+  iommus:
+    maxItems: 1
+
+  memory-region:
+    maxItems: 1
+    description: Memory that the firmware runs in
+
+  firmware-name:
+    maxItems: 1
+
+  gsa-device:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The security core that checks the firmware and starts the AOC
+
+  google,chipid:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Syscon with the type and revision of the SoC, for the firmware
+
+  aoc-board-id:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Number of the board, for the firmware
+
+  aoc-board-rev:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Revision of the board, for the firmware
+
+  google,wifi-chip:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Number of the Wi-Fi and Bluetooth chip, for the firmware
+
+  sensor_1v8-supply:
+    description: 1.8 V supply of the sensors behind the AOC
+
+  sensor_3v3-supply:
+    description: 3.3 V supply of the sensors behind the AOC
+
+  google,usf-registry:
+    $ref: /schemas/types.yaml#/definitions/string-array
+    description:
+      Files that describe the sensors to the firmware, in the order they have to
+      be loaded.
+
+  google,usf-registry-manifest:
+    $ref: /schemas/types.yaml#/definitions/string
+    description:
+      File with the names of these files, one on each line. It is used if
+      google,usf-registry is left out.
+
+  google,usf-calibration:
+    $ref: /schemas/types.yaml#/definitions/string-array
+    description:
+      Files with what the factory measured on this very phone, loaded after the
+      ones of google,usf-registry. Those that a phone lacks are left out.
+
+  google,usf-cdt:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description:
+      Hardware revision that the registry files are filtered by, if it is not to
+      be taken from the bootloader.
+
+  wakeup-source: true
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - interrupt-names
+  - iommus
+  - memory-region
+  - gsa-device
+  - google,chipid
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    aoc@15200000 {
+        compatible = "google,gs301-aoc";
+        reg = <0x15200000 0x1000>,
+              <0x15220000 0x1000>,
+              <0x15240000 0x1000>,
+              <0x154b0000 0x1000>,
+              <0x19060000 0x5000>;
+        reg-names = "mbox-a32", "mbox-f1", "mbox-p6", "req", "ssmt";
+        interrupts = <GIC_SPI 77 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 78 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 79 IRQ_TYPE_LEVEL_HIGH>;
+        interrupt-names = "aoc_a32", "aoc_f1", "aoc_p6";
+        iommus = <&sysmmu_aoc>;
+        memory-region = <&aoc_reserve>;
+        firmware-name = "google/zuma/aoc.bin";
+        gsa-device = <&gsa>;
+        google,chipid = <&chipid>;
+        google,usf-registry = "google/usf/shiba/shiba_common.reg";
+        google,usf-calibration = "google/usf/fac_cal/tmd3719_als_fac_cal.reg";
+        wakeup-source;
+    };
