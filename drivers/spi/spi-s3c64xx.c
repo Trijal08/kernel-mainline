@@ -1105,7 +1105,8 @@ static int s3c64xx_spi_setup(struct spi_device *spi)
 	int div;
 
 	sdd = spi_controller_get_devdata(spi->controller);
-	if (spi->dev.of_node) {
+	/* A later call, as from a driver's probe, still has it */
+	if (spi->dev.of_node && !spi_get_ctldata(spi)) {
 		cs = s3c64xx_get_target_ctrldata(spi);
 		spi->controller_data = cs;
 	}
