@@ -409,6 +409,7 @@ struct brcmf_pciedev_info {
 	bool irq_ready;
 	bool have_msi;
 	bool wowl_enabled;
+	bool fw_loading;	/* until the firmware runs */
 	u8 dma_idx_sz;
 	void *idxbuf;
 	u32 idxbuf_sz;
@@ -521,6 +522,7 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 			     struct brcmf_fw_request *fwreq);
 static struct brcmf_fw_request *
 brcmf_pcie_prepare_fw_request(struct brcmf_pciedev_info *devinfo);
+static void brcmf_pcie_init_tcm_window(struct brcmf_pciedev_info *devinfo);
 static void
 brcmf_pcie_fwcon_timer(struct brcmf_pciedev_info *devinfo, bool active);
 static void brcmf_pcie_debugfs_create(struct device *dev);
@@ -756,6 +758,16 @@ static void brcmf_pcie_allow_l1(struct pci_dev *pdev, bool allow)
 	    pdev->device == BRCM_PCIE_4390_DEVICE_ID ||
 	    pdev->device == BRCM_PCIE_4398_DEVICE_ID)
 		pci_enable_link_state(pdev, allow ? PCIE_LINK_STATE_ALL : 0);
+}
+
+/* The BCM4390 and BCM4398 keep their ring and interrupt state over a watchdog
+ * reset, a reload of the driver or a warm reboot, and new firmware doesn't
+ * start on top of it.
+ */
+static bool brcmf_pcie_needs_function_reset(struct pci_dev *pdev)
+{
+	return pdev->device == BRCM_PCIE_4390_DEVICE_ID ||
+	       pdev->device == BRCM_PCIE_4398_DEVICE_ID;
 }
 
 static void brcmf_pcie_reset_device(struct brcmf_pciedev_info *devinfo)
@@ -1819,6 +1831,7 @@ static int brcmf_pcie_reset(struct device *dev)
 	struct brcmf_fw_request *fwreq;
 	int err;
 
+	WRITE_ONCE(devinfo->fw_loading, true);
 	brcmf_pcie_intr_disable(devinfo);
 	/* wait for a handler that is still delivering frames */
 	synchronize_irq(devinfo->pdev->irq);
@@ -1829,19 +1842,37 @@ static int brcmf_pcie_reset(struct device *dev)
 	brcmf_detach(dev);
 
 	brcmf_pcie_release_irq(devinfo);
+	pci_clear_master(devinfo->pdev);
 	brcmf_pcie_release_scratchbuffers(devinfo);
 	brcmf_pcie_release_ringbuffers(devinfo);
-	brcmf_pcie_reset_device(devinfo);
+	if (brcmf_pcie_needs_function_reset(devinfo->pdev)) {
+		/* The removal of the device waits for this work with the
+		 * device locked, so don't wait for the lock here.
+		 */
+		err = pci_try_reset_function(devinfo->pdev);
+		if (err) {
+			dev_err(dev, "Failed to reset the device: %d\n", err);
+			/* The setup below cleans up if this is not enough */
+			brcmf_pcie_reset_device(devinfo);
+		} else {
+			brcmf_pcie_init_tcm_window(devinfo);
+		}
+	} else {
+		brcmf_pcie_reset_device(devinfo);
+	}
+	pci_set_master(devinfo->pdev);
 
 	fwreq = brcmf_pcie_prepare_fw_request(devinfo);
 	if (!fwreq) {
 		dev_err(dev, "Failed to prepare FW request\n");
+		WRITE_ONCE(devinfo->fw_loading, false);
 		return -ENOMEM;
 	}
 
 	err = brcmf_fw_get_firmwares(dev, fwreq, brcmf_pcie_setup);
 	if (err) {
 		dev_err(dev, "Failed to prepare FW request\n");
+		WRITE_ONCE(devinfo->fw_loading, false);
 		kfree(fwreq);
 	}
 
@@ -2353,10 +2384,7 @@ static int brcmf_pcie_get_resource(struct brcmf_pciedev_info *devinfo)
 
 	pci_set_master(pdev);
 
-	/* The BCM4390 keeps its ring and interrupt state over a reload of the
-	 * driver or a warm reboot, and new firmware doesn't start on top of it.
-	 */
-	if (pdev->device == BRCM_PCIE_4390_DEVICE_ID) {
+	if (brcmf_pcie_needs_function_reset(pdev)) {
 		err = pci_reset_function_locked(pdev);
 		if (err)
 			brcmf_err(bus, "function reset failed (%d)\n", err);
@@ -2795,8 +2823,6 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 	bus->msgbuf->max_rxbufpost = devinfo->shared.max_rxbufpost;
 	bus->msgbuf->max_flowrings = devinfo->shared.max_flowrings;
 
-	init_waitqueue_head(&devinfo->mbdata_resp_wait);
-
 	ret = brcmf_attach(&devinfo->pdev->dev);
 	if (ret)
 		goto fail;
@@ -2806,6 +2832,7 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 	brcmf_pcie_bus_console_read(devinfo, false);
 
 	brcmf_pcie_fwcon_timer(devinfo, true);
+	WRITE_ONCE(devinfo->fw_loading, false);
 
 	return;
 
@@ -3060,6 +3087,7 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		return ret;
 
 	devinfo->pdev = pdev;
+	init_waitqueue_head(&devinfo->mbdata_resp_wait);
 	brcmf_pcie_allow_l1(pdev, false);
 	pcie_bus_dev = NULL;
 	devinfo->ci = brcmf_chip_attach(devinfo, pdev->device,
@@ -3152,6 +3180,7 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		goto fail_brcmf;
 	}
 
+	WRITE_ONCE(devinfo->fw_loading, true);
 	ret = brcmf_fw_get_firmwares(bus->dev, fwreq, brcmf_pcie_setup);
 	if (ret < 0) {
 		kfree(fwreq);
@@ -3256,6 +3285,15 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
 	if (!bus)
 		return 0;
 	devinfo = bus->bus_priv.pcie->devinfo;
+
+	/* Without running firmware there is nobody to tell about the sleep, and
+	 * the load must not lose the link. A chip that hangs cannot be used
+	 * after sleep either. Stay awake until both are over.
+	 */
+	if (READ_ONCE(devinfo->fw_loading) || brcmf_bus_reset_pending(bus)) {
+		brcmf_err(bus, "Not going to sleep before the firmware runs\n");
+		return -EBUSY;
+	}
 
 	brcmf_pcie_fwcon_timer(devinfo, false);
 	brcmf_bus_change_state(bus, BRCMF_BUS_DOWN);

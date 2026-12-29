@@ -27,6 +27,8 @@
 
 
 #define MSGBUF_IOCTL_RESP_TIMEOUT		msecs_to_jiffies(2000)
+/* the firmware is considered dead after this many unanswered commands */
+#define BRCMF_IOCTL_MAX_TIMEOUTS		3
 
 #define MSGBUF_TYPE_GEN_STATUS			0x1
 #define MSGBUF_TYPE_RING_STATUS			0x2
@@ -293,6 +295,7 @@ struct brcmf_msgbuf {
 	u32 reqid;
 	wait_queue_head_t ioctl_resp_wait;
 	bool ctl_completed;
+	unsigned int ctl_timeouts;
 
 	struct brcmf_msgbuf_pktids *tx_pktids;
 	struct brcmf_msgbuf_pktids *rx_pktids;
@@ -547,8 +550,15 @@ static int brcmf_msgbuf_query_dcmd(struct brcmf_pub *drvr, int ifidx,
 	timeout = brcmf_msgbuf_ioctl_resp_wait(msgbuf);
 	if (!timeout) {
 		bphy_err(drvr, "Timeout on response for query command\n");
+		/* the bus is down if a reset is running already, and without
+		 * the config the setup after it is not done
+		 */
+		if (drvr->config && drvr->bus_if->state == BRCMF_BUS_UP &&
+		    ++msgbuf->ctl_timeouts == BRCMF_IOCTL_MAX_TIMEOUTS)
+			brcmf_fw_crashed(drvr->bus_if->dev);
 		return -EIO;
 	}
+	msgbuf->ctl_timeouts = 0;
 
 	skb = brcmf_msgbuf_get_pktid(msgbuf->drvr->bus_if->dev,
 				     msgbuf->rx_pktids,
