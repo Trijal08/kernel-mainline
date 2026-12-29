@@ -432,15 +432,16 @@ static void aoc_bt_rx_frames(struct aoc_bt *bt)
 		u32 payload = get_unaligned_le32(bt->rx_buf + AOC_BT_FW_SIZE);
 		u8 type = bt->fw_hdr_len > AOC_BT_FW_TYPE ?
 				bt->rx_buf[AOC_BT_FW_TYPE] : AOC_BT_MSG_DATA;
-		u32 slot = aoc_bt_slot(payload, bt->fw_hdr_len);
+		u32 slot;
 
-		if (slot > AOC_BT_RX_BUF) {
+		if (payload > AOC_BT_RX_BUF - bt->fw_hdr_len) {
 			bt_dev_err(bt->hdev,
 				   "bad frame: type %u payload %u, resyncing",
 				   type, payload);
 			bt->rx_len = 0;
 			return;
 		}
+		slot = aoc_bt_slot(payload, bt->fw_hdr_len);
 		if (bt->rx_len < slot)
 			return;		/* slot not all here yet */
 
