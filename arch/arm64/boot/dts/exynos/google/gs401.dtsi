@@ -535,6 +535,28 @@
 			interrupts = <GIC_SPI 649 IRQ_TYPE_LEVEL_HIGH 0>;
 		};
 
+		cmu_hsi0: clock-controller@11000000 {
+			compatible = "google,gs401-cmu-hsi0";
+			reg = <0x11000000 0x10000>;
+			#clock-cells = <1>;
+			clocks = <&ext_24_5m>,
+				 <&cmu_top CLK_DOUT_CMU_HSI0_NOC>,
+				 <&cmu_top CLK_DOUT_CMU_HSI0_DPGTC>,
+				 <&cmu_top CLK_DOUT_CMU_HSI0_USB32DRD>,
+				 <&cmu_top CLK_DOUT_CMU_HSI0_USBDPDBG>,
+				 <&cmu_top CLK_DOUT_CMU_HSI0_DPOSC>,
+				 <&cmu_top CLK_DOUT_CMU_HSI0_PERI>;
+			clock-names = "oscclk", "bus", "dpgtc", "usb32drd",
+				      "usbdpdbg", "dposc", "peri";
+			samsung,sysreg = <&sysreg_hsi0>;
+		};
+
+		sysreg_hsi0: syscon@11020000 {
+			compatible = "google,gs401-hsi0-sysreg", "syscon";
+			reg = <0x11020000 0x10000>;
+			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_SYSREG_HSI0_PCLK>;
+		};
+
 		cmu_hsi2: clock-controller@13000000 {
 			compatible = "google,gs401-cmu-hsi2",
 				     "google,gs301-cmu-hsi2";
