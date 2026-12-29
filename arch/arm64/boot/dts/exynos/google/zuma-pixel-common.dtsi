@@ -156,6 +156,7 @@
 				regulator-min-microvolt = <450000>;
 				regulator-max-microvolt = <1300000>;
 				regulator-ramp-delay = <6250>;
+				regulator-always-on;
 			};
 
 			m_ldo5_reg: ldo5m {
@@ -234,6 +235,7 @@
 				regulator-min-microvolt = <450000>;
 				regulator-max-microvolt = <1300000>;
 				regulator-ramp-delay = <6250>;
+				regulator-always-on;
 			};
 
 			s_buck2_reg: buck2s {
