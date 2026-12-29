@@ -53,6 +53,7 @@
  */
 #define AOC_PCM_BUFFER_BYTES	(16384 * 6)
 #define AOC_PCM_TICK_NS		(10 * NSEC_PER_MSEC)
+#define AOC_MAX_MICS		3
 /*
  * Entry point 2.  Not the first one: that is the AOC's ultra-low-latency
  * endpoint, which expects its buffer filled ahead of the reader rather than
@@ -473,7 +474,7 @@ static const struct snd_pcm_hardware aoc_pcm_hw = {
 	.rate_min = 44100,
 	.rate_max = 48000,
 	.channels_min = 1,
-	.channels_max = 2,
+	.channels_max = AOC_MAX_MICS,	/* a DAI or a board can have less */
 	.buffer_bytes_max = AOC_PCM_BUFFER_BYTES,
 	.period_bytes_min = 256,
 	.period_bytes_max = 65536,
@@ -551,9 +552,18 @@ static int aoc_pcm_open(struct snd_soc_component *comp,
 	const char *name;
 	struct aoc_audio_stream *s;
 	struct aoc_service *svc;
+	int ret;
 
 	if (aoc_pcm_is_be(substream))
 		return 0;
+
+	if (!playback) {
+		ret = snd_pcm_hw_constraint_minmax(substream->runtime,
+						   SNDRV_PCM_HW_PARAM_CHANNELS,
+						   1, aud->num_mics);
+		if (ret < 0)
+			return ret;
+	}
 
 	name = playback ? AOC_PLAYBACK_SERVICE : AOC_CAPTURE_SERVICE;
 
@@ -1158,7 +1168,7 @@ static struct snd_soc_dai_driver aoc_dais[] = {
 		.capture = {
 			.stream_name = "AOC Capture",
 			.channels_min = 1,
-			.channels_max = 2,
+			.channels_max = AOC_MAX_MICS,
 			.rates = SNDRV_PCM_RATE_44100 | SNDRV_PCM_RATE_48000,
 			.formats = SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S32_LE,
 		},
@@ -1447,8 +1457,18 @@ static int aoc_audio_probe(struct platform_device *pdev)
 		put_device(aud->aoc_dev);
 		return -EPROBE_DEFER;
 	}
+
+	/* The AOC has to answer until the streams are stopped for sleep */
+	if (!device_link_add(dev, aud->aoc_dev, DL_FLAG_AUTOREMOVE_CONSUMER)) {
+		put_device(aud->aoc_dev);
+		return dev_err_probe(dev, -EINVAL, "cannot link to the AOC\n");
+	}
+
 	mutex_init(&aud->cmd_lock);
 	init_completion(&aud->cmd_done);
+	aud->num_mics = 2;
+	of_property_read_u32(dev->of_node, "google,num-mics", &aud->num_mics);
+	aud->num_mics = clamp(aud->num_mics, 1, AOC_MAX_MICS);
 	aud->mic_hw_gain_cb = AOC_MIC_HW_GAIN_CB;
 	aud->mic_soft_gain_db = AOC_MIC_REC_SOFT_GAIN_DB;
 	aud->ctrl = aoc_service_find(aud->aoc_dev, AOC_OUTPUT_CTRL_SERVICE);
