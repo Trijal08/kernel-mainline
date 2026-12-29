@@ -424,6 +424,15 @@ config DRM_PANEL_JADARD_JD9365DA_H3
 	  WXGA MIPI DSI panel. The panel support TFT dot matrix LCD with
 	  800RGBx1280 dots at maximum.
 
+config DRM_PANEL_GOOGLE_BIGSURF
+	tristate "Google Bigsurf panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here to enable the Bigsurf MIPI-DSI command mode panel, which is
+	  one of the two panels of the Google Pixel 8 (shiba).
+
 config DRM_PANEL_GOOGLE_CAIMAN
 	tristate "Google Pixel 9 Pro (caiman) boot-handoff panel"
 	depends on OF
@@ -449,6 +458,17 @@ config DRM_PANEL_GOOGLE_KOMODO
 	  DCPHY link, (re)runs the panel's DSC + operating-mode configuration for
 	  the active refresh rate (60 or 120 Hz), and exposes DCS brightness
 	  control, so the exynos9 DECON can take over scanning out.
+
+config DRM_PANEL_GOOGLE_SHORELINE
+	tristate "Google Shoreline panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	select DRM_DISPLAY_DSC_HELPER
+	select DRM_DISPLAY_HELPER
+	help
+	  Say Y here to enable the Shoreline MIPI-DSI command mode panel, which is
+	  one of the two panels of the Google Pixel 8 (shiba).
 
 config DRM_PANEL_GOOGLE_TEGU
 	tristate "Google Pixel 9a (tegu) TG4C panel"

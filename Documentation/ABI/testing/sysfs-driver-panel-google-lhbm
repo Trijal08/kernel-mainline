@@ -1,0 +1,31 @@
+What:		/sys/bus/mipi-dsi/devices/<dsi>/lhbm
+Date:		December 2026
+KernelVersion:	7.4
+Contact:	Arjun Talekar <arjun22talekar@gmail.com>
+Description:
+		(RW) The bright spot of the Pixel 8 panels above the
+		fingerprint sensor, which sees the finger by its light. It is
+		there with the drivers panel-google-shoreline and
+		panel-google-bigsurf.
+
+		Write 1 to turn the spot on. The write returns when the spot
+		has its full brightness. Write 0 to turn it off, which also
+		works if it is off already.
+
+		The spot goes off by itself 3 seconds after it was turned on.
+		Writing 1 again does not extend this. After that it stays off
+		for twice as long as it was lit, but at least for 250 ms.
+
+		Reads as 1 while the spot may be lit, and as 0 otherwise.
+
+		Writing 1 can fail with:
+
+		==========  ===============================================
+		EAGAIN      The pause after the last time is not over yet
+		EBUSY       The panel is off
+		EIO         The spot went off before it was at full brightness
+		EOPNOTSUPP  The panel did not tell the colour of the spot
+		==========  ===============================================
+
+		Other errors come from the DSI host. If one comes from writing
+		0, the driver goes on trying, and in the end resets the panel.
