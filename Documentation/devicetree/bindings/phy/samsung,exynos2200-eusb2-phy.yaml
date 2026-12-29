@@ -16,6 +16,8 @@ description:
 properties:
   compatible:
     enum:
+      - google,gs301-eusb2-phy
+      - google,gs401-eusb2-phy
       - samsung,exynos2200-eusb2-phy
 
   reg:
@@ -35,6 +37,9 @@ properties:
       - const: ref
       - const: bus
       - const: ctrl
+
+  power-domains:
+    maxItems: 1
 
   resets:
     maxItems: 1
@@ -58,8 +63,17 @@ required:
   - "#phy-cells"
   - clocks
   - clock-names
-  - vdd-supply
-  - vdda12-supply
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: samsung,exynos2200-eusb2-phy
+    then:
+      required:
+        - vdd-supply
+        - vdda12-supply
 
 additionalProperties: false
 
