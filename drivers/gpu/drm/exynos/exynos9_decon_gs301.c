@@ -674,6 +674,14 @@ static int gs301_decon_init(struct decon_context *ctx,
 			return PTR_ERR(ctx->gs301.dqe_cgc);
 
 		ctx->lut_size = GS301_LUT_SIZE;
+
+		/*
+		 * On the gs301 no frame gets out of DECON1 with its plain
+		 * ditherer on. Not known for the gs401, which has the same
+		 * compatible, so nothing changes there.
+		 */
+		ctx->gs301.dqe_on_path = !ctx->idx ||
+					of_machine_is_compatible("google,gs301");
 	}
 
 	return 0;
@@ -1079,7 +1087,7 @@ static void gs301_decon_set_color(struct decon_context *ctx,
  * bottom eight of a 10-bit pipe, which wraps around every quarter of the range,
  * so something has to bring the depth down: the last stage of the DQE on
  * DECON0, and a plain ditherer that needs no setting up on the others. Where
- * that one does not work, the pipe is never deeper than the output.
+ * that one does not work, the DQE does it there too.
  */
 static void gs301_decon_set_in_bpc(struct decon_context *ctx)
 {
@@ -1089,7 +1097,7 @@ static void gs301_decon_set_in_bpc(struct decon_context *ctx)
 
 	gs301_reg_set_bpc(ctx, cfg->in_bpc);
 
-	if (!ctx->idx && ctx->gs301.dqe) {
+	if (ctx->gs301.dqe_on_path) {
 		if (dither || ctx->color_on || ctx->histogram_on)
 			path |= ZD_ENHANCE_DQE_ON;
 		writel(dither ? ZQ_DITHER_EN : 0, ctx->gs301.dqe + ZQ_DISP_DITHER);

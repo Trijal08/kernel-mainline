@@ -411,11 +411,6 @@ static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 	if (!ctx->cal_ops->set_in_bpc)
 		return 0;
 
-	/* There is nothing to bring it down with, see decon_pipe_bpc(). */
-	if (ctx->no_dither && decon_state_needs_10bpc(crtc_state) &&
-	    decon_connector_bpc(ctx, state) != 10)
-		return -EINVAL;
-
 	/*
 	 * The degamma stage drops the top bits of what it makes of 10, which is
 	 * the depth for an output of 10 bits as well, see decon_pipe_bpc().
@@ -508,13 +503,6 @@ static void decon_wait_frame_done(struct decon_context *ctx)
 static unsigned int decon_pipe_bpc(struct decon_context *ctx)
 {
 	struct drm_plane *plane;
-
-	/*
-	 * Nothing behind the blender can bring the depth down here, and a DPP
-	 * does not do it either. The planes have to be 8 bits deep.
-	 */
-	if (ctx->no_dither && ctx->config.out_bpc != 10)
-		return 8;
 
 	if (ctx->config.out_bpc == 10 ||
 	    ctx->config.signal.type != EXYNOS_DPP_SIGNAL_PANEL)
@@ -1189,18 +1177,6 @@ static struct exynos_dpp_context *decon_find_dpp(struct device *dev,
 	return dev_get_drvdata(&pdev->dev);
 }
 
-/* The formats of 8 bits come first in every list. */
-static void decon_drop_10bpc_formats(struct exynos_drm_plane_config *config)
-{
-	unsigned int i;
-
-	for (i = 0; i < config->num_pixel_formats; i++)
-		if (decon_format_needs_10bpc(config->pixel_formats[i]))
-			break;
-
-	config->num_pixel_formats = i;
-}
-
 static int decon_bind(struct device *dev, struct device *master, void *data)
 {
 	struct decon_context *ctx = dev_get_drvdata(dev);
@@ -1245,8 +1221,6 @@ static int decon_bind(struct device *dev, struct device *master, void *data)
 		win->plane_config.type = decon_win_types[i];
 		win->plane_config.capabilities = capabilities[i];
 		win->dpp->ops->init_plane(win->dpp, &win->plane_config);
-		if (ctx->no_dither)
-			decon_drop_10bpc_formats(&win->plane_config);
 
 		/*
 		 * Any plane can be put above or below any other, and goes to the
@@ -1402,12 +1376,6 @@ static int decon_probe(struct platform_device *pdev)
 	 */
 	if (of_property_read_u32(dev->of_node, "decon,id", &ctx->idx))
 		ctx->idx = 0;
-
-	/*
-	 * On the gs301 no frame gets out of DECON1 with its ditherer on. The
-	 * gs401 has the same compatible, but was not seen to do that.
-	 */
-	ctx->no_dither = ctx->idx && of_machine_is_compatible("google,gs301");
 
 	drv_data = of_device_get_match_data(dev);
 	if (!drv_data)

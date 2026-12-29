@@ -180,8 +180,6 @@ struct decon_context {
 	u32 win_stale;
 	struct videomode v_mode;
 	struct decon_config config;
-	/* the pipe must not be deeper than the output */
-	bool no_dither;
 
 	struct clk *aclk;
 
@@ -241,6 +239,8 @@ struct decon_context {
 		/* not all of them have these */
 		void __iomem *dqe, *dqe_cgc;
 		phys_addr_t dqe_phys;
+		/* its stages are used, and dither in place of the plain one */
+		bool dqe_on_path;
 	} gs301;
 };
 
