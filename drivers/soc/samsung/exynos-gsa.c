@@ -779,6 +779,23 @@ static int gsa_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static int gsa_restore(struct device *dev)
+{
+	struct gsa_dev_state *s = dev_get_drvdata(dev);
+
+	guard(mutex)(&s->mbox_lock);
+
+	/* The GSA has started again, and forgot a request it was stuck on */
+	s->mbox_timed_out = false;
+	gsa_mbox_sync_irq0(s);
+
+	return 0;
+}
+
+static const struct dev_pm_ops gsa_pm_ops = {
+	.restore = pm_sleep_ptr(gsa_restore),
+};
+
 static const struct of_device_id gsa_of_match[] = {
 	{ .compatible = "google,gs101-gsa-v1" },
 	{}
@@ -789,6 +806,7 @@ static struct platform_driver gsa_driver = {
 	.probe = gsa_probe,
 	.driver = {
 		.name = "exynos-gsa",
+		.pm = pm_ptr(&gsa_pm_ops),
 		.of_match_table = gsa_of_match,
 	},
 };
