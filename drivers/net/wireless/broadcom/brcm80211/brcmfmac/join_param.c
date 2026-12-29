@@ -23,6 +23,9 @@ static size_t brcmf_assoc_params_size(u16 version, u32 n_chanspecs)
 	case 1:
 		return struct_size_t(struct brcmf_assoc_params_v1_le,
 				     chanspec_list, n_chanspecs);
+	case 2:
+		return struct_size_t(struct brcmf_assoc_params_v2_le,
+				     chanspec_list, n_chanspecs);
 	default:
 		return struct_size_t(struct brcmf_assoc_params_v3_le,
 				     chanspec_list, n_chanspecs);
@@ -53,6 +56,13 @@ static void brcmf_join_fill_assoc(void *assoc, u16 version,
 		chanspec_list = params->chanspec_list;
 	} else if (version == 1) {
 		struct brcmf_assoc_params_v1_le *params = assoc;
+
+		params->version = cpu_to_le16(version);
+		bssid = params->bssid;
+		chanspec_num = &params->chanspec_num;
+		chanspec_list = params->chanspec_list;
+	} else if (version == 2) {
+		struct brcmf_assoc_params_v2_le *params = assoc;
 
 		params->version = cpu_to_le16(version);
 		bssid = params->bssid;
@@ -164,7 +174,7 @@ void *brcmf_ext_join_params_alloc(struct brcmf_pub *drvr,
 
 int brcmf_join_params_set_version(struct brcmf_pub *drvr, u16 version)
 {
-	if (version != 0 && version != 1 && version != 3)
+	if (version > 3)
 		return -EOPNOTSUPP;
 
 	drvr->join_ver = version;
