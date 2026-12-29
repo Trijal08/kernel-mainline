@@ -175,13 +175,22 @@ static int s5xxx_link_reset(struct s5xxx_modem *sm)
 static int s5xxx_link_get_locked(struct s5xxx_modem *sm)
 {
 	struct pci_dev *bridge = pci_upstream_bridge(sm->pdev);
+	int awake;
 	int ret;
 
 	guard(mutex)(&sm->link_lock);
 
+	awake = gpiod_get_value_cansleep(sm->ap2cp_wakeup);
+	if (awake < 0)
+		return awake;
+
 	ret = gpiod_set_value_cansleep(sm->ap2cp_wakeup, 1);
 	if (ret)
 		return ret;
+
+	/* The modem needs time to wake before it can take a doorbell */
+	if (!awake)
+		fsleep(WAKEUP_DELAY_US);
 
 	if (sm->link_ref)
 		return 0;
