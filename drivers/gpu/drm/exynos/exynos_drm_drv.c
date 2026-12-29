@@ -139,8 +139,20 @@ static int exynos_drm_suspend(struct device *dev)
 static void exynos_drm_resume(struct device *dev)
 {
 	struct drm_device *drm_dev = dev_get_drvdata(dev);
+	struct exynos_drm_private *private;
 
+	if (!drm_dev)
+		return;
+
+	private = drm_dev->dev_private;
+
+	/*
+	 * All outputs come back in one commit. An external display that is gone,
+	 * or is another one now, must not fail that for the internal panel.
+	 */
+	WRITE_ONCE(private->restoring, true);
 	drm_mode_config_helper_resume(drm_dev);
+	WRITE_ONCE(private->restoring, false);
 }
 
 static const struct dev_pm_ops exynos_drm_pm_ops = {
