@@ -3,6 +3,8 @@ config AOC_USF_IIO
 	tristate "AoC USF sensor framework to IIO bridge"
 	depends on IIO
 	depends on GOOGLE_AOC_USF
+	depends on DRM || !DRM
+	depends on BACKLIGHT_CLASS_DEVICE || !BACKLIGHT_CLASS_DEVICE
 	select IIO_BUFFER
 	select IIO_KFIFO_BUF
 	help
