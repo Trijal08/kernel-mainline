@@ -28202,6 +28202,7 @@ M:	Trijal Saha <trijalsaha2012@gmail.com>
 L:	linux-phy@lists.infradead.org (moderated for non-subscribers)
 S:	Maintained
 F:	Documentation/devicetree/bindings/phy/ti,tusb2e11.yaml
+F:	drivers/phy/ti/phy-tusb2e11.c
 
 TI VPE/CAL DRIVERS
 M:	Yemike Abhilash Chandra <y-abhilashchandra@ti.com>
