@@ -5067,6 +5067,8 @@ static struct i2c_driver s5kgnk_driver = {
 		.name = "s5kgnk",
 		.of_match_table = s5kgnk_of_match,
 		.pm = pm_ptr(&s5kgnk_pm_ops),
+		/* a running stream uses the pad of the sensor */
+		.suppress_bind_attrs = true,
 	},
 	.probe = s5kgnk_probe,
 	.remove = s5kgnk_remove,
