@@ -188,9 +188,13 @@ static int aoc_voice_replay(struct aoc_audio *aud,
 		cmd.hdr.id = cpu_to_le16(tbl[i].id);
 		memcpy(cmd.pay, tbl[i].pay, tbl[i].len);
 
-		ret = aoc_audio_cmd_on(aud,
+		/* The first change of the mode loads code and takes a while */
+		ret = aoc_audio_cmd_to(aud,
 				       tbl[i].input ? aud->ctrl_in : aud->ctrl,
-				       &cmd, len, rsp, sizeof(rsp));
+				       &cmd, len, rsp, sizeof(rsp),
+				       tbl[i].id == AOC_CMD_AUDIO_OUTPUT_DSP_MODE_SET_ID ?
+				       AOC_CMD_DSP_MODE_TIMEOUT_MS :
+				       AOC_CMD_TIMEOUT_MS);
 		if (ret) {
 			dev_err(aud->card.dev,
 				"voice replay %#06x (%zu bytes) failed: %d\n",
