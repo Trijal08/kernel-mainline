@@ -17,6 +17,7 @@
 
 #define pr_fmt(fmt) "usf-iio: " fmt
 
+#include <linux/backlight.h>
 #include <linux/ctype.h>
 #include <linux/devm-helpers.h>
 #include <linux/device.h>
@@ -33,6 +34,8 @@
 #include <linux/unaligned.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
+
+#include <drm/drm_panel.h>
 
 #include <linux/iio/buffer.h>
 #include <linux/iio/iio.h>
@@ -54,6 +57,13 @@
 #define USF_RETRY_SLOW_MS	10000	/* once the fast phase is spent */
 #define USF_FAST_RETRIES	15	/* ~15 s before backing off */
 #define USF_MAX_RETRIES		75	/* ~10 min in total */
+
+/*
+ * The sensors that the firmware works out from others are listed later than
+ * the chips, so look for them again, but not for ever if there are none.
+ */
+#define USF_LATE_MS		1000
+#define USF_LATE_TRIES		30
 
 #define USF_LIST_MAX		64	/* enumerated sensor handles */
 #define USF_MAX_DEV		12	/* max IIO devices registered */
@@ -78,6 +88,18 @@
 #define USF_PROX_RANGE		5
 #define USF_PROX_NEAR_LEVEL	3
 
+/*
+ * How often to look for a new brightness while a sensor below the panel runs,
+ * and the rate of the panel's sync signal, which these sensors measure by.
+ */
+#define USF_DISPLAY_MS		1000
+#define USF_DISPLAY_SYNC_HZ	120
+
+/* After so many failures in a row, wait longer and longer between the tries */
+#define USF_DISPLAY_RETRY_MS	500
+#define USF_DISPLAY_FAILS	3
+#define USF_DISPLAY_SLOW_MS	30000
+
 static bool autopoll = true;
 module_param(autopoll, bool, 0644);
 MODULE_PARM_DESC(autopoll,
@@ -101,6 +123,11 @@ struct usf_iio {
 	struct delayed_work enum_work;
 	unsigned int retries;
 	bool enumerated;
+	unsigned int late_tries;
+	bool info_failed;	/* a sensor did not say what it is */
+	u32 found;		/* bits of usf_type_maps that were listed */
+	u32 seen[USF_LIST_MAX];	/* handles that were looked at */
+	int nseen;
 
 	/* AOCC transport + USF request/response (drivers/soc/google/aoc). */
 	struct usf_session *usf;
@@ -118,6 +145,19 @@ struct usf_iio {
 	int nsensors;
 	spinlock_t sample_lock;	/* fences sample push/lookup vs buffer teardown */
 	bool ts_logged;		/* one-shot log of the first timestamp mapping */
+
+	/* What the sensors below the panel have to know about it */
+	struct drm_panel_follower follower;
+	struct delayed_work display_work;
+	bool panel_on;
+	atomic_t panel_changed;
+	unsigned int display_fails;
+	unsigned long display_retry;	/* jiffies, not before this */
+	bool told_on;
+	u32 told_level;
+	u32 told_glow;
+	u32 glow;		/* light of the panel in the sensor */
+	u32 luma;		/* brightness of the picture above it */
 };
 
 /* Per-IIO-device state (in iio_priv). */
@@ -136,6 +176,7 @@ struct usf_sensor {
 	bool buffer_on;
 	bool raw_on;
 	bool sleep_paused;	/* held off for system sleep */
+	bool below_panel;	/* depends on the light of the panel */
 	unsigned long raw_last_read;	/* jiffies */
 	struct delayed_work raw_idle_work;
 	wait_queue_head_t sample_wq;	/* woken on every sample */
@@ -348,6 +389,14 @@ static const struct usf_type_map {
 	 * temperature degC -> milli-degC is *1000, so 1e12.
 	 */
 	u64 unit_nano;
+	bool below_panel;
+	/*
+	 * One more light sensor, for the brightness of the panel. A desktop may
+	 * take it for the one in front, so only offer it where a board names
+	 * its panel.
+	 */
+	bool needs_panel;
+	const char *label;
 } usf_type_maps[] = {
 	{ "Accelerometer", "usf_accel", usf_accel_channels,
 	  ARRAY_SIZE(usf_accel_channels), 3, usf_scan_masks_3axis, 1000000000ULL },
@@ -356,10 +405,25 @@ static const struct usf_type_map {
 	{ "Magnetometer", "usf_magn", usf_magn_channels,
 	  ARRAY_SIZE(usf_magn_channels), 3, usf_scan_masks_3axis, 10000000ULL },
 	{ "Ambient Light", "usf_als", usf_light_channels,
-	  ARRAY_SIZE(usf_light_channels), 1, usf_scan_masks_scalar, 1000000000ULL },
+	  ARRAY_SIZE(usf_light_channels), 1, usf_scan_masks_scalar, 1000000000ULL,
+	  true },
+	/*
+	 * Made by the firmware from the light sensors on both sides, for the
+	 * brightness of the panel
+	 */
+	{ "Auto Brightness", "usf_auto_als", usf_light_channels,
+	  ARRAY_SIZE(usf_light_channels), 1, usf_scan_masks_scalar, 1000000000ULL,
+	  true, true },
+	{ "Rear Light Sensor", "usf_rear_als", usf_light_channels,
+	  ARRAY_SIZE(usf_light_channels), 1, usf_scan_masks_scalar, 1000000000ULL,
+	  false, true, "light-rear" },
 	/* "Proximity" alone also matches gesture/voice/AAD sensors; be specific */
+	{ "TMD3719 Proximity", "usf_prox", usf_prox_channels,
+	  ARRAY_SIZE(usf_prox_channels), 1, usf_scan_masks_scalar, 1000000000ULL,
+	  true },
 	{ "TMD3733 Proximity", "usf_prox", usf_prox_channels,
-	  ARRAY_SIZE(usf_prox_channels), 1, usf_scan_masks_scalar, 1000000000ULL },
+	  ARRAY_SIZE(usf_prox_channels), 1, usf_scan_masks_scalar, 1000000000ULL,
+	  true },
 	{ "Barometer", "usf_baro", usf_pressure_channels,
 	  ARRAY_SIZE(usf_pressure_channels), 1, usf_scan_masks_scalar, 100000000ULL },
 	/* the same sensor, named after the part rather than the function */
@@ -760,6 +824,112 @@ static void usf_stop_sampling(struct usf_sensor *s)
 	usf_session_stop_sampling(usf->usf, s->handle, sid);
 }
 
+static bool usf_below_panel_running(struct usf_iio *usf)
+{
+	int i;
+
+	guard(mutex)(&usf->stream_lock);
+
+	for (i = 0; i < usf->nsensors; i++)
+		if (usf->sensors[i]->below_panel && usf->sensors[i]->sampling_id)
+			return true;
+
+	return false;
+}
+
+/*
+ * Not every firmware has to know this request, and one that hangs takes seconds
+ * to fail, so do not ask all the time if it does not work.
+ */
+static void usf_tell_display(struct usf_iio *usf, bool on, u32 level, u32 glow)
+{
+	unsigned int delay_ms = USF_DISPLAY_RETRY_MS;
+	int ret;
+
+	ret = usf_session_set_display(usf->usf, level, USF_DISPLAY_SYNC_HZ,
+				      on ? USF_DISPLAY_ON : USF_DISPLAY_OFF,
+				      glow, READ_ONCE(usf->luma));
+	if (!ret) {
+		usf->told_on = on;
+		usf->told_level = level;
+		usf->told_glow = glow;
+		if (usf->display_fails >= USF_DISPLAY_FAILS)
+			dev_info(usf->dev, "the panel state gets through again\n");
+		usf->display_fails = 0;
+		return;
+	}
+
+	usf->display_fails++;
+	if (usf->display_fails == USF_DISPLAY_FAILS)
+		dev_warn(usf->dev, "cannot tell the panel state: %d\n", ret);
+	if (usf->display_fails >= USF_DISPLAY_FAILS)
+		delay_ms <<= min(usf->display_fails - USF_DISPLAY_FAILS + 1, 6);
+
+	usf->display_retry = jiffies +
+		msecs_to_jiffies(min(delay_ms, USF_DISPLAY_SLOW_MS));
+}
+
+/*
+ * The firmware times the sensors below the panel by its sync signal. They give
+ * no samples while the panel is on, unless the firmware knows about it.
+ */
+static void usf_display_work(struct work_struct *work)
+{
+	struct usf_iio *usf = container_of(to_delayed_work(work),
+					   struct usf_iio, display_work);
+	u32 level = 0, glow = 0;
+	bool on, changed;
+
+	if (!usf->enumerated || !usf->follower.panel)
+		return;
+
+	changed = atomic_xchg(&usf->panel_changed, 0);
+	on = READ_ONCE(usf->panel_on);
+
+	if (on)
+		glow = READ_ONCE(usf->glow);
+	if (on && usf->follower.panel->backlight)
+		level = backlight_get_brightness(usf->follower.panel->backlight);
+
+	if ((on != usf->told_on || level != usf->told_level ||
+	     glow != usf->told_glow) &&
+	    (changed || !usf->display_fails ||
+	     time_after_eq(jiffies, usf->display_retry)))
+		usf_tell_display(usf, on, level, glow);
+
+	/* Nobody announces a new brightness, so look for it while it matters */
+	if (on && usf_below_panel_running(usf))
+		queue_delayed_work(system_freezable_wq, &usf->display_work,
+				   msecs_to_jiffies(usf->display_fails ?
+						    USF_DISPLAY_RETRY_MS :
+						    USF_DISPLAY_MS));
+}
+
+static int usf_panel_enabled(struct drm_panel_follower *follower)
+{
+	struct usf_iio *usf = container_of(follower, struct usf_iio, follower);
+
+	WRITE_ONCE(usf->panel_on, true);
+	atomic_set(&usf->panel_changed, 1);
+	mod_delayed_work(system_freezable_wq, &usf->display_work, 0);
+	return 0;
+}
+
+static int usf_panel_disabling(struct drm_panel_follower *follower)
+{
+	struct usf_iio *usf = container_of(follower, struct usf_iio, follower);
+
+	WRITE_ONCE(usf->panel_on, false);
+	atomic_set(&usf->panel_changed, 1);
+	mod_delayed_work(system_freezable_wq, &usf->display_work, 0);
+	return 0;
+}
+
+static const struct drm_panel_follower_funcs usf_panel_follower_funcs = {
+	.panel_enabled = usf_panel_enabled,
+	.panel_disabling = usf_panel_disabling,
+};
+
 /* Start or stop the AoC stream to match who wants it. */
 static int usf_update_stream(struct usf_sensor *s)
 {
@@ -767,8 +937,12 @@ static int usf_update_stream(struct usf_sensor *s)
 
 	lockdep_assert_held(&s->usf->stream_lock);
 
-	if (want && !s->sampling_id)
+	if (want && !s->sampling_id) {
+		if (s->below_panel)
+			mod_delayed_work(system_freezable_wq,
+					 &s->usf->display_work, 0);
 		return usf_start_sampling(s);
+	}
 	if (!want && s->sampling_id)
 		usf_stop_sampling(s);
 
@@ -853,11 +1027,13 @@ static int usf_register_sensor(struct usf_iio *usf, u32 handle,
 	s->handle = handle;
 	s->ndata = map->ndata;
 	s->is_distance = map->channels == usf_prox_channels;
+	s->below_panel = map->below_panel && usf->follower.panel;
 	init_waitqueue_head(&s->sample_wq);
 	s->samp_freq = rate > 0 ? rate : 50;
 	usf_set_scale(s, map, res_bits);
 
 	indio->name = map->iio_name;
+	indio->label = map->label;
 	indio->info = &usf_iio_info;
 	indio->modes = INDIO_DIRECT_MODE;
 	indio->channels = map->channels;
@@ -878,7 +1054,13 @@ static int usf_register_sensor(struct usf_iio *usf, u32 handle,
 	if (ret)
 		return ret;
 
+	/* The other sensors may run already */
+	mutex_lock(&usf->stream_lock);
+	spin_lock(&usf->sample_lock);
 	usf->sensors[usf->nsensors++] = s;
+	spin_unlock(&usf->sample_lock);
+	mutex_unlock(&usf->stream_lock);
+
 	dev_info(usf->dev,
 		 "registered %s for USF '%s' (handle 0x%x) scale=%llu.%09llu%s\n",
 		 map->iio_name, name, handle, s->scale_nano / USF_NANO,
@@ -886,9 +1068,21 @@ static int usf_register_sensor(struct usf_iio *usf, u32 handle,
 	return 0;
 }
 
+static bool usf_seen(struct usf_iio *usf, u32 handle)
+{
+	int i;
+
+	for (i = 0; i < usf->nseen; i++)
+		if (usf->seen[i] == handle)
+			return true;
+
+	return usf->nseen >= USF_LIST_MAX;
+}
+
 /*
  * Enumerate the AoC sensors and register an IIO device for each supported one
- * (optionally filtered by the sensor= module param).
+ * (optionally filtered by the sensor= module param). Skips those that an
+ * earlier call has seen.
  */
 static void usf_enumerate(struct usf_iio *usf)
 {
@@ -903,25 +1097,39 @@ static void usf_enumerate(struct usf_iio *usf)
 		dev_warn(usf->dev, "GetSensorList returned %d\n", count);
 		return;
 	}
-	dev_info(usf->dev, "enumerated %d USF sensors\n", count);
+	usf->info_failed = false;
+	if (!usf->nseen)
+		dev_info(usf->dev, "enumerated %d USF sensors\n", count);
 
 	for (i = 0; i < count; i++) {
-		if (usf_session_sensor_info(usf->usf, handles[i], name,
-					    sizeof(name), &res_bits))
+		if (usf_seen(usf, handles[i]))
 			continue;
+		if (usf_session_sensor_info(usf->usf, handles[i], name,
+					    sizeof(name), &res_bits)) {
+			usf->info_failed = true;
+			continue;
+		}
+		usf->seen[usf->nseen++] = handles[i];
 		dev_info(usf->dev, "  handle 0x%02x : %s\n", handles[i], name);
 
 		if (filtered && !usf_name_has(name, sensor))
 			continue;
+		/* The same sensor without the filter, twice as "usf_als" */
+		if (usf->follower.panel && usf_name_has(name, "Ambient Light Raw"))
+			continue;
 		for (m = 0; m < (int)ARRAY_SIZE(usf_type_maps); m++) {
 			if (usf_name_has(name, usf_type_maps[m].match)) {
+				usf->found |= BIT(m);
+				if (usf_type_maps[m].needs_panel &&
+				    !usf->follower.panel)
+					break;
 				usf_register_sensor(usf, handles[i], name,
 						    &usf_type_maps[m], res_bits);
 				break;
 			}
 		}
 	}
-	if (!usf->nsensors)
+	if (!usf->nsensors && !usf->late_tries)
 		dev_warn(usf->dev, "no registerable sensors%s%s\n",
 			 filtered ? " matching " : "", filtered ? sensor : "");
 }
@@ -952,14 +1160,32 @@ static bool usf_retry(struct usf_iio *usf, const char *why)
 	return true;
 }
 
+/* Until all are there that only boards with a panel in the DT get. */
+static void usf_look_again(struct usf_iio *usf)
+{
+	bool missing = usf->info_failed;
+	int m;
+
+	for (m = 0; m < (int)ARRAY_SIZE(usf_type_maps); m++)
+		if (usf_type_maps[m].needs_panel && !(usf->found & BIT(m)))
+			missing = true;
+
+	if (missing && usf->late_tries++ < USF_LATE_TRIES)
+		queue_delayed_work(system_freezable_wq, &usf->enum_work,
+				   msecs_to_jiffies(USF_LATE_MS));
+}
+
 static void usf_iio_enumerate_work(struct work_struct *work)
 {
 	struct usf_iio *usf = container_of(to_delayed_work(work),
 					   struct usf_iio, enum_work);
 	int ret;
 
-	if (usf->enumerated)
+	if (usf->enumerated) {
+		usf_enumerate(usf);
+		usf_look_again(usf);
 		return;
+	}
 
 	ret = usf_session_open(usf->usf);
 	if (ret) {
@@ -992,6 +1218,10 @@ static void usf_iio_enumerate_work(struct work_struct *work)
 	usf->enumerated = true;
 
 	usf_enumerate(usf);
+	if (usf->follower.panel) {
+		mod_delayed_work(system_freezable_wq, &usf->display_work, 0);
+		usf_look_again(usf);
+	}
 }
 
 static ssize_t enumerate_store(struct device *dev,
@@ -1013,11 +1243,58 @@ static ssize_t enumerate_store(struct device *dev,
 }
 static DEVICE_ATTR_WO(enumerate);
 
+/*
+ * How much light the panel sends into the light sensor below it, and how bright
+ * the picture above the sensor is, both in thousandths. It depends on what is
+ * shown, so someone who can see the picture has to work it out. Reads as 1 while
+ * a sensor needs it.
+ */
+static ssize_t panel_glow_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct usf_iio *usf = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", usf_below_panel_running(usf));
+}
+
+static ssize_t panel_glow_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct usf_iio *usf = dev_get_drvdata(dev);
+	u32 glow, luma;
+
+	if (sscanf(buf, "%u %u", &glow, &luma) != 2)
+		return -EINVAL;
+
+	WRITE_ONCE(usf->luma, luma);
+	WRITE_ONCE(usf->glow, glow);
+	mod_delayed_work(system_freezable_wq, &usf->display_work, 0);
+	return count;
+}
+static DEVICE_ATTR_RW(panel_glow);
+
 static struct attribute *usf_iio_attrs[] = {
 	&dev_attr_enumerate.attr,
+	&dev_attr_panel_glow.attr,
 	NULL,
 };
-ATTRIBUTE_GROUPS(usf_iio);
+
+static umode_t usf_iio_attr_visible(struct kobject *kobj,
+				    struct attribute *attr, int n)
+{
+	if (attr == &dev_attr_panel_glow.attr &&
+	    !drm_is_panel_follower(kobj_to_dev(kobj)))
+		return 0;
+
+	return attr->mode;
+}
+
+static const struct attribute_group usf_iio_group = {
+	.attrs = usf_iio_attrs,
+	.is_visible = usf_iio_attr_visible,
+};
+__ATTRIBUTE_GROUPS(usf_iio);
 
 /*
  * The AOC carries the USF services and the clock domain the samples are
@@ -1050,6 +1327,7 @@ static struct device *usf_iio_get_aoc(struct device *dev)
 static int usf_iio_probe(struct platform_device *pdev)
 {
 	struct usf_iio *usf;
+	int ret;
 
 	usf = devm_kzalloc(&pdev->dev, sizeof(*usf), GFP_KERNEL);
 	if (!usf)
@@ -1071,7 +1349,19 @@ static int usf_iio_probe(struct platform_device *pdev)
 	mutex_init(&usf->stream_lock);
 	spin_lock_init(&usf->sample_lock);
 	INIT_DELAYED_WORK(&usf->enum_work, usf_iio_enumerate_work);
+	INIT_DELAYED_WORK(&usf->display_work, usf_display_work);
 	platform_set_drvdata(pdev, usf);
+
+	/* Only boards with sensors below the panel name it */
+	if (drm_is_panel_follower(&pdev->dev)) {
+		usf->follower.funcs = &usf_panel_follower_funcs;
+		ret = drm_panel_add_follower(&pdev->dev, &usf->follower);
+		if (ret) {
+			put_device(usf->aoc_dev);
+			return dev_err_probe(&pdev->dev, ret,
+					     "cannot follow the panel\n");
+		}
+	}
 
 	if (autopoll)
 		schedule_delayed_work(&usf->enum_work, 0);
@@ -1084,6 +1374,10 @@ static void usf_iio_remove(struct platform_device *pdev)
 	struct usf_iio *usf = platform_get_drvdata(pdev);
 
 	cancel_delayed_work_sync(&usf->enum_work);
+	if (usf->follower.panel)
+		drm_panel_remove_follower(&usf->follower);
+	/* The IIO devices go away later and can still ask for it */
+	disable_delayed_work_sync(&usf->display_work);
 	usf_session_close(usf->usf);
 	put_device(usf->aoc_dev);
 }

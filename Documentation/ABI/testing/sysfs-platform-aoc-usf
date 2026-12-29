@@ -1,0 +1,15 @@
+What:		/sys/devices/platform/aoc-usf/panel_glow
+Date:		December 2026
+KernelVersion:	7.4
+Contact:	Arjun Talekar <arjun22talekar@gmail.com>
+Description:
+		(RW) Light of the panel in the light sensor below it. Only
+		there on boards that name the panel in the device tree.
+
+		Write two decimal numbers: how much light the panel sends into
+		the sensor, in thousandths of a lux, and the mean brightness of
+		the picture above the sensor, from 0 to 255, in thousandths.
+		Both depend on what is shown.
+
+		Reads as 1 while a sensor below the panel runs, so that the
+		numbers are needed, and as 0 otherwise.
