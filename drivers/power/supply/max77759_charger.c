@@ -98,6 +98,7 @@ struct max77759_charger {
 	bool temp_stop;
 	bool temp_missing;
 	bool needs_temp; /* the battery has temperature limits */
+	bool asleep; /* nobody checks the temperature */
 };
 
 static inline int unlock_prot_regs(struct max77759_charger *chg, bool unlock)
@@ -687,7 +688,7 @@ static bool battery_has_temp_limits(struct max77759_charger *chg)
  * with an empty battery. A battery without temperature limits is always
  * charged at the full rate.
  */
-static int update_temp_limits(struct max77759_charger *chg, bool unattended)
+static int update_temp_limits(struct max77759_charger *chg)
 {
 	const struct power_supply_battery_info *info;
 	struct power_supply *battery = NULL;
@@ -732,7 +733,8 @@ static int update_temp_limits(struct max77759_charger *chg, bool unattended)
 			else
 				dev_info(chg->dev, "Got the battery temperature\n");
 		}
-		if (unattended)
+		/* The battery can get warm or cold until somebody looks again */
+		if (chg->asleep)
 			cc_ua = min(cc_ua, CHG_CC_SLOW_UA);
 	}
 	stop = chg->needs_temp && (chg->temp_missing || chg->temp_stop);
@@ -767,7 +769,7 @@ static void temp_work_item(struct work_struct *work)
 		container_of(work, struct max77759_charger, temp_work.work);
 	int ret;
 
-	ret = update_temp_limits(chg, false);
+	ret = update_temp_limits(chg);
 	if (ret)
 		dev_err_ratelimited(chg->dev,
 				    "Failed to set the charge limits: %d\n", ret);
@@ -1035,19 +1037,31 @@ static int max77759_charger_probe(struct platform_device *pdev)
 	return max77759_init_irqhandler(chg);
 }
 
-/* Nothing checks the temperature during a system sleep, so charge slowly */
+static void set_asleep(struct max77759_charger *chg, bool asleep)
+{
+	guard(mutex)(&chg->temp_lock);
+	chg->asleep = asleep;
+}
+
+/*
+ * Nothing checks the temperature during a system sleep, so charge slowly. This
+ * also holds for a cable that is plugged in on the way.
+ */
 static int max77759_charger_suspend(struct device *dev)
 {
 	struct max77759_charger *chg = dev_get_drvdata(dev);
 	int ret;
 
+	set_asleep(chg, true);
 	cancel_delayed_work_sync(&chg->temp_work);
 
-	ret = update_temp_limits(chg, true);
+	ret = update_temp_limits(chg);
 	/* This stops the suspend and resume is not called, so keep checking */
-	if (ret)
+	if (ret) {
+		set_asleep(chg, false);
 		schedule_delayed_work(&chg->temp_work,
 				      msecs_to_jiffies(TEMP_WORK_MS));
+	}
 
 	return ret;
 }
@@ -1056,6 +1070,7 @@ static int max77759_charger_resume(struct device *dev)
 {
 	struct max77759_charger *chg = dev_get_drvdata(dev);
 
+	set_asleep(chg, false);
 	mod_delayed_work(system_wq, &chg->temp_work, 0);
 	return 0;
 }
