@@ -442,10 +442,25 @@ static int aoc_load_image(struct aoc_data *aoc, const struct firmware *fw)
 #define AOC_CB_SYSTEM_CLOCK_OFFSET 0x84
 /* struct aoc_ipc_service_header: name[32], then flags and two ring regions. */
 #define AOC_SERVICE_NAME_LEN	32
+#define AOC_SERVICE_HDR_LEN	92
 
 static u32 cb_rd(const void *cb, size_t off)
 {
 	return le32_to_cpu(*(const __le32 *)((const u8 *)cb + off));
+}
+
+/* The part of the carveout that offsets in the control block can reach. */
+static size_t aoc_ipc_size(struct aoc_data *aoc)
+{
+	return aoc->carveout_size - aoc->ipc_offset;
+}
+
+/* Is the service table plausible and inside the carveout? */
+static bool aoc_table_valid(struct aoc_data *aoc, u32 services, u32 size,
+			    u32 off)
+{
+	return services <= 256 && size >= AOC_SERVICE_HDR_LEN &&
+	       (u64)off + (u64)services * size <= aoc_ipc_size(aoc);
 }
 
 /* Dump the running AOC's IPC control block and its service table. */
@@ -466,8 +481,8 @@ static void aoc_dump_control_block(struct aoc_data *aoc, const void *cb)
 	dev_info(aoc->dev, "fw '%s' hw '%s' status %#x, %u services (size %u, off %#x)\n",
 		 fw, hw, status, services, sz, soff);
 
-	if (services > 256) {
-		dev_warn(aoc->dev, "implausible service count; skipping table\n");
+	if (!aoc_table_valid(aoc, services, sz, soff)) {
+		dev_warn(aoc->dev, "implausible service table; skipping it\n");
 		return;
 	}
 	for (i = 0; i < services; i++) {
@@ -710,6 +725,20 @@ static u32 svc_mbox(void *svc)
 }
 
 /*
+ * The start of a ring or queue of @len bytes, or NULL if it is not inside the
+ * carveout.  The AOC can write to its descriptors at any time, so check them on
+ * each use, and use the values that were checked.
+ */
+static void *svc_base(struct aoc_data *aoc, void *region, u64 len)
+{
+	u32 off = ipc_r32((u8 *)region + REG_OFFSET);
+
+	if (off + len > aoc_ipc_size(aoc))
+		return NULL;
+	return (u8 *)aoc->ipc + off;
+}
+
+/*
  * A handle to one service, handed to consumers (see <linux/soc/google/aoc.h>).
  * It caches the header pointer and doorbell channel, and carries the optional
  * per-service interrupt handler.  The table is built once the AOC is online.
@@ -772,15 +801,16 @@ static int aoc_queue_write(struct aoc_data *aoc, void *svc,
 	u32 rx = ipc_r32((u8 *)r + REG_RX);
 	u32 wp = ipc_r32((u8 *)r + REG_WP);
 	u8 *dst;
-	u32 off;
 
 	if (!slots || len + AOC_MSG_HDR_SIZE > size)
 		return -EMSGSIZE;
 	if ((tx - rx) >= slots)			/* queue full */
 		return -EAGAIN;
 
-	off = ipc_r32((u8 *)r + REG_OFFSET) + size * (tx % slots);
-	dst = (u8 *)aoc->ipc + off;
+	dst = svc_base(aoc, r, (u64)size * slots);
+	if (!dst)
+		return -EIO;
+	dst += size * (tx % slots);
 	ipc_w16(dst, len);			/* message header: length + reserved */
 	ipc_w16(dst + 2, 0);
 	ipc_w16(dst + 4, 0);
@@ -802,14 +832,15 @@ static int aoc_queue_read(struct aoc_data *aoc, void *svc, void *buf, size_t max
 	u32 rx = ipc_r32((u8 *)r + REG_RX);
 	u32 rp = ipc_r32((u8 *)r + REG_RP);
 	const u8 *src;
-	u32 off;
 	u16 len;
 
 	if (!slots || tx == rx)
 		return -ENODATA;
 
-	off = ipc_r32((u8 *)r + REG_OFFSET) + size * (rx % slots);
-	src = (const u8 *)aoc->ipc + off;
+	src = svc_base(aoc, r, (u64)size * slots);
+	if (!src || size < AOC_MSG_HDR_SIZE)
+		return -EIO;
+	src += size * (rx % slots);
 	len = ipc_r16(src);
 	if (len > max || len + AOC_MSG_HDR_SIZE > size)
 		return -EMSGSIZE;
@@ -830,11 +861,13 @@ static int aoc_ring_read(struct aoc_data *aoc, void *svc, void *buf, size_t max)
 	u32 rx = ipc_r32((u8 *)r + REG_RX);
 	u32 wp = ipc_r32((u8 *)r + REG_WP);
 	u32 rp = ipc_r32((u8 *)r + REG_RP);
-	const u8 *ring = (const u8 *)aoc->ipc + ipc_r32((u8 *)r + REG_OFFSET);
+	const u8 *ring = svc_base(aoc, r, size);
 	u32 avail, to_read;
 
 	if (!size)
 		return -ENODATA;
+	if (!ring || wp > size || rp > size)
+		return -EIO;
 
 	/* If the writer lapped us, drop the stale bytes and keep the last ring. */
 	if ((tx - rx) > size) {
@@ -873,21 +906,26 @@ static int aoc_ring_read(struct aoc_data *aoc, void *svc, void *buf, size_t max)
 }
 
 /* Copy to the write offset of a ring (AP -> AOC), and advance it. */
-static void aoc_ring_put(struct aoc_data *aoc, void *svc, const u8 *src,
-			 u32 len)
+static int aoc_ring_put(struct aoc_data *aoc, void *svc, const u8 *src,
+			u32 len)
 {
 	u8 *r = svc_region(svc, AOC_DOWN);
-	u8 *ring = (u8 *)aoc->ipc + ipc_r32(r + REG_OFFSET);
 	u32 size = ipc_r32(r + REG_SIZE);
 	u32 tx = ipc_r32(r + REG_TX);
 	u32 wp = ipc_r32(r + REG_WP);
-	u32 part = min(len, size - wp);
+	u8 *ring = svc_base(aoc, r, size);
+	u32 part;
 
+	if (!ring || !size || len > size || wp > size)
+		return -EIO;
+
+	part = min(len, size - wp);
 	memcpy(ring + wp, src, part);
 	memcpy(ring, src + part, len - part);
 	wmb();					/* data before the advanced index */
 	ipc_w32(r + REG_TX, tx + len);
 	ipc_w32(r + REG_WP, (wp + len) % size);
+	return 0;
 }
 
 /* Fill a ring (AP -> AOC).  Returns the count written or a negative errno. */
@@ -899,20 +937,22 @@ static int aoc_ring_write(struct aoc_data *aoc, void *svc,
 	u32 tx = ipc_r32((u8 *)r + REG_TX);
 	u32 rx = ipc_r32((u8 *)r + REG_RX);
 	u32 to_write;
+	int ret;
 
 	if (!size)
 		return -ENODATA;
 	/*
 	 * Only what the AOC has already read may be written over.  tx and rx
 	 * are free-running byte counters, so their difference is what is still
-	 * in flight, and it stays right across their wraparound.
+	 * in flight, and it stays right across their wraparound.  It is more
+	 * than the ring if the AOC has skipped ahead: nothing is in flight then.
 	 */
-	to_write = min((u32)len, size - (tx - rx));
+	to_write = min3((u32)len, size, size - (tx - rx));
 	if (!to_write)
 		return 0;			/* full: the reader is behind */
 
-	aoc_ring_put(aoc, svc, buf, to_write);
-	return to_write;
+	ret = aoc_ring_put(aoc, svc, buf, to_write);
+	return ret ?: to_write;
 }
 
 /*
@@ -1011,10 +1051,14 @@ EXPORT_SYMBOL_GPL(aoc_service_write);
 
 int aoc_service_replace(struct aoc_service *svc, const void *buf, size_t len)
 {
+	int ret;
+
 	if (!len || len != aoc_service_ring_size(svc, true))
 		return -EINVAL;
 
-	aoc_ring_put(svc->aoc, svc->hdr, buf, len);
+	ret = aoc_ring_put(svc->aoc, svc->hdr, buf, len);
+	if (ret)
+		return ret;
 	if (svc_flags(svc->hdr) & SVC_RING_PUSH)
 		aoc_signal(svc->aoc, svc->mbox);
 
@@ -1128,7 +1172,9 @@ static int aoc_ipc_init(struct aoc_data *aoc, struct platform_device *pdev)
 	aoc->services_offset = cb_rd(cb, AOC_CB_SERVICES_OFFSET);
 	atomic_set(&aoc->mbox_irqs, 0);
 
-	if (!aoc->n_services || aoc->n_services > 256)
+	if (!aoc->n_services ||
+	    !aoc_table_valid(aoc, aoc->n_services, aoc->service_size,
+			     aoc->services_offset))
 		return -EINVAL;
 
 	/* One handle per service; the interrupt path indexes this table. */
@@ -1297,7 +1343,7 @@ static int aoc_services_show(struct seq_file *s, void *unused)
 	seq_printf(s, "# %u services live (%u at probe), size %u, off %#x\n",
 		   live, aoc->n_services, size, soff);
 
-	if (!size || live > 256) {
+	if (!aoc_table_valid(aoc, live, size, soff)) {
 		seq_puts(s, "# implausible table; not walking it\n");
 		return 0;
 	}
