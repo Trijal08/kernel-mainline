@@ -938,13 +938,23 @@ static int usf_update_stream(struct usf_sensor *s)
 	lockdep_assert_held(&s->usf->stream_lock);
 
 	if (want && !s->sampling_id) {
+		int ret;
+
 		if (s->below_panel)
 			mod_delayed_work(system_freezable_wq,
 					 &s->usf->display_work, 0);
-		return usf_start_sampling(s);
-	}
-	if (!want && s->sampling_id)
+		ret = usf_start_sampling(s);
+		if (ret)
+			return ret;
+	} else if (!want && s->sampling_id) {
 		usf_stop_sampling(s);
+	} else {
+		return 0;
+	}
+
+	/* Whoever works out the light of the panel waits for this with poll() */
+	if (s->below_panel)
+		sysfs_notify(&s->usf->dev->kobj, NULL, "panel_glow");
 
 	return 0;
 }
