@@ -839,6 +839,12 @@ err:
 	charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
 	scoped_guard(mutex, &chg->retry_lock) {
 		if (chg->psy_work_retry_cnt >= MAX_NUM_RETRIES) {
+			/* The supply is gone for good with -ENODEV */
+			if (chg->needs_temp && ret != -ENODEV) {
+				schedule_delayed_work(&chg->psy_work,
+						      msecs_to_jiffies(TEMP_WORK_MS));
+				return;
+			}
 			dev_err(chg->dev, "chg psy work failed, giving up\n");
 			return;
 		}
@@ -873,11 +879,30 @@ static void put_tcpm_psy(void *data)
 		put_device(&chg->tcpm_psy->dev);
 }
 
+static bool is_tcpm_psy(struct power_supply *psy)
+{
+	static const char *psy_name = "tcpm-source";
+
+	return strnstr(psy->desc->name, psy_name, strlen(psy_name));
+}
+
+/* For a cable that was in before this driver, there may be no event any more */
+static int find_tcpm_psy(struct power_supply *psy, void *data)
+{
+	struct max77759_charger *chg = data;
+
+	if (!is_tcpm_psy(psy))
+		return 0;
+
+	use_tcpm_psy(chg, psy);
+	schedule_delayed_work(&chg->psy_work, 0);
+	return 1;
+}
+
 static int psy_changed(struct notifier_block *nb, unsigned long evt, void *data)
 {
 	struct max77759_charger *chg = container_of(nb, struct max77759_charger,
 						    nb);
-	static const char *psy_name = "tcpm-source";
 	struct power_supply *psy = data;
 
 	if (evt != PSY_EVENT_PROP_CHANGED)
@@ -892,11 +917,12 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *data)
 			schedule_delayed_work(&chg->temp_work, 0);
 	}
 
-	if (!strnstr(psy->desc->name, psy_name, strlen(psy_name)))
+	if (!is_tcpm_psy(psy))
 		return NOTIFY_OK;
 
 	use_tcpm_psy(chg, psy);
-	schedule_delayed_work(&chg->psy_work, 0);
+	/* It may wait for the next slow try */
+	mod_delayed_work(system_wq, &chg->psy_work, 0);
 
 	return NOTIFY_OK;
 }
@@ -1002,6 +1028,9 @@ static int max77759_charger_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret,
 				     "Failed to add devm action to unregister psy notifier\n");
+
+	if (chg->needs_temp)
+		power_supply_for_each_psy(chg, find_tcpm_psy);
 
 	return max77759_init_irqhandler(chg);
 }
