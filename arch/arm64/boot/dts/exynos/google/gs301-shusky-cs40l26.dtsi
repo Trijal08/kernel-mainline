@@ -22,5 +22,7 @@
 
 		interrupts-extended = <&gpa6 3 IRQ_TYPE_LEVEL_LOW>;
 		reset-gpios = <&gph2 3 GPIO_ACTIVE_LOW>;
+
+		cirrus,bst-ipk-microamp = <2500000>;
 	};
 };
