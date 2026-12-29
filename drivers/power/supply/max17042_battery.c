@@ -1463,7 +1463,7 @@ static const struct regmap_config max77759_fg_regmap_cfg = {
 	.max_register = 0xff,
 	.wr_table = &max77759_fg_write_table,
 	.rd_table = &max77759_fg_rd_table,
-	.val_format_endian = REGMAP_ENDIAN_BIG,
+	.val_format_endian = REGMAP_ENDIAN_LITTLE,
 	.cache_type = REGCACHE_NONE,
 };
 
