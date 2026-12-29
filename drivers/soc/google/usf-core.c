@@ -258,6 +258,9 @@ struct usf_session *usf_session_alloc(struct device *dev,
 	struct usf_session *s;
 	int ret;
 
+	if (!device_link_add(dev, aoc_dev, DL_FLAG_AUTOREMOVE_CONSUMER))
+		return ERR_PTR(-EINVAL);
+
 	s = devm_kzalloc(dev, sizeof(*s), GFP_KERNEL);
 	if (!s)
 		return ERR_PTR(-ENOMEM);
