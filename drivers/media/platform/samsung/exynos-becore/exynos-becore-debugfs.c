@@ -1329,13 +1329,14 @@ static void becore_debugfs_remove(void *data)
 	debugfs_remove_recursive(becore->debugfs);
 }
 
-int becore_debugfs_init(struct becore_device *becore)
+/* The camera works without this, so it does not fail */
+void becore_debugfs_init(struct becore_device *becore)
 {
 	struct dentry *dir;
 
 	dir = debugfs_create_dir(dev_name(becore->dev), NULL);
 	if (IS_ERR(dir))
-		return PTR_ERR(dir);
+		return;
 	becore->debugfs = dir;
 	debugfs_create_file("program", 0600, dir, becore, &becore_recipe_fops);
 	debugfs_create_file("gtnr_program", 0600, dir, becore,
@@ -1392,6 +1393,5 @@ int becore_debugfs_init(struct becore_device *becore)
 	debugfs_create_file("cancel", 0200, dir, becore, &becore_cancel_fops);
 	debugfs_create_file("status", 0400, dir, becore, &becore_status_fops);
 
-	return devm_add_action_or_reset(becore->dev, becore_debugfs_remove,
-					becore);
+	devm_add_action_or_reset(becore->dev, becore_debugfs_remove, becore);
 }

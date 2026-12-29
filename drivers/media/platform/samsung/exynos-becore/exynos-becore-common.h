@@ -1055,7 +1055,7 @@ struct becore_stream_crc {
 #define BECORE_STREAM_CRC_RESULT_SHIFT	8
 
 /* exynos-becore-debugfs.c */
-int becore_debugfs_init(struct becore_device *becore);
+void becore_debugfs_init(struct becore_device *becore);
 
 /* exynos-becore-video.c */
 int becore_bayer_phase(u32 code);
