@@ -388,9 +388,24 @@ static const struct of_device_id gxp_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, gxp_of_match);
 
+/* The GSA has forgotten the images, so the next start has to load them */
+static int gxp_restore(struct device *dev)
+{
+	struct gxp_dev *gxp = dev_get_drvdata(dev);
+
+	gxp->fw_loaded = false;
+
+	return pm_runtime_force_resume(dev);
+}
+
 static const struct dev_pm_ops gxp_pm_ops = {
 	RUNTIME_PM_OPS(gxp_runtime_suspend, gxp_runtime_resume, NULL)
-	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+	.suspend = pm_sleep_ptr(pm_runtime_force_suspend),
+	.resume = pm_sleep_ptr(pm_runtime_force_resume),
+	.freeze = pm_sleep_ptr(pm_runtime_force_suspend),
+	.thaw = pm_sleep_ptr(pm_runtime_force_resume),
+	.poweroff = pm_sleep_ptr(pm_runtime_force_suspend),
+	.restore = pm_sleep_ptr(gxp_restore),
 };
 
 static struct platform_driver gxp_driver = {

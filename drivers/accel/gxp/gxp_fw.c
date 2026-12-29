@@ -164,6 +164,12 @@ static int fw_load(struct gxp_dev *gxp)
 
 	memcpy(gxp->fw_version, slots[0].img.versions, sizeof(gxp->fw_version));
 	gxp->fw_loaded = true;
+	/* New images know none of the clients that are still open */
+	scoped_guard(mutex, &gxp->clients_lock) {
+		for (i = 1; i <= GXP_MAX_CLIENTS; i++)
+			if (gxp->clients[i])
+				gxp->clients[i]->first_open = true;
+	}
 	dev_info(gxp->dev, "MCU firmware %u.%u (interfaces %u and %u) loaded\n",
 		 gxp->fw_version[0], gxp->fw_version[1], gxp->fw_version[2],
 		 gxp->fw_version[3]);
