@@ -22,6 +22,7 @@ struct tipc_msg_buf {
 	size_t rpos;
 	size_t shm_cnt;
 	struct list_head node;
+	struct list_head shared_node;
 };
 
 enum tipc_chan_event {
@@ -48,6 +49,8 @@ int tipc_chan_queue_msg(struct tipc_chan *chan, struct tipc_msg_buf *mb);
 int tipc_chan_shutdown(struct tipc_chan *chan);
 
 void tipc_chan_destroy(struct tipc_chan *chan);
+
+struct device *tipc_chan_device(struct tipc_chan *chan);
 
 struct tipc_msg_buf *tipc_chan_get_rxbuf(struct tipc_chan *chan);
 

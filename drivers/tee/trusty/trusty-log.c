@@ -109,6 +109,49 @@ static int trusty_log_call_notify(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
+static int trusty_log_start(struct trusty_log_state *s)
+{
+	int ret;
+
+	ret = trusty_share_memory_compat(s->trusty_dev, &s->mem_id, &s->sg, 1,
+					 PAGE_KERNEL);
+	if (ret) {
+		dev_err(s->dev, "failed to share log buffer: %d\n", ret);
+		return ret;
+	}
+
+	ret = trusty_std_call32(s->trusty_dev, SMC_SC_SHARED_LOG_ADD,
+				(u32)s->mem_id, (u32)(s->mem_id >> 32),
+				TRUSTY_LOG_SIZE);
+	if (ret < 0) {
+		dev_err(s->dev, "SMC_SC_SHARED_LOG_ADD failed: %d\n", ret);
+		goto err_reclaim;
+	}
+
+	ret = trusty_call_notifier_register(s->trusty_dev, &s->call_notifier);
+	if (ret < 0)
+		goto err_log_rm;
+
+	return 0;
+
+err_log_rm:
+	trusty_std_call32(s->trusty_dev, SMC_SC_SHARED_LOG_RM, (u32)s->mem_id,
+			  (u32)(s->mem_id >> 32), 0);
+err_reclaim:
+	trusty_reclaim_memory(s->trusty_dev, s->mem_id, &s->sg, 1);
+
+	return ret;
+}
+
+static int trusty_log_stop(struct trusty_log_state *s)
+{
+	trusty_call_notifier_unregister(s->trusty_dev, &s->call_notifier);
+	trusty_std_call32(s->trusty_dev, SMC_SC_SHARED_LOG_RM, (u32)s->mem_id,
+			  (u32)(s->mem_id >> 32), 0);
+
+	return trusty_reclaim_memory(s->trusty_dev, s->mem_id, &s->sg, 1);
+}
+
 static int trusty_log_probe(struct platform_device *pdev)
 {
 	struct trusty_log_state *s;
@@ -136,35 +179,15 @@ static int trusty_log_probe(struct platform_device *pdev)
 	}
 	sg_init_one(&s->sg, s->log, TRUSTY_LOG_SIZE);
 
-	ret = trusty_share_memory_compat(s->trusty_dev, &s->mem_id, &s->sg, 1,
-					 PAGE_KERNEL);
-	if (ret) {
-		dev_err(s->dev, "failed to share log buffer: %d\n", ret);
-		goto err_free_log;
-	}
-
-	ret = trusty_std_call32(s->trusty_dev, SMC_SC_SHARED_LOG_ADD,
-				(u32)s->mem_id, (u32)(s->mem_id >> 32),
-				TRUSTY_LOG_SIZE);
-	if (ret < 0) {
-		dev_err(s->dev, "SMC_SC_SHARED_LOG_ADD failed: %d\n", ret);
-		goto err_reclaim;
-	}
-
 	s->call_notifier.notifier_call = trusty_log_call_notify;
-	ret = trusty_call_notifier_register(s->trusty_dev, &s->call_notifier);
-	if (ret < 0)
-		goto err_log_rm;
+	ret = trusty_log_start(s);
+	if (ret)
+		goto err_free_log;
 
 	platform_set_drvdata(pdev, s);
 	dev_info(s->dev, "trusty-log online\n");
 	return 0;
 
-err_log_rm:
-	trusty_std_call32(s->trusty_dev, SMC_SC_SHARED_LOG_RM, (u32)s->mem_id,
-			  (u32)(s->mem_id >> 32), 0);
-err_reclaim:
-	trusty_reclaim_memory(s->trusty_dev, s->mem_id, &s->sg, 1);
 err_free_log:
 	free_pages_exact(s->log, TRUSTY_LOG_SIZE);
 err_free_state:
@@ -176,13 +199,32 @@ static void trusty_log_remove(struct platform_device *pdev)
 {
 	struct trusty_log_state *s = platform_get_drvdata(pdev);
 
-	trusty_call_notifier_unregister(s->trusty_dev, &s->call_notifier);
-	trusty_std_call32(s->trusty_dev, SMC_SC_SHARED_LOG_RM, (u32)s->mem_id,
-			  (u32)(s->mem_id >> 32), 0);
-	trusty_reclaim_memory(s->trusty_dev, s->mem_id, &s->sg, 1);
+	trusty_log_stop(s);
 	free_pages_exact(s->log, TRUSTY_LOG_SIZE);
 	kfree(s);
 }
+
+static int trusty_log_freeze(struct device *dev)
+{
+	return trusty_log_stop(dev_get_drvdata(dev));
+}
+
+static int trusty_log_restore(struct device *dev)
+{
+	struct trusty_log_state *s = dev_get_drvdata(dev);
+
+	memset(s->log, 0, TRUSTY_LOG_SIZE);
+	s->get = 0;
+
+	return trusty_log_start(s);
+}
+
+static const struct dev_pm_ops trusty_log_pm_ops = {
+	.freeze = pm_sleep_ptr(trusty_log_freeze),
+	.thaw = pm_sleep_ptr(trusty_log_restore),
+	.poweroff = pm_sleep_ptr(trusty_log_freeze),
+	.restore = pm_sleep_ptr(trusty_log_restore),
+};
 
 static const struct of_device_id trusty_log_of_match[] = {
 	{ .compatible = "android,trusty-log-v1", },
@@ -195,6 +237,7 @@ static struct platform_driver trusty_log_driver = {
 	.remove = trusty_log_remove,
 	.driver = {
 		.name = "trusty-log",
+		.pm = pm_ptr(&trusty_log_pm_ops),
 		.of_match_table = trusty_log_of_match,
 	},
 };

@@ -143,6 +143,8 @@ struct tipc_virtio_dev {
 	struct idr addr_idr;
 	enum tipc_device_state state;
 	struct tipc_cdev_node cdev_node;
+	struct mutex shared_bufs_lock; /* protects shared_bufs */
+	struct list_head shared_bufs;
 	/* protects shared_handles, dev lock never acquired while held */
 	struct mutex shared_handles_lock;
 	struct rb_root shared_handles;
@@ -263,6 +265,10 @@ static struct tipc_msg_buf *vds_alloc_msg_buf(struct tipc_virtio_dev *vds,
 	mb->buf_sz = sz;
 	mb->shm_cnt = 0;
 
+	mutex_lock(&vds->shared_bufs_lock);
+	list_add_tail(&mb->shared_node, &vds->shared_bufs);
+	mutex_unlock(&vds->shared_bufs_lock);
+
 	return mb;
 
 err_share:
@@ -272,13 +278,32 @@ err_alloc:
 	return NULL;
 }
 
+static int vds_unshare_msg_buf(struct tipc_virtio_dev *vds,
+			       struct tipc_msg_buf *mb)
+{
+	int ret;
+
+	guard(mutex)(&vds->shared_bufs_lock);
+
+	if (list_empty(&mb->shared_node))
+		return 0;
+
+	ret = trusty_reclaim_memory(vds->vdev->dev.parent->parent, mb->buf_id,
+				    &mb->sg, 1);
+	if (ret)
+		return ret;
+
+	list_del_init(&mb->shared_node);
+
+	return 0;
+}
+
 static void vds_free_msg_buf(struct tipc_virtio_dev *vds,
 			     struct tipc_msg_buf *mb)
 {
 	int ret;
 
-	ret = trusty_reclaim_memory(vds->vdev->dev.parent->parent, mb->buf_id,
-				    &mb->sg, 1);
+	ret = vds_unshare_msg_buf(vds, mb);
 	if (WARN_ON(ret)) {
 		dev_err(&vds->vdev->dev,
 			"trusty_revoke_memory failed: %d txbuf %lld\n",
@@ -288,9 +313,10 @@ static void vds_free_msg_buf(struct tipc_virtio_dev *vds,
 		 * It is not safe to free this memory if trusty_revoke_memory
 		 * fails. Leak it in that case.
 		 */
-	} else {
-		_free_shareable_mem(mb->buf_sz, mb->buf_va);
+		return;
 	}
+
+	_free_shareable_mem(mb->buf_sz, mb->buf_va);
 	kfree(mb);
 }
 
@@ -347,6 +373,12 @@ static void _free_chan(struct kref *kref)
 static bool _put_txbuf_locked(struct tipc_virtio_dev *vds,
 			      struct tipc_msg_buf *mb)
 {
+	/* Held across hibernation, so Trusty does not know it anymore */
+	if (list_empty(&mb->shared_node)) {
+		vds_free_msg_buf(vds, mb);
+		return false;
+	}
+
 	list_add_tail(&mb->node, &vds->free_buf_list);
 	return vds->free_msg_buf_cnt++ == 0;
 }
@@ -944,11 +976,22 @@ struct tipc_chan *tipc_create_channel(struct device *dev,
 	kref_get(&vds->refcount);
 	mutex_unlock(&tipc_devices_lock);
 
+	/* After hibernation it takes Trusty a moment to come back */
+	wait_event_timeout(vds->sendq,
+			   READ_ONCE(vds->state) != VDS_OFFLINE,
+			   msecs_to_jiffies(TXBUF_TIMEOUT));
+
 	chan = vds_create_channel(vds, ops, ops_arg);
 	kref_put(&vds->refcount, _free_vds);
 	return chan;
 }
 EXPORT_SYMBOL(tipc_create_channel);
+
+struct device *tipc_chan_device(struct tipc_chan *chan)
+{
+	return &chan->vds->vdev->dev;
+}
+EXPORT_SYMBOL_GPL(tipc_chan_device);
 
 struct tipc_msg_buf *tipc_chan_get_rxbuf(struct tipc_chan *chan)
 {
@@ -2036,13 +2079,14 @@ static void _go_online(struct tipc_virtio_dev *vds)
 	if (vds->state == VDS_OFFLINE)
 		vds->state = VDS_ONLINE;
 	mutex_unlock(&vds->lock);
+	wake_up_all(&vds->sendq);
 
 	create_cdev_node(vds, &vds->cdev_node);
 
 	dev_info(&vds->vdev->dev, "is online\n");
 }
 
-static void _go_offline(struct tipc_virtio_dev *vds)
+static bool _shutdown_channels(struct tipc_virtio_dev *vds)
 {
 	struct tipc_chan *chan;
 
@@ -2050,7 +2094,7 @@ static void _go_offline(struct tipc_virtio_dev *vds)
 	mutex_lock(&vds->lock);
 	if (vds->state != VDS_ONLINE) {
 		mutex_unlock(&vds->lock);
-		return;
+		return false;
 	}
 	vds->state = VDS_OFFLINE;
 	mutex_unlock(&vds->lock);
@@ -2065,8 +2109,17 @@ static void _go_offline(struct tipc_virtio_dev *vds)
 		chan->remote = 0;
 		chan_trigger_event(chan, TIPC_CHANNEL_SHUTDOWN);
 		mutex_unlock(&chan->lock);
+		vds_del_channel(vds, chan);
 		kref_put(&chan->refcount, _free_chan);
 	}
+
+	return true;
+}
+
+static void _go_offline(struct tipc_virtio_dev *vds)
+{
+	if (!_shutdown_channels(vds))
+		return;
 
 	/* shutdown device node */
 	destroy_cdev_node(vds, &vds->cdev_node);
@@ -2384,11 +2437,10 @@ static void _txvq_cb(struct virtqueue *txvq)
 	}
 }
 
-static int tipc_virtio_probe(struct virtio_device *vdev)
+static int vds_init_vqs(struct tipc_virtio_dev *vds)
 {
 	int err, i;
-	struct tipc_virtio_dev *vds;
-	struct tipc_dev_config config;
+	struct virtio_device *vdev = vds->vdev;
 	struct virtqueue *vqs[2];
 	/*
 	 * NOTE(mainline): find_vqs() now takes a single struct virtqueue_info[]
@@ -2399,44 +2451,13 @@ static int tipc_virtio_probe(struct virtio_device *vdev)
 		{ "tx", _txvq_cb },
 	};
 
-	vds = kzalloc(sizeof(*vds), GFP_KERNEL);
-	if (!vds)
-		return -ENOMEM;
-
-	vds->vdev = vdev;
-
-	mutex_init(&vds->lock);
-	mutex_init(&vds->shared_handles_lock);
-	kref_init(&vds->refcount);
-	init_waitqueue_head(&vds->sendq);
-	INIT_LIST_HEAD(&vds->free_buf_list);
-	idr_init(&vds->addr_idr);
-	vds->shared_handles = RB_ROOT;
-	dma_coerce_mask_and_coherent(&vds->vdev->dev,
-				     *vds->vdev->dev.parent->parent->dma_mask);
-
-	/* set default max message size and alignment */
-	memset(&config, 0, sizeof(config));
-	config.msg_buf_max_size  = DEFAULT_MSG_BUF_SIZE;
-	config.msg_buf_alignment = DEFAULT_MSG_BUF_ALIGN;
-
-	/* get configuration if present */
-	vdev->config->get(vdev, 0, &config, sizeof(config));
-
-	/* copy dev name (zero-padded, always NUL-terminated) */
-	strscpy_pad(vds->cdev_name, config.dev_name, sizeof(vds->cdev_name));
-
 	/* find tx virtqueues (rx and tx and in this order) */
 	err = vdev->config->find_vqs(vdev, 2, vqs, vqs_info, NULL);
 	if (err)
-		goto err_find_vqs;
+		return err;
 
 	vds->rxvq = vqs[0];
 	vds->txvq = vqs[1];
-
-	/* save max buffer size and count */
-	vds->msg_buf_max_sz = config.msg_buf_max_size;
-	vds->msg_buf_max_cnt = virtqueue_get_vring_size(vds->txvq);
 
 	/* set up the receive buffers */
 	for (i = 0; i < virtqueue_get_vring_size(vds->rxvq); i++) {
@@ -2458,15 +2479,75 @@ static int tipc_virtio_probe(struct virtio_device *vdev)
 		WARN_ON(err); /* sanity check; this can't really happen */
 	}
 
+	return 0;
+
+err_free_rx_buffers:
+	_cleanup_vq(vds, vds->rxvq);
+	vdev->config->del_vqs(vdev);
+	return err;
+}
+
+static void vds_free_vqs(struct tipc_virtio_dev *vds)
+{
+	_cleanup_vq(vds, vds->rxvq);
+	_cleanup_vq(vds, vds->txvq);
+	vds_free_msg_buf_list(vds, &vds->free_buf_list);
+
+	vds->vdev->config->del_vqs(vds->vdev);
+}
+
+static int tipc_virtio_probe(struct virtio_device *vdev)
+{
+	int err;
+	struct tipc_virtio_dev *vds;
+	struct tipc_dev_config config;
+
+	vds = kzalloc(sizeof(*vds), GFP_KERNEL);
+	if (!vds)
+		return -ENOMEM;
+
+	vds->vdev = vdev;
+
+	mutex_init(&vds->lock);
+	mutex_init(&vds->shared_handles_lock);
+	mutex_init(&vds->shared_bufs_lock);
+	INIT_LIST_HEAD(&vds->shared_bufs);
+	kref_init(&vds->refcount);
+	init_waitqueue_head(&vds->sendq);
+	INIT_LIST_HEAD(&vds->free_buf_list);
+	idr_init(&vds->addr_idr);
+	vds->shared_handles = RB_ROOT;
+	dma_coerce_mask_and_coherent(&vds->vdev->dev,
+				     *vds->vdev->dev.parent->parent->dma_mask);
+
+	/* set default max message size and alignment */
+	memset(&config, 0, sizeof(config));
+	config.msg_buf_max_size  = DEFAULT_MSG_BUF_SIZE;
+	config.msg_buf_alignment = DEFAULT_MSG_BUF_ALIGN;
+
+	/* get configuration if present */
+	vdev->config->get(vdev, 0, &config, sizeof(config));
+
+	/* copy dev name (zero-padded, always NUL-terminated) */
+	strscpy_pad(vds->cdev_name, config.dev_name, sizeof(vds->cdev_name));
+
+	/* save max buffer size, which the receive buffers need */
+	vds->msg_buf_max_sz = config.msg_buf_max_size;
+
+	err = vds_init_vqs(vds);
+	if (err)
+		goto err_init_vqs;
+
+	/* save max buffer count */
+	vds->msg_buf_max_cnt = virtqueue_get_vring_size(vds->txvq);
+
 	vdev->priv = vds;
 	vds->state = VDS_OFFLINE;
 
 	dev_dbg(&vdev->dev, "%s: done\n", __func__);
 	return 0;
 
-err_free_rx_buffers:
-	_cleanup_vq(vds, vds->rxvq);
-err_find_vqs:
+err_init_vqs:
 	kref_put(&vds->refcount, _free_vds);
 	return err;
 }
@@ -2479,20 +2560,63 @@ static void tipc_virtio_remove(struct virtio_device *vdev)
 
 	mutex_lock(&vds->lock);
 	vds->state = VDS_DEAD;
-	vds->vdev = NULL;
 	mutex_unlock(&vds->lock);
 
 	vdev->config->reset(vdev);
 
 	idr_destroy(&vds->addr_idr);
 
-	_cleanup_vq(vds, vds->rxvq);
-	_cleanup_vq(vds, vds->txvq);
-	vds_free_msg_buf_list(vds, &vds->free_buf_list);
-
-	vdev->config->del_vqs(vds->vdev);
+	vds_free_vqs(vds);
+	vds->vdev = NULL;
 
 	kref_put(&vds->refcount, _free_vds);
+}
+
+static int vds_unshare_handles(struct tipc_virtio_dev *vds)
+{
+	struct tipc_shared_handle *handle;
+	struct rb_node *node;
+	int ret;
+
+	while ((node = rb_first(&vds->shared_handles))) {
+		handle = rb_entry(node, struct tipc_shared_handle, node);
+		tipc_shared_handle_take(vds, handle->tipc.obj_id);
+
+		ret = tipc_shared_handle_drop(handle);
+		if (ret) {
+			tipc_shared_handle_register(handle);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
+static int tipc_virtio_freeze(struct virtio_device *vdev)
+{
+	struct tipc_virtio_dev *vds = vdev->priv;
+	struct tipc_msg_buf *mb, *next;
+	int ret;
+
+	_shutdown_channels(vds);
+	vdev->config->reset(vdev);
+	vds_free_vqs(vds);
+	vds->free_msg_buf_cnt = 0;
+	vds->msg_buf_cnt = 0;
+
+	/* What is left are messages that nobody has read yet */
+	list_for_each_entry_safe(mb, next, &vds->shared_bufs, shared_node) {
+		ret = vds_unshare_msg_buf(vds, mb);
+		if (ret)
+			return ret;
+	}
+
+	return vds_unshare_handles(vds);
+}
+
+static int tipc_virtio_restore(struct virtio_device *vdev)
+{
+	return vds_init_vqs(vdev->priv);
 }
 
 // TODO (b/207176288) This needs to be sent upstream
@@ -2514,6 +2638,8 @@ static struct virtio_driver virtio_tipc_driver = {
 	.id_table	= tipc_virtio_id_table,
 	.probe		= tipc_virtio_probe,
 	.remove		= tipc_virtio_remove,
+	.freeze		= pm_sleep_ptr(tipc_virtio_freeze),
+	.restore	= pm_sleep_ptr(tipc_virtio_restore),
 };
 
 /*
