@@ -182,6 +182,8 @@ struct brcmf_bus {
 	bool always_use_fws_queue;
 	bool wowl_supported;
 	bool removing;		/* device removal in progress; quiesce async work */
+	bool fw_loading;	/* from the start of a reset until the firmware runs */
+	bool fw_crashed;	/* while fw_loading was set */
 	struct mutex bus_reset_lock;
 
 	const struct brcmf_bus_ops *ops;
@@ -190,7 +192,7 @@ struct brcmf_bus {
 	struct list_head list;
 };
 
-bool brcmf_bus_reset_pending(struct brcmf_bus *bus_if);
+void brcmf_bus_fw_loaded(struct brcmf_bus *bus_if);
 void brcmf_bus_cancel_reset_work(struct brcmf_bus *bus_if);
 void brcmf_bus_allow_reset_work(struct brcmf_bus *bus_if);
 

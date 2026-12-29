@@ -1217,22 +1217,36 @@ static void brcmf_bus_schedule_reset(struct brcmf_bus *bus_if)
 {
 	/* Don't wait for the lock. This can run with proto_block held, which
 	 * the reset work needs, and the remove path waits for that work.
-	 * Whoever has the lock schedules a reset too or removes the device.
+	 * Whoever has the lock schedules a reset too, removes the device or has
+	 * just loaded the firmware. The next commands time out in the last case.
 	 */
 	if (!mutex_trylock(&bus_if->bus_reset_lock))
 		return;
 	/* A reset and the suspend of the bus must not run at the same time. On
 	 * this queue the reset waits until the system is awake again.
 	 */
-	if (bus_if->drvr && bus_if->drvr->bus_reset.func && !bus_if->removing)
-		queue_work(system_freezable_wq, &bus_if->drvr->bus_reset);
+	if (bus_if->drvr && bus_if->drvr->bus_reset.func && !bus_if->removing) {
+		/* A reset frees what the setup after the last one still uses */
+		if (bus_if->fw_loading) {
+			bus_if->fw_crashed = true;
+		} else {
+			bus_if->fw_loading = true;
+			queue_work(system_freezable_wq, &bus_if->drvr->bus_reset);
+		}
+	}
 	mutex_unlock(&bus_if->bus_reset_lock);
 }
 
-bool brcmf_bus_reset_pending(struct brcmf_bus *bus_if)
+/* The setup is done, a crash can reset the device again */
+void brcmf_bus_fw_loaded(struct brcmf_bus *bus_if)
 {
-	return bus_if->drvr && bus_if->drvr->bus_reset.func &&
-	       work_pending(&bus_if->drvr->bus_reset);
+	mutex_lock(&bus_if->bus_reset_lock);
+	if (bus_if->fw_crashed && !bus_if->removing)
+		queue_work(system_freezable_wq, &bus_if->drvr->bus_reset);
+	else
+		bus_if->fw_loading = false;
+	bus_if->fw_crashed = false;
+	mutex_unlock(&bus_if->bus_reset_lock);
 }
 
 void brcmf_bus_cancel_reset_work(struct brcmf_bus *bus_if)
@@ -1255,6 +1269,8 @@ void brcmf_bus_allow_reset_work(struct brcmf_bus *bus_if)
 {
 	mutex_lock(&bus_if->bus_reset_lock);
 	bus_if->removing = false;
+	/* the reset that was cancelled does not come any more */
+	bus_if->fw_loading = false;
 	mutex_unlock(&bus_if->bus_reset_lock);
 }
 
