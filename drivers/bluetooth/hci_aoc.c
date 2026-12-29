@@ -35,10 +35,12 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/pm.h>
 #include <linux/pm_wakeirq.h>
 #include <linux/pm_wakeup.h>
 #include <linux/skbuff.h>
 #include <linux/soc/google/aoc.h>
+#include <linux/suspend.h>
 #include <linux/unaligned.h>
 #include <linux/workqueue.h>
 
@@ -226,6 +228,9 @@ struct aoc_bt {
 	struct completion xact_done;
 	u32 xact_id;
 	u8 xact_status;
+
+	struct notifier_block pm_nb;
+	bool restored;			/* the controller needs a reset */
 };
 
 static void aoc_bt_rx_msg(struct aoc_bt *bt, const u8 *data, u32 len)
@@ -928,6 +933,28 @@ static int aoc_bt_setup(struct hci_dev *hdev)
 	}
 }
 
+/*
+ * The Bluetooth core skips the resume of a controller that is down, and then
+ * keeps scanning paused. So have it up again before the core is notified.
+ */
+static int aoc_bt_pm_notify(struct notifier_block *nb, unsigned long action,
+			    void *data)
+{
+	struct aoc_bt *bt = container_of(nb, struct aoc_bt, pm_nb);
+
+	if (action != PM_POST_HIBERNATION || !bt->restored)
+		return NOTIFY_DONE;
+
+	bt->restored = false;
+	if (hci_reset_dev(bt->hdev))
+		return NOTIFY_DONE;
+
+	flush_work(&bt->hdev->rx_work);
+	flush_work(&bt->hdev->error_reset);
+
+	return NOTIFY_OK;
+}
+
 static int aoc_bt_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -950,6 +977,10 @@ static int aoc_bt_probe(struct platform_device *pdev)
 	if (!aoc_pdev)
 		return dev_err_probe(dev, -EPROBE_DEFER, "AOC not ready\n");
 	bt->aoc_dev = &aoc_pdev->dev;
+	if (!device_link_add(dev, bt->aoc_dev, DL_FLAG_AUTOREMOVE_CONSUMER)) {
+		ret = -EINVAL;
+		goto err_put;
+	}
 
 	bt->reg_on = devm_gpiod_get(dev, "shutdown", GPIOD_OUT_LOW);
 	if (IS_ERR(bt->reg_on)) {
@@ -1039,7 +1070,17 @@ static int aoc_bt_probe(struct platform_device *pdev)
 		goto err_free;
 	}
 
+	bt->pm_nb.notifier_call = aoc_bt_pm_notify;
+	bt->pm_nb.priority = 1;
+	ret = register_pm_notifier(&bt->pm_nb);
+	if (ret)
+		goto err_unregister;
+
 	return 0;
+
+err_unregister:
+	hci_unregister_dev(hdev);
+	cancel_work_sync(&bt->rx_work);
 
 err_free:
 	if (bt->host_wake) {
@@ -1056,6 +1097,7 @@ static void aoc_bt_remove(struct platform_device *pdev)
 {
 	struct aoc_bt *bt = platform_get_drvdata(pdev);
 
+	unregister_pm_notifier(&bt->pm_nb);
 	hci_unregister_dev(bt->hdev);	/* runs close(): drops the services */
 	if (bt->host_wake) {
 		dev_pm_clear_wake_irq(&pdev->dev);
@@ -1065,6 +1107,25 @@ static void aoc_bt_remove(struct platform_device *pdev)
 	hci_free_dev(bt->hdev);
 	put_device(bt->aoc_dev);
 }
+
+static int aoc_bt_restore(struct device *dev)
+{
+	struct aoc_bt *bt = dev_get_drvdata(dev);
+
+	if (!test_bit(HCI_UP, &bt->hdev->flags))
+		return 0;
+
+	/* Both the AOC and the controller lost their state, start over */
+	aoc_bt_lpm_stop(bt);
+	bt->state = AOC_BT_ST_CREATED;
+	bt->restored = true;
+
+	return 0;
+}
+
+static const struct dev_pm_ops aoc_bt_pm_ops = {
+	.restore = pm_sleep_ptr(aoc_bt_restore),
+};
 
 static const struct of_device_id aoc_bt_of_match[] = {
 	{ .compatible = "google,aoc-bluetooth" },
@@ -1077,6 +1138,7 @@ static struct platform_driver aoc_bt_driver = {
 	.remove = aoc_bt_remove,
 	.driver = {
 		.name = "hci_aoc",
+		.pm = pm_ptr(&aoc_bt_pm_ops),
 		.of_match_table = aoc_bt_of_match,
 	},
 };
