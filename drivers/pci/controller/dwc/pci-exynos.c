@@ -111,7 +111,7 @@
 #define GS301_PCIE_LINK_ATTEMPTS		10
 #define GS301_PCIE_POLL_US		10
 
-/* The bootloader of a Modem 5400 takes over 50 ms after a crash */
+/* To poll for the link. A Modem 5400 takes over 50 ms after a crash */
 #define GS301_PCIE_LINK_TIMEOUT_US	(100 * USEC_PER_MSEC)
 
 struct exynos_pcie;
@@ -143,6 +143,7 @@ struct exynos_pcie {
 	bool				in_reset;	/* under pp.lock */
 	bool				irq_ready;
 	bool				phy_ready;
+	bool				devices_on;
 	bool				resume_core;
 	bool				device_has_reset;
 	int				link_speed;	/* best one so far */
@@ -394,7 +395,7 @@ static const struct dw_pcie_host_ops exynos5433_pcie_host_ops = {
 };
 
 static int exynos_add_pcie_port(struct exynos_pcie *ep,
-				       struct platform_device *pdev)
+				struct platform_device *pdev)
 {
 	struct dw_pcie *pci = &ep->pci;
 	struct dw_pcie_rp *pp = &pci->pp;
@@ -585,7 +586,6 @@ static int gs301_pcie_start_link(struct dw_pcie *pci)
 			   GEN3_CTRL_RXEQ_RGRDLESS_RXTS);
 	dw_pcie_writel_dbi(pci, GS301_PCIE_AUX_CLK_FREQ,
 			   GS301_PCIE_AUX_CLK_FREQ_MHZ);
-
 	dw_pcie_dbi_ro_wr_dis(pci);
 
 	if (IS_ENABLED(CONFIG_PCIEASPM) && pci->l1ss_support)
@@ -719,6 +719,30 @@ static int gs301_pcie_phy_exit(struct exynos_pcie *ep)
 	return 0;
 }
 
+static int gs301_pcie_devices_on(struct exynos_pcie *ep)
+{
+	int ret;
+
+	if (ep->devices_on)
+		return 0;
+
+	ret = pci_pwrctrl_power_on_devices(ep->pci.dev);
+	if (ret)
+		return ret;
+	ep->devices_on = true;
+
+	return 0;
+}
+
+static void gs301_pcie_devices_off(struct exynos_pcie *ep)
+{
+	if (!ep->devices_on)
+		return;
+
+	pci_pwrctrl_power_off_devices(ep->pci.dev);
+	ep->devices_on = false;
+}
+
 static int gs301_pcie_core_init(struct exynos_pcie *ep)
 {
 	void __iomem *elbi = ep->pci.elbi_base;
@@ -790,12 +814,8 @@ err_leave_reset:
 	return ret;
 }
 
-static void gs301_pcie_core_off(struct exynos_pcie *ep)
+static void gs301_pcie_core_reset(struct exynos_pcie *ep)
 {
-	if (ep->core_off)
-		return;
-
-	gs301_pcie_irq_off(ep);
 	gs301_pcie_set_in_reset(ep, true);
 	gpiod_set_value_cansleep(ep->perst, 1);
 
@@ -805,6 +825,15 @@ static void gs301_pcie_core_off(struct exynos_pcie *ep)
 	gs301_pcie_soft_reset(ep, GS301_PCIE_SOFT_RESET_PWR);
 	ep->core_off = true;
 	gs301_pcie_set_in_reset(ep, false);
+}
+
+static void gs301_pcie_core_off(struct exynos_pcie *ep)
+{
+	if (ep->core_off)
+		return;
+
+	gs301_pcie_irq_off(ep);
+	gs301_pcie_core_reset(ep);
 }
 
 static void gs301_pcie_clear_xfer_pending(struct dw_pcie *pci)
@@ -906,8 +935,12 @@ static int gs301_pcie_link_on(struct exynos_pcie *ep, int attempts)
 	bool retry_speed = true;
 	int ret, i;
 
-	/* The clocks are off after a failed power cycle */
+	/* The clocks and the devices can be off after a failed power cycle */
 	ret = exynos_pcie_enable_clks(ep);
+	if (ret)
+		return ret;
+
+	ret = gs301_pcie_devices_on(ep);
 	if (ret)
 		return ret;
 
@@ -1001,7 +1034,7 @@ static int gs301_pcie_host_init(struct dw_pcie_rp *pp)
 	if (ret)
 		return ret;
 
-	ret = pci_pwrctrl_power_on_devices(pci->dev);
+	ret = gs301_pcie_devices_on(ep);
 	if (ret)
 		goto err_destroy;
 
@@ -1021,9 +1054,10 @@ static int gs301_pcie_host_init(struct dw_pcie_rp *pp)
 
 err_phy_exit:
 	gs301_pcie_core_off(ep);
-	gs301_pcie_phy_exit(ep);
+	if (gs301_pcie_phy_exit(ep))
+		dev_warn(pci->dev, "failed to turn the PHY off\n");
 err_power_off:
-	pci_pwrctrl_power_off_devices(pci->dev);
+	gs301_pcie_devices_off(ep);
 err_destroy:
 	if (ret != -EPROBE_DEFER)
 		pci_pwrctrl_destroy_devices(pci->dev);
@@ -1047,7 +1081,7 @@ static void gs301_pcie_host_deinit(struct dw_pcie_rp *pp)
 	gs301_pcie_core_off(ep);
 	if (gs301_pcie_phy_exit(ep))
 		dev_warn(pci->dev, "failed to turn the PHY off\n");
-	pci_pwrctrl_power_off_devices(pci->dev);
+	gs301_pcie_devices_off(ep);
 	pci_pwrctrl_destroy_devices(pci->dev);
 }
 
@@ -1154,16 +1188,18 @@ static int gs301_pcie_power_cycle(struct exynos_pcie *ep)
 	if (ret)
 		return ret;
 
-	pci_pwrctrl_power_off_devices(dev);
+	gs301_pcie_devices_off(ep);
 	gs301_pcie_set_in_reset(ep, true);
 	exynos_pcie_disable_clks(ep);
 
-	/* Power the devices in any case, the next start tries the clocks */
+	/* Power the devices in any case, the next start tries what has failed */
 	clk_ret = exynos_pcie_enable_clks(ep);
 	if (!clk_ret)
 		gs301_pcie_set_in_reset(ep, false);
 
-	ret = pci_pwrctrl_power_on_devices(dev);
+	ret = gs301_pcie_devices_on(ep);
+	if (ret)
+		dev_err(dev, "failed to power on the devices: %d\n", ret);
 	if (clk_ret || ret)
 		return clk_ret ?: ret;
 
@@ -1211,14 +1247,32 @@ static int gs301_pcie_resume(struct exynos_pcie *ep)
 	return gs301_pcie_power_cycle(ep);
 }
 
-/* The link was up in the image, but the hardware has been reset since */
+/*
+ * The flags in @ep are from the image, and it is not known how the other kernel
+ * has left the hardware. So write the clock gates and the isolation of the PHY
+ * again before the first access to other registers.
+ */
 static int gs301_pcie_hibernation_restore(struct exynos_pcie *ep)
 {
 	int ret;
 
-	ret = gs301_pcie_suspend(ep);
+	WRITE_ONCE(ep->irq_ready, false);
+	ep->resume_core = !pm_runtime_status_suspended(ep->pci.dev);
+
+	exynos_pcie_disable_clks(ep);
+	ret = exynos_pcie_enable_clks(ep);
 	if (ret)
 		return ret;
+
+	ret = gs301_pcie_phy_exit(ep);
+	if (ret)
+		return ret;
+	ret = gs301_pcie_phy_init(ep);
+	if (ret)
+		return ret;
+
+	if (!ep->core_off)
+		gs301_pcie_core_reset(ep);
 
 	return gs301_pcie_resume(ep);
 }

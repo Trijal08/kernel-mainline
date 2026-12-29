@@ -406,8 +406,8 @@ config PCI_EXYNOS
 
 	  On the Tensor SoCs, devices have to support MSIs, as there are no
 	  legacy interrupts. The root port does not report events such as
-	  errors or hotplug. Runtime PM of a device is off until it is allowed
-	  through its power/control file in sysfs.
+	  errors or hotplug. Runtime PM of a device is off until its driver
+	  allows it, or user space through its power/control file in sysfs.
 
 config PCIE_FU740
 	bool "SiFive FU740 PCIe controller"
