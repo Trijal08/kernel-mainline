@@ -1174,6 +1174,7 @@ static int usf_find_sensors(struct usf_iio *usf)
 	if (count < 0)
 		return count;
 
+	usf->nseen = 0;
 	for (i = 0; i < count; i++) {
 		if (usf_session_sensor_info(usf->usf, handles[i], name,
 					    sizeof(name), NULL))
@@ -1184,6 +1185,7 @@ static int usf_find_sensors(struct usf_iio *usf)
 				continue;
 
 			usf->sensors[j]->handle = handles[i];
+			usf->seen[usf->nseen++] = handles[i];
 			found++;
 			break;
 		}
@@ -1500,6 +1502,9 @@ static int usf_iio_restore(struct device *dev)
 
 	usf->enumerated = false;
 	usf->retries = 0;
+	usf->told_on = false;
+	usf->told_level = 0;
+	usf->told_glow = 0;
 	schedule_delayed_work(&usf->enum_work, 0);
 
 	return 0;
