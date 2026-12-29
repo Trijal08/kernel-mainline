@@ -409,6 +409,7 @@ struct brcmf_pciedev_info {
 	bool irq_ready;
 	bool have_msi;
 	bool wowl_enabled;
+	struct completion setup_done;	/* one for each load of the firmware */
 	u8 dma_idx_sz;
 	void *idxbuf;
 	u32 idxbuf_sz;
@@ -1830,6 +1831,9 @@ static int brcmf_pcie_reset(struct device *dev)
 	struct brcmf_fw_request *fwreq;
 	int err;
 
+	/* the setup that asked for this reset may still have to return */
+	wait_for_completion(&devinfo->setup_done);
+
 	brcmf_pcie_intr_disable(devinfo);
 	/* wait for a handler that is still delivering frames */
 	synchronize_irq(devinfo->pdev->irq);
@@ -1866,6 +1870,7 @@ static int brcmf_pcie_reset(struct device *dev)
 	if (!fwreq) {
 		dev_err(dev, "Failed to prepare FW request\n");
 		WRITE_ONCE(bus_if->fw_loading, false);
+		complete(&devinfo->setup_done);
 		return -ENOMEM;
 	}
 
@@ -1873,6 +1878,7 @@ static int brcmf_pcie_reset(struct device *dev)
 	if (err) {
 		dev_err(dev, "Failed to prepare FW request\n");
 		WRITE_ONCE(bus_if->fw_loading, false);
+		complete(&devinfo->setup_done);
 		kfree(fwreq);
 	}
 
@@ -2833,6 +2839,7 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 
 	brcmf_pcie_fwcon_timer(devinfo, true);
 	brcmf_bus_fw_loaded(bus);
+	complete(&devinfo->setup_done);
 
 	return;
 
@@ -2842,6 +2849,8 @@ fail:
 	/* stop resets before the dump; the driver is released below */
 	brcmf_bus_cancel_reset_work(bus);
 	brcmf_fw_crashed(dev);
+	/* The removal waits for this. It may run now and free everything. */
+	complete(&devinfo->setup_done);
 	device_release_driver(dev);
 }
 
@@ -3088,6 +3097,7 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	devinfo->pdev = pdev;
 	init_waitqueue_head(&devinfo->mbdata_resp_wait);
+	init_completion(&devinfo->setup_done);
 	brcmf_pcie_allow_l1(pdev, false);
 	pcie_bus_dev = NULL;
 	devinfo->ci = brcmf_chip_attach(devinfo, pdev->device,
@@ -3221,6 +3231,10 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 
 	devinfo = bus->bus_priv.pcie->devinfo;
 
+	/* A reset loads the firmware too, so stop resets first */
+	brcmf_bus_cancel_reset_work(bus);
+	wait_for_completion(&devinfo->setup_done);
+
 	brcmf_pcie_allow_l1(pdev, false);
 	brcmf_pcie_bus_console_read(devinfo, false);
 	brcmf_pcie_fwcon_timer(devinfo, false);
@@ -3233,8 +3247,6 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 
 	if (devinfo->irq_allocated)
 		synchronize_irq(pdev->irq);
-
-	brcmf_bus_cancel_reset_work(bus);
 
 	brcmf_detach(&pdev->dev);
 	brcmf_free(&pdev->dev);
