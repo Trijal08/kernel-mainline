@@ -85,6 +85,15 @@
 			status = "disabled";
 		};
 	};
+
+	ufs_0_fixed_vcc_reg: regulator-ufs-vcc {
+		compatible = "regulator-fixed";
+		regulator-name = "ufs-vcc";
+		gpio = <&gpp0 1 GPIO_ACTIVE_HIGH>;
+		regulator-always-on;
+		regulator-boot-on;
+		enable-active-high;
+	};
 };
 
 &ext_24_5m {
@@ -119,6 +128,17 @@
 };
 
 &serial_0 {
+	status = "okay";
+};
+
+&ufs_0 {
+	/* The PMIC supplies the other rails, which are on after boot */
+	vcc-supply = <&ufs_0_fixed_vcc_reg>;
+
+	status = "okay";
+};
+
+&ufs_0_phy {
 	status = "okay";
 };
 
