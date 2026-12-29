@@ -584,7 +584,7 @@ static u32 rd32(const u8 *b, size_t o) { return get_unaligned_le32(b + o); }
 static u16 rd16(const u8 *b, size_t o) { return get_unaligned_le16(b + o); }
 static s32 rdi32(const u8 *b, size_t o) { return (s32)get_unaligned_le32(b + o); }
 
-/* Absolute offset of field @fid in the table at @tpos, or 0 if absent. */
+/* Absolute offset of the 4 byte field @fid in the table at @tpos, or 0. */
 static size_t fb_field(const u8 *b, size_t len, size_t tpos, int fid)
 {
 	s32 soff;
@@ -609,7 +609,7 @@ static size_t fb_field(const u8 *b, size_t len, size_t tpos, int fid)
 	if (!voff)
 		return 0;
 	fpos = tpos + voff;
-	return fpos < len ? fpos : 0;
+	return fpos + 4 <= len ? fpos : 0;
 }
 
 static bool fb_root(const u8 *b, size_t len, size_t *root)
