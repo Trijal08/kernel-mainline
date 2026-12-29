@@ -33,6 +33,10 @@ struct cs35l41_private {
 	int irq;
 	/* GPIO for /RST */
 	struct gpio_desc *reset_gpio;
+	/* Brings the DSP back after hibernation */
+	struct work_struct restart_work;
+	bool dsp_booted;
+	bool dsp_running;
 };
 
 int cs35l41_probe(struct cs35l41_private *cs35l41, const struct cs35l41_hw_cfg *hw_cfg);

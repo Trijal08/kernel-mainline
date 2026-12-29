@@ -188,6 +188,8 @@ static int cs35l41_dsp_preload_ev(struct snd_soc_dapm_widget *w,
 	struct cs35l41_private *cs35l41 = snd_soc_component_get_drvdata(component);
 	int ret;
 
+	flush_work(&cs35l41->restart_work);
+
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
 		if (cs35l41->dsp.cs_dsp.booted)
@@ -217,6 +219,8 @@ static int cs35l41_dsp_audio_ev(struct snd_soc_dapm_widget *w,
 	struct cs35l41_private *cs35l41 = snd_soc_component_get_drvdata(component);
 	unsigned int fw_status;
 	int ret;
+
+	flush_work(&cs35l41->restart_work);
 
 	switch (event) {
 	case SND_SOC_DAPM_POST_PMU:
@@ -1265,6 +1269,8 @@ err:
 	return ret;
 }
 
+static void cs35l41_restart_work(struct work_struct *work);
+
 int cs35l41_probe(struct cs35l41_private *cs35l41, const struct cs35l41_hw_cfg *hw_cfg)
 {
 	u32 regid, reg_revid, i, mtl_revid, chipid_match;
@@ -1278,6 +1284,8 @@ int cs35l41_probe(struct cs35l41_private *cs35l41, const struct cs35l41_hw_cfg *
 		if (ret != 0)
 			return ret;
 	}
+
+	INIT_WORK(&cs35l41->restart_work, cs35l41_restart_work);
 
 	for (i = 0; i < CS35L41_NUM_SUPPLIES; i++)
 		cs35l41->supplies[i].supply = cs35l41_supplies[i];
@@ -1435,6 +1443,7 @@ EXPORT_SYMBOL_GPL(cs35l41_probe);
 
 void cs35l41_remove(struct cs35l41_private *cs35l41)
 {
+	flush_work(&cs35l41->restart_work);
 	pm_runtime_get_sync(cs35l41->dev);
 	pm_runtime_dont_use_autosuspend(cs35l41->dev);
 	pm_runtime_disable(cs35l41->dev);
@@ -1556,11 +1565,107 @@ static int cs35l41_sys_resume(struct device *dev)
 	return 0;
 }
 
+static int cs35l41_sys_freeze(struct device *dev)
+{
+	struct cs35l41_private *cs35l41 = dev_get_drvdata(dev);
+	int ret;
+
+	/* The restore can only bring back an image with an awake device */
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret)
+		return ret;
+
+	flush_work(&cs35l41->dsp.boot_work);
+	flush_work(&cs35l41->restart_work);
+	disable_irq(cs35l41->irq);
+
+	return 0;
+}
+
+static int cs35l41_sys_thaw(struct device *dev)
+{
+	struct cs35l41_private *cs35l41 = dev_get_drvdata(dev);
+
+	enable_irq(cs35l41->irq);
+	pm_runtime_put_autosuspend(dev);
+
+	return 0;
+}
+
+static void cs35l41_restart_work(struct work_struct *work)
+{
+	struct cs35l41_private *cs35l41 =
+		container_of(work, struct cs35l41_private, restart_work);
+	int ret = 0;
+
+	if (cs35l41->dsp_booted)
+		ret = wm_adsp_power_up(&cs35l41->dsp, true);
+	if (!ret && cs35l41->dsp_running)
+		ret = wm_adsp_run(&cs35l41->dsp);
+	if (ret)
+		dev_err(cs35l41->dev, "Failed to restart the DSP: %d\n", ret);
+
+	cs35l41_sys_thaw(cs35l41->dev);
+}
+
+static int cs35l41_sys_restore(struct device *dev)
+{
+	struct cs35l41_private *cs35l41 = dev_get_drvdata(dev);
+	int ret;
+
+	if (cs35l41->reset_gpio) {
+		gpiod_set_value_cansleep(cs35l41->reset_gpio, 0);
+		/* satisfy minimum reset pulse width spec */
+		usleep_range(2000, 2100);
+		gpiod_set_value_cansleep(cs35l41->reset_gpio, 1);
+		usleep_range(2000, 2100);
+	}
+
+	regcache_cache_bypass(cs35l41->regmap, true);
+	ret = cs35l41_reset_and_boot(dev, cs35l41->regmap);
+	regcache_cache_bypass(cs35l41->regmap, false);
+	if (ret)
+		goto err;
+
+	regcache_mark_dirty(cs35l41->regmap);
+	cs35l41_test_key_unlock(dev, cs35l41->regmap);
+	ret = regcache_sync(cs35l41->regmap);
+	cs35l41_test_key_lock(dev, cs35l41->regmap);
+	if (ret)
+		goto err;
+
+	cs35l41_init_boost(dev, cs35l41->regmap, &cs35l41->hw_cfg);
+
+	cs35l41->dsp_booted = cs35l41->dsp.cs_dsp.booted;
+	cs35l41->dsp_running = cs35l41->dsp.cs_dsp.running;
+	if (cs35l41->dsp_running)
+		wm_adsp_stop(&cs35l41->dsp);
+	if (cs35l41->dsp_booted)
+		wm_adsp_power_down(&cs35l41->dsp);
+
+	/* The firmware can only be read when the file system works again */
+	queue_work(system_freezable_wq, &cs35l41->restart_work);
+
+	return 0;
+
+err:
+	dev_err(dev, "Failed to restore the amplifier: %d\n", ret);
+	pm_runtime_put_autosuspend(dev);
+
+	return ret;
+}
+
 EXPORT_GPL_DEV_PM_OPS(cs35l41_pm_ops) = {
 	RUNTIME_PM_OPS(cs35l41_runtime_suspend, cs35l41_runtime_resume, NULL)
 
-	SYSTEM_SLEEP_PM_OPS(cs35l41_sys_suspend, cs35l41_sys_resume)
-	NOIRQ_SYSTEM_SLEEP_PM_OPS(cs35l41_sys_suspend_noirq, cs35l41_sys_resume_noirq)
+	.suspend = pm_sleep_ptr(cs35l41_sys_suspend),
+	.resume = pm_sleep_ptr(cs35l41_sys_resume),
+	.freeze = pm_sleep_ptr(cs35l41_sys_freeze),
+	.thaw = pm_sleep_ptr(cs35l41_sys_thaw),
+	.poweroff = pm_sleep_ptr(cs35l41_sys_freeze),
+	.restore = pm_sleep_ptr(cs35l41_sys_restore),
+	.suspend_noirq = pm_sleep_ptr(cs35l41_sys_suspend_noirq),
+	.resume_noirq = pm_sleep_ptr(cs35l41_sys_resume_noirq),
 };
 
 MODULE_DESCRIPTION("ASoC CS35L41 driver");
