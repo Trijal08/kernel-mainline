@@ -39,6 +39,7 @@ struct aoc_audio {
 	bool prot_loaded;
 	struct mutex cmd_lock;			/* serialises control commands */
 	struct completion cmd_done;		/* a control reply arrived */
+	u32 num_mics;				/* built-in microphones */
 	int mic_hw_gain_cb;			/* mic preamp gain, centibels */
 	int mic_soft_gain_db;			/* record soft gain, dB */
 	bool mic_muted;				/* capture switch, off */
