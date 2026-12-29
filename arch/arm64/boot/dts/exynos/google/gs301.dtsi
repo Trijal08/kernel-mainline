@@ -2877,6 +2877,7 @@
 				 <&cmu_misc CLK_GOUT_MISC_SSMT_PDMA0_PCLK>;
 			clock-names = "apb_pclk", "qe_aclk", "qe_pclk",
 				      "ssmt_aclk", "ssmt_pclk";
+			samsung,pl330-flushp-last;
 			#dma-cells = <1>;
 			samsung,dma-arwrapper = <0x10114400 0x10114420 0x10114440 0x10114460
 						 0x10114480 0x101144a0 0x101144c0 0x101144e0>;
@@ -4023,9 +4024,9 @@
 		 * node so simple-audio-card can name it as the CPU side and the
 		 * DP itself as the codec.
 		 */
-		dp_audio: audio-controller@110f5818 {
+		dp_audio: audio-controller@110f5800 {
 			compatible = "samsung,exynos910-dp-audio-dma";
-			reg = <0x110f5818 0x4>;
+			reg = <0x110f5800 0x1c>;
 			dmas = <&pdma0 30>;
 			dma-names = "tx";
 			#sound-dai-cells = <0>;
