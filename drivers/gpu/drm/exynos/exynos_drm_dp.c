@@ -3472,6 +3472,11 @@ static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 		const struct drm_display_mode *mode,
 		const struct drm_display_mode *adjusted_mode);
 
+/* How long to wait after each failed training of a link just plugged in, in ms */
+static const unsigned int dp_plug_retry_ms[] = {
+	500, 500, 500, 2000, 5000, 10000
+};
+
 static void exynos_drm_dp_hpd_changed(struct exynos_dp_subdev *dp, int state)
 {
 	struct device *dev = dp->dev;
@@ -3507,6 +3512,7 @@ static void exynos_drm_dp_hpd_changed(struct exynos_dp_subdev *dp, int state)
 			if (ret < 0)
 				goto HPD_FAIL;
 		}
+		dp->failed_trainings = 0;
 		dp->training_state = true;
 		dp->hpd_state = HPD_PLUG;
 
@@ -3514,6 +3520,7 @@ static void exynos_drm_dp_hpd_changed(struct exynos_dp_subdev *dp, int state)
 			dp->detect(dev);
 	} else {
 		dp->hpd_state = HPD_UNPLUG;
+		dp->failed_trainings = 0;
 		exynos_drm_dp_stop(dp);
 		dp->training_state = false;
 		/* so the next plug runs start() again rather than skipping it */
@@ -3532,7 +3539,11 @@ HPD_FAIL:
 	dp->training_state = false;
 	dp->hpd_state = HPD_LT_FAILED;
 
-	return;
+	/* Some sinks are not ready yet when they say that they are there. */
+	if (dp->failed_trainings < ARRAY_SIZE(dp_plug_retry_ms))
+		queue_delayed_work(dp->dp_wq, &dp->hpd_plug_work,
+				   msecs_to_jiffies(dp_plug_retry_ms[dp->failed_trainings]));
+	dp->failed_trainings++;
 }
 
 static irqreturn_t exynos_drm_dp_irq(int irq, void *dev_id)
@@ -4304,8 +4315,11 @@ static int exynos_drm_dp_start(struct exynos_dp_subdev *dp)
 	mutex_lock(&dp->pwlock);
 
 	ret = phy_set_mode(dp->phy, PHY_MODE_DP);
-	if (ret < 0)
+	if (ret < 0) {
 		dp_log_err(dev, "cannot put the phy in DP mode, %d\n", ret);
+		mutex_unlock(&dp->pwlock);
+		return ret;
+	}
 	ret = phy_power_on(dp->phy);
 	if (ret < 0) {
 		dp_log_err(dev, "cannot enable DP_PHY[%d], %d\n", dp->id, ret);
@@ -4960,6 +4974,9 @@ static void exynos_drm_dp_bridge_hpd_notify(struct drm_bridge *bridge,
 	if (subdev->oob_plugged == plugged) {
 		if (plugged && READ_ONCE(subdev->state) == DP_STATE_ON)
 			queue_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, 0);
+		/* It may be ready now. This does nothing if a next try waits. */
+		else if (plugged && READ_ONCE(subdev->hpd_state) == HPD_LT_FAILED)
+			queue_delayed_work(subdev->dp_wq, &subdev->hpd_plug_work, 0);
 		return;
 	}
 
