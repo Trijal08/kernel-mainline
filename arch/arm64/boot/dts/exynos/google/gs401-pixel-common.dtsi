@@ -327,14 +327,12 @@
 			/*
 			 * GNSS rails.  The receiver has no enable GPIO, so
 			 * these are its only power control and the kepler
-			 * driver consumes all three, raising them while
-			 * /dev/gnss0 is open.  Deliberately not always-on:
-			 * the vendor device tree marks them neither always-on
-			 * nor boot-on, and pinning them up here loaded the
-			 * LLDO1/MLDO pre-regulators continuously for a
-			 * receiver nothing was reading.  Left unconstrained on
-			 * purpose: the levels come from PMIC OTP and nothing
-			 * should retune them.
+			 * driver consumes all three, and keeps them on while
+			 * it is bound.  Not always-on, as the vendor device
+			 * tree marks them neither always-on nor boot-on, and
+			 * without the driver nothing needs them.  Left
+			 * unconstrained on purpose: the levels come from PMIC
+			 * OTP and nothing should retune them.
 			 */
 			s_ldo9_reg: ldo9s {
 				regulator-name = "vdd_gnss_core";
