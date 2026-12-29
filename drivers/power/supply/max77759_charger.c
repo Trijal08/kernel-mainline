@@ -96,7 +96,8 @@ struct max77759_charger {
 	u32 fv_mv;
 	bool online;
 	bool temp_stop;
-	bool has_battery; /* one with temperature limits */
+	bool temp_missing;
+	bool needs_temp; /* the battery has temperature limits */
 };
 
 static inline int unlock_prot_regs(struct max77759_charger *chg, bool unlock)
@@ -650,19 +651,50 @@ static int find_battery(struct power_supply *psy, void *data)
 	return 1;
 }
 
+/* The same from the device tree, for the time before the fuel gauge is there */
+static bool battery_has_temp_limits(struct max77759_charger *chg)
+{
+	struct device_node *gauge, *supply;
+	int i;
+
+	for_each_node_with_property(gauge, "monitored-battery") {
+		if (!of_device_is_available(gauge))
+			continue;
+
+		struct device_node *battery __free(device_node) =
+			of_parse_phandle(gauge, "monitored-battery", 0);
+
+		if (!of_property_present(battery, "operating-range-celsius"))
+			continue;
+
+		for (i = 0; (supply = of_parse_phandle(gauge, "power-supplies", i)); i++) {
+			of_node_put(supply);
+			if (supply == dev_of_node(chg->dev)) {
+				of_node_put(gauge);
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+
 /*
  * The charger does not know the temperature of the battery, but its fuel gauge
  * does. Charge slower outside of the alert range, to a lower voltage if it is
- * warm, and not at all outside of the operating range. A battery without
- * temperature limits is always charged at the full rate.
+ * warm, and not at all outside of the operating range or if the temperature is
+ * not known. The system runs from the input all the time, so it also starts
+ * with an empty battery. A battery without temperature limits is always
+ * charged at the full rate.
  */
 static int update_temp_limits(struct max77759_charger *chg, bool unattended)
 {
 	const struct power_supply_battery_info *info;
 	struct power_supply *battery = NULL;
 	union power_supply_propval temp;
+	int hyst, ret = -ENODEV;
 	u32 cc_ua, fv_mv;
-	int hyst, ret;
+	bool stop;
 
 	guard(mutex)(&chg->temp_lock);
 
@@ -670,16 +702,12 @@ static int update_temp_limits(struct max77759_charger *chg, bool unattended)
 	fv_mv = chg->fv_mv;
 
 	power_supply_for_each_psy(&battery, find_battery);
-	WRITE_ONCE(chg->has_battery, !!battery);
 	if (battery) {
+		WRITE_ONCE(chg->needs_temp, true);
 		info = battery->battery_info;
 		ret = power_supply_get_property(battery, POWER_SUPPLY_PROP_TEMP,
 						&temp);
-		if (ret) {
-			dev_warn_ratelimited(chg->dev,
-					     "No battery temperature: %d\n", ret);
-			unattended = true;
-		} else {
+		if (!ret) {
 			/* 64 bits, as a limit that is not set is INT_MIN or INT_MAX */
 			hyst = chg->temp_stop ? TEMP_HYST_DC : 0;
 			chg->temp_stop =
@@ -692,9 +720,28 @@ static int update_temp_limits(struct max77759_charger *chg, bool unattended)
 				cc_ua = min(cc_ua, CHG_CC_SLOW_UA);
 		}
 		put_device(&battery->dev);
+	}
 
+	if (chg->needs_temp) {
+		if (chg->temp_missing != !!ret) {
+			WRITE_ONCE(chg->temp_missing, !!ret);
+			if (ret)
+				dev_warn(chg->dev,
+					 "Not charging without the battery temperature: %d\n",
+					 ret);
+			else
+				dev_info(chg->dev, "Got the battery temperature\n");
+		}
 		if (unattended)
 			cc_ua = min(cc_ua, CHG_CC_SLOW_UA);
+	}
+	stop = chg->needs_temp && (chg->temp_missing || chg->temp_stop);
+
+	/* First, so that an error below cannot keep it charging */
+	if (stop && chg->online) {
+		ret = charger_set_mode(chg, MAX77759_CHGR_MODE_BUCK_ON);
+		if (ret)
+			return ret;
 	}
 
 	ret = set_fast_charge_current_limit(chg, cc_ua);
@@ -702,12 +749,10 @@ static int update_temp_limits(struct max77759_charger *chg, bool unattended)
 		return ret;
 
 	ret = set_float_voltage_limit(chg, fv_mv);
-	if (ret || !chg->online)
+	if (ret || stop || !chg->online)
 		return ret;
 
-	return charger_set_mode(chg, chg->temp_stop ?
-				MAX77759_CHGR_MODE_BUCK_ON :
-				MAX77759_CHGR_MODE_CHG_BUCK_ON);
+	return charger_set_mode(chg, MAX77759_CHGR_MODE_CHG_BUCK_ON);
 }
 
 static void set_online(struct max77759_charger *chg, bool online)
@@ -727,7 +772,7 @@ static void temp_work_item(struct work_struct *work)
 		dev_err_ratelimited(chg->dev,
 				    "Failed to set the charge limits: %d\n", ret);
 
-	if (READ_ONCE(chg->online) && (ret || READ_ONCE(chg->has_battery)))
+	if (READ_ONCE(chg->online) && (ret || READ_ONCE(chg->needs_temp)))
 		schedule_delayed_work(&chg->temp_work,
 				      msecs_to_jiffies(TEMP_WORK_MS));
 }
@@ -839,8 +884,13 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *data)
 		return NOTIFY_OK;
 
 	/* The fuel gauge may show up when the charger is on already */
-	if (READ_ONCE(chg->online) && is_our_battery(psy))
-		schedule_delayed_work(&chg->temp_work, 0);
+	if (READ_ONCE(chg->online) && is_our_battery(psy)) {
+		/* Do not wait for the next round if it is needed to charge */
+		if (READ_ONCE(chg->temp_missing))
+			mod_delayed_work(system_wq, &chg->temp_work, 0);
+		else
+			schedule_delayed_work(&chg->temp_work, 0);
+	}
 
 	if (!strnstr(psy->desc->name, psy_name, strlen(psy_name)))
 		return NOTIFY_OK;
@@ -888,6 +938,8 @@ static int max77759_charger_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret,
 				     "Failed to initialize temp_lock\n");
+
+	chg->needs_temp = battery_has_temp_limits(chg);
 
 	psy_cfg.fwnode = dev_fwnode(dev);
 	psy_cfg.drv_data = chg;
