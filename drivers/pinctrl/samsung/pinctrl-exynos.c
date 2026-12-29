@@ -859,6 +859,12 @@ __init int exynos_eint_wkup_init(struct samsung_pinctrl_drv_data *d)
 			return -ENOMEM;
 		bank->irq_chip->chip.name = bank->name;
 
+		bank->soc_priv = devm_kzalloc(dev,
+					      sizeof(struct exynos_eint_gpio_save),
+					      GFP_KERNEL);
+		if (!bank->soc_priv)
+			return -ENOMEM;
+
 		bank->irq_domain = irq_domain_create_linear(bank->fwnode,
 				bank->nr_pins, &exynos_eint_irqd_ops, bank);
 		if (!bank->irq_domain) {
@@ -995,6 +1001,10 @@ void gs101_pinctrl_suspend(struct samsung_pin_bank *bank)
 		pr_debug("%s: save    mask %#010x\n",
 			 bank->name, save->eint_mask);
 	} else if (bank->eint_type == EINT_TYPE_WKUP) {
+		save->eint_con = readl(regs + bank->irq_chip->eint_con +
+				       bank->eint_offset);
+		save->eint_mask = readl(regs + bank->irq_chip->eint_mask +
+					bank->eint_offset);
 		exynos_set_wakeup(bank);
 		exynos_eint_set_filter(bank, EXYNOS_FLTCON_ANALOG);
 	}
@@ -1054,6 +1064,21 @@ void gs101_pinctrl_resume(struct samsung_pin_bank *bank)
 		       + bank->eint_offset);
 	} else if (bank->eint_type == EINT_TYPE_WKUP) {
 		exynos_eint_set_filter(bank, EXYNOS_FLTCON_DIGITAL);
+		if (!bank->drvdata->hibernate)
+			return;
+
+		/* A new trigger type can set the pending bit */
+		if (readl(regs + bank->irq_chip->eint_con +
+			  bank->eint_offset) != save->eint_con) {
+			writel(save->eint_con, regs + bank->irq_chip->eint_con +
+			       bank->eint_offset);
+			writel(GENMASK(bank->nr_pins - 1, 0),
+			       regs + bank->irq_chip->eint_pend +
+			       bank->eint_offset);
+		}
+
+		writel(save->eint_mask, regs + bank->irq_chip->eint_mask +
+		       bank->eint_offset);
 	}
 }
 

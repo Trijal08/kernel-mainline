@@ -303,6 +303,7 @@ struct samsung_pin_ctrl {
  * @dev: device instance representing the controller.
  * @irq: interrpt number used by the controller to notify gpio interrupts.
  * @pclk: optional bus clock if required for accessing registers
+ * @hibernate: true if the state to save has to outlast a power cycle
  * @syscore_resumed: true when syscore already restored this controller
  * @ctrl: pin controller instance managed by the driver.
  * @pctl: pin controller descriptor registered with the pinctrl subsystem.
@@ -321,6 +322,7 @@ struct samsung_pin_ctrl {
 struct samsung_pinctrl_drv_data {
 	struct list_head		node;
 	bool				syscore_resumed;
+	bool				hibernate;
 	void __iomem			*virt_base;
 	struct device			*dev;
 	int				irq;

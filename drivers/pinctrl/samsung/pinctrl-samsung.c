@@ -1349,8 +1349,8 @@ static void samsung_pinctrl_save_state(struct samsung_pinctrl_drv_data *drvdata)
 		const u8 *widths = bank->type->fld_width;
 		enum pincfg_type type;
 
-		/* Registers without a powerdown config aren't lost */
-		if (!widths[PINCFG_TYPE_CON_PDN])
+		/* A sleep keeps registers that have no powerdown config */
+		if (!widths[PINCFG_TYPE_CON_PDN] && !drvdata->hibernate)
 			continue;
 
 		for (type = 0; type < PINCFG_TYPE_NUM; type++)
@@ -1388,7 +1388,7 @@ static void samsung_pinctrl_suspend_banks(struct samsung_pinctrl_drv_data *drvda
  *
  * Save data for all banks handled by this device.
  */
-static int __maybe_unused samsung_pinctrl_suspend(struct device *dev)
+static int samsung_pinctrl_suspend_dev(struct device *dev)
 {
 	struct samsung_pinctrl_drv_data *drvdata = dev_get_drvdata(dev);
 	int i;
@@ -1411,6 +1411,25 @@ static int __maybe_unused samsung_pinctrl_suspend(struct device *dev)
 		drvdata->retention_ctrl->enable(drvdata);
 
 	return 0;
+}
+
+static int __maybe_unused samsung_pinctrl_suspend(struct device *dev)
+{
+	struct samsung_pinctrl_drv_data *drvdata = dev_get_drvdata(dev);
+
+	drvdata->hibernate = false;
+
+	return samsung_pinctrl_suspend_dev(dev);
+}
+
+static int __maybe_unused samsung_pinctrl_freeze(struct device *dev)
+{
+	struct samsung_pinctrl_drv_data *drvdata = dev_get_drvdata(dev);
+
+	/* Firmware owns the banks of a controller without a suspend callback */
+	drvdata->hibernate = drvdata->suspend;
+
+	return samsung_pinctrl_suspend_dev(dev);
 }
 
 /*
@@ -1451,8 +1470,8 @@ static int samsung_pinctrl_resume_dev(struct samsung_pinctrl_drv_data *drvdata)
 		const u8 *widths = bank->type->fld_width;
 		enum pincfg_type type;
 
-		/* Registers without a powerdown config aren't lost */
-		if (!widths[PINCFG_TYPE_CON_PDN])
+		/* A sleep keeps registers that have no powerdown config */
+		if (!widths[PINCFG_TYPE_CON_PDN] && !drvdata->hibernate)
 			continue;
 
 		if (widths[PINCFG_TYPE_FUNC] * bank->nr_pins > 32) {
@@ -1631,8 +1650,12 @@ static const struct of_device_id samsung_pinctrl_dt_match[] = {
 };
 
 static const struct dev_pm_ops samsung_pinctrl_pm_ops = {
-	SET_LATE_SYSTEM_SLEEP_PM_OPS(samsung_pinctrl_suspend,
-				     samsung_pinctrl_resume)
+	.suspend_late = pm_sleep_ptr(samsung_pinctrl_suspend),
+	.resume_early = pm_sleep_ptr(samsung_pinctrl_resume),
+	.freeze_late = pm_sleep_ptr(samsung_pinctrl_freeze),
+	.thaw_early = pm_sleep_ptr(samsung_pinctrl_resume),
+	.poweroff_late = pm_sleep_ptr(samsung_pinctrl_freeze),
+	.restore_early = pm_sleep_ptr(samsung_pinctrl_resume),
 };
 
 static struct platform_driver samsung_pinctrl_driver = {
