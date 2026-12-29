@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/sound/google,aoc-sound.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Sound card behind the AOC of Google Tensor phones
+
+maintainers:
+  - Arjun Talekar <arjun22talekar@gmail.com>
+
+description:
+  The Always-On Compute (AOC) coprocessor drives the speaker amplifiers and
+  reads the built-in microphones. The sound card exchanges the audio with it.
+
+properties:
+  compatible:
+    const: google,aoc-sound
+
+  aoc:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The AOC
+
+  google,num-mics:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    minimum: 1
+    maximum: 3
+    default: 2
+    description:
+      Number of built-in microphones, which are on consecutive inputs of the
+      AOC from the first one on.
+
+  speakers:
+    type: object
+    additionalProperties: false
+    description: The speaker amplifiers, left out if they cannot be used
+
+    properties:
+      sound-dai:
+        minItems: 1
+        maxItems: 2
+        description: The amplifiers on the TDM bus of the AOC, the left one first
+
+      firmware-name:
+        minItems: 2
+        maxItems: 8
+        description:
+          Files of the speaker protection of the AOC, for amplifiers that have
+          none of their own. The tuning comes first, then the calibration, then
+          any further ones.
+
+    required:
+      - sound-dai
+
+required:
+  - compatible
+  - aoc
+
+additionalProperties: false
+
+examples:
+  - |
+    aoc-sound {
+        compatible = "google,aoc-sound";
+        aoc = <&aoc>;
+        google,num-mics = <3>;
+
+        speakers {
+            sound-dai = <&amp_l 0>, <&amp_r 0>;
+        };
+    };
