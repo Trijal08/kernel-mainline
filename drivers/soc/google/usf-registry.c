@@ -212,7 +212,7 @@ static int usf_registry_load_locked(struct usf_session *s)
 {
 	struct device *dev = usf_session_dev(s);
 	struct device_node *np;
-	int count, i, ret;
+	int count, ncal, i, ret;
 	u32 cdt;
 
 	/*
@@ -249,6 +249,27 @@ static int usf_registry_load_locked(struct usf_session *s)
 		ret = usf_upload_script(s, dev, name, cdt);
 		if (ret)
 			return ret;
+	}
+
+	/*
+	 * What the factory measured on this very device. The sensors work without
+	 * it, so do not let a device that lacks a file go without all of them.
+	 */
+	ncal = of_property_count_strings(np, "google,usf-calibration");
+	for (i = 0; i < ncal; i++) {
+		const char *name;
+
+		ret = of_property_read_string_index(np, "google,usf-calibration",
+						    i, &name);
+		if (ret)
+			return ret;
+
+		ret = usf_upload_script(s, dev, name, cdt);
+		if (ret == -ENOENT)
+			continue;
+		if (ret)
+			return ret;
+		count++;
 	}
 
 loaded:
