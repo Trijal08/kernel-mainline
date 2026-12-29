@@ -2521,6 +2521,8 @@ struct ispfe_device {
 	bool pdma_no_kick;
 	bool streaming;
 	bool sensor_streaming;
+	/* A stream was stopped for a system sleep and starts again after it. */
+	bool stream_suspended;
 	/* Advanced by debugfs and the line-memory EOF IRQ. */
 	enum {
 		ISPFE_SNAPSHOT_IDLE,
@@ -2623,6 +2625,7 @@ struct ispfe_device {
 	int backend_queue_error;
 	bool backend_queue_active;
 	bool backend_queue_consumer;
+	struct exynos_becore_input_stream_config backend_stream_config;
 	/*
 	 * The consumer holds the front end from its own STREAMON, before it has
 	 * anything to stream.  While this is set `owner` is ISPFE_OWNER_BACKEND
@@ -3300,10 +3303,6 @@ static int ispfe_runtime_resume(struct device *dev)
 
 	return 0;
 }
-
-static const struct dev_pm_ops ispfe_pm_ops = {
-	RUNTIME_PM_OPS(NULL, ispfe_runtime_resume, NULL)
-};
 
 static void ispfe_genpd_notifier_remove(void *dev)
 {
@@ -8771,8 +8770,9 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	 * start refused by one of the validation returns above would otherwise
 	 * zero one and not the other.
 	 */
-	ispfe->sequence = 0;
-	atomic_set(&ispfe->frame_start, 0);
+	if (!ispfe->stream_suspended)
+		ispfe->sequence = 0;
+	atomic_set(&ispfe->frame_start, ispfe->sequence);
 	atomic_set(&ispfe->frame_end, 0);
 	atomic_set(&ispfe->fc_events, 0);
 	atomic_set(&ispfe->core_events, 0);
@@ -9294,10 +9294,13 @@ static int ispfe_backend_stream_start(void *data,
 		return -EBUSY;
 
 	ret = ispfe_backend_queue_start(ispfe, true, stream_config);
-	if (!ret)
-		ispfe->backend_queue_consumer = true;
+	if (ret)
+		return ret;
 
-	return ret;
+	ispfe->backend_stream_config = *stream_config;
+	ispfe->backend_queue_consumer = true;
+
+	return 0;
 }
 
 static void ispfe_backend_stream_stop(void *data)
@@ -9309,7 +9312,9 @@ static void ispfe_backend_stream_stop(void *data)
 		return;
 
 	ispfe->backend_queue_consumer = false;
-	ispfe_backend_queue_stop(ispfe);
+	/* Not active if it could not be started again after a system sleep. */
+	if (ispfe->backend_queue_active)
+		ispfe_backend_queue_stop(ispfe);
 }
 
 static const struct exynos_becore_input_producer_ops ispfe_backend_ops = {
@@ -10759,14 +10764,13 @@ static void ispfe_unprepare_streaming(struct vb2_queue *q)
 	video_device_pipeline_stop(&ispfe->vdev);
 }
 
-static int ispfe_start_streaming(struct vb2_queue *q, unsigned int count)
+static int ispfe_capture_start(struct ispfe_device *ispfe)
 {
-	struct ispfe_device *ispfe = vb2_get_drv_priv(q);
 	int ret;
 
 	ret = ispfe_sensor_power(ispfe, true);
 	if (ret)
-		goto err_return;
+		return ret;
 
 	ret = ispfe_start(ispfe, false, NULL);
 	if (ret)
@@ -10819,7 +10823,18 @@ err_stop:
 	cancel_work_sync(&ispfe->fill_work);
 err_power:
 	ispfe_sensor_power(ispfe, false);
-err_return:
+	return ret;
+}
+
+static int ispfe_start_streaming(struct vb2_queue *q, unsigned int count)
+{
+	struct ispfe_device *ispfe = vb2_get_drv_priv(q);
+	int ret;
+
+	ret = ispfe_capture_start(ispfe);
+	if (!ret)
+		return 0;
+
 	/*
 	 * The front end is ours on every path here -- .prepare_streaming
 	 * claimed it and .unprepare_streaming is what gives it back -- so the
@@ -10830,9 +10845,8 @@ err_return:
 	return ret;
 }
 
-static void ispfe_stop_streaming(struct vb2_queue *q)
+static void ispfe_capture_stop(struct ispfe_device *ispfe)
 {
-	struct ispfe_device *ispfe = vb2_get_drv_priv(q);
 	int ret;
 
 	/*
@@ -10854,6 +10868,16 @@ static void ispfe_stop_streaming(struct vb2_queue *q)
 	ispfe_sensor_power(ispfe, false);
 	ispfe->sensor_streaming = false;
 	cancel_work_sync(&ispfe->fill_work);
+}
+
+static void ispfe_stop_streaming(struct vb2_queue *q)
+{
+	struct ispfe_device *ispfe = vb2_get_drv_priv(q);
+
+	/* Not running if it could not be started again after a system sleep. */
+	if (ispfe->sensor_streaming)
+		ispfe_capture_stop(ispfe);
+
 	/*
 	 * The claim and the pipeline are .unprepare_streaming's, which vb2 runs
 	 * straight after this.  The buffers are not: vb2 audits them the moment
@@ -13442,6 +13466,74 @@ static void ispfe_remove(struct platform_device *pdev)
 		ispfe_buffers_free(ispfe);
 	}
 }
+
+/* Give the buffers of a stopped stream back to the queue, oldest first. */
+static void ispfe_queue_requeue_all(struct ispfe_device *ispfe)
+{
+	guard(spinlock_irqsave)(&ispfe->slock);
+
+	list_splice_init(&ispfe->ready, &ispfe->pending);
+	list_splice_init(&ispfe->flight, &ispfe->pending);
+	ispfe->flight_count = 0;
+	ispfe->credit_count = 0;
+	ispfe->slots_used = 0;
+}
+
+/*
+ * The sensor has to be stopped after the receiver, and both need clocks and
+ * supplies of other devices. Stop the stream before any device is suspended,
+ * and start it again once all of them are back.
+ */
+static int ispfe_pm_prepare(struct device *dev)
+{
+	struct ispfe_device *ispfe = dev_get_drvdata(dev);
+
+	guard(mutex)(&ispfe->lock);
+
+	if (!ispfe->streaming)
+		return 0;
+
+	if (ispfe->backend_queue_consumer) {
+		ispfe_backend_queue_stop(ispfe);
+	} else if (ispfe->owner == ISPFE_OWNER_V4L2) {
+		ispfe_capture_stop(ispfe);
+		ispfe_queue_requeue_all(ispfe);
+	} else {
+		return -EBUSY;
+	}
+	ispfe->stream_suspended = true;
+
+	return 0;
+}
+
+static void ispfe_pm_complete(struct device *dev)
+{
+	struct ispfe_device *ispfe = dev_get_drvdata(dev);
+	int ret;
+
+	guard(mutex)(&ispfe->lock);
+
+	if (!ispfe->stream_suspended)
+		return;
+
+	if (ispfe->backend_queue_consumer) {
+		ret = ispfe_backend_queue_start(ispfe, true,
+						&ispfe->backend_stream_config);
+	} else {
+		ret = ispfe_capture_start(ispfe);
+		if (ret)
+			vb2_queue_error(&ispfe->queue);
+	}
+	if (ret)
+		dev_err(dev, "cannot start the stream again: %d\n", ret);
+	ispfe->stream_suspended = false;
+}
+
+static const struct dev_pm_ops ispfe_pm_ops = {
+	.prepare = pm_sleep_ptr(ispfe_pm_prepare),
+	.complete = pm_sleep_ptr(ispfe_pm_complete),
+	RUNTIME_PM_OPS(NULL, ispfe_runtime_resume, NULL)
+};
 
 static const struct of_device_id ispfe_of_match[] = {
 	{ .compatible = "google,zumapro-ispfe" },
