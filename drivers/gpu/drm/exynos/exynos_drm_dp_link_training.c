@@ -18,8 +18,7 @@
  * Samsung DP PHY this register layer was written for, which gs301 does not
  * have; with no phy_base mapped they land nowhere.
  *
- * SSC is left off. Enabling it source-side means also writing
- * DP_DOWNSPREAD_CTRL to the sink, which this driver never does.
+ * SSC is left off, which exynos_dp_full_link_training() tells the sink.
  */
 static void exynos_dp_phy_configure(struct exynos_dp_subdev *dp,
 				    const struct exynos_dp_lt_info *lt,
@@ -274,7 +273,8 @@ static bool exynos_drm_dp_get_lt_info(struct exynos_dp_subdev *dp)
  */
 #define LT_CR_RETRY_CNT	10
 #define LT_VS_RETRY_CNT	5
-static bool
+/* Return: 1 if it worked, 0 if not, or an error if the sink does not answer. */
+static int
 exynos_drm_dp_lt_clock_recovery(struct exynos_dp_subdev *dp)
 {
 	struct exynos_dp_lt_info *lt = &dp->lt_info;
@@ -283,7 +283,7 @@ exynos_drm_dp_lt_clock_recovery(struct exynos_dp_subdev *dp)
 	u8 dpcd_buf[MAX_LANE_CNT] = {0, };
 	int same_level = 0;
 	bool max_swing;
-	int retry, i;
+	int retry, i, ret;
 
 	dp_log_info(dev, "Start Clock Recovery(CR)\n");
 
@@ -300,13 +300,14 @@ exynos_drm_dp_lt_clock_recovery(struct exynos_dp_subdev *dp)
 
 		drm_dp_link_train_clock_recovery_delay(&dp->aux, dp->dpcd);
 
-		if (drm_dp_dpcd_read_link_status(&dp->aux, link_status) < 0)
-			break;
+		ret = drm_dp_dpcd_read_link_status(&dp->aux, link_status);
+		if (ret < 0)
+			return ret;
 
 		if (drm_dp_clock_recovery_ok(link_status, lt->lane_cnt)) {
 			dp_log_info(dev, "LANE_CR_DONE - TRAINING_LANEx_SET : %*ph\n",
 				    MAX_LANE_CNT, dpcd_buf);
-			return true;
+			return 1;
 		}
 
 		max_swing = false;
@@ -324,7 +325,7 @@ exynos_drm_dp_lt_clock_recovery(struct exynos_dp_subdev *dp)
 
 	dp_log_info(dev, "LANE_CR_FAIL after %d tries, TRAINING_LANEx_SET: %*ph\n",
 		    retry, MAX_LANE_CNT, dpcd_buf);
-	return false;
+	return 0;
 }
 
 static u8
@@ -352,7 +353,8 @@ exynos_drm_dp_lt_training_pattern(struct exynos_dp_subdev *dp)
 }
 
 #define EQ_RETRY_CNT	5
-static bool
+/* Return: as exynos_drm_dp_lt_clock_recovery() */
+static int
 exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 {
 	struct device *dev = dp->dev;
@@ -363,7 +365,7 @@ exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 	u8 dpcd_buf[MAX_LANE_CNT] = {0, };
 	u8 training_pattern;
 
-	int eq_retry_no;
+	int eq_retry_no, ret;
 	bool cr_done, eq_done;
 
 	training_pattern = exynos_drm_dp_lt_training_pattern(dp);
@@ -386,7 +388,9 @@ exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 
 		drm_dp_link_train_channel_eq_delay(&dp->aux, dp->dpcd);
 
-		drm_dp_dpcd_read_link_status(&dp->aux, link_status);
+		ret = drm_dp_dpcd_read_link_status(&dp->aux, link_status);
+		if (ret < 0)
+			return ret;
 
 		cr_done = drm_dp_clock_recovery_ok(link_status, lane_cnt);
 
@@ -414,12 +418,12 @@ exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 LT_EQ_FAIL:
 	dp_log_info(dev, "TRAINING_LANEx_SET: %02x %02x %02x %02x\n",
 			dpcd_buf[0], dpcd_buf[1], dpcd_buf[2], dpcd_buf[3]);
-	return false;
+	return 0;
 
 LT_EQ_DONE:
 	dp_log_info(dev, "LANE_EQ_DONE - TRAINING_LANEx_SET: %02x %02x %02x %02x\n",
 			dpcd_buf[0], dpcd_buf[1], dpcd_buf[2], dpcd_buf[3]);
-	return true;
+	return 1;
 }
 
 static bool exynos_dp_link_training_skip_reduce_bw_parse(struct device *dev)
@@ -449,12 +453,15 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 	int lt_retry_cnt;
 	int max_link_rate;
 	int link_rate;
+	int ret;
 	bool debug_lt =
 		((dp->dp_debug.debug_lt == DEBUG_LT_FAIL_FIXED_BW) ||
 		 (dp->dp_debug.debug_lt == DEBUG_LT_FAIL_TRY_BW_DOWN)) ? true : false;
 	bool cr_done = false;
 	bool eq_done = false;
 	bool lt_done = false;
+	/* DP_DOWNSPREAD_CTRL, and the channel coding that comes after it */
+	u8 spread_coding[] = { 0, DP_SET_ANSI_8B10B };
 
 	if (!dp->hpd_state) {
 		dp_log_err(dev, "HPD is Low in Full Link Training\n");
@@ -477,6 +484,9 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 	if (drm_dp_tps4_supported(dp->dpcd))
 		dp_reg_set_mst_en(id, 0);
 
+	drm_dp_dpcd_write(&dp->aux, DP_DOWNSPREAD_CTRL, spread_coding,
+			  sizeof(spread_coding));
+
 	for (lt_retry_cnt = 0; lt_retry_cnt < LT_RETRY_CNT; lt_retry_cnt++) {
 		/*
 		 * hpd_state does not tell: the work for the unplug waits for
@@ -490,12 +500,20 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 		eq_done = false;
 		exynos_dp_phy_init(dp);
 
-		cr_done = exynos_drm_dp_lt_clock_recovery(dp);
+		ret = exynos_drm_dp_lt_clock_recovery(dp);
+		cr_done = ret > 0;
 
 		if (cr_done) {
-			eq_done = exynos_drm_dp_lt_equalization(dp);
+			ret = exynos_drm_dp_lt_equalization(dp);
+			eq_done = ret > 0;
 			if (eq_done && !debug_lt)
 				goto LINK_TRAINING_END;
+		}
+
+		/* Another rate does not help a sink that does not answer. */
+		if (ret < 0) {
+			dp_log_err(dev, "cannot read the link status, %d\n", ret);
+			goto LINK_TRAINING_END;
 		}
 
 		if (exynos_dp_link_training_skip_reduce_bw_parse(dev) ||
@@ -610,6 +628,10 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 		dp_log_err(dev, "DPCD read error(ret=%d)\n", ret);
 		goto LT_END;
 	}
+
+	ret = drm_dp_link_power_up(&dp->aux, dp->dpcd[DP_DPCD_REV]);
+	if (ret < 0)
+		dp_log_err(dev, "cannot wake the sink, %d\n", ret);
 
 	dp_log_info(dev, "exynos_drm_dp_link_training2\n");
 	mutex_lock(&dp->lock);
