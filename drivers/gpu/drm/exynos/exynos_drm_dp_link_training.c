@@ -62,34 +62,53 @@ static void exynos_dp_dump_symbol_error(struct exynos_dp_subdev *dp)
 			    offset, info[i], info[i + 1]);
 };
 
-static void exynos_dp_set_phy_training_lane_set(struct exynos_dp_subdev *dp,
-		u8 *dpcd_buf, struct exynos_dp_lt_info *lt_info)
+/*
+ * Take over the drive levels the sink asks for, within what the spec allows:
+ * swing and pre-emphasis may not add up to more than level 3.
+ * Return: true if any lane changed.
+ */
+static bool exynos_dp_adjust_levels(struct exynos_dp_lt_info *lt,
+				    const u8 link_status[DP_LINK_STATUS_SIZE])
 {
-	u32 id = dp->id;
+	bool changed = false;
 	int i;
-	u8 *drive_current = lt_info->voltage_swing;
-	u8 *pre_emphasis = lt_info->pre_emphasis;
-	u8 lane_cnt = lt_info->lane_cnt;
-	u8 max_reach_value = 0;
 
-	for (i = 0; i < lane_cnt; i++) {
-		dp_reg_set_phy_tune(id, i, drive_current[i],
-				pre_emphasis[i] >> DP_TRAIN_PRE_EMPHASIS_SHIFT);
+	for (i = 0; i < lt->lane_cnt; i++) {
+		u8 swing = drm_dp_get_adjust_request_voltage(link_status, i);
+		u8 pre = drm_dp_get_adjust_request_pre_emphasis(link_status, i);
+		u8 max_pre = (DP_TRAIN_VOLTAGE_SWING_LEVEL_3 - swing) <<
+			     DP_TRAIN_PRE_EMPHASIS_SHIFT;
 
-		if (drive_current[i] >= DP_TRAIN_VOLTAGE_SWING_LEVEL_2)
-			max_reach_value |= (DP_TRAIN_MAX_SWING_REACHED);
-		else
-			max_reach_value &= ~(DP_TRAIN_MAX_SWING_REACHED);
-
-		if (pre_emphasis[i] >= DP_TRAIN_PRE_EMPH_LEVEL_2)
-			max_reach_value |= (DP_TRAIN_MAX_PRE_EMPHASIS_REACHED);
-		else
-			max_reach_value &= ~(DP_TRAIN_MAX_PRE_EMPHASIS_REACHED);
-
-		dpcd_buf[i] = drive_current[i] | pre_emphasis[i] | max_reach_value;
+		pre = min(pre, max_pre);
+		changed |= swing != lt->voltage_swing[i] ||
+			   pre != lt->pre_emphasis[i];
+		lt->voltage_swing[i] = swing;
+		lt->pre_emphasis[i] = pre;
 	}
 
-	exynos_dp_phy_configure(dp, lt_info, false, false, true);
+	return changed;
+}
+
+static void exynos_dp_set_phy_training_lane_set(struct exynos_dp_subdev *dp,
+						u8 *dpcd_buf)
+{
+	struct exynos_dp_lt_info *lt = &dp->lt_info;
+	int i;
+
+	for (i = 0; i < lt->lane_cnt; i++) {
+		u8 swing = lt->voltage_swing[i];
+		u8 pre = lt->pre_emphasis[i] >> DP_TRAIN_PRE_EMPHASIS_SHIFT;
+
+		dp_reg_set_phy_tune(dp->id, i, swing, pre);
+
+		dpcd_buf[i] = swing | lt->pre_emphasis[i];
+		if (swing == DP_TRAIN_VOLTAGE_SWING_LEVEL_3)
+			dpcd_buf[i] |= DP_TRAIN_MAX_SWING_REACHED;
+		if (swing + pre == DP_TRAIN_VOLTAGE_SWING_LEVEL_3)
+			dpcd_buf[i] |= DP_TRAIN_MAX_PRE_EMPHASIS_REACHED;
+	}
+
+	exynos_dp_phy_configure(dp, lt, false, false, true);
 }
 
 static void exynos_dp_dsc_prepare(struct exynos_dp_subdev *dp, bool enable)
@@ -217,6 +236,9 @@ static bool exynos_drm_dp_get_lt_info(struct exynos_dp_subdev *dp)
 
 	link_rate = dp->dpcd[DP_MAX_LINK_RATE];
 	lane_cnt = min(lane_cnt, dp->lt_info.max_link_lane);
+	/* A dock that keeps USB3 up leaves two lanes; the PHY knows. */
+	if (dp->phy && phy_get_bus_width(dp->phy))
+		lane_cnt = min_t(u8, lane_cnt, phy_get_bus_width(dp->phy));
 
 	if (!link_rate || !lane_cnt)
 		return false;
@@ -255,86 +277,54 @@ static bool exynos_drm_dp_get_lt_info(struct exynos_dp_subdev *dp)
 static bool
 exynos_drm_dp_lt_clock_recovery(struct exynos_dp_subdev *dp)
 {
+	struct exynos_dp_lt_info *lt = &dp->lt_info;
 	struct device *dev = dp->dev;
-	struct exynos_dp_lt_info lt_info;
-
 	u8 link_status[DP_LINK_STATUS_SIZE];
-	u8 lane_cnt = dp->lt_info.lane_cnt;
 	u8 dpcd_buf[MAX_LANE_CNT] = {0, };
-
-	int cr_retry_no;
-	int voltage_retry_no = 1;
-	int i;
+	int same_level = 0;
+	bool max_swing;
+	int retry, i;
 
 	dp_log_info(dev, "Start Clock Recovery(CR)\n");
 
-	for (i = 0; i < MAX_LANE_CNT; i++) {
-		lt_info.voltage_swing[i] = 0;
-		lt_info.pre_emphasis[i] = 0;
-	}
-	lt_info.lane_cnt = lane_cnt;
+	memset(lt->voltage_swing, 0, sizeof(lt->voltage_swing));
+	memset(lt->pre_emphasis, 0, sizeof(lt->pre_emphasis));
 
-	for (cr_retry_no = 0;
-			cr_retry_no < LT_CR_RETRY_CNT; cr_retry_no++) {
+	for (retry = 0; retry < LT_CR_RETRY_CNT; retry++) {
+		exynos_dp_set_phy_training_lane_set(dp, dpcd_buf);
 
-		exynos_dp_set_phy_training_lane_set(dp, dpcd_buf, &lt_info);
-
-		dp_log_dbg(dev, "(CR) Try TRAINING_LANEx_SET: %02x %02x %02x %02x\n",
-				dpcd_buf[0], dpcd_buf[1], dpcd_buf[2], dpcd_buf[3]);
-		drm_dp_dpcd_write(&dp->aux, DP_TRAINING_LANE0_SET, dpcd_buf, lane_cnt);
+		dp_log_dbg(dev, "(CR) Try TRAINING_LANEx_SET: %*ph\n",
+			   MAX_LANE_CNT, dpcd_buf);
+		drm_dp_dpcd_write(&dp->aux, DP_TRAINING_LANE0_SET, dpcd_buf,
+				  lt->lane_cnt);
 
 		drm_dp_link_train_clock_recovery_delay(&dp->aux, dp->dpcd);
 
-		drm_dp_dpcd_read_link_status(&dp->aux, link_status);
+		if (drm_dp_dpcd_read_link_status(&dp->aux, link_status) < 0)
+			break;
 
-		if (drm_dp_clock_recovery_ok(link_status, lane_cnt)) {
-			goto LT_CR_DONE;
+		if (drm_dp_clock_recovery_ok(link_status, lt->lane_cnt)) {
+			dp_log_info(dev, "LANE_CR_DONE - TRAINING_LANEx_SET : %*ph\n",
+				    MAX_LANE_CNT, dpcd_buf);
+			return true;
 		}
 
-		for (i = 0; i < lane_cnt; i++) {
-			if (lt_info.voltage_swing[i] == DP_TRAIN_VOLTAGE_SWING_LEVEL_3) {
-				dp_log_info(dev, "LANE_CR_FAIL - Maximum Voltage swing reached(%02x)\n",
-						lt_info.voltage_swing[i]);
-				goto LT_CR_FAIL;
-			}
+		max_swing = false;
+		for (i = 0; i < lt->lane_cnt; i++)
+			max_swing |= lt->voltage_swing[i] ==
+				     DP_TRAIN_VOLTAGE_SWING_LEVEL_3;
+		if (max_swing)
+			break;
 
-			lt_info.voltage_swing[i] = drm_dp_get_adjust_request_voltage(link_status, i);
-			lt_info.pre_emphasis[i] = drm_dp_get_adjust_request_pre_emphasis(link_status, i);
-		}
-
-		for (i = 0; i < lane_cnt; i++) {
-			if (lt_info.voltage_swing[i] == dp->lt_info.voltage_swing[i]) {
-				if (voltage_retry_no == LT_VS_RETRY_CNT) {
-					dp_log_info(dev, "LANE_CR_FAIL - Same ADJ_REQ_Voltage %d times(%02x)\n",
-							voltage_retry_no, lt_info.voltage_swing[i]);
-					goto LT_CR_FAIL;
-				} else {
-					voltage_retry_no++;
-					break;
-				}
-			} else if (i == lane_cnt-1) {
-				voltage_retry_no = 1;
-			}
-		}
-		memcpy(&dp->lt_info.voltage_swing, lt_info.voltage_swing,
-				sizeof(dp->lt_info.voltage_swing));
+		if (exynos_dp_adjust_levels(lt, link_status))
+			same_level = 0;
+		else if (++same_level == LT_VS_RETRY_CNT)
+			break;
 	}
 
-	dp_log_info(dev, "LANE_CR_FAIL - Maximum Retry %d times\n", cr_retry_no);
-
-LT_CR_FAIL:
-	dp_log_info(dev, "TRAINING_LANEx_SET: %02x %02x %02x %02x\n",
-			dpcd_buf[0], dpcd_buf[1], dpcd_buf[2], dpcd_buf[3]);
+	dp_log_info(dev, "LANE_CR_FAIL after %d tries, TRAINING_LANEx_SET: %*ph\n",
+		    retry, MAX_LANE_CNT, dpcd_buf);
 	return false;
-
-LT_CR_DONE:
-	memcpy(&dp->lt_info.voltage_swing, lt_info.voltage_swing,
-			sizeof(dp->lt_info.voltage_swing));
-	memcpy(&dp->lt_info.pre_emphasis, lt_info.pre_emphasis,
-			sizeof(dp->lt_info.pre_emphasis));
-	dp_log_info(dev, "LANE_CR_DONE - TRAINING_LANEx_SET : %02x %02x %02x %02x\n",
-			dpcd_buf[0], dpcd_buf[1], dpcd_buf[2], dpcd_buf[3]);
-	return true;
 }
 
 static u8
@@ -373,7 +363,6 @@ exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 	u8 dpcd_buf[MAX_LANE_CNT] = {0, };
 	u8 training_pattern;
 
-	int i;
 	int eq_retry_no;
 	bool cr_done, eq_done;
 
@@ -389,7 +378,7 @@ exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 
 	for (eq_retry_no = 0; eq_retry_no < EQ_RETRY_CNT; eq_retry_no++) {
 
-		exynos_dp_set_phy_training_lane_set(dp, dpcd_buf, lt_info);
+		exynos_dp_set_phy_training_lane_set(dp, dpcd_buf);
 
 		dp_log_dbg(dev, "(EQ) Try TRAINING_LANEx_SET: %02x %02x %02x %02x\n",
 				dpcd_buf[0], dpcd_buf[1], dpcd_buf[2], dpcd_buf[3]);
@@ -417,8 +406,7 @@ exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 
 		exynos_dp_dump_symbol_error(dp);
 
-		for (i = 0; i < lane_cnt; i++)
-			lt_info->pre_emphasis[i] = drm_dp_get_adjust_request_pre_emphasis(link_status, i);
+		exynos_dp_adjust_levels(lt_info, link_status);
 	}
 
 	dp_log_info(dev, "LANE_EQ_FAIL, Maximum Retry %d times\n", eq_retry_no);
@@ -440,7 +428,8 @@ static bool exynos_dp_link_training_skip_reduce_bw_parse(struct device *dev)
 			"samsung,lt_skip_reduce_bw");
 }
 
-#define LT_RETRY_CNT	4
+/* every link rate, on four lanes and then on two */
+#define LT_RETRY_CNT	8
 /**
  * @cnotice
  * @prdcode
@@ -458,6 +447,7 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 	struct exynos_drm_dp *drm_dp = dev_get_drvdata(dev);
 	u32 id = dp->id;
 	int lt_retry_cnt;
+	int max_link_rate;
 	int link_rate;
 	bool debug_lt =
 		((dp->dp_debug.debug_lt == DEBUG_LT_FAIL_FIXED_BW) ||
@@ -476,6 +466,7 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 				dp->dpcd[DP_MAX_LINK_RATE], drm_dp_max_lane_count(dp->dpcd));
 		return -EINVAL;
 	}
+	max_link_rate = dp->lt_info.link_rate;
 	dp_log_info(dev, "Start Full Link Training + : DP_REV%02x\n", dp->dpcd[DP_DPCD_REV]);
 
 	/*
@@ -492,6 +483,7 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 			return -EINVAL;
 		}
 
+		eq_done = false;
 		exynos_dp_phy_init(dp);
 
 		cr_done = exynos_drm_dp_lt_clock_recovery(dp);
@@ -509,10 +501,15 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 
 		link_rate = exynos_dp_reduced_link_rate(dp->lt_info.link_rate, dp->dp_debug.debug_lt);
 
-		if (link_rate < 0)
-			goto LINK_TRAINING_END;
-		else
+		if (link_rate >= 0) {
 			dp->lt_info.link_rate = link_rate;
+		} else if (dp->lt_info.lane_cnt == 4) {
+			/* A cable can have lost a pair: try the other two. */
+			dp->lt_info.lane_cnt = 2;
+			dp->lt_info.link_rate = max_link_rate;
+		} else {
+			goto LINK_TRAINING_END;
+		}
 	}
 
 LINK_TRAINING_END:
