@@ -5005,12 +5005,23 @@ exynos_drm_dp_bridge_edid_read(struct drm_bridge *bridge,
 	return drm_edid_read_ddc(connector, &subdev->aux.ddc);
 }
 
+/* See exynos_drm_resume(). A mode that is no good is then left without stream. */
+static bool exynos_drm_dp_restoring(struct exynos_drm_dp *dp)
+{
+	struct exynos_drm_private *private = dp->drm_dev->dev_private;
+
+	return READ_ONCE(private->restoring);
+}
+
 static enum drm_mode_status
 exynos_drm_dp_bridge_mode_valid(struct drm_bridge *bridge,
 				const struct drm_display_info *info,
 				const struct drm_display_mode *mode)
 {
 	struct exynos_dp_subdev *dp = bridge_to_dp(bridge)->subdev;
+
+	if (exynos_drm_dp_restoring(bridge_to_dp(bridge)))
+		return MODE_OK;
 
 	/* Wait for the post-training hotplug before exposing modes to fbdev. */
 	if (exynos_dp_use_uncompressed_policy() && !READ_ONCE(dp->training_state))
@@ -5055,7 +5066,8 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 		return 0;
 	}
 
-	if (!exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
+	if (!exynos_drm_dp_restoring(bridge_to_dp(bridge)) &&
+	    !exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
 		return -EINVAL;
 
 	conn_state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
