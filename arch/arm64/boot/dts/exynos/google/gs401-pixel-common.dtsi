@@ -57,6 +57,12 @@
 		};
 	};
 
+	/* TODO: Remove this once PMIC is implemented */
+	reg_placeholder: regulator-0 {
+		compatible = "regulator-fixed";
+		regulator-name = "placeholder_reg";
+	};
+
 	memory@80000000 {
 		device_type = "memory";
 		reg = <0x0 0x80000000 0x80000000>;
@@ -104,6 +110,16 @@
 	clock-frequency = <200000000>;
 };
 
+&hsi2c_9 {
+	status = "okay";
+
+	eusb2_repeater: phy@3e {
+		compatible = "ti,tusb2e11";
+		reg = <0x3e>;
+		#phy-cells = <0>;
+	};
+};
+
 &pinctrl_gpio_alive {
 	key_power: key-power-pins {
 		samsung,pins = "gpa4-0";
@@ -142,8 +158,38 @@
 	status = "okay";
 };
 
+&usb_hsphy {
+	phys = <&eusb2_repeater>;
+
+	status = "okay";
+};
+
+&usbdrd31 {
+	vdd10-supply = <&reg_placeholder>;
+	vdd33-supply = <&reg_placeholder>;
+
+	status = "okay";
+};
+
+&usbdrd31_dwc3 {
+	dr_mode = "peripheral";
+	maximum-speed = "super-speed";
+
+	status = "okay";
+};
+
+&usbdrd31_phy {
+	status = "okay";
+};
+
 &usi_uart {
 	samsung,clkreq-on; /* the receiver needs a running clock */
+
+	status = "okay";
+};
+
+&usi9 {
+	samsung,mode = <USI_MODE_I2C>;
 
 	status = "okay";
 };
