@@ -5,6 +5,7 @@
  * Copyright (C) 2014-2015  STMicroelectronics SAS. All rights reserved.
  */
 
+#include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/nfc.h>
 #include <net/nfc/nci.h>
@@ -16,6 +17,9 @@
 
 #define ST_NCI1_X_PROPRIETARY_ISO15693 0x83
 
+/* the ST54L is back about 60 ms after a change of the NFC mode */
+#define ST_NCI_MODE_CHANGE_MS 200
+
 static int st_nci_init(struct nci_dev *ndev)
 {
 	struct st_nci_info *info = nci_get_drvdata(ndev);
@@ -25,8 +29,8 @@ static int st_nci_init(struct nci_dev *ndev)
 	 * The legacy ST21NFCB expects a proprietary SET_NFC_MODE before
 	 * CORE_RESET.  The NCI-2.0 ST54L does not answer it, and because the
 	 * .init op runs before CORE_RESET in nci_open_device(), that timeout
-	 * would abort the whole init; skip it and let the standard NCI
-	 * reset/init sequence drive the chip.
+	 * would abort the whole init; st_nci_post_setup() sends it when
+	 * the chip takes it.
 	 */
 	if (info->ndlc->raw_nci)
 		return 0;
@@ -95,6 +99,41 @@ static int st_nci_prop_rsp_packet(struct nci_dev *ndev,
 	return 0;
 }
 
+/*
+ * The ST54L remembers across power cycles whether NFC was switched on, and
+ * Android switches it off together with the setting. It then still answers
+ * everything but rejects RF_DISCOVER. It takes this command only after
+ * CORE_INIT, and restarts if it changed anything. If NFC was on already it
+ * says so with an error, which is just as good.
+ */
+static int st_nci_nfc_mode_on(struct nci_dev *ndev)
+{
+	struct nci_core_init_v2_cmd init_v2 = {
+		.feature1 = NCI_FEATURE_DISABLE,
+		.feature2 = NCI_FEATURE_DISABLE,
+	};
+	struct nci_mode_set_cmd cmd = {
+		.cmd_type = ST_NCI_SET_NFC_MODE,
+		.mode = 1,
+	};
+	int r;
+
+	r = nci_prop_cmd(ndev, ST_NCI_CORE_PROP_V2, sizeof(cmd), (__u8 *)&cmd);
+	if (r == -ETIMEDOUT)
+		pr_warn("no answer to the NFC mode command\n");
+	if (r)
+		return 0;
+
+	msleep(ST_NCI_MODE_CHANGE_MS);
+
+	r = nci_core_reset(ndev);
+	if (r)
+		return r;
+
+	return nci_core_cmd(ndev, NCI_OP_CORE_INIT_CMD, sizeof(init_v2),
+			    (__u8 *)&init_v2);
+}
+
 static int st_nci_post_setup(struct nci_dev *ndev)
 {
 	struct st_nci_info *info = nci_get_drvdata(ndev);
@@ -109,9 +148,14 @@ static int st_nci_post_setup(struct nci_dev *ndev)
 		0xa2, 0x01, 0x19,
 		0x80, 0x01, 0x01,
 	};
+	int r;
 
 	if (!info->ndlc->raw_nci)
 		return 0;
+
+	r = st_nci_nfc_mode_on(ndev);
+	if (r)
+		return r;
 
 	return nci_core_cmd(ndev, NCI_OP_CORE_SET_CONFIG_CMD,
 			    sizeof(core_conf_prop), core_conf_prop);
@@ -135,7 +179,8 @@ static const struct nci_driver_ops st_nci_prop_ops[] = {
 	},
 	{
 		.opcode = nci_opcode_pack(NCI_GID_PROPRIETARY,
-					  ST_NCI_CORE_PROP_TRACE),
+					  ST_NCI_CORE_PROP_V2),
+		.rsp = st_nci_prop_rsp_packet,
 		.ntf = st_nci_prop_trace_ntf,
 	},
 };
