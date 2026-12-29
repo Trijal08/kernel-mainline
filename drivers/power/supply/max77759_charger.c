@@ -33,6 +33,10 @@
 #define TEMP_WORK_MS				10000
 #define TEMP_HYST_DC				20	/* 2 degrees Celsius */
 
+/* How far from the ends of the operating range a sleep has to start to charge */
+#define SLEEP_COLD_DC				100
+#define SLEEP_WARM_DC				130
+
 #define MAX_NUM_RETRIES				3
 #define PSY_WORK_RETRY_DELAY_MS			10
 
@@ -694,6 +698,7 @@ static int update_temp_limits(struct max77759_charger *chg)
 	struct power_supply *battery = NULL;
 	union power_supply_propval temp;
 	int hyst, ret = -ENODEV;
+	s64 temp_min, temp_max;
 	u32 cc_ua, fv_mv;
 	bool stop;
 
@@ -711,9 +716,13 @@ static int update_temp_limits(struct max77759_charger *chg)
 		if (!ret) {
 			/* 64 bits, as a limit that is not set is INT_MIN or INT_MAX */
 			hyst = chg->temp_stop ? TEMP_HYST_DC : 0;
-			chg->temp_stop =
-				temp.intval < info->temp_min * 10LL + hyst ||
-				temp.intval >= info->temp_max * 10LL - hyst;
+			temp_min = info->temp_min * 10LL + hyst;
+			temp_max = info->temp_max * 10LL - hyst;
+			if (chg->asleep) {
+				temp_min += SLEEP_COLD_DC;
+				temp_max -= SLEEP_WARM_DC;
+			}
+			chg->temp_stop = temp.intval < temp_min || temp.intval >= temp_max;
 			if (temp.intval >= info->temp_alert_max * 10LL)
 				fv_mv = min(fv_mv, CHG_FV_WARM_MV);
 			if (temp.intval < info->temp_alert_min * 10LL ||
@@ -734,8 +743,10 @@ static int update_temp_limits(struct max77759_charger *chg)
 				dev_info(chg->dev, "Got the battery temperature\n");
 		}
 		/* The battery can get warm or cold until somebody looks again */
-		if (chg->asleep)
+		if (chg->asleep) {
 			cc_ua = min(cc_ua, CHG_CC_SLOW_UA);
+			fv_mv = min(fv_mv, CHG_FV_WARM_MV);
+		}
 	}
 	stop = chg->needs_temp && (chg->temp_missing || chg->temp_stop);
 
@@ -1044,8 +1055,9 @@ static void set_asleep(struct max77759_charger *chg, bool asleep)
 }
 
 /*
- * Nothing checks the temperature during a system sleep, so charge slowly. This
- * also holds for a cable that is plugged in on the way.
+ * Nothing checks the temperature during a system sleep, so charge slowly, to a
+ * lower voltage, and only if the battery is neither cold nor warm at the start.
+ * This also holds for a cable that is plugged in on the way.
  */
 static int max77759_charger_suspend(struct device *dev)
 {
