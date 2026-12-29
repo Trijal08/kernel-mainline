@@ -16,6 +16,7 @@
 #include <brcmu_wifi.h>
 
 #include "core.h"
+#include "feature.h"
 #include "debug.h"
 #include "proto.h"
 #include "msgbuf.h"
@@ -69,6 +70,7 @@
 #define BRCMF_MSGBUF_PKT_FLAGS_FRAME_802_3	0x01
 #define BRCMF_MSGBUF_PKT_FLAGS_FRAME_802_11	0x02
 #define BRCMF_MSGBUF_PKT_FLAGS_FRAME_MASK	0x07
+#define BRCMF_MSGBUF_PKT_FLAGS_HOST_SFHLLC	0x10
 #define BRCMF_MSGBUF_PKT_FLAGS_PRIO_SHIFT	5
 
 #define BRCMF_MSGBUF_TX_FLUSH_CNT1		32
@@ -77,6 +79,9 @@
 #define BRCMF_MSGBUF_DELAY_TXWORKER_THRS	96
 #define BRCMF_MSGBUF_TRICKLE_TXWORKER_THRS	32
 #define BRCMF_MSGBUF_UPDATE_RX_PTR_THRS		48
+
+/* LLC and SNAP header */
+#define BRCMF_MSGBUF_SNAP_LEN			8
 
 #define BRCMF_MAX_TXSTATUS_WAIT_RETRIES		10
 
@@ -306,7 +311,7 @@ struct brcmf_msgbuf {
 
 struct brcmf_msgbuf_pktid {
 	atomic_t  allocated;
-	u16 data_offset;
+	int data_offset;
 	struct sk_buff *skb;
 	dma_addr_t physaddr;
 };
@@ -348,7 +353,7 @@ brcmf_msgbuf_init_pktids(u32 nr_array_entries,
 static int
 brcmf_msgbuf_alloc_pktid(struct device *dev,
 			 struct brcmf_msgbuf_pktids *pktids,
-			 struct sk_buff *skb, u16 data_offset,
+			 struct sk_buff *skb, int data_offset,
 			 dma_addr_t *physaddr, u32 *idx)
 {
 	struct brcmf_msgbuf_pktid *array;
@@ -757,10 +762,31 @@ static u32 brcmf_msgbuf_flowring_create(struct brcmf_msgbuf *msgbuf, int ifidx,
 }
 
 
+/* Newer firmware leaves it to the host to put an 802.3 header and an LLC/SNAP
+ * header before the data, and traps on a length that is missing when it sends
+ * many packets at once. Both take 8 bytes more than the ethernet header, which
+ * they replace. The type ends the SNAP header as it ends the ethernet header,
+ * so it stays where it is.
+ */
+static void brcmf_msgbuf_push_snap(struct sk_buff *skb, const struct ethhdr *eh)
+{
+	struct ethhdr *hdr = (struct ethhdr *)(skb->data - BRCMF_MSGBUF_SNAP_LEN);
+	const u8 *snap = rfc1042_header;
+
+	if (eh->h_proto == htons(ETH_P_AARP) || eh->h_proto == htons(ETH_P_IPX))
+		snap = bridge_tunnel_header;
+
+	ether_addr_copy(hdr->h_dest, eh->h_dest);
+	ether_addr_copy(hdr->h_source, eh->h_source);
+	hdr->h_proto = htons(skb->len + BRCMF_MSGBUF_SNAP_LEN - ETH_HLEN);
+	memcpy(hdr + 1, snap, ETH_ALEN);
+}
+
 static void brcmf_msgbuf_txflow(struct brcmf_msgbuf *msgbuf, u16 flowid)
 {
 	struct brcmf_flowring *flow = msgbuf->flow;
 	struct brcmf_pub *drvr = msgbuf->drvr;
+	struct brcmf_if *ifp = brcmf_get_ifp(drvr, 0);
 	struct brcmf_commonring *commonring;
 	void *ret_ptr;
 	u32 count;
@@ -768,7 +794,10 @@ static void brcmf_msgbuf_txflow(struct brcmf_msgbuf *msgbuf, u16 flowid)
 	dma_addr_t physaddr;
 	u32 pktid;
 	struct msgbuf_tx_msghdr *tx_msghdr;
+	struct ethhdr eh;
 	u64 address;
+	int offset;
+	bool snap;
 
 	commonring = msgbuf->flowrings[flowid];
 	if (!brcmf_commonring_write_available(commonring))
@@ -791,9 +820,23 @@ static void brcmf_msgbuf_txflow(struct brcmf_msgbuf *msgbuf, u16 flowid)
 			brcmu_pkt_buf_free_skb(skb);
 			continue;
 		}
+		memcpy(&eh, skb->data, ETH_HLEN);
+		offset = ETH_HLEN;
+		snap = ifp && brcmf_feat_is_enabled(ifp, BRCMF_FEAT_HOST_SFHLLC) &&
+		       eth_proto_is_802_3(eh.h_proto);
+		if (snap) {
+			if (skb_cow_head(skb, BRCMF_MSGBUF_SNAP_LEN)) {
+				bphy_err(drvr, "skb_cow_head failed, dropping tx\n");
+				brcmu_pkt_buf_free_skb(skb);
+				continue;
+			}
+			brcmf_msgbuf_push_snap(skb, &eh);
+			offset = -BRCMF_MSGBUF_SNAP_LEN;
+		}
 		if (brcmf_msgbuf_alloc_pktid(msgbuf->drvr->bus_if->dev,
-					     msgbuf->tx_pktids, skb, ETH_HLEN,
+					     msgbuf->tx_pktids, skb, offset,
 					     &physaddr, &pktid)) {
+			memcpy(skb->data, &eh, ETH_HLEN);
 			brcmf_flowring_reinsert(flow, flowid, skb);
 			bphy_err(drvr, "No PKTID available !!\n");
 			break;
@@ -802,6 +845,7 @@ static void brcmf_msgbuf_txflow(struct brcmf_msgbuf *msgbuf, u16 flowid)
 		if (!ret_ptr) {
 			brcmf_msgbuf_get_pktid(msgbuf->drvr->bus_if->dev,
 					       msgbuf->tx_pktids, pktid);
+			memcpy(skb->data, &eh, ETH_HLEN);
 			brcmf_flowring_reinsert(flow, flowid, skb);
 			break;
 		}
@@ -820,9 +864,11 @@ static void brcmf_msgbuf_txflow(struct brcmf_msgbuf *msgbuf, u16 flowid)
 		tx_msghdr->flags = BRCMF_MSGBUF_PKT_FLAGS_FRAME_802_3;
 		tx_msghdr->flags |= (skb->priority & 0x07) <<
 				    BRCMF_MSGBUF_PKT_FLAGS_PRIO_SHIFT;
+		if (snap)
+			tx_msghdr->flags |= BRCMF_MSGBUF_PKT_FLAGS_HOST_SFHLLC;
 		tx_msghdr->seg_cnt = 1;
-		memcpy(tx_msghdr->txhdr, skb->data, ETH_HLEN);
-		tx_msghdr->data_len = cpu_to_le16(skb->len - ETH_HLEN);
+		memcpy(tx_msghdr->txhdr, &eh, ETH_HLEN);
+		tx_msghdr->data_len = cpu_to_le16(skb->len - offset);
 		address = (u64)physaddr;
 		tx_msghdr->data_buf_addr.high_addr = cpu_to_le32(address >> 32);
 		tx_msghdr->data_buf_addr.low_addr =

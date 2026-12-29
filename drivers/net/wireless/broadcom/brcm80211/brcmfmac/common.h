@@ -44,7 +44,7 @@ extern struct brcmf_mp_global_t brcmf_mp_global;
  */
 struct brcmf_mp_device {
 	bool		p2p_enable;
-	unsigned int	feature_disable;
+	u64		feature_disable;
 	int		fcmode;
 	bool		roamoff;
 	bool		iapp;
