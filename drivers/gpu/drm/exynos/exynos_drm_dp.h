@@ -761,6 +761,8 @@ struct exynos_dp_subdev {
 	bool training_state;
 	/* in a row, on the link that is plugged in */
 	int failed_trainings;
+	/* that worked, since the link was last found to be good */
+	int lost_trainings;
 	/* DPOSC rate in MHz, for the OSC clock dividers */
 	u32 osc_mhz;
 	u32 bist_use;
