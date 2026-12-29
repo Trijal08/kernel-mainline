@@ -19,6 +19,7 @@
 extern const u8 usf_uuid_sensor_mgr[16];
 extern const u8 usf_uuid_sample_channel[16];
 extern const u8 usf_uuid_registry[16];
+extern const u8 usf_uuid_display_info[16];
 
 /* UsfMsg.body operation code (msg_id). */
 enum usf_msg_id {
@@ -31,6 +32,15 @@ enum usf_msg_id {
 	USF_MSG_REGISTRY_GET    = 21,
 	USF_MSG_REGISTRY_SET    = 22,
 	USF_MSG_REGISTRY_LOAD_SCRIPT = 24,
+	USF_MSG_DISPLAY_INFO	= 1001,
+};
+
+/* What a light sensor below the panel has to know about it */
+enum usf_display_state {
+	USF_DISPLAY_OFF		= 0,
+	USF_DISPLAY_ON		= 1,
+	USF_DISPLAY_LOW_POWER	= 2,
+	USF_DISPLAY_HIGH_BRIGHTNESS = 3,
 };
 
 /* Outer envelope type (UsfMsgOuter.type). */
@@ -117,6 +127,10 @@ int usf_build_no_body(struct usf_fbb *b, u32 msg_id, u32 txn, u32 dst,
 int usf_build_create_sampling(struct usf_fbb *b, u32 txn, u32 sensor_handle,
 			      enum usf_sampling_mode mode, s64 period_ns,
 			      u32 client_id, const u8 **out, size_t *out_len);
+int usf_build_display_info(struct usf_fbb *b, u32 txn, u32 server,
+			   u32 brightness, u32 refresh_hz,
+			   enum usf_display_state state, u32 glow, u32 luma,
+			   const u8 **out, size_t *out_len);
 int usf_build_stop_sampling(struct usf_fbb *b, u32 txn, u32 sensor_handle,
 			    u32 sampling_id, const u8 **out, size_t *out_len);
 int usf_build_load_script(struct usf_fbb *b, u32 txn, u32 reg_handle,
