@@ -693,6 +693,36 @@ end:
 	return simple_ret(priv, ret);
 }
 
+/*
+ * A codec on the link that reports a display being plugged in gets a jack
+ * under the name userspace knows from HDA.
+ */
+static int simple_init_display_jack(struct snd_soc_pcm_runtime *rtd)
+{
+	struct snd_soc_dai *dai;
+	struct snd_soc_jack *jack;
+	char id[32];
+	int i, ret;
+
+	for_each_rtd_codec_dais(rtd, i, dai) {
+		if (snd_soc_component_get_jack_type(dai->component) != SND_JACK_AVOUT)
+			continue;
+
+		jack = devm_kzalloc(rtd->card->dev, sizeof(*jack), GFP_KERNEL);
+		if (!jack)
+			return -ENOMEM;
+
+		snprintf(id, sizeof(id), "HDMI/DP,pcm=%d", rtd->id);
+		ret = snd_soc_card_jack_new(rtd->card, id, SND_JACK_AVOUT, jack);
+		if (ret)
+			return ret;
+
+		return snd_soc_component_set_jack(dai->component, jack, NULL);
+	}
+
+	return 0;
+}
+
 int simple_util_dai_init(struct snd_soc_pcm_runtime *rtd)
 {
 	struct simple_util_priv *priv = snd_soc_card_get_drvdata(rtd->card);
@@ -712,6 +742,10 @@ int simple_util_dai_init(struct snd_soc_pcm_runtime *rtd)
 	}
 
 	ret = simple_init_for_codec2codec(priv, rtd, props);
+	if (ret < 0)
+		goto end;
+
+	ret = simple_init_display_jack(rtd);
 end:
 	return simple_ret(priv, ret);
 }
