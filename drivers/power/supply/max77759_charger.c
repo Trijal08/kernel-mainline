@@ -85,7 +85,7 @@ struct max77759_charger {
 	struct notifier_block nb;
 	struct power_supply *tcpm_psy;
 	struct delayed_work psy_work;
-	struct mutex retry_lock; /* Protects psy_work_retry_cnt */
+	struct mutex retry_lock; /* Protects tcpm_psy and psy_work_retry_cnt */
 	u32 psy_work_retry_cnt;
 	int irqs[NUM_IRQS];
 	struct mutex lock; /* protects the state below */
@@ -736,11 +736,17 @@ static void psy_work_item(struct work_struct *work)
 {
 	struct max77759_charger *chg =
 		container_of(work, struct max77759_charger, psy_work.work);
+	struct device *psy_dev __free(put_device) = NULL;
 	union power_supply_propval current_limit, online;
+	struct power_supply *psy;
 	int ret;
 
-	ret = power_supply_get_property(chg->tcpm_psy,
-					POWER_SUPPLY_PROP_CURRENT_MAX,
+	scoped_guard(mutex, &chg->retry_lock) {
+		psy = chg->tcpm_psy;
+		psy_dev = get_device(&psy->dev);
+	}
+
+	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CURRENT_MAX,
 					&current_limit);
 	if (ret) {
 		dev_err(chg->dev,
@@ -749,8 +755,7 @@ static void psy_work_item(struct work_struct *work)
 		goto err;
 	}
 
-	ret = power_supply_get_property(chg->tcpm_psy, POWER_SUPPLY_PROP_ONLINE,
-					&online);
+	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE, &online);
 	if (ret) {
 		dev_err(chg->dev,
 			"Failed to get ONLINE psy property, ret=%d\n",
@@ -801,6 +806,28 @@ err:
 	}
 }
 
+/* The USB-C driver can go away before the work ran, so hold on to its supply */
+static void use_tcpm_psy(struct max77759_charger *chg, struct power_supply *psy)
+{
+	guard(mutex)(&chg->retry_lock);
+
+	if (chg->tcpm_psy != psy) {
+		if (chg->tcpm_psy)
+			put_device(&chg->tcpm_psy->dev);
+		get_device(&psy->dev);
+		chg->tcpm_psy = psy;
+	}
+	chg->psy_work_retry_cnt = 0;
+}
+
+static void put_tcpm_psy(void *data)
+{
+	struct max77759_charger *chg = data;
+
+	if (chg->tcpm_psy)
+		put_device(&chg->tcpm_psy->dev);
+}
+
 static int psy_changed(struct notifier_block *nb, unsigned long evt, void *data)
 {
 	struct max77759_charger *chg = container_of(nb, struct max77759_charger,
@@ -818,10 +845,7 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *data)
 	if (!strnstr(psy->desc->name, psy_name, strlen(psy_name)))
 		return NOTIFY_OK;
 
-	chg->tcpm_psy = psy;
-	scoped_guard(mutex, &chg->retry_lock)
-		chg->psy_work_retry_cnt = 0;
-
+	use_tcpm_psy(chg, psy);
 	schedule_delayed_work(&chg->psy_work, 0);
 
 	return NOTIFY_OK;
@@ -890,6 +914,11 @@ static int max77759_charger_probe(struct platform_device *pdev)
 	ret = devm_delayed_work_autocancel(dev, &chg->temp_work, temp_work_item);
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to initialize temp work\n");
+
+	/* Runs after the work is canceled */
+	ret = devm_add_action_or_reset(dev, put_tcpm_psy, chg);
+	if (ret)
+		return ret;
 
 	ret = devm_delayed_work_autocancel(dev, &chg->psy_work, psy_work_item);
 	if (ret)
