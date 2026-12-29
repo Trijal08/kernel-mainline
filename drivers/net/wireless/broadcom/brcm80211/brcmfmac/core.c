@@ -986,10 +986,6 @@ static void brcmf_del_if(struct brcmf_pub *drvr, s32 bsscfgidx,
 			netif_stop_queue(ifp->ndev);
 		}
 
-		if (ifp->ndev->netdev_ops == &brcmf_netdev_ops_pri) {
-			cancel_work_sync(&ifp->multicast_work);
-			cancel_work_sync(&ifp->ndoffload_work);
-		}
 		brcmf_net_detach(ifp->ndev, locked);
 	} else {
 		/* Only p2p device interfaces which get dynamically created
@@ -1219,10 +1215,24 @@ static int brcmf_revinfo_read(struct seq_file *s, void *data)
  */
 static void brcmf_bus_schedule_reset(struct brcmf_bus *bus_if)
 {
-	mutex_lock(&bus_if->bus_reset_lock);
+	/* Don't wait for the lock. This can run with proto_block held, which
+	 * the reset work needs, and the remove path waits for that work.
+	 * Whoever has the lock schedules a reset too or removes the device.
+	 */
+	if (!mutex_trylock(&bus_if->bus_reset_lock))
+		return;
+	/* A reset and the suspend of the bus must not run at the same time. On
+	 * this queue the reset waits until the system is awake again.
+	 */
 	if (bus_if->drvr && bus_if->drvr->bus_reset.func && !bus_if->removing)
-		schedule_work(&bus_if->drvr->bus_reset);
+		queue_work(system_freezable_wq, &bus_if->drvr->bus_reset);
 	mutex_unlock(&bus_if->bus_reset_lock);
+}
+
+bool brcmf_bus_reset_pending(struct brcmf_bus *bus_if)
+{
+	return bus_if->drvr && bus_if->drvr->bus_reset.func &&
+	       work_pending(&bus_if->drvr->bus_reset);
 }
 
 void brcmf_bus_cancel_reset_work(struct brcmf_bus *bus_if)
