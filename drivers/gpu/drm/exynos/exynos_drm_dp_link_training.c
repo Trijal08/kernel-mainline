@@ -478,9 +478,13 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 		dp_reg_set_mst_en(id, 0);
 
 	for (lt_retry_cnt = 0; lt_retry_cnt < LT_RETRY_CNT; lt_retry_cnt++) {
-		if (!dp->hpd_state) {
-			dp_log_err(dev, "HPD is Low in Full Link_Training\n");
-			return -EINVAL;
+		/*
+		 * hpd_state does not tell: the work for the unplug waits for
+		 * this one to end.
+		 */
+		if (!READ_ONCE(dp->oob_plugged)) {
+			dp_log_err(dev, "unplugged during the training\n");
+			return -ENODEV;
 		}
 
 		eq_done = false;
