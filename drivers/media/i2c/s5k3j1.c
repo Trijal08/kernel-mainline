@@ -1050,6 +1050,8 @@ static struct i2c_driver s5k3j1_driver = {
 		.name = "s5k3j1",
 		.of_match_table = s5k3j1_of_match,
 		.pm = pm_ptr(&s5k3j1_pm_ops),
+		/* a running stream uses the pad of the sensor */
+		.suppress_bind_attrs = true,
 	},
 	.probe = s5k3j1_probe,
 	.remove = s5k3j1_remove,
