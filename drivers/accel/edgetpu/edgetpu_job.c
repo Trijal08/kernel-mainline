@@ -425,17 +425,16 @@ static void client_set_vid(struct edgetpu_dev *etdev, u32 pasid, u32 vid)
 /**
  * edgetpu_client_activate() - give a client a context in running firmware
  * @ef: the client
- * @first: the firmware has not seen the client before
  *
  * Return: 0 on success, or a negative errno.
  */
-int edgetpu_client_activate(struct edgetpu_file *ef, bool first)
+int edgetpu_client_activate(struct edgetpu_file *ef)
 {
 	struct edgetpu_dev *etdev = ef->etdev;
 	struct kci_vmbox vmbox = {
 		.client_id = ef->vm.pasid,
 		.vcid = ef->vcid,
-		.first_open = first,
+		.first_open = ef->first_open,
 		/* As Google's runtime registers its clients */
 		.first_party = 1,
 	};
@@ -449,6 +448,7 @@ int edgetpu_client_activate(struct edgetpu_file *ef, bool first)
 				    sizeof(vmbox));
 	if (ret)
 		return ret;
+	ef->first_open = false;
 
 	/*
 	 * Giving the firmware a client resets the client's IOMMU context, so
@@ -527,6 +527,7 @@ int edgetpu_client_open(struct edgetpu_file *ef)
 	if (ret < 0)
 		goto err_vm;
 	ef->vcid = ret;
+	ef->first_open = true;
 
 	ret = drm_sched_init(sched, &args);
 	if (ret)
@@ -535,7 +536,7 @@ int edgetpu_client_open(struct edgetpu_file *ef)
 	if (ret)
 		goto err_sched;
 
-	ret = edgetpu_client_activate(ef, true);
+	ret = edgetpu_client_activate(ef);
 	if (ret)
 		goto err_entity;
 	scoped_guard(spinlock_irqsave, &etdev->vii_lock)

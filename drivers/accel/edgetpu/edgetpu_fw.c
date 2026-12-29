@@ -118,7 +118,7 @@ int edgetpu_fw_load(struct edgetpu_dev *etdev)
 	const struct firmware *fw;
 	dma_addr_t header_dma;
 	void *header;
-	int ret, state;
+	int i, ret, state;
 
 	ret = request_firmware(&fw, etdev->variant->fw_name, etdev->dev);
 	if (ret)
@@ -157,6 +157,12 @@ int edgetpu_fw_load(struct edgetpu_dev *etdev)
 
 	etdev->fw_loaded = true;
 	etdev->fw_warm = false;
+	/* A new image knows none of the clients that are still open */
+	scoped_guard(mutex, &etdev->clients_lock) {
+		for (i = 1; i <= EDGETPU_MAX_CLIENTS; i++)
+			if (etdev->clients[i])
+				etdev->clients[i]->first_open = true;
+	}
 	dev_info(etdev->dev, "firmware %u.%u (interfaces %u and %u) loaded\n",
 		 etdev->fw_version[0], etdev->fw_version[1], etdev->fw_version[2],
 		 etdev->fw_version[3]);
@@ -310,7 +316,7 @@ int edgetpu_fw_start(struct edgetpu_dev *etdev)
 	/* Clients that were open when the TPU went down, across system sleep */
 	scoped_guard(mutex, &etdev->clients_lock) {
 		for (i = 1; i <= EDGETPU_MAX_CLIENTS; i++)
-			if (etdev->clients[i] && edgetpu_client_activate(etdev->clients[i], false))
+			if (etdev->clients[i] && edgetpu_client_activate(etdev->clients[i]))
 				dev_warn(etdev->dev, "client %d not restored\n", i);
 	}
 
