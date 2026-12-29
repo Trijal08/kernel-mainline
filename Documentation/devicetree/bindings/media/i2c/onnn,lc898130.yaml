@@ -34,8 +34,6 @@ required:
   - compatible
   - reg
   - avdd-supply
-  - iovdd-supply
-  - vm-supply
 
 additionalProperties: false
 
