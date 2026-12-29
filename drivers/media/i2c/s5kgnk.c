@@ -4944,9 +4944,8 @@ static void s5kgnk_remove(struct i2c_client *client)
 	pm_runtime_set_suspended(&client->dev);
 }
 
-static const struct dev_pm_ops s5kgnk_pm_ops = {
-	RUNTIME_PM_OPS(s5kgnk_power_off, s5kgnk_power_on, NULL)
-};
+static DEFINE_RUNTIME_DEV_PM_OPS(s5kgnk_pm_ops, s5kgnk_power_off,
+				 s5kgnk_power_on, NULL);
 
 static const struct of_device_id s5kgnk_of_match[] = {
 	{ .compatible = "samsung,s5kgnk" },
