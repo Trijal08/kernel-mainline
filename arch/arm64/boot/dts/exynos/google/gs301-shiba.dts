@@ -8,6 +8,7 @@
 /dts-v1/;
 
 #include <dt-bindings/leds/common.h>
+#include <dt-bindings/media/video-interfaces.h>
 #include "gs301-pixel-common.dtsi"
 #include "gs301-shusky-s5300.dtsi"
 #include "gs301-shusky-cs35l41.dtsi"
@@ -35,6 +36,37 @@
 		simple-audio-card,codec {
 			sound-dai = <&dp>;
 		};
+	};
+
+	/*
+	 * The camera PMIC's inputs, the first one before the second. Google's
+	 * sources give no voltages for them.
+	 */
+	cam_bb: regulator-cam-bb {
+		compatible = "regulator-fixed";
+		regulator-name = "CAM_BB";
+		startup-delay-us = <2000>;
+		enable-active-high;
+		gpio = <&s2mpg15_gpio 1 GPIO_ACTIVE_HIGH>;
+	};
+
+	cam_buck: regulator-cam-buck {
+		compatible = "regulator-fixed";
+		regulator-name = "CAM_BUCK";
+		startup-delay-us = <2000>;
+		enable-active-high;
+		gpio = <&s2mpg15_gpio 3 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&cam_bb>;
+	};
+
+	/* Input of LDO8, the core of the main camera (CAMS_LVBUCK_EN) */
+	cam_lvbuck: regulator-cam-lvbuck {
+		compatible = "regulator-fixed";
+		regulator-name = "CAM_LVBUCK";
+		startup-delay-us = <10>;
+		enable-active-high;
+		gpio = <&s2mpg15_gpio 2 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&cam_buck>;
 	};
 
 	/*
@@ -357,7 +389,89 @@
 };
 
 &hsi2c_14 {
+	clock-frequency = <390000>;
 	status = "okay";
+
+	/* The camera PMIC, with the voltages of Google's sources */
+	slg51002: pmic@75 {
+		compatible = "dlg,slg51002";
+		reg = <0x75>;
+		dlg,cs-gpios = <&s2mpg15_gpio 0 GPIO_ACTIVE_HIGH>;
+		vbb-supply = <&cam_bb>;
+		vbuck-supply = <&cam_buck>;
+
+		regulators {
+			slg51002_ldo1: ldo1 {
+				/* main camera, analog */
+				regulator-name = "cam_ldo1";
+				regulator-min-microvolt = <2250000>;
+				regulator-max-microvolt = <2250000>;
+				vin1_2-supply = <&cam_buck>;
+			};
+
+			slg51002_ldo2: ldo2 {
+				/* ultrawide */
+				regulator-name = "cam_ldo2";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+				vin1_2-supply = <&cam_buck>;
+			};
+
+			slg51002_ldo3: ldo3 {
+				/* front camera */
+				regulator-name = "cam_ldo3";
+				regulator-min-microvolt = <3000000>;
+				regulator-max-microvolt = <3000000>;
+				vin3-supply = <&cam_buck>;
+			};
+
+			slg51002_ldo4: ldo4 {
+				/* focus motors of the rear cameras */
+				regulator-name = "cam_ldo4";
+				regulator-min-microvolt = <2950000>;
+				regulator-max-microvolt = <2950000>;
+				vin4-supply = <&cam_buck>;
+			};
+
+			slg51002_ldo5: ldo5 {
+				/* main camera, OIS */
+				regulator-name = "cam_ldo5";
+				regulator-min-microvolt = <2900000>;
+				regulator-max-microvolt = <2900000>;
+				vin5-supply = <&cam_buck>;
+			};
+
+			slg51002_ldo6: ldo6 {
+				/* ultrawide */
+				regulator-name = "cam_ldo6";
+				regulator-min-microvolt = <1100000>;
+				regulator-max-microvolt = <1100000>;
+				vin6-supply = <&cam_buck>;
+			};
+
+			slg51002_ldo7: ldo7 {
+				/* front camera */
+				regulator-name = "cam_ldo7";
+				regulator-min-microvolt = <1100000>;
+				regulator-max-microvolt = <1100000>;
+				vin7-supply = <&cam_buck>;
+			};
+
+			slg51002_ldo8: ldo8 {
+				/* main camera, core */
+				regulator-name = "cam_ldo8";
+				regulator-min-microvolt = <970000>;
+				regulator-max-microvolt = <970000>;
+				vin8-supply = <&cam_lvbuck>;
+			};
+
+			slg51002_gpio4: gpio4 {
+				/* main camera, OIS motor */
+				regulator-name = "cam_gpio4";
+				vin-supply = <&cam_buck>;
+			};
+		};
+	};
 
 	flash_led: led-controller@63 {
 		compatible = "ti,lm3644";
@@ -378,4 +492,242 @@
 &usi14 {
 	samsung,mode = <USI_MODE_I2C>;
 	status = "okay";
+};
+
+&usi1 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&hsi2c_1 {
+	clock-frequency = <950000>;
+	status = "okay";
+
+	/* Rear main camera ("boitata", Samsung S5KGNK), a C-PHY sensor */
+	rear_camera: camera@3d {
+		compatible = "google,shiba-s5kgnk";
+		reg = <0x3d>;
+		orientation = <1>;
+		rotation = <90>;
+		reset-gpios = <&gpp2 2 GPIO_ACTIVE_HIGH>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK3>;
+		clock-names = "mclk";
+		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK3>;
+		assigned-clock-rates = <24576000>;
+		pinctrl-0 = <&sensor_mclk4_fn>;
+		pinctrl-1 = <&sensor_mclk4_out>;
+		pinctrl-names = "default", "sleep";
+		/* In the order they are turned on */
+		ldo1-supply = <&slg51002_ldo1>;
+		vdig-supply = <&slg51002_ldo8>;
+		tof-supply = <&s_ldo26_reg>;
+		vddio-supply = <&s_ldo12_reg>;
+		ldo4-supply = <&slg51002_ldo4>;
+		ldo5-supply = <&slg51002_ldo5>;
+		ois-vm-supply = <&slg51002_gpio4>;
+		lens-focus = <&rear_lens>;
+
+		port {
+			rear_camera_out: endpoint {
+				remote-endpoint = <&ispfe_in1>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+			};
+		};
+	};
+
+	/* Laser autofocus, next to the cameras */
+	laser_af: proximity@29 {
+		compatible = "st,vl53l1x";
+		reg = <0x29>;
+		pinctrl-0 = <&laser_af_irq>;
+		pinctrl-names = "default";
+		interrupt-parent = <&gpa5>;
+		interrupts = <4 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&gpp15 0 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&s_ldo26_reg>;
+		vddio-supply = <&s_ldo12_reg>;
+	};
+
+	/* Its focus motor */
+	rear_lens: lens@c {
+		compatible = "asahi-kasei,ak7375";
+		reg = <0x0c>;
+		vdd-supply = <&slg51002_ldo4>;
+		vio-supply = <&s_ldo12_reg>;
+	};
+
+	/*
+	 * Its stabilisation, which runs whenever the sensor powers the module.
+	 * The sensor also switches the other supplies, in the right order.
+	 */
+	rear_ois: ois@24 {
+		compatible = "onnn,lc898130";
+		reg = <0x24>;
+		avdd-supply = <&slg51002_ldo5>;
+	};
+};
+
+&usi2 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&hsi2c_2 {
+	clock-frequency = <950000>;
+	status = "okay";
+
+	/* Front camera ("dokkaebi"), with a fixed focus */
+	front_camera: camera@10 {
+		compatible = "google,shiba-s5k3j1";
+		reg = <0x10>;
+		orientation = <0>;
+		rotation = <90>;
+		reset-gpios = <&gpp4 2 GPIO_ACTIVE_HIGH>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK1>;
+		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK1>;
+		assigned-clock-rates = <24576000>;
+		pinctrl-0 = <&sensor_mclk2_fn>;
+		pinctrl-1 = <&sensor_mclk2_out>;
+		pinctrl-names = "default", "sleep";
+		/* In the order they are turned on */
+		main-vana-supply = <&slg51002_ldo1>;
+		main-vdig-supply = <&slg51002_ldo8>;
+		vddio-supply = <&s_ldo12_reg>;
+		vana-supply = <&slg51002_ldo3>;
+		vdig-supply = <&slg51002_ldo7>;
+
+		port {
+			front_camera_out: endpoint {
+				remote-endpoint = <&ispfe_in6>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+};
+
+&usi3 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&hsi2c_3 {
+	clock-frequency = <950000>;
+	status = "okay";
+
+	/* Rear ultrawide camera ("sandworm") */
+	ultrawide_camera: camera@1a {
+		compatible = "google,shiba-imx386";
+		reg = <0x1a>;
+		orientation = <1>;
+		rotation = <270>;
+		reset-gpios = <&gpp6 3 GPIO_ACTIVE_HIGH>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
+		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
+		assigned-clock-rates = <24576000>;
+		pinctrl-0 = <&sensor_mclk1_fn>;
+		pinctrl-1 = <&sensor_mclk1_out>;
+		pinctrl-names = "default", "sleep";
+		/* In the order they are turned on */
+		main-vana-supply = <&slg51002_ldo1>;
+		main-vdig-supply = <&slg51002_ldo8>;
+		vddio-supply = <&s_ldo12_reg>;
+		vdig-supply = <&slg51002_ldo6>;
+		vaf-supply = <&slg51002_ldo4>;
+		vana-supply = <&slg51002_ldo2>;
+		lens-focus = <&ultrawide_lens>;
+
+		port {
+			ultrawide_camera_out: endpoint {
+				remote-endpoint = <&ispfe_in0>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+
+	/* Its focus motor */
+	ultrawide_lens: lens@f {
+		compatible = "asahi-kasei,ak7375";
+		reg = <0x0f>;
+		vdd-supply = <&slg51002_ldo4>;
+		vio-supply = <&s_ldo12_reg>;
+	};
+};
+
+&sensor_mclk1_fn {
+	samsung,pin-drv = <GS101_PIN_DRV_7_5_MA>;
+};
+
+&sensor_mclk1_out {
+	samsung,pin-drv = <GS101_PIN_DRV_7_5_MA>;
+};
+
+&sensor_mclk2_fn {
+	samsung,pin-drv = <GS101_PIN_DRV_7_5_MA>;
+};
+
+&sensor_mclk2_out {
+	samsung,pin-drv = <GS101_PIN_DRV_7_5_MA>;
+};
+
+&sensor_mclk4_fn {
+	samsung,pin-drv = <GS301_PIN_DRV_X5>;
+};
+
+&sensor_mclk4_out {
+	samsung,pin-drv = <GS301_PIN_DRV_X5>;
+};
+
+&becore {
+	status = "okay";
+};
+
+&ispfe {
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* The port is the CSIS link */
+		port@0 {
+			reg = <0>;
+
+			ispfe_in0: endpoint {
+				remote-endpoint = <&ultrawide_camera_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+
+			ispfe_in1: endpoint {
+				remote-endpoint = <&rear_camera_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+			};
+		};
+
+		port@6 {
+			reg = <6>;
+
+			ispfe_in6: endpoint {
+				remote-endpoint = <&front_camera_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+};
+
+&pinctrl_far_alive {
+	laser_af_irq: laser-af-irq-pins {
+		samsung,pins = "gpa5-4";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
 };
