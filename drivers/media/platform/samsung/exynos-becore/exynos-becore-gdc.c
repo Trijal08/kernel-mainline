@@ -16,6 +16,7 @@
  * Structured after the DW100 dewarper driver.
  */
 
+#include <linux/atomic.h>
 #include <linux/clk.h>
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
@@ -26,6 +27,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/workqueue.h>
 
 #include <media/v4l2-ctrls.h>
 #include <media/v4l2-device.h>
@@ -52,6 +54,9 @@
 
 #define GDC_RESET_TIMEOUT_US	10000
 
+/* Much longer than any frame takes */
+#define GDC_FRAME_TIMEOUT_MS	1000
+
 /* Both axes' grids, one header for every sixteen words */
 #define GDC_PROG_HEADERS	(2 * GDC_GRID_WORDS / GDC_CMDQ_HDR_WORDS)
 #define GDC_PROG_HDR_BYTES	(GDC_PROG_HEADERS * 4 * sizeof(u32))
@@ -73,7 +78,13 @@ struct gdc_device {
 	void __iomem			*mmio;
 	phys_addr_t			mmio_phys;
 	struct clk			*clk;
+	int				irq;
 	u32				irq_status;
+	/* Queues that stream, each of them holds the power */
+	struct mutex			power_lock;	/* setup for the first user */
+	atomic_t			users;
+	/* Ends a frame for which no interrupt comes */
+	struct delayed_work		watchdog;
 };
 
 struct gdc_fmt {
@@ -798,6 +809,9 @@ static void gdc_device_run(void *priv)
 	gdc_write(gdc, GDC_GRID_Y_INDEX0, 0);
 	gdc_write(gdc, GDC_GRID_Y_INDEX1, 0);
 
+	schedule_delayed_work(&gdc->watchdog,
+			      msecs_to_jiffies(GDC_FRAME_TIMEOUT_MS));
+
 	/*
 	 * The queue streams the grid in and holds; the interrupt handler then
 	 * releases the frame.
@@ -851,11 +865,36 @@ static irqreturn_t gdc_irq_thread_fn(int irq, void *dev_id)
 		return IRQ_HANDLED;
 	}
 
+	/* If the watchdog came first, it ends the frame */
+	if (!cancel_delayed_work(&gdc->watchdog))
+		return IRQ_HANDLED;
+
 	v4l2_m2m_buf_done_and_job_finish(gdc->m2m_dev, ctx->fh.m2m_ctx,
 					 failed ? VB2_BUF_STATE_ERROR :
 						  VB2_BUF_STATE_DONE);
 
 	return IRQ_HANDLED;
+}
+
+/* Without this, closing the device and sleep would wait for the frame forever */
+static void gdc_watchdog(struct work_struct *work)
+{
+	struct gdc_device *gdc = container_of(to_delayed_work(work),
+					      struct gdc_device, watchdog);
+	struct gdc_ctx *ctx = v4l2_m2m_get_curr_priv(gdc->m2m_dev);
+
+	if (!ctx)
+		return;
+
+	dev_err(gdc->dev, "frame did not finish\n");
+
+	/* A late interrupt must not end the next frame */
+	disable_irq(gdc->irq);
+	gdc_hw_init(gdc);
+	enable_irq(gdc->irq);
+
+	v4l2_m2m_buf_done_and_job_finish(gdc->m2m_dev, ctx->fh.m2m_ctx,
+					 VB2_BUF_STATE_ERROR);
 }
 
 static const struct v4l2_m2m_ops gdc_m2m_ops = {
@@ -897,7 +936,13 @@ static int gdc_power_on(struct gdc_device *gdc)
 	if (ret)
 		goto err_put;
 
-	ret = gdc_hw_init(gdc);
+	mutex_lock(&gdc->power_lock);
+	/* This resets the block, which others may use already */
+	if (!atomic_read(&gdc->users))
+		ret = gdc_hw_init(gdc);
+	if (!ret)
+		atomic_inc(&gdc->users);
+	mutex_unlock(&gdc->power_lock);
 	if (ret)
 		goto err_clk;
 
@@ -912,20 +957,39 @@ err_put:
 
 static void gdc_power_off(struct gdc_device *gdc)
 {
+	mutex_lock(&gdc->power_lock);
+	atomic_dec(&gdc->users);
+	mutex_unlock(&gdc->power_lock);
 	clk_disable_unprepare(gdc->clk);
 	pm_runtime_put(gdc->dev);
+}
+
+/* Let the running frame finish before sleep, and keep the others for later */
+void becore_gdc_suspend(struct gdc_device *gdc)
+{
+	v4l2_m2m_suspend(gdc->m2m_dev);
+}
+
+/* Applications are still frozen, so none can start or stop a stream here */
+void becore_gdc_resume(struct gdc_device *gdc)
+{
+	/* If this fails, the watchdog ends the frames with an error */
+	if (atomic_read(&gdc->users))
+		gdc_hw_init(gdc);
+
+	v4l2_m2m_resume(gdc->m2m_dev);
 }
 
 /*
  * The back end is built in and never removed, so neither is this: what probe
  * sets up stays registered for as long as the system runs.
  */
-int becore_gdc_init(struct platform_device *pdev)
+int becore_gdc_init(struct platform_device *pdev, struct gdc_device **out)
 {
 	struct device *dev = &pdev->dev;
 	struct gdc_device *gdc;
 	struct resource *res;
-	int ret, irq;
+	int ret;
 
 	/* A back end described without its GDC is one, without it */
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "gdc");
@@ -948,11 +1012,14 @@ int becore_gdc_init(struct platform_device *pdev)
 	/* The command queue names the grid ports by their bus address */
 	gdc->mmio_phys = res->start;
 
-	irq = platform_get_irq_byname(pdev, "gdc-int0");
-	if (irq < 0)
-		return irq;
+	gdc->irq = platform_get_irq_byname(pdev, "gdc-int0");
+	if (gdc->irq < 0)
+		return gdc->irq;
 
-	ret = devm_request_threaded_irq(dev, irq, gdc_irq_handler,
+	mutex_init(&gdc->power_lock);
+	INIT_DELAYED_WORK(&gdc->watchdog, gdc_watchdog);
+
+	ret = devm_request_threaded_irq(dev, gdc->irq, gdc_irq_handler,
 					gdc_irq_thread_fn, 0, "gdc-int0", gdc);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot request gdc-int0\n");
@@ -994,6 +1061,8 @@ int becore_gdc_init(struct platform_device *pdev)
 		dev_err(dev, "failed to register media device\n");
 		goto err_m2m_mc;
 	}
+
+	*out = gdc;
 
 	return 0;
 

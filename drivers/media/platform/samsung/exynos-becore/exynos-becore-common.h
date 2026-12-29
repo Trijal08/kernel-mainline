@@ -682,6 +682,8 @@ struct becore_device {
 	bool sd_registered;
 	/* Set once the entities exist; probe can return success without them. */
 	bool video_ready;
+	/* NULL without one */
+	struct gdc_device *gdc;
 	/*
 	 * The mosaic the producer says it is sending, latched when a stream
 	 * starts and left there when it stops. So what the offline loop encodes

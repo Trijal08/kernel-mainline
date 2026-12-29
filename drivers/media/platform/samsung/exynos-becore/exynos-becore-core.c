@@ -3660,14 +3660,48 @@ static int becore_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = becore_gdc_init(pdev);
+	ret = becore_gdc_init(pdev, &becore->gdc);
 	if (ret)
 		return ret;
 
 	return becore_debugfs_init(becore);
 }
 
+/*
+ * Sleep ends a stream, and the application gets an error for it.  This stops
+ * the front end as well, which has to happen before the sensors turn off.
+ */
+static int becore_pm_prepare(struct device *dev)
+{
+	struct becore_device *becore = dev_get_drvdata(dev);
+	struct vb2_queue *q = &becore->queue;
+
+	/* Without this there is no queue */
+	if (becore->video_ready) {
+		scoped_guard(mutex, &becore->video_lock)
+			if (vb2_is_streaming(q))
+				vb2_streamoff(q, q->type);
+	}
+
+	/* Its streams go on after the sleep */
+	if (becore->gdc)
+		becore_gdc_suspend(becore->gdc);
+
+	return 0;
+}
+
+/* This also runs if the system did not sleep after all */
+static void becore_pm_complete(struct device *dev)
+{
+	struct becore_device *becore = dev_get_drvdata(dev);
+
+	if (becore->gdc)
+		becore_gdc_resume(becore->gdc);
+}
+
 static const struct dev_pm_ops becore_pm_ops = {
+	.prepare = pm_sleep_ptr(becore_pm_prepare),
+	.complete = pm_sleep_ptr(becore_pm_complete),
 	SET_RUNTIME_PM_OPS(becore_runtime_suspend, becore_runtime_resume, NULL)
 	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
 				pm_runtime_force_resume)
