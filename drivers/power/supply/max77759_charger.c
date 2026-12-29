@@ -97,6 +97,7 @@ struct max77759_charger {
 	struct delayed_work temp_work;
 	struct mutex temp_lock; /* protects the limits and what follows */
 	u32 cc_ua;
+	u32 limit_ua; /* from userspace, can only lower cc_ua */
 	u32 fv_mv;
 	bool online;
 	bool temp_stop;
@@ -398,6 +399,8 @@ static const enum power_supply_property max77759_charger_props[] = {
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT,
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX,
 };
 
 static int max77759_charger_get_property(struct power_supply *psy,
@@ -434,6 +437,14 @@ static int max77759_charger_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
 		ret = get_input_current_limit(chg);
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX:
+		ret = READ_ONCE(chg->cc_ua);
+		if (!ret)	/* not known before the end of the setup */
+			ret = -ENODATA;
+		else if (psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT)
+			ret = min(chg->cc_ua, READ_ONCE(chg->limit_ua));
+		break;
 	default:
 		ret = -EINVAL;
 	}
@@ -442,12 +453,38 @@ static int max77759_charger_get_property(struct power_supply *psy,
 	return ret < 0 ? ret : 0;
 }
 
+/* Can only lower the current, and stops charging if it is below the first step */
+static int max77759_charger_set_property(struct power_supply *psy,
+					 enum power_supply_property psp,
+					 const union power_supply_propval *pval)
+{
+	struct max77759_charger *chg = power_supply_get_drvdata(psy);
+
+	if (psp != POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT || pval->intval < 0)
+		return -EINVAL;
+
+	WRITE_ONCE(chg->limit_ua, pval->intval);
+	/* Without an input it counts from the next one on */
+	if (READ_ONCE(chg->online))
+		mod_delayed_work(system_wq, &chg->temp_work, 0);
+
+	return 0;
+}
+
+static int max77759_charger_property_is_writeable(struct power_supply *psy,
+						  enum power_supply_property psp)
+{
+	return psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT;
+}
+
 static const struct power_supply_desc max77759_charger_desc = {
 	.name = "max77759-charger",
 	.type = POWER_SUPPLY_TYPE_USB,
 	.properties = max77759_charger_props,
 	.num_properties = ARRAY_SIZE(max77759_charger_props),
 	.get_property = max77759_charger_get_property,
+	.set_property = max77759_charger_set_property,
+	.property_is_writeable = max77759_charger_property_is_writeable,
 };
 
 static int charger_set_mode(struct max77759_charger *chg,
@@ -595,7 +632,7 @@ static int max77759_charger_init(struct max77759_charger *chg)
 		fast_chg_curr = info->constant_charge_current_max_ua;
 	}
 
-	chg->cc_ua = fast_chg_curr;
+	WRITE_ONCE(chg->cc_ua, fast_chg_curr);
 	chg->fv_mv = fv;
 
 	ret = set_fast_charge_current_limit(chg, fast_chg_curr);
@@ -704,7 +741,7 @@ static int update_temp_limits(struct max77759_charger *chg)
 
 	guard(mutex)(&chg->temp_lock);
 
-	cc_ua = chg->cc_ua;
+	cc_ua = min(chg->cc_ua, READ_ONCE(chg->limit_ua));
 	fv_mv = chg->fv_mv;
 
 	power_supply_for_each_psy(&battery, find_battery);
@@ -748,7 +785,8 @@ static int update_temp_limits(struct max77759_charger *chg)
 			fv_mv = min(fv_mv, CHG_FV_WARM_MV);
 		}
 	}
-	stop = chg->needs_temp && (chg->temp_missing || chg->temp_stop);
+	stop = cc_ua < chgcc_limit_ranges[0].min ||
+	       (chg->needs_temp && (chg->temp_missing || chg->temp_stop));
 
 	/* First, so that an error below cannot keep it charging */
 	if (stop && chg->online) {
@@ -757,7 +795,7 @@ static int update_temp_limits(struct max77759_charger *chg)
 			return ret;
 	}
 
-	ret = set_fast_charge_current_limit(chg, cc_ua);
+	ret = set_fast_charge_current_limit(chg, max(cc_ua, chgcc_limit_ranges[0].min));
 	if (ret)
 		return ret;
 
@@ -993,7 +1031,13 @@ static int max77759_charger_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	/* Before the power supply, which can start it until it is gone */
+	ret = devm_delayed_work_autocancel(dev, &chg->temp_work, temp_work_item);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to initialize temp work\n");
+
 	chg->needs_temp = battery_has_temp_limits(chg);
+	chg->limit_ua = INT_MAX;
 
 	psy_cfg.fwnode = dev_fwnode(dev);
 	psy_cfg.drv_data = chg;
@@ -1016,10 +1060,6 @@ static int max77759_charger_probe(struct platform_device *pdev)
 	if (IS_ERR(chg->chgin_otg_rdev))
 		return dev_err_probe(dev, PTR_ERR(chg->chgin_otg_rdev),
 				     "Failed to register chgin otg regulator\n");
-
-	ret = devm_delayed_work_autocancel(dev, &chg->temp_work, temp_work_item);
-	if (ret)
-		return dev_err_probe(dev, ret, "Failed to initialize temp work\n");
 
 	/* Runs after the work is canceled */
 	ret = devm_add_action_or_reset(dev, put_tcpm_psy, chg);
