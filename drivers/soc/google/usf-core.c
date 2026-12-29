@@ -458,7 +458,9 @@ int usf_session_sensor_list(struct usf_session *s, u32 *handles, int max)
 			body = usf_resp_body(resp, rlen, &blen);
 			vec = body ? usf_fb_vec(body, blen, 0, &n) : NULL;
 			if (vec) {
-				count = min_t(u32, n, (u32)max);
+				/* the vector was checked for n bytes, not n words */
+				count = min3(n, (u32)max,
+					     (u32)(body + blen - vec) / 4);
 				for (i = 0; i < count; i++)
 					handles[i] = get_unaligned_le32(vec + i * 4);
 			}
