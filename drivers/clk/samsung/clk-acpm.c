@@ -15,6 +15,7 @@
 #include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/pm.h>
 #include <linux/types.h>
 #include <linux/units.h>
 
@@ -209,6 +210,31 @@ static const struct clk_ops acpm_clk_ops = {
 	.set_rate = acpm_clk_set_rate,
 };
 
+/* The firmware runs at the rates of the kernel that loaded the image */
+static int acpm_clk_restore(struct device *dev)
+{
+	struct clk_hw_onecell_data *clk_data = dev_get_drvdata(dev);
+	unsigned int i;
+	int ret;
+
+	for (i = 0; i < clk_data->num; i++) {
+		struct acpm_clk *clk = to_acpm_clk(clk_data->hws[i]);
+
+		if (!clk->req)
+			continue;
+
+		ret = acpm_clk_set_rate(&clk->hw, clk->req, 0);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+static const struct dev_pm_ops acpm_clk_pm_ops = {
+	.restore = pm_sleep_ptr(acpm_clk_restore),
+};
+
 static int acpm_clk_register(struct device *dev, struct acpm_clk *aclk,
 			     const struct acpm_clk_variant *variant,
 			     const struct acpm_clk_driver_data *drv_data)
@@ -290,6 +316,8 @@ static int acpm_clk_probe(struct platform_device *pdev)
 					     "Failed to register clock\n");
 	}
 
+	platform_set_drvdata(pdev, clk_data);
+
 	return devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get,
 					   clk_data);
 }
@@ -305,6 +333,7 @@ MODULE_DEVICE_TABLE(platform, acpm_clk_id);
 static struct platform_driver acpm_clk_driver = {
 	.driver	= {
 		.name = "acpm-clocks",
+		.pm = pm_ptr(&acpm_clk_pm_ops),
 	},
 	.probe = acpm_clk_probe,
 	.id_table = acpm_clk_id,
