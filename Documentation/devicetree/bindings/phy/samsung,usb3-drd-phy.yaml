@@ -24,20 +24,25 @@ description: |
 
 properties:
   compatible:
-    enum:
-      - google,gs101-usb31drd-phy
-      - samsung,exynos2200-usb32drd-phy
-      - samsung,exynos5250-usbdrd-phy
-      - samsung,exynos5420-usbdrd-phy
-      - samsung,exynos5433-usbdrd-phy
-      - samsung,exynos5515-usbdrd-phy
-      - samsung,exynos7-usbdrd-phy
-      - samsung,exynos7870-usbdrd-phy
-      - samsung,exynos850-usbdrd-phy
-      - samsung,exynos990-usbdrd-phy
-      - samsung,exynosautov920-usb31drd-combo-ssphy
-      - samsung,exynosautov920-usbdrd-combo-hsphy
-      - samsung,exynosautov920-usbdrd-phy
+    oneOf:
+      - enum:
+          - google,gs101-usb31drd-phy
+          - google,gs301-usb31drd-phy
+          - samsung,exynos2200-usb32drd-phy
+          - samsung,exynos5250-usbdrd-phy
+          - samsung,exynos5420-usbdrd-phy
+          - samsung,exynos5433-usbdrd-phy
+          - samsung,exynos5515-usbdrd-phy
+          - samsung,exynos7-usbdrd-phy
+          - samsung,exynos7870-usbdrd-phy
+          - samsung,exynos850-usbdrd-phy
+          - samsung,exynos990-usbdrd-phy
+          - samsung,exynosautov920-usb31drd-combo-ssphy
+          - samsung,exynosautov920-usbdrd-combo-hsphy
+          - samsung,exynosautov920-usbdrd-phy
+      - items:
+          - const: google,gs401-usb31drd-phy
+          - const: google,gs301-usb31drd-phy
 
   clocks:
     minItems: 1
@@ -81,10 +86,7 @@ properties:
 
   reg-names:
     minItems: 1
-    items:
-      - const: phy
-      - const: pcs
-      - const: pma
+    maxItems: 3
 
   samsung,pmu-syscon:
     $ref: /schemas/types.yaml#/definitions/phandle
@@ -135,6 +137,54 @@ required:
   - samsung,pmu-syscon
 
 allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: google,gs301-usb31drd-phy
+    then:
+      allOf:
+        - $ref: /schemas/usb/usb-switch.yaml#
+        - $ref: /schemas/usb/usb-switch-ports.yaml#
+
+      properties:
+        clocks:
+          items:
+            - description: Gate of main PHY clock
+            - description: SuperSpeed PHY reference clock
+            - description: Gate of control interface APB clock
+            - description: Gate of Type-C assist APB clock
+
+        clock-names:
+          items:
+            - const: phy
+            - const: ref
+            - const: ctrl_pclk
+            - const: tca_pclk
+
+        reg:
+          minItems: 3
+
+        reg-names:
+          items:
+            - const: phy
+            - const: pma
+            - const: tca
+
+      required:
+        - reg-names
+        - phys
+        - phy-names
+
+    else:
+      properties:
+        reg-names:
+          minItems: 1
+          items:
+            - const: phy
+            - const: pcs
+            - const: pma
+
   - if:
       properties:
         compatible:
