@@ -4035,11 +4035,6 @@ static int exynos_drm_dp_subdev_probe(u32 id, struct device *dev,
 		goto err_devm_alloc;
 	}
 
-	device_create_file(dev, &dev_attr_dump_sfr);
-	device_create_file(dev, &dev_attr_link_lane);
-	device_create_file(dev, &dev_attr_bist_mode);
-	device_create_file(dev, &dev_attr_debug_hpd_irq);
-	device_create_file(dev, &dev_attr_debug_lt);
 	dp->lt_info.max_link_lane = MAX_LANE_CNT;
 	dp->dp_debug.debug_hpd_irq = 0;
 	dp->dp_debug.debug_lt = DEBUG_LT_NORMAL;
@@ -5427,6 +5422,8 @@ static int exynos_drm_dp_subdev_bind(struct device *dev,
 	return 0;
 
 err_aux_register:
+	kfree(subdev->aux.name);
+	destroy_workqueue(subdev->dp_wq);
 	return ret;
 }
 
@@ -5486,13 +5483,13 @@ static int exynos_drm_dp_bind(struct device *dev,
 	ret = clk_prepare_enable(dp->dposc);
 	if (ret < 0) {
 		dp_log_err(dp->dev, "cannot enable dposc, %d\n", ret);
-		goto err_encoder_init;
+		goto err_clk;
 	}
 	ret = clk_prepare_enable(dp->pclk);
 	if (ret < 0) {
 		dp_log_err(dp->dev, "cannot enable pclk, %d\n", ret);
 		clk_disable_unprepare(dp->dposc);
-		goto err_encoder_init;
+		goto err_clk;
 	}
 	if (clk_get_rate(dp->dposc) != 40000000)
 		dp_log_err(dp->dev, "dposc is %lu Hz, not 40 MHz\n",
@@ -5508,11 +5505,23 @@ static int exynos_drm_dp_bind(struct device *dev,
 
 	dp->is_mst = false;
 
+	device_create_file(dev, &dev_attr_dump_sfr);
+	device_create_file(dev, &dev_attr_link_lane);
+	device_create_file(dev, &dev_attr_bist_mode);
+	device_create_file(dev, &dev_attr_debug_hpd_irq);
+	device_create_file(dev, &dev_attr_debug_lt);
+
 	dp_log_exit(dev);
 
 	return 0;
 
+err_clk:
+	drm_dp_aux_unregister(&dp->subdev->aux);
+	kfree(dp->subdev->aux.name);
+	destroy_workqueue(dp->subdev->dp_wq);
 err_encoder_init:
+	/* It is freed along with this bind. */
+	dp->subdev = NULL;
 	if (dp_encoder)
 		exynos_drm_dp_destroy_encoder(&dp_encoder->base);
 	dp_log_err(dev, "failed: drm_encoder/bridge attach: %d\n", ret);
@@ -5527,24 +5536,38 @@ static void exynos_drm_dp_unbind(struct device *dev, struct device *master,
 
 	dp_log_enter(dev);
 
+	/* They use what is freed below. */
+	device_remove_file(dev, &dev_attr_dump_sfr);
+	device_remove_file(dev, &dev_attr_link_lane);
+	device_remove_file(dev, &dev_attr_bist_mode);
+	device_remove_file(dev, &dev_attr_debug_hpd_irq);
+	device_remove_file(dev, &dev_attr_debug_lt);
+
 	cancel_delayed_work_sync(&subdev->hpd_plug_work);
 	cancel_delayed_work_sync(&subdev->hpd_unplug_work);
 	cancel_delayed_work_sync(&subdev->hpd_irq_work);
 
-	kfree(subdev->aux.name);
+	exynos_drm_dp_stop(subdev);
+	disable_irq(subdev->irq);
+
+	/* The interrupt can have queued them again until now. */
+	cancel_delayed_work_sync(&subdev->hpd_plug_work);
+	cancel_delayed_work_sync(&subdev->hpd_unplug_work);
+	cancel_delayed_work_sync(&subdev->hpd_irq_work);
+
+	drm_dp_aux_unregister(&subdev->aux);
+	cancel_work_sync(&dp->audio.plugged_work);
 
 	destroy_workqueue(subdev->dp_wq);
 	mutex_destroy(&subdev->lock);
 	mutex_destroy(&subdev->pwlock);
-
-	drm_dp_aux_unregister(&subdev->aux);
-
-	cancel_work_sync(&dp->audio.plugged_work);
-
-	disable_irq(subdev->irq);
+	kfree(subdev->aux.name);
 
 	clk_disable_unprepare(dp->pclk);
 	clk_disable_unprepare(dp->dposc);
+
+	/* It is freed along with this bind. */
+	dp->subdev = NULL;
 
 	dp_log_exit(dev);
 	return;
@@ -5621,12 +5644,6 @@ exynos_drm_dp_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct exynos_drm_dp *dp = dev_get_drvdata(dev);
-
-	device_remove_file(dev, &dev_attr_dump_sfr);
-	device_remove_file(dev, &dev_attr_link_lane);
-	device_remove_file(dev, &dev_attr_bist_mode);
-	device_remove_file(dev, &dev_attr_debug_hpd_irq);
-	device_remove_file(dev, &dev_attr_debug_lt);
 
 	drm_bridge_remove(&dp->bridge);
 
