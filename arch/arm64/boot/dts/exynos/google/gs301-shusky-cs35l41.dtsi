@@ -68,7 +68,7 @@
 		VA-supply = <&s_bucka_reg>;
 		VP-supply = <&cs35l41_vp>;
 
-		cirrus,boost-peak-milliamp = <3500>;
+		cirrus,boost-peak-milliamp = <2500>;
 		cirrus,boost-ind-nanohenry = <1000>;
 		cirrus,boost-cap-microfarad = <4>;
 		cirrus,asp-sdout-hiz = <3>;
@@ -90,6 +90,9 @@
 		sound-name-prefix = "R";
 		spi-max-frequency = <25000000>;
 
+		pinctrl-names = "default";
+		pinctrl-0 = <&cs35l41_r_reset>;
+
 		interrupt-parent = <&gpa7>;
 		interrupts = <2 IRQ_TYPE_LEVEL_LOW>;
 		reset-gpios = <&gph2 1 GPIO_ACTIVE_HIGH>;
@@ -97,7 +100,7 @@
 		VA-supply = <&s_bucka_reg>;
 		VP-supply = <&cs35l41_vp>;
 
-		cirrus,boost-peak-milliamp = <3500>;
+		cirrus,boost-peak-milliamp = <2500>;
 		cirrus,boost-ind-nanohenry = <1000>;
 		cirrus,boost-cap-microfarad = <4>;
 		cirrus,asp-sdout-hiz = <3>;
@@ -117,6 +120,16 @@
 &pinctrl_peric0 {
 	cs35l41_l_reset: cs35l41-l-reset-pins {
 		samsung,pins = "gpp1-1";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_hsi1 {
+	cs35l41_r_reset: cs35l41-r-reset-pins {
+		samsung,pins = "gph2-1";
 		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
 		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
 		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
