@@ -24,8 +24,10 @@
 #include <linux/container_of.h>
 #include <linux/cpufreq.h>
 #include <linux/cpumask.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/firmware/samsung/exynos-acpm-protocol.h>
+#include <linux/minmax.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -42,6 +44,12 @@
  */
 #define ACPM_HWP_POLL_CAPPED_MS		500
 #define ACPM_HWP_POLL_IDLE_MS		2000
+
+/*
+ * The firmware applies a request a little after it was made. The CPU OPPs give
+ * it 500 us, so wait well past that before believing a low rate.
+ */
+#define ACPM_HWP_SETTLE_US		2000
 
 /**
  * struct acpm_hw_pressure - driver private data.
@@ -89,6 +97,13 @@ static int acpm_hwp_cpu_domain(unsigned int cpu)
 	return args.args[0];
 }
 
+static unsigned long acpm_hwp_applied_khz(struct acpm_hw_pressure *ahp,
+					  int domain)
+{
+	return ahp->handle->ops->dvfs.get_rate(ahp->handle, ahp->chan,
+					       domain) / HZ_PER_KHZ;
+}
+
 /**
  * acpm_hwp_update_policy() - tell the scheduler this policy's current cap.
  * @ahp:	driver private data.
@@ -101,17 +116,29 @@ static bool acpm_hwp_update_policy(struct acpm_hw_pressure *ahp,
 				   struct cpufreq_policy *policy)
 {
 	unsigned long applied_khz;
+	unsigned int asked_khz;
 	int domain;
 
-	if (!policy->cur)
+	asked_khz = READ_ONCE(policy->cur);
+	if (!asked_khz)
 		return false;
 
 	domain = acpm_hwp_cpu_domain(policy->cpu);
 	if (domain < 0)
 		return false;
 
-	applied_khz = ahp->handle->ops->dvfs.get_rate(ahp->handle, ahp->chan,
-						      domain) / HZ_PER_KHZ;
+	applied_khz = acpm_hwp_applied_khz(ahp, domain);
+
+	/*
+	 * Right after a step up the firmware still shows the old rate. Look
+	 * again a little later, and take the lower of the two requests, as the
+	 * second one may be just as new.
+	 */
+	if (applied_khz && applied_khz < asked_khz) {
+		fsleep(ACPM_HWP_SETTLE_US);
+		asked_khz = min(asked_khz, READ_ONCE(policy->cur));
+		applied_khz = acpm_hwp_applied_khz(ahp, domain);
+	}
 
 	/*
 	 * Only a rate below the request is a cap. Running at or above it means
@@ -120,7 +147,7 @@ static bool acpm_hwp_update_policy(struct acpm_hw_pressure *ahp,
 	 * same for 0, which only says that the rate is not known: an old cap
 	 * would stay otherwise.
 	 */
-	if (!applied_khz || applied_khz >= policy->cur) {
+	if (!applied_khz || applied_khz >= asked_khz) {
 		arch_update_hw_pressure(policy->related_cpus,
 					policy->cpuinfo.max_freq);
 		return false;
