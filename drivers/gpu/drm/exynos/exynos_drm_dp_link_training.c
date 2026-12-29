@@ -428,8 +428,8 @@ static bool exynos_dp_link_training_skip_reduce_bw_parse(struct device *dev)
 			"samsung,lt_skip_reduce_bw");
 }
 
-/* every link rate, on four lanes and then on two */
-#define LT_RETRY_CNT	8
+/* every link rate, on four lanes, then on two and on one */
+#define LT_RETRY_CNT	12
 /**
  * @cnotice
  * @prdcode
@@ -507,9 +507,9 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 
 		if (link_rate >= 0) {
 			dp->lt_info.link_rate = link_rate;
-		} else if (dp->lt_info.lane_cnt == 4) {
-			/* A cable can have lost a pair: try the other two. */
-			dp->lt_info.lane_cnt = 2;
+		} else if (dp->lt_info.lane_cnt > 1) {
+			/* A cable can have lost a pair: try without it. */
+			dp->lt_info.lane_cnt /= 2;
 			dp->lt_info.link_rate = max_link_rate;
 		} else {
 			goto LINK_TRAINING_END;
