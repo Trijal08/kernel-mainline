@@ -3334,13 +3334,30 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
 }
 
 
+static int brcmf_pcie_pm_reprobe(struct brcmf_pciedev_info *devinfo)
+{
+	struct pci_dev *pdev = devinfo->pdev;
+	int err;
+
+	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
+	/* the interrupt thread uses the chip */
+	brcmf_pcie_release_irq(devinfo);
+	brcmf_chip_detach(devinfo->ci);
+	devinfo->ci = NULL;
+	brcmf_pcie_remove(pdev);
+
+	err = brcmf_pcie_probe(pdev, NULL);
+	if (err)
+		__brcmf_err(NULL, __func__, "probe after resume failed, err=%d\n", err);
+
+	return err;
+}
+
 static int brcmf_pcie_pm_leave_D3(struct device *dev)
 {
 	struct brcmf_pciedev_info *devinfo;
 	struct brcmf_bus *bus;
-	struct pci_dev *pdev;
 	u32 intmask;
-	int err;
 
 	brcmf_dbg(PCIE, "Enter\n");
 
@@ -3375,19 +3392,18 @@ static int brcmf_pcie_pm_leave_D3(struct device *dev)
 	}
 
 cleanup:
-	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
-	/* the interrupt thread uses the chip */
-	brcmf_pcie_release_irq(devinfo);
-	brcmf_chip_detach(devinfo->ci);
-	devinfo->ci = NULL;
-	pdev = devinfo->pdev;
-	brcmf_pcie_remove(pdev);
+	return brcmf_pcie_pm_reprobe(devinfo);
+}
 
-	err = brcmf_pcie_probe(pdev, NULL);
-	if (err)
-		__brcmf_err(NULL, __func__, "probe after resume failed, err=%d\n", err);
+/* The rings in the image are older than the state of the firmware */
+static int brcmf_pcie_pm_restore(struct device *dev)
+{
+	struct brcmf_bus *bus = dev_get_drvdata(dev);
 
-	return err;
+	if (!bus)
+		return 0;
+
+	return brcmf_pcie_pm_reprobe(bus->bus_priv.pcie->devinfo);
 }
 
 
@@ -3395,7 +3411,9 @@ static const struct dev_pm_ops brcmf_pciedrvr_pm = {
 	.suspend = brcmf_pcie_pm_enter_D3,
 	.resume = brcmf_pcie_pm_leave_D3,
 	.freeze = brcmf_pcie_pm_enter_D3,
-	.restore = brcmf_pcie_pm_leave_D3,
+	.thaw = brcmf_pcie_pm_leave_D3,
+	.poweroff = brcmf_pcie_pm_enter_D3,
+	.restore = brcmf_pcie_pm_restore,
 };
 
 
