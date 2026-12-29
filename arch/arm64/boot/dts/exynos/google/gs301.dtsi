@@ -93,7 +93,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL0>;
 			enable-method = "psci";
 			cpu-idle-states = <&klein_cpu_sleep>;
-			capacity-dmips-mhz = <453>;
+			capacity-dmips-mhz = <312>;
 			dynamic-power-coefficient = <219>;
 			operating-points-v2 = <&cpucl0_opp_table>;
 			i-cache-size = <0x8000>;
@@ -112,7 +112,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL0>;
 			enable-method = "psci";
 			cpu-idle-states = <&klein_cpu_sleep>;
-			capacity-dmips-mhz = <453>;
+			capacity-dmips-mhz = <312>;
 			dynamic-power-coefficient = <219>;
 			operating-points-v2 = <&cpucl0_opp_table>;
 			i-cache-size = <0x8000>;
@@ -131,7 +131,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL0>;
 			enable-method = "psci";
 			cpu-idle-states = <&klein_cpu_sleep>;
-			capacity-dmips-mhz = <453>;
+			capacity-dmips-mhz = <312>;
 			dynamic-power-coefficient = <219>;
 			operating-points-v2 = <&cpucl0_opp_table>;
 			i-cache-size = <0x8000>;
@@ -150,7 +150,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL0>;
 			enable-method = "psci";
 			cpu-idle-states = <&klein_cpu_sleep>;
-			capacity-dmips-mhz = <453>;
+			capacity-dmips-mhz = <312>;
 			dynamic-power-coefficient = <219>;
 			operating-points-v2 = <&cpucl0_opp_table>;
 			i-cache-size = <0x8000>;
@@ -170,7 +170,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL1>;
 			enable-method = "psci";
 			cpu-idle-states = <&makalu_cpu_sleep>;
-			capacity-dmips-mhz = <826>;
+			capacity-dmips-mhz = <893>;
 			dynamic-power-coefficient = <262>;
 			operating-points-v2 = <&cpucl1_opp_table>;
 			i-cache-size = <0x10000>;
@@ -189,7 +189,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL1>;
 			enable-method = "psci";
 			cpu-idle-states = <&makalu_cpu_sleep>;
-			capacity-dmips-mhz = <826>;
+			capacity-dmips-mhz = <893>;
 			dynamic-power-coefficient = <262>;
 			operating-points-v2 = <&cpucl1_opp_table>;
 			i-cache-size = <0x10000>;
@@ -208,7 +208,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL1>;
 			enable-method = "psci";
 			cpu-idle-states = <&makalu_cpu_sleep>;
-			capacity-dmips-mhz = <826>;
+			capacity-dmips-mhz = <893>;
 			dynamic-power-coefficient = <262>;
 			operating-points-v2 = <&cpucl1_opp_table>;
 			i-cache-size = <0x10000>;
@@ -227,7 +227,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL1>;
 			enable-method = "psci";
 			cpu-idle-states = <&makalu_cpu_sleep>;
-			capacity-dmips-mhz = <826>;
+			capacity-dmips-mhz = <893>;
 			dynamic-power-coefficient = <262>;
 			operating-points-v2 = <&cpucl1_opp_table>;
 			i-cache-size = <0x10000>;
