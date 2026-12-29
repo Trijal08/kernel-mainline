@@ -37,6 +37,8 @@
 #define SLEEP_COLD_DC				100
 #define SLEEP_WARM_DC				130
 
+#define MAX_TIMER_RESTARTS			3
+
 #define MAX_NUM_RETRIES				3
 #define PSY_WORK_RETRY_DELAY_MS			10
 
@@ -106,6 +108,7 @@ struct max77759_charger {
 	bool temp_missing;
 	bool needs_temp; /* the battery has temperature limits */
 	bool asleep; /* nobody checks the temperature */
+	u32 timer_restarts; /* with this cable */
 };
 
 static inline int unlock_prot_regs(struct max77759_charger *chg, bool unlock)
@@ -749,6 +752,27 @@ static bool battery_has_temp_limits(struct max77759_charger *chg)
 }
 
 /*
+ * The chip stops for good when its safety timer runs out, which a slow charge
+ * can reach with a battery that is fine. Only a change of the mode ends that.
+ */
+static bool timer_needs_restart(struct max77759_charger *chg)
+{
+	u32 val;
+
+	if (!chg->needs_temp || chg->asleep || chg->timer_restarts >= MAX_TIMER_RESTARTS ||
+	    regmap_read(chg->regmap, MAX77759_CHGR_REG_CHG_DETAILS_01, &val) ||
+	    FIELD_GET(MAX77759_CHGR_REG_CHG_DETAILS_01_CHG_DTLS, val) !=
+	    MAX77759_CHGR_CHG_DTLS_TIMER_FAULT)
+		return false;
+
+	chg->timer_restarts++;
+	dev_warn(chg->dev, "The safety timer ran out, restart %u of %u\n",
+		 chg->timer_restarts, MAX_TIMER_RESTARTS);
+
+	return true;
+}
+
+/*
  * The charger does not know the temperature of the battery, but its fuel gauge
  * does. Charge slower outside of the alert range, to a lower voltage if it is
  * warm, and not at all outside of the operating range or if the temperature is
@@ -830,6 +854,10 @@ static int update_temp_limits(struct max77759_charger *chg)
 	if (ret || stop || !chg->online)
 		return ret;
 
+	/* Off until the next round */
+	if (timer_needs_restart(chg))
+		return charger_set_mode(chg, MAX77759_CHGR_MODE_BUCK_ON);
+
 	return charger_set_mode(chg, MAX77759_CHGR_MODE_CHG_BUCK_ON);
 }
 
@@ -837,6 +865,8 @@ static void set_online(struct max77759_charger *chg, bool online)
 {
 	guard(mutex)(&chg->temp_lock);
 	chg->online = online;
+	if (!online)
+		chg->timer_restarts = 0;
 }
 
 static void temp_work_item(struct work_struct *work)
