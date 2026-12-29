@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/i2c/samsung,s5kgnk.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung S5KGNK image sensor
+
+maintainers:
+  - Arjun Talekar <arjun22talekar@gmail.com>
+
+description:
+  50 megapixel image sensor with an I2C control interface and a MIPI C-PHY
+  output. The order of its supplies depends on the camera module.
+
+allOf:
+  - $ref: /schemas/media/video-interface-devices.yaml#
+  - if:
+      properties:
+        compatible:
+          const: google,shiba-s5kgnk
+    then:
+      properties:
+        pp3200_bb-supply: false
+        pp1350-supply: false
+      required:
+        - tof-supply
+        - ois-vm-supply
+    else:
+      properties:
+        tof-supply: false
+        ois-vm-supply: false
+      required:
+        - pp3200_bb-supply
+        - pp1350-supply
+
+properties:
+  compatible:
+    enum:
+      - google,shiba-s5kgnk
+      - samsung,s5kgnk
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+
+  clock-names:
+    const: mclk
+
+  reset-gpios:
+    description: The sensor runs while this is high.
+    maxItems: 1
+
+  ldo1-supply:
+    description: Analog supply.
+
+  vdig-supply:
+    description: Core supply.
+
+  vddio-supply:
+    description: Supply of the I/O pins.
+
+  ldo4-supply:
+    description: Focus motor of the module.
+
+  ldo5-supply:
+    description: Image stabilisation of the module.
+
+  ois-vm-supply:
+    description: Motor of the image stabilisation.
+
+  tof-supply:
+    description: Laser rangefinder on the same I2C bus.
+
+  pp3200_bb-supply:
+    description: Buck-boost in front of the other supplies.
+
+  pp1350-supply:
+    description: Buck in front of the other supplies.
+
+  port:
+    $ref: /schemas/graph.yaml#/$defs/port-base
+    unevaluatedProperties: false
+
+    properties:
+      endpoint:
+        $ref: /schemas/media/video-interfaces.yaml#
+        unevaluatedProperties: false
+
+        properties:
+          bus-type:
+            const: 1
+
+          data-lanes:
+            minItems: 3
+            maxItems: 3
+
+        required:
+          - bus-type
+          - data-lanes
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - clock-names
+  - reset-gpios
+  - ldo1-supply
+  - vdig-supply
+  - vddio-supply
+  - ldo4-supply
+  - ldo5-supply
+  - port
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        camera@3d {
+            compatible = "google,shiba-s5kgnk";
+            reg = <0x3d>;
+            clocks = <&cis_clk>;
+            clock-names = "mclk";
+            reset-gpios = <&gpio 2 GPIO_ACTIVE_HIGH>;
+            ldo1-supply = <&cam_ldo1>;
+            vdig-supply = <&cam_ldo8>;
+            tof-supply = <&ldaf>;
+            vddio-supply = <&camio>;
+            ldo4-supply = <&cam_ldo4>;
+            ldo5-supply = <&cam_ldo5>;
+            ois-vm-supply = <&cam_gpio4>;
+
+            port {
+                endpoint {
+                    remote-endpoint = <&csis_in>;
+                    bus-type = <1>;
+                    data-lanes = <1 2 3>;
+                };
+            };
+        };
+    };
