@@ -431,6 +431,7 @@
 			required-opps = <&mif_opp_676>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microwatt = <57000>;
 			clock-latency-ns = <500000>;
+			opp-suspend;
 		};
 
 		opp-1548000000 {
@@ -527,6 +528,7 @@
 			required-opps = <&mif_opp_845>, <&dsu_opp_970>, <&bci_opp_1050>;
 			opp-microwatt = <638000>;
 			clock-latency-ns = <500000>;
+			opp-suspend;
 		};
 
 		opp-1945000000 {
@@ -581,6 +583,7 @@
 			required-opps = <&mif_opp_421>, <&dsu_opp_324>, <&bci_opp_315>;
 			opp-microwatt = <321000>;
 			clock-latency-ns = <500000>;
+			opp-suspend;
 		};
 
 		opp-1298000000 {
