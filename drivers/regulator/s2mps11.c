@@ -44,6 +44,7 @@ struct s2mps11_info {
 	int ramp_delay9;
 
 	enum sec_device_type dev_type;
+	struct regulator_dev *rdev[S2MPS_REGULATOR_MAX];
 
 	/*
 	 * One bit for each S2MPS11/S2MPS13/S2MPS14/S2MPU02 regulator whether
@@ -2494,10 +2495,59 @@ static int s2mps11_pmic_probe(struct platform_device *pdev)
 		ret = s2mps11_handle_ext_control(s2mps11, regulator);
 		if (ret < 0)
 			return ret;
+
+		s2mps11->rdev[i] = regulator;
 	}
 
 	return 0;
 }
+
+/*
+ * The PMIC has the state of the kernel that loaded the image. Do not touch
+ * regulators that are always on, firmware can have changed their voltage.
+ */
+static int s2mps11_pmic_restore(struct device *dev)
+{
+	struct s2mps11_info *s2mps11 = dev_get_drvdata(dev);
+	int i, ret;
+
+	for (i = 0; i < ARRAY_SIZE(s2mps11->rdev); i++) {
+		struct regulator_dev *rdev = s2mps11->rdev[i];
+		const struct regulation_constraints *cons;
+
+		if (!rdev || !rdev->desc->enable_reg)
+			continue;
+
+		cons = rdev->constraints;
+		if (!cons || cons->always_on)
+			continue;
+
+		regcache_mark_dirty(rdev->regmap);
+
+		if (cons->valid_ops_mask & REGULATOR_CHANGE_VOLTAGE &&
+		    rdev->desc->vsel_reg) {
+			ret = regcache_sync_region(rdev->regmap,
+						   rdev->desc->vsel_reg,
+						   rdev->desc->vsel_reg);
+			if (ret)
+				return ret;
+		}
+
+		if (cons->valid_ops_mask & REGULATOR_CHANGE_STATUS) {
+			ret = regcache_sync_region(rdev->regmap,
+						   rdev->desc->enable_reg,
+						   rdev->desc->enable_reg);
+			if (ret)
+				return ret;
+		}
+	}
+
+	return 0;
+}
+
+static const struct dev_pm_ops s2mps11_pmic_pm_ops = {
+	.restore = pm_sleep_ptr(s2mps11_pmic_restore),
+};
 
 static const struct platform_device_id s2mps11_pmic_id[] = {
 	{ .name = "s2mpg14-regulator", .driver_data = S2MPG14 },
@@ -2517,6 +2567,7 @@ MODULE_DEVICE_TABLE(platform, s2mps11_pmic_id);
 static struct platform_driver s2mps11_pmic_driver = {
 	.driver = {
 		.name = "s2mps11-pmic",
+		.pm = pm_ptr(&s2mps11_pmic_pm_ops),
 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 	.probe = s2mps11_pmic_probe,
