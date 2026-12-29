@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/google,shoreline.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Google Shoreline and Bigsurf MIPI-DSI panels
+
+maintainers:
+  - Arjun Talekar <arjun22talekar@gmail.com>
+
+description:
+  The 1080x2400 command-mode OLED panels of the Google Pixel 8 (shiba), which
+  has either of them. They use four MIPI-DSI lanes and DSC.
+
+allOf:
+  - $ref: panel-common.yaml#
+
+properties:
+  compatible:
+    enum:
+      - google,bigsurf
+      - google,shoreline
+
+  reg:
+    maxItems: 1
+    description: DSI virtual channel
+
+  reset-gpios:
+    maxItems: 1
+
+  vddi-supply:
+    description: I/O supply, 1.8 V
+
+  vci-supply:
+    description: Analog supply
+
+  vddd-supply:
+    description: Digital core supply, 1.15 V
+
+  port: true
+
+required:
+  - compatible
+  - reg
+  - reset-gpios
+  - vddi-supply
+  - vci-supply
+  - vddd-supply
+  - port
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        panel@0 {
+            compatible = "google,shoreline";
+            reg = <0>;
+            reset-gpios = <&gpa6 0 GPIO_ACTIVE_LOW>;
+            vddi-supply = <&vddi>;
+            vci-supply = <&vci>;
+            vddd-supply = <&vddd>;
+
+            port {
+                panel_in: endpoint {
+                    remote-endpoint = <&dsim0_out>;
+                };
+            };
+        };
+    };
