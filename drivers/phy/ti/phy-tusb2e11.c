@@ -23,6 +23,8 @@
 
 #define TUSB2E11_MAX_REG		0xf5
 
+#define TUSB2E11_MAX_TUNE		16
+
 #define TUSB2E11_READY_US		3000
 
 static const char * const tusb2e11_supplies[] = {
@@ -33,6 +35,8 @@ struct tusb2e11 {
 	struct regulator_bulk_data supplies[ARRAY_SIZE(tusb2e11_supplies)];
 	struct gpio_desc *reset_gpio;
 	struct regmap *regmap;
+	struct reg_sequence tune[TUSB2E11_MAX_TUNE];
+	int num_tune;
 };
 
 static const struct regmap_config tusb2e11_regmap_config = {
@@ -52,6 +56,10 @@ static int tusb2e11_init(struct phy *phy)
 
 	gpiod_set_value_cansleep(tusb->reset_gpio, 0);
 	fsleep(TUSB2E11_READY_US);
+
+	ret = regmap_multi_reg_write(tusb->regmap, tusb->tune, tusb->num_tune);
+	if (ret)
+		goto err_disable;
 
 	/* The GPIO0 pin selects UART mode after a reset, use the register */
 	ret = regmap_write(tusb->regmap, TUSB2E11_UART_PORT1,
@@ -95,6 +103,34 @@ static const struct phy_ops tusb2e11_ops = {
 	.owner		= THIS_MODULE,
 };
 
+static int tusb2e11_parse_tune(struct device *dev, struct tusb2e11 *tusb)
+{
+	u32 val[TUSB2E11_MAX_TUNE * 2];
+	int count, i, ret;
+
+	count = device_property_count_u32(dev, "ti,tune-param");
+	if (count <= 0)
+		return 0;
+
+	if (count % 2 || count > ARRAY_SIZE(val))
+		return -EINVAL;
+
+	ret = device_property_read_u32_array(dev, "ti,tune-param", val, count);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < count / 2; i++) {
+		if (val[i * 2] > TUSB2E11_MAX_REG || val[i * 2 + 1] > U8_MAX)
+			return -EINVAL;
+
+		tusb->tune[i].reg = val[i * 2];
+		tusb->tune[i].def = val[i * 2 + 1];
+	}
+	tusb->num_tune = count / 2;
+
+	return 0;
+}
+
 static int tusb2e11_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -124,6 +160,10 @@ static int tusb2e11_probe(struct i2c_client *client)
 				      tusb->supplies);
 	if (ret)
 		return ret;
+
+	ret = tusb2e11_parse_tune(dev, tusb);
+	if (ret)
+		return dev_err_probe(dev, ret, "invalid ti,tune-param\n");
 
 	phy = devm_phy_create(dev, NULL, &tusb2e11_ops);
 	if (IS_ERR(phy))
