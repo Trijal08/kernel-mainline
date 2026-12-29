@@ -3609,6 +3609,7 @@ void exynos_drm_dp_hpd_en(struct exynos_dp_subdev *dp)
 
 static int exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
 					enum dp_state state);
+static void exynos_drm_dp_link_bad(struct exynos_drm_dp *drm_dp);
 
 static void exynos_drm_dp_hpd_plug_work(struct work_struct *work)
 {
@@ -3625,10 +3626,12 @@ static void exynos_drm_dp_hpd_plug_work(struct work_struct *work)
 
 	/*
 	 * An output that is still on from before the unplug has lost its stream,
-	 * and a modeset that came too early found no link to start one on.
+	 * and a modeset that came too early found no link to start one on, or
+	 * none that is fast enough.
 	 */
-	if (dp->hpd_state == HPD_PLUG && dp->state == DP_STATE_LINKED)
-		exynos_drm_dp_restart_stream(drm_dp, DP_STATE_LINKED);
+	if (dp->hpd_state == HPD_PLUG && dp->state == DP_STATE_LINKED &&
+	    exynos_drm_dp_restart_stream(drm_dp, DP_STATE_LINKED))
+		exynos_drm_dp_link_bad(drm_dp);
 }
 
 static void exynos_drm_dp_hpd_unplug_work(struct work_struct *work)
@@ -3637,6 +3640,9 @@ static void exynos_drm_dp_hpd_unplug_work(struct work_struct *work)
 		container_of(work, struct delayed_work, work);
 	struct exynos_dp_subdev *dp =
 		container_of(delay_work, struct exynos_dp_subdev, hpd_unplug_work);
+
+	/* The next one can be another display, on another cable. */
+	WRITE_ONCE(dp->good_lanes, 0);
 
 	if (!dp->hpd_state) {
 		dp_log_err(dp->dev, "HPD is low(%d)\n", dp->hpd_state);
@@ -3666,6 +3672,18 @@ static int exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
 		dp_log_err(drm_dp->dev, "cannot restart the stream, %d\n", ret);
 
 	return ret;
+}
+
+/* Have userspace set a mode again, one that the link can carry. */
+static void exynos_drm_dp_link_bad(struct exynos_drm_dp *drm_dp)
+{
+	mutex_lock(&drm_dp->drm_dev->mode_config.mutex);
+	drm_connector_set_link_status_property(drm_dp->connector,
+					       DRM_LINK_STATUS_BAD);
+	mutex_unlock(&drm_dp->drm_dev->mode_config.mutex);
+
+	if (drm_dp->subdev->detect)
+		drm_dp->subdev->detect(drm_dp->dev);
 }
 
 /*
@@ -3724,15 +3742,10 @@ static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 		if (!ret)
 			ret = exynos_drm_dp_restart_stream(drm_dp, DP_STATE_ON);
 
-		if (ret && dp->failed_trainings <= 1) {
-			mutex_lock(&drm_dp->drm_dev->mode_config.mutex);
-			drm_connector_set_link_status_property(drm_dp->connector,
-							       DRM_LINK_STATUS_BAD);
-			mutex_unlock(&drm_dp->drm_dev->mode_config.mutex);
-		}
-
 		/* The first failure, and the end of a row of them. */
-		if (dp->detect && dp->failed_trainings <= 1 && (ret || failed))
+		if (ret && dp->failed_trainings <= 1)
+			exynos_drm_dp_link_bad(drm_dp);
+		else if (!ret && failed && dp->detect)
 			dp->detect(dp->dev);
 	} else {
 		dp->lost_trainings = 0;
@@ -4662,6 +4675,10 @@ void exynos_drm_dp_dsc_disable(struct drm_encoder *encoder,  dp_sst_idx_t sst_id
 	}
 }
 
+static bool exynos_drm_dp_mode_fits(struct exynos_dp_subdev *dp,
+				   const struct drm_display_mode *mode,
+				   unsigned int bpc);
+
 static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 {
 	struct exynos_drm_dp *dp = encoder_to_dp(encoder);
@@ -4694,20 +4711,23 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 	/* An unplug must not park the link halfway through this. */
 	mutex_lock(&subdev->pwlock);
 
+	sst_idx = exynos_drm_dp_get_sst_idx(encoder);
+
 	/*
-	 * The link is parked, with its clocks off, or still being trained. Leave
-	 * all of that to the plug work, which starts the stream once there is a
-	 * link. A training from here would make it miss an unplug.
+	 * The link is parked, with its clocks off, or still being trained, or it
+	 * came back too slow for the mode. Leave all of that to the plug work,
+	 * which starts the stream once there is a link, or has userspace choose
+	 * another mode. A training from here would make it miss an unplug.
 	 */
-	if (!subdev->training_state) {
-		dp_log_info(dev, "no link to start a stream on yet\n");
+	if (!subdev->training_state ||
+	    !exynos_drm_dp_mode_fits(subdev, &dp->cur_mode,
+				     subdev->vi[sst_idx - 1].bpc)) {
+		dp_log_info(dev, "no link to start this stream on yet\n");
 		mutex_unlock(&subdev->pwlock);
 		if (subdev->oob_plugged)
 			mod_delayed_work(subdev->dp_wq, &subdev->hpd_plug_work, 0);
 		return;
 	}
-
-	sst_idx = exynos_drm_dp_get_sst_idx(encoder);
 
 	exynos_drm_dp_stream_enable(subdev, sst_idx);
 
@@ -4771,12 +4791,12 @@ static bool exynos_drm_dp_mode_fits(struct exynos_dp_subdev *dp,
 	if (!exynos_dp_use_uncompressed_policy())
 		return true;
 
-	/* HPD can become visible before link training has finished. */
-	if (!READ_ONCE(dp->training_state) || exynos_dp_mst_cap(dp))
+	if (exynos_dp_mst_cap(dp))
 		return true;
 
-	lanes = READ_ONCE(dp->lt_info.lane_cnt);
-	rate = drm_dp_bw_code_to_link_rate(READ_ONCE(dp->lt_info.link_rate));
+	/* HPD can become visible before link training has finished. */
+	lanes = READ_ONCE(dp->good_lanes);
+	rate = drm_dp_bw_code_to_link_rate(READ_ONCE(dp->good_rate));
 	if (!lanes || !rate)
 		return true;
 
@@ -5014,12 +5034,26 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 {
 	struct exynos_dp_subdev *dp = bridge_to_dp(bridge)->subdev;
 	const struct drm_display_mode *mode = &crtc_state->adjusted_mode;
-
-	if (!exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
-		return -EINVAL;
+	const struct drm_connector_state *old_state;
 
 	if (!exynos_dp_use_uncompressed_policy())
 		return 0;
+
+	/*
+	 * The depth is only set along with the mode: until then it stays. The
+	 * link can be slower than it was, but saying no here would also refuse
+	 * what the commit does to the internal panel. exynos_drm_dp_enable()
+	 * does not start a stream that does not fit.
+	 */
+	if (!crtc_state->mode_changed && !crtc_state->connectors_changed) {
+		old_state = drm_atomic_get_old_connector_state(conn_state->state,
+							       conn_state->connector);
+		conn_state->max_bpc = old_state->max_bpc;
+		return 0;
+	}
+
+	if (!exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
+		return -EINVAL;
 
 	conn_state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
 	if (conn_state->max_requested_bpc >= 10 &&
