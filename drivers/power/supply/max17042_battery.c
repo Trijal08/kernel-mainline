@@ -22,6 +22,7 @@
 #include <linux/power_supply.h>
 #include <linux/power/max17042_battery.h>
 #include <linux/of.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 
 /* Status register bits */
@@ -39,6 +40,8 @@
 
 /* Interrupt mask bits */
 #define CFG_ALRT_BIT_ENBL	(1 << 2)
+#define CFG_EXT_TEMP_BIT	BIT(8)	/* temperature is written by the host */
+#define CFG_THERM_EN_BIT	BIT(9)
 #define CFG2_DSOCI_BIT_ENBL	(1 << 7)
 
 #define VFSOC0_LOCK		0x0000
@@ -127,6 +130,45 @@ static enum power_supply_property max17042_battery_props[] = {
 	POWER_SUPPLY_PROP_CURRENT_NOW,
 	POWER_SUPPLY_PROP_CURRENT_AVG,
 };
+
+/*
+ * After it lost power the MAX77759 waits for the host to write the temperature
+ * and reports 22 degrees until then. Let it use the thermistor of the battery
+ * instead, if its conversion is known. A gauge that is set up already is left
+ * alone.
+ */
+static int max77759_init_thermistor(struct device *dev, struct regmap *map)
+{
+	static const u8 regs[] = {
+		MAX17042_TGAIN, MAX17042_TOFF, MAX77759_TCURVE
+	};
+	const char *prop = "maxim,thermistor-conversion";
+	u16 conversion[ARRAY_SIZE(regs)];
+	u32 val;
+	int i, ret;
+
+	if (!device_property_present(dev, prop))
+		return 0;
+
+	ret = device_property_read_u16_array(dev, prop, conversion,
+					     ARRAY_SIZE(conversion));
+	if (ret)
+		return ret;
+
+	ret = regmap_read(map, MAX17042_CONFIG, &val);
+	if (ret || !(val & CFG_EXT_TEMP_BIT))
+		return ret;
+
+	for (i = 0; i < ARRAY_SIZE(regs); i++) {
+		ret = regmap_write(map, regs[i], conversion[i]);
+		if (ret)
+			return ret;
+	}
+
+	return regmap_update_bits(map, MAX17042_CONFIG,
+				  CFG_EXT_TEMP_BIT | CFG_THERM_EN_BIT,
+				  CFG_THERM_EN_BIT);
+}
 
 static int max17042_get_temperature(struct max17042_chip *chip, int *temp)
 {
@@ -1560,6 +1602,11 @@ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq
 			return dev_err_probe(dev, ret,
 					     "failed to read task period\n");
 		chip->task_period = val;
+
+		ret = max77759_init_thermistor(dev, chip->regmap);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "failed to set up the thermistor\n");
 	}
 	dev_dbg(dev, "task period: %#.4x (%d)\n", chip->task_period,
 		chip->task_period);
