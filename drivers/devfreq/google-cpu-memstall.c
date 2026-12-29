@@ -48,6 +48,8 @@
 #define MEMSTALL_DEFAULT_INTERVAL_US	8000
 /* How many times the sampling interval may stretch while a CPU is quiet. */
 #define MEMSTALL_IDLE_BACKOFF		8
+/* After how many intervals without a sample a CPU loses its floor. */
+#define MEMSTALL_FLOOR_INTERVALS	3
 
 /* An effective CPU rate, and the floor each bus device is asked for above it. */
 struct memstall_row {
@@ -66,10 +68,14 @@ struct memstall_dev {
 	struct dev_pm_qos_request qos;
 };
 
-/* Per-CPU sampler state. Written by that CPU's timer, read by the work. */
+/*
+ * Per-CPU sampler state. Written by that CPU's timer, read by the work. Only
+ * dev_khz is also cleared by the expire timer, which may run on another CPU.
+ */
 struct memstall_cpu {
 	struct memstall_cluster *cluster;
 	struct timer_list timer;
+	struct timer_list expire;
 	bool enabled;
 	unsigned int interval_us;
 	u64 last_cyc;
@@ -132,6 +138,27 @@ static void memstall_update_qos(struct work_struct *work)
 	}
 }
 
+static void memstall_drop_floor(struct memstall *ms, struct memstall_cpu *cd)
+{
+	unsigned int i;
+
+	for (i = 0; i < ms->nr_devs; i++)
+		WRITE_ONCE(cd->dev_khz[i], 0);
+	queue_work(system_dfl_wq, &ms->work);
+}
+
+/*
+ * The sampling timer does not wake an idle CPU, so a CPU that goes to sleep
+ * cannot take back its own floor. This timer does it. Every sample that asks
+ * for a floor moves it further away, so it only fires once the samples stop.
+ */
+static void memstall_expire(struct timer_list *t)
+{
+	struct memstall_cpu *cd = timer_container_of(cd, t, expire);
+
+	memstall_drop_floor(memstall_instance, cd);
+}
+
 static void memstall_tick(struct timer_list *t)
 {
 	struct memstall_cpu *cd = timer_container_of(cd, t, timer);
@@ -159,8 +186,7 @@ static void memstall_tick(struct timer_list *t)
 	 * so only trust a window that looks like one: some time passed, some
 	 * cycles were counted, and no more of them stalled than there were
 	 * cycles to stall in. A window that fails that asks for nothing, which
-	 * is also the right answer for a CPU that was idle through it - so the
-	 * floor is never left holding a stale request.
+	 * is also the right answer for a CPU that was idle through it.
 	 */
 	if (cd->primed && d_ns && d_cyc && d_stall <= d_cyc) {
 		u32 stall_permille = div64_u64(d_stall * 1000, d_cyc);
@@ -186,12 +212,15 @@ static void memstall_tick(struct timer_list *t)
 	if (changed)
 		queue_work(system_dfl_wq, &ms->work);
 
+	if (row)
+		mod_timer(&cd->expire, jiffies +
+			  usecs_to_jiffies(ms->interval_us * MEMSTALL_FLOOR_INTERVALS));
+	else
+		timer_delete(&cd->expire);
+
 	/*
-	 * Sampling every CPU at the full rate costs a wakeup per core per
-	 * window whether or not anything is happening, and on an idle machine
-	 * that is the largest thing keeping the cores out of their deeper idle
-	 * states - measured at around a thousand extra wakeups a second across
-	 * eight cores, against a timer tick that is otherwise almost silent.
+	 * This timer is deferrable: it waits while the core is idle and does
+	 * not wake it. On a core that is awake every sample still costs time.
 	 *
 	 * A core that asked for nothing is unlikely to ask for something in the
 	 * next window either, so back off on it and come back to the full rate
@@ -235,7 +264,6 @@ static int memstall_cpu_offline(unsigned int cpu)
 {
 	struct memstall *ms = memstall_instance;
 	struct memstall_cpu *cd;
-	unsigned int i;
 
 	if (!ms)
 		return 0;
@@ -246,11 +274,11 @@ static int memstall_cpu_offline(unsigned int cpu)
 
 	WRITE_ONCE(cd->enabled, false);
 	timer_delete_sync(&cd->timer);
+	/* The sampling timer starts this one, so stop it second. */
+	timer_delete_sync(&cd->expire);
 
 	/* An offline CPU stalls on nothing; drop whatever it was asking for. */
-	for (i = 0; i < ms->nr_devs; i++)
-		WRITE_ONCE(cd->dev_khz[i], 0);
-	queue_work(system_dfl_wq, &ms->work);
+	memstall_drop_floor(ms, cd);
 
 	return 0;
 }
@@ -440,6 +468,7 @@ static int memstall_probe(struct platform_device *pdev)
 			continue;
 		timer_setup(&ms->cpus[cpu].timer, memstall_tick,
 			    TIMER_DEFERRABLE | TIMER_PINNED);
+		timer_setup(&ms->cpus[cpu].expire, memstall_expire, 0);
 	}
 
 	memstall_instance = ms;
