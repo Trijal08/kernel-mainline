@@ -1599,6 +1599,19 @@ static const struct attribute_group *aoc_dev_groups[] = {
 	NULL,
 };
 
+/*
+ * A built-in driver asks for the firmware before the root file system is there,
+ * and on the first start it may even have to be copied there first.  Everything
+ * behind the AOC waits for its driver, so try again, each time after twice as
+ * long, which is about ten minutes in total.
+ */
+#define AOC_FW_RETRY_MS		5000
+#define AOC_FW_RETRIES		7
+
+static void aoc_fw_retry(struct work_struct *work);
+static DECLARE_DELAYED_WORK(aoc_fw_work, aoc_fw_retry);
+static unsigned int aoc_fw_retries;
+
 static int aoc_probe(struct platform_device *pdev)
 {
 	const char *fw_name = AOC_FIRMWARE_NAME;
@@ -1692,13 +1705,15 @@ static int aoc_probe(struct platform_device *pdev)
 		gsa_aoc_get_state(aoc->gsa),
 		le32_to_cpu(*(const __le32 *)aoc->carveout));
 
-	/* Loaded as a module after the rootfs is up, so a plain synchronous
-	 * request is fine and reports the authentication result inline.
-	 */
 	of_property_read_string(dev->of_node, "firmware-name", &fw_name);
 	ret = request_firmware(&fw, fw_name, dev);
 	if (ret) {
 		dev_err(dev, "cannot load %s: %d\n", fw_name, ret);
+		/* For every error, as the file may just be copied there */
+		if (aoc_fw_retries < AOC_FW_RETRIES)
+			queue_delayed_work(system_freezable_wq, &aoc_fw_work,
+					   msecs_to_jiffies(AOC_FW_RETRY_MS <<
+							    aoc_fw_retries++));
 		goto err_put_gsa;
 	}
 	dev_info(dev, "loaded %s (%zu bytes)\n", fw_name, fw->size);
@@ -1859,7 +1874,26 @@ static struct platform_driver aoc_driver = {
 		.pm = pm_sleep_ptr(&aoc_pm_ops),
 	},
 };
-module_platform_driver(aoc_driver);
+
+static void aoc_fw_retry(struct work_struct *work)
+{
+	/* Nothing happens if the device has got its driver already */
+	if (driver_attach(&aoc_driver.driver))
+		pr_warn("aoc: cannot look for the device again\n");
+}
+
+static int __init aoc_init(void)
+{
+	return platform_driver_register(&aoc_driver);
+}
+module_init(aoc_init);
+
+static void __exit aoc_exit(void)
+{
+	disable_delayed_work_sync(&aoc_fw_work);
+	platform_driver_unregister(&aoc_driver);
+}
+module_exit(aoc_exit);
 
 MODULE_DESCRIPTION("Google AOC coprocessor firmware loader");
 MODULE_LICENSE("GPL");
