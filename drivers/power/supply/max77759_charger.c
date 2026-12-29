@@ -901,6 +901,16 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *data)
 	return NOTIFY_OK;
 }
 
+/* Nobody checks the temperature without this driver */
+static void stop_unattended(void *data)
+{
+	struct max77759_charger *chg = data;
+
+	if (chg->needs_temp && READ_ONCE(chg->mode) == MAX77759_CHGR_MODE_CHG_BUCK_ON &&
+	    charger_set_mode(chg, MAX77759_CHGR_MODE_BUCK_ON))
+		dev_err(chg->dev, "Failed to stop charging\n");
+}
+
 static void max_tcpci_unregister_psy_notifier(void *nb)
 {
 	power_supply_unreg_notifier(nb);
@@ -938,6 +948,11 @@ static int max77759_charger_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret,
 				     "Failed to initialize temp_lock\n");
+
+	/* Runs after the works are canceled */
+	ret = devm_add_action_or_reset(dev, stop_unattended, chg);
+	if (ret)
+		return ret;
 
 	chg->needs_temp = battery_has_temp_limits(chg);
 
