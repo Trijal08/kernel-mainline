@@ -11,7 +11,9 @@
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/jiffies.h>
+#include <linux/pm_wakeup.h>
 #include <linux/sizes.h>
+#include <linux/unaligned.h>
 #include <linux/workqueue.h>
 #include <linux/wwan.h>
 
@@ -31,6 +33,13 @@
  */
 #define PORT_RX_MAX_BYTES	SZ_8M
 #define PORT_RX_MAX_BYTES_DM	SZ_16M
+
+/* Time for user space to read a message that must stop the system sleep */
+#define PORT_RX_WAKE_MS		500
+
+/* A SIT message starts with its type, a reserved byte and its ID */
+#define SIT_HDR_SIZE		8
+#define SIT_TYPE_INDICATION	2
 
 /* Leave space to distinguish a full ring from an empty one. */
 #define FMT_FRAME_SIZE		(SZ_4K - sizeof(struct s5xxx_frame_hdr) - \
@@ -281,6 +290,39 @@ static bool s5xxx_port_rx_full(struct s5xxx_port *port, unsigned int size)
 		skb_queue_len(&port->rx_queued) >= PORT_RX_BACKLOG);
 }
 
+/*
+ * Whether the system must not go to sleep before user space has seen this, as
+ * for a call or a text. An answer is only for a program that has asked, and
+ * some indications come all the time without anybody waiting for them. The other
+ * channels are for files, logs and data.
+ */
+static bool s5xxx_port_rx_wakes(struct s5xxx_port *port,
+				const struct sk_buff *skb)
+{
+	if (port->conf->type != WWAN_PORT_SIT || skb->len < SIT_HDR_SIZE ||
+	    skb->data[0] != SIT_TYPE_INDICATION)
+		return false;
+
+	switch (get_unaligned_le16(skb->data + 2)) {
+	case 0x000d:	/* emergency numbers */
+	case 0x0303:	/* SIM toolkit, from the SIM itself */
+	case 0x0306:
+	case 0x0604:	/* data connections */
+	case 0x070e:	/* serving network */
+	case 0x0720:	/* access barring */
+	case 0x0742:	/* physical channels */
+	case 0x074a:	/* refused by the network, comes with every try */
+	case 0x074b:	/* access barring */
+	case 0x0905:	/* network time */
+	case 0x0906:	/* signal strength */
+	case 0x0945:	/* sent when the radio goes idle */
+	case 0x0c14:	/* location service is ready */
+		return false;
+	default:
+		return true;
+	}
+}
+
 static bool s5xxx_port_rx_queue(struct s5xxx_port *port, struct sk_buff *skb)
 {
 	struct sk_buff *clone;
@@ -307,6 +349,11 @@ static bool s5xxx_port_rx_queue(struct s5xxx_port *port, struct sk_buff *skb)
 
 	__skb_queue_tail(&port->rx_queued, clone);
 	port->rx_bytes += clone->truesize;
+
+	/* First the event, or a reader could be done before it is counted */
+	if (port->opened && s5xxx_port_rx_wakes(port, skb))
+		pm_wakeup_dev_event(port->sm->dev, PORT_RX_WAKE_MS, false);
+
 	wwan_port_rx(port->wwan, skb);
 	if (port->opened)
 		schedule_delayed_work(&port->rx_work,
