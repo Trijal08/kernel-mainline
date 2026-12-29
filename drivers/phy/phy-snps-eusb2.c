@@ -14,6 +14,7 @@
 
 #define EXYNOS_USB_PHY_HS_PHY_CTRL_RST	(0x0)
 #define USB_PHY_RST_MASK		GENMASK(1, 0)
+#define USB_PHY_RESET			BIT(0)
 #define UTMI_PORT_RST_MASK		GENMASK(5, 4)
 
 #define EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON	(0x4)
@@ -24,6 +25,7 @@
 #define FSEL_48_MHZ_VAL			(0x2)
 
 #define EXYNOS_USB_PHY_CFG_PLLCFG0	(0x8)
+#define EXYNOS_PHY_CFG_PLL_CPBIAS_CNTRL_MASK	GENMASK(6, 0)
 #define PHY_CFG_PLL_FB_DIV_19_8_MASK	GENMASK(19, 8)
 #define DIV_19_8_19_2_MHZ_VAL		(0x170)
 #define DIV_19_8_20_MHZ_VAL		(0x160)
@@ -155,6 +157,7 @@ static const char * const eusb2_hsphy_vreg_names[] = {
 
 struct snps_eusb2_phy_drvdata {
 	int (*phy_init)(struct phy *p);
+	void (*phy_exit)(struct phy *p);
 	const char * const *clk_names;
 	int num_clks;
 };
@@ -170,6 +173,7 @@ struct snps_eusb2_hsphy {
 	struct regulator_bulk_data vregs[EUSB2_NUM_VREGS];
 
 	enum phy_mode mode;
+	bool stopped;
 
 	struct phy *repeater;
 
@@ -314,6 +318,9 @@ static int qcom_eusb2_ref_clk_init(struct snps_eusb2_hsphy *phy)
 	return 0;
 }
 
+/* Calibration, start of the PLL, and reset of the port on the eUSB2 lines */
+#define GS301_PHY_STARTUP_US		(1000 + 28 + 2500)
+
 static int exynos_snps_eusb2_hsphy_init(struct phy *p)
 {
 	struct snps_eusb2_hsphy *phy = phy_get_drvdata(p);
@@ -353,12 +360,95 @@ static int exynos_snps_eusb2_hsphy_init(struct phy *p)
 	return 0;
 }
 
+static int gs301_snps_eusb2_hsphy_init(struct phy *p)
+{
+	struct snps_eusb2_hsphy *phy = phy_get_drvdata(p);
+	bool stopped = phy->stopped;
+	int ret;
+
+	phy->stopped = false;
+
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
+				    UTMI_PORT_RST_MASK, UTMI_PORT_RST_MASK);
+
+	/* With a second reset, the reset of the controller never completes */
+	if (stopped && (readl(phy->base + EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON) &
+			RPTR_MODE))
+		goto start;
+
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
+				    USB_PHY_RST_MASK, USB_PHY_RST_MASK);
+
+	/* The bootloader can leave the PHY enabled */
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
+				    PHY_ENABLE | RPTR_MODE, RPTR_MODE);
+
+	ret = exynos_eusb2_ref_clk_init(phy);
+	if (ret)
+		return ret;
+
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_PHY_CFG_TX,
+				    EXYNOS_PHY_CFG_TX_FSLS_VREF_TUNE_MASK, 0);
+
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_UTMI_TESTSE,
+				    TEST_IDDQ, 0);
+	fsleep(10);
+
+	/* Keep the override, or the controller resets the PHY again */
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
+				    USB_PHY_RESET, 0);
+	fsleep(10);
+
+start:
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
+				    PHY_ENABLE, PHY_ENABLE);
+	fsleep(GS301_PHY_STARTUP_US);
+
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
+				    UTMI_PORT_RST_MASK, 0);
+
+	return 0;
+}
+
+static int gs401_snps_eusb2_hsphy_init(struct phy *p)
+{
+	struct snps_eusb2_hsphy *phy = phy_get_drvdata(p);
+
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_CFG_PLLCFG0,
+				    EXYNOS_PHY_CFG_PLL_CPBIAS_CNTRL_MASK, 0);
+
+	return gs301_snps_eusb2_hsphy_init(p);
+}
+
+static void gs301_snps_eusb2_hsphy_exit(struct phy *p)
+{
+	struct snps_eusb2_hsphy *phy = phy_get_drvdata(p);
+
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
+				    PHY_ENABLE, 0);
+	phy->stopped = true;
+}
+
 static const char * const exynos_eusb2_hsphy_clock_names[] = {
 	"ref", "bus", "ctrl",
 };
 
 static const struct snps_eusb2_phy_drvdata exynos2200_snps_eusb2_phy = {
 	.phy_init	= exynos_snps_eusb2_hsphy_init,
+	.clk_names	= exynos_eusb2_hsphy_clock_names,
+	.num_clks	= ARRAY_SIZE(exynos_eusb2_hsphy_clock_names),
+};
+
+static const struct snps_eusb2_phy_drvdata gs301_snps_eusb2_phy = {
+	.phy_init	= gs301_snps_eusb2_hsphy_init,
+	.phy_exit	= gs301_snps_eusb2_hsphy_exit,
+	.clk_names	= exynos_eusb2_hsphy_clock_names,
+	.num_clks	= ARRAY_SIZE(exynos_eusb2_hsphy_clock_names),
+};
+
+static const struct snps_eusb2_phy_drvdata gs401_snps_eusb2_phy = {
+	.phy_init	= gs401_snps_eusb2_hsphy_init,
+	.phy_exit	= gs301_snps_eusb2_hsphy_exit,
 	.clk_names	= exynos_eusb2_hsphy_clock_names,
 	.num_clks	= ARRAY_SIZE(exynos_eusb2_hsphy_clock_names),
 };
@@ -507,6 +597,9 @@ static int snps_eusb2_hsphy_exit(struct phy *p)
 {
 	struct snps_eusb2_hsphy *phy = phy_get_drvdata(p);
 
+	if (phy->data->phy_exit)
+		phy->data->phy_exit(p);
+
 	clk_bulk_disable_unprepare(phy->data->num_clks, phy->clks);
 
 	regulator_bulk_disable(ARRAY_SIZE(phy->vregs), phy->vregs);
@@ -609,6 +702,12 @@ static int snps_eusb2_hsphy_probe(struct platform_device *pdev)
 
 static const struct of_device_id snps_eusb2_hsphy_of_match_table[] = {
 	{
+		.compatible = "google,gs301-eusb2-phy",
+		.data = &gs301_snps_eusb2_phy,
+	}, {
+		.compatible = "google,gs401-eusb2-phy",
+		.data = &gs401_snps_eusb2_phy,
+	}, {
 		.compatible = "qcom,sm8550-snps-eusb2-phy",
 		.data = &sm8550_snps_eusb2_phy,
 	}, {
