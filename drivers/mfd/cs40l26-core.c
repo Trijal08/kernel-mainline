@@ -582,8 +582,30 @@ static int cs40l26_runtime_resume(struct device *dev)
 	return ret;
 }
 
+static int cs40l26_freeze(struct device *dev)
+{
+	struct cs40l26 *cs40l26 = dev_get_drvdata(dev);
+
+	flush_work(&cs40l26->recover_work);
+
+	return 0;
+}
+
+static int cs40l26_restore(struct device *dev)
+{
+	struct cs40l26 *cs40l26 = dev_get_drvdata(dev);
+
+	/* The firmware can only be read when the file system works again */
+	queue_work(system_freezable_wq, &cs40l26->recover_work);
+
+	return 0;
+}
+
 EXPORT_GPL_DEV_PM_OPS(cs40l26_pm_ops) = {
 	RUNTIME_PM_OPS(cs40l26_runtime_suspend, cs40l26_runtime_resume, NULL)
+	.freeze = pm_sleep_ptr(cs40l26_freeze),
+	.poweroff = pm_sleep_ptr(cs40l26_freeze),
+	.restore = pm_sleep_ptr(cs40l26_restore),
 };
 
 MODULE_DESCRIPTION("CS40L26 Boosted Haptic Driver");
