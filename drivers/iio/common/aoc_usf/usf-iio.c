@@ -124,6 +124,7 @@ struct usf_iio {
 struct usf_sensor {
 	struct usf_iio *usf;
 	struct iio_dev *indio;	/* owning IIO device */
+	char usf_name[USF_NAME_MAX];
 	u32 handle;		/* USF sensor handle (dst for CreateSampling) */
 	u32 client_id;		/* AP-chosen opaque id echoed in samples */
 	u32 sampling_id;	/* live stream id (0 = not streaming) */
@@ -850,6 +851,7 @@ static int usf_register_sensor(struct usf_iio *usf, u32 handle,
 	s = iio_priv(indio);
 	s->usf = usf;
 	s->indio = indio;
+	strscpy(s->usf_name, name);
 	s->handle = handle;
 	s->ndata = map->ndata;
 	s->is_distance = map->channels == usf_prox_channels;
@@ -926,6 +928,52 @@ static void usf_enumerate(struct usf_iio *usf)
 			 filtered ? " matching " : "", filtered ? sensor : "");
 }
 
+static void usf_pause(struct usf_iio *usf, bool pause)
+{
+	int i, ret;
+
+	for (i = 0; i < usf->nsensors; i++) {
+		struct usf_sensor *s = usf->sensors[i];
+
+		mutex_lock(&usf->stream_lock);
+		s->sleep_paused = pause;
+		ret = usf_update_stream(s);
+		mutex_unlock(&usf->stream_lock);
+		if (ret)
+			dev_warn(usf->dev, "%s: cannot restart streaming: %d\n",
+				 s->indio->name, ret);
+	}
+}
+
+/* The firmware may hand out other handles after it has started again */
+static int usf_find_sensors(struct usf_iio *usf)
+{
+	u32 handles[USF_LIST_MAX];
+	char name[USF_NAME_MAX];
+	int count, found = 0, i, j;
+
+	count = usf_session_sensor_list(usf->usf, handles, USF_LIST_MAX);
+	if (count < 0)
+		return count;
+
+	for (i = 0; i < count; i++) {
+		if (usf_session_sensor_info(usf->usf, handles[i], name,
+					    sizeof(name), NULL))
+			continue;
+
+		for (j = 0; j < usf->nsensors; j++) {
+			if (strcmp(usf->sensors[j]->usf_name, name))
+				continue;
+
+			usf->sensors[j]->handle = handles[i];
+			found++;
+			break;
+		}
+	}
+
+	return found < usf->nsensors ? -EAGAIN : 0;
+}
+
 /* Reschedule the bootstrap if we have retries left; otherwise give up. */
 static bool usf_retry(struct usf_iio *usf, const char *why)
 {
@@ -989,9 +1037,18 @@ static void usf_iio_enumerate_work(struct work_struct *work)
 		return;
 	}
 
+	if (usf->nsensors) {
+		ret = usf_find_sensors(usf);
+		if (ret && usf_retry(usf, "not all sensors are back"))
+			return;
+	}
+
 	usf->enumerated = true;
 
-	usf_enumerate(usf);
+	if (usf->nsensors)
+		usf_pause(usf, false);
+	else
+		usf_enumerate(usf);
 }
 
 static ssize_t enumerate_store(struct device *dev,
@@ -1106,49 +1163,59 @@ MODULE_DEVICE_TABLE(of, usf_iio_of_match);
  */
 static int usf_iio_suspend(struct device *dev)
 {
-	struct usf_iio *usf = dev_get_drvdata(dev);
-	int i;
-
-	for (i = 0; i < usf->nsensors; i++) {
-		struct usf_sensor *s = usf->sensors[i];
-
-		mutex_lock(&usf->stream_lock);
-		s->sleep_paused = true;
-		usf_update_stream(s);
-		mutex_unlock(&usf->stream_lock);
-	}
+	usf_pause(dev_get_drvdata(dev), true);
 
 	return 0;
 }
 
 static int usf_iio_resume(struct device *dev)
 {
-	struct usf_iio *usf = dev_get_drvdata(dev);
-	int i, ret;
-
-	for (i = 0; i < usf->nsensors; i++) {
-		struct usf_sensor *s = usf->sensors[i];
-
-		mutex_lock(&usf->stream_lock);
-		s->sleep_paused = false;
-		ret = usf_update_stream(s);
-		mutex_unlock(&usf->stream_lock);
-		if (ret)
-			dev_warn(dev, "%s: cannot restart streaming: %d\n",
-				 s->indio->name, ret);
-	}
+	usf_pause(dev_get_drvdata(dev), false);
 
 	return 0;
 }
 
-static DEFINE_SIMPLE_DEV_PM_OPS(usf_iio_pm_ops, usf_iio_suspend, usf_iio_resume);
+static int usf_iio_freeze(struct device *dev)
+{
+	struct usf_iio *usf = dev_get_drvdata(dev);
+
+	cancel_delayed_work_sync(&usf->enum_work);
+	usf_pause(usf, true);
+	usf_session_close(usf->usf);
+
+	return 0;
+}
+
+/* The firmware can have started again, and wants its registry first */
+static int usf_iio_restore(struct device *dev)
+{
+	struct usf_iio *usf = dev_get_drvdata(dev);
+
+	if (!usf->enumerated && !autopoll)
+		return 0;
+
+	usf->enumerated = false;
+	usf->retries = 0;
+	schedule_delayed_work(&usf->enum_work, 0);
+
+	return 0;
+}
+
+static const struct dev_pm_ops usf_iio_pm_ops = {
+	.suspend = pm_sleep_ptr(usf_iio_suspend),
+	.resume = pm_sleep_ptr(usf_iio_resume),
+	.freeze = pm_sleep_ptr(usf_iio_freeze),
+	.thaw = pm_sleep_ptr(usf_iio_restore),
+	.poweroff = pm_sleep_ptr(usf_iio_freeze),
+	.restore = pm_sleep_ptr(usf_iio_restore),
+};
 
 static struct platform_driver usf_iio_driver = {
 	.driver = {
 		.name = "aoc-usf-iio",
 		.of_match_table = usf_iio_of_match,
 		.dev_groups = usf_iio_groups,
-		.pm = pm_sleep_ptr(&usf_iio_pm_ops),
+		.pm = pm_ptr(&usf_iio_pm_ops),
 	},
 	.probe = usf_iio_probe,
 	.remove = usf_iio_remove,

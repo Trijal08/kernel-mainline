@@ -38,6 +38,7 @@
 #include <linux/string.h>
 #include <linux/types.h>
 
+#include <linux/soc/google/aoc.h>
 #include <linux/soc/google/usf.h>
 
 /*
@@ -202,11 +203,10 @@ out:
  * The registry is AoC-global state, not per-session: the IIO bridge and the
  * wake-gesture driver each hold their own session but talk to one AoC, and
  * /.loaded fires a one-shot startup.  Whichever probes first loads it; the
- * other finds it done.  A firmware restart would need this cleared, which
- * there is currently no notification for.
+ * other finds it done.  The AoC forgets it when it starts again.
  */
 static DEFINE_MUTEX(usf_registry_lock);
-static bool usf_registry_done;
+static unsigned int usf_registry_boot;
 
 static int usf_registry_load_locked(struct usf_session *s)
 {
@@ -271,17 +271,18 @@ loaded:
 
 int usf_registry_load(struct usf_session *s)
 {
+	unsigned int boot = aoc_boot_count(usf_session_aoc_dev(s));
 	int ret;
 
 	mutex_lock(&usf_registry_lock);
-	if (usf_registry_done) {
+	if (usf_registry_boot == boot) {
 		mutex_unlock(&usf_registry_lock);
 		return 0;
 	}
 
 	ret = usf_registry_load_locked(s);
 	if (!ret)
-		usf_registry_done = true;
+		usf_registry_boot = boot;
 	mutex_unlock(&usf_registry_lock);
 
 	return ret;
