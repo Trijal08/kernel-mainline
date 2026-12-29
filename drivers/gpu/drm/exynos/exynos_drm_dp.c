@@ -3389,7 +3389,7 @@ void exynos_drm_dp_dpcd_status_dump(struct exynos_dp_subdev *dp)
 	int link_rate = drm_dp_bw_code_to_link_rate(dp->lt_info.link_rate);
 	struct device *dev = dp->dev;
 	bool enhance, tps3, tps4, dsc;
-	u8 info[DP_LINK_STATUS_SIZE];
+	u8 info[DP_LINK_STATUS_SIZE] = { };
 
 	max_rate	= drm_dp_max_link_rate(dp->dpcd);
 	max_lane	= drm_dp_max_lane_count(dp->dpcd);
@@ -3400,11 +3400,11 @@ void exynos_drm_dp_dpcd_status_dump(struct exynos_dp_subdev *dp)
 
 	drm_dp_dpcd_read(&dp->aux, DP_SINK_COUNT, info, DP_LINK_STATUS_SIZE);
 	dp_log_info(dev, "======= DP%d DPCD Link/Sink Dump =======\n", dp->id);
-	dp_log_info(dev, "Link:: RATE(%d) LANE(%d) ENHANCED(%d)\n",
+	dp_log_info(dev, "SINK:: RATE(%d) LANE(%d) ENHANCED(%d)\n",
 			max_rate, max_lane, enhance);
 	dp_log_info(dev, "       TPS3(%d) TPS4(%d)\n",
 			tps3, tps4);
-	dp_log_info(dev, "SINK:: RATE(%d) LANE(%d)\n",
+	dp_log_info(dev, "Link:: RATE(%d) LANE(%d)\n",
 			link_rate, link_lane);
 	dp_log_info(dev, "DPCD(0x200~205) %*ph\n", DP_LINK_STATUS_SIZE, info);
 
