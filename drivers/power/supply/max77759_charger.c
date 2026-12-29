@@ -293,17 +293,25 @@ static int get_fast_charge_current(struct max77759_charger *chg)
 	return ret ? ret : val;
 }
 
+/* Never more than asked for: takes the next lower step of the chip */
 static int set_fast_charge_current_limit(struct max77759_charger *chg,
 					 u32 cc_max_ua)
 {
+	const struct linear_range *last =
+		&chgcc_limit_ranges[ARRAY_SIZE(chgcc_limit_ranges) - 1];
 	bool found;
 	u32 regval;
+	int ret;
 
-	linear_range_get_selector_high_array(chgcc_limit_ranges,
-					     ARRAY_SIZE(chgcc_limit_ranges),
-					     cc_max_ua, &regval, &found);
-	if (!found)
+	/* This is an error code more likely than a current */
+	if (cc_max_ua > linear_range_get_max_value(last))
 		return -EINVAL;
+
+	ret = linear_range_get_selector_low_array(chgcc_limit_ranges,
+						  ARRAY_SIZE(chgcc_limit_ranges),
+						  cc_max_ua, &regval, &found);
+	if (ret)
+		return ret;
 
 	return regmap_update_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_02,
 				  MAX77759_CHGR_REG_CHG_CNFG_02_CHGCC, regval);
