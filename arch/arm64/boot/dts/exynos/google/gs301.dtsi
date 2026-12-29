@@ -875,12 +875,16 @@
 	 * The rates above are what the CPU frequencies alone ask for. A core
 	 * waiting on memory wants the buses faster than that, so sample how
 	 * much of each CPU's time goes into a backend memory stall and raise
-	 * the floor while it is high. Both the threshold and the tables are
-	 * the vendor's, whose governor reaches for them under the same
-	 * condition; it also requires a high rate of L2 refills per
-	 * instruction, which needs a CPU performance counter and so cannot be
-	 * checked here. Leaving that condition out can only make this ask
-	 * sooner than the vendor would, never later.
+	 * the floor while it is high. The vendor's governor also requires a
+	 * high rate of L2 refills per instruction. That needs a CPU performance
+	 * counter and so cannot be checked here.
+	 *
+	 * The tables are the vendor's, except that the memory floor stops at
+	 * 3172 MHz where the vendor goes up to 3744 MHz.
+	 *
+	 * The threshold is the vendor's for the DSU and the BCI. For the memory
+	 * the vendor has 300, 240 and 50 permille for the three clusters. So
+	 * the two smaller ones ask for memory sooner here, the big core later.
 	 */
 	cpu-memstall {
 		compatible = "google,gs301-cpu-memstall";
