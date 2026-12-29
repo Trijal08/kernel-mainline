@@ -36,6 +36,7 @@
 
 #define PL330_QUIRK_BROKEN_NO_FLUSHP	BIT(0)
 #define PL330_QUIRK_PERIPH_BURST	BIT(1)
+#define PL330_QUIRK_FLUSHP_LAST		BIT(2)
 
 enum pl330_cachectrl {
 	CCTRL0,		/* Noncacheable and nonbufferable */
@@ -526,7 +527,11 @@ static struct pl330_of_quirks {
 	{
 		.quirk = "arm,pl330-periph-burst",
 		.id = PL330_QUIRK_PERIPH_BURST,
-	}
+	},
+	{
+		.quirk = "samsung,pl330-flushp-last",
+		.id = PL330_QUIRK_FLUSHP_LAST,
+	},
 };
 
 struct dma_pl330_desc {
@@ -1196,13 +1201,15 @@ static inline int _ldst_peripheral(struct pl330_dmac *pl330,
 				 const struct _xfer_spec *pxs, int cyc,
 				 enum pl330_cond cond)
 {
+	bool flush_last = pl330->quirks & PL330_QUIRK_FLUSHP_LAST &&
+			  pxs->desc->rqtype == DMA_MEM_TO_DEV;
 	int off = 0;
 
 	/*
 	 * do FLUSHP at beginning to clear any stale dma requests before the
 	 * first WFP.
 	 */
-	if (!(pl330->quirks & PL330_QUIRK_BROKEN_NO_FLUSHP))
+	if (!(pl330->quirks & PL330_QUIRK_BROKEN_NO_FLUSHP) && !flush_last)
 		off += _emit_FLUSHP(dry_run, &buf[off], pxs->desc->peri);
 	while (cyc--) {
 		off += _emit_WFP(dry_run, &buf[off], cond, pxs->desc->peri);
@@ -1210,6 +1217,13 @@ static inline int _ldst_peripheral(struct pl330_dmac *pl330,
 			pxs->desc->peri);
 		off += _emit_store(dry_run, &buf[off], cond, pxs->desc->rqtype,
 			pxs->desc->peri);
+		/*
+		 * Some peripherals raise the next request as soon as they
+		 * are served and never repeat one that was flushed. Flush
+		 * right after serving them, not when the next one is due.
+		 */
+		if (flush_last)
+			off += _emit_FLUSHP(dry_run, &buf[off], pxs->desc->peri);
 	}
 
 	return off;
