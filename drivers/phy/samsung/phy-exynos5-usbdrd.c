@@ -662,6 +662,7 @@ struct exynos5_usbdrd_phy_drvdata {
  * @mux: TypeC mode switch handle, driving the TCA lane mux
  * @tca_mux: tcpc_mux_control value the mode switch last asked for
  * @tca_sysmode: TCA driven in system-configuration mode (controller never acked)
+ * @pipe3_on: the SuperSpeed half is powered, so its registers can be used
  * @dp_on: the DisplayPort driver uses its lanes and AUX
  * @orientation: TypeC connector orientation - normal or flipped
  */
@@ -694,6 +695,8 @@ struct exynos5_usbdrd_phy {
 	u8 tca_mux;
 	/* controller never acked a TCA request; drive the crossbar directly */
 	bool tca_sysmode;
+	/* the SuperSpeed half is powered, so its registers can be used */
+	bool pipe3_on;
 	/* the DisplayPort driver uses its lanes and AUX */
 	bool dp_on;
 	enum typec_orientation orientation;
@@ -3865,6 +3868,8 @@ static int gs301_usbdrd_pipe3_init(struct exynos5_usbdrd_phy *phy_drd)
 	if (!phy_drd->reg_pma || !phy_drd->reg_tca || !phy_drd->reg_link)
 		return 0;
 
+	phy_drd->pipe3_on = true;
+
 	/* 1. assert resets */
 	gs301_ss_lane0_reset(phy_drd, 1);
 	gs301_ss_phy_reset(phy_drd, 1);
@@ -3951,6 +3956,8 @@ static void gs301_usbdrd_pipe3_exit(struct exynos5_usbdrd_phy *phy_drd)
 
 	if (!base || !phy_drd->reg_tca)
 		return;
+
+	phy_drd->pipe3_on = false;
 
 	gs301_ss_lane0_reset(phy_drd, 1);
 	gs301_ss_phy_reset(phy_drd, 1);
@@ -4285,6 +4292,10 @@ static int gs301_usbdrd_phy_dp_configure(struct phy *phy,
 	if (!phy_drd->reg_pma)
 		return -ENODEV;
 
+	guard(mutex)(&phy_drd->phy_mutex);
+	if (!phy_drd->pipe3_on)
+		return -EAGAIN;
+
 	if (dp->set_rate) {
 		ret = gs301_dp_set_rate(phy_drd, dp);
 		if (ret)
@@ -4325,7 +4336,15 @@ static int gs301_usbdrd_phy_dp_set_mode(struct phy *phy, enum phy_mode mode,
 	if (phy_drd->dp_on && mode != PHY_MODE_DP && mode != PHY_MODE_INVALID)
 		return 0;
 
-	phy_drd->dp_on = mode == PHY_MODE_DP;
+	/*
+	 * It is the USB controller that turns the PHY on and off. While it is
+	 * off, using the registers crashes the SoC, and there is nothing to
+	 * give back.
+	 */
+	guard(mutex)(&phy_drd->phy_mutex);
+	phy_drd->dp_on = mode == PHY_MODE_DP && phy_drd->pipe3_on;
+	if (!phy_drd->pipe3_on)
+		return mode == PHY_MODE_DP ? -EAGAIN : 0;
 
 	gs301_dp_update(phy_drd, GS301_USBDP_PHY_DP_AUX_CONFIG0,
 		       GS301_USBDP_PHY_DP_AUX_CONFIG0_PWDNB,
