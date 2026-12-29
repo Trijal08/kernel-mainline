@@ -1152,6 +1152,9 @@ static int exynos_ufs_pre_link(struct ufs_hba *hba)
 	/* unipro */
 	exynos_ufs_config_unipro(ufs);
 
+	if (ufs->opts & EXYNOS_UFS_OPT_PRE_LINK_GET_LANES)
+		exynos_ufs_get_available_lanes(ufs);
+
 	if (ufs->drv_data->pre_link)
 		ufs->drv_data->pre_link(ufs);
 
