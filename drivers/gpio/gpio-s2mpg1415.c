@@ -11,11 +11,14 @@
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/pm.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
+#include <linux/slab.h>
 
 #define S2MPG1415_GPIO_OUT	BIT(5)
 #define S2MPG1415_GPIO_OEN	BIT(6)
+#define S2MPG1415_GPIO_MAX	10
 
 struct s2mpg1415_gpio_data {
 	unsigned int status;
@@ -23,12 +26,18 @@ struct s2mpg1415_gpio_data {
 	int ngpio;
 };
 
+struct s2mpg1415_gpio {
+	const struct s2mpg1415_gpio_data *data;
+	struct regmap *regmap;
+	u8 ctrl[S2MPG1415_GPIO_MAX];
+};
+
 static const struct s2mpg1415_gpio_data s2mpg14_gpio_data = {
 	.status = 0x4, .ctrl = 0x5, .ngpio = 6,
 };
 
 static const struct s2mpg1415_gpio_data s2mpg15_gpio_data = {
-	.status = 0x6, .ctrl = 0x8, .ngpio = 10,
+	.status = 0x6, .ctrl = 0x8, .ngpio = S2MPG1415_GPIO_MAX,
 };
 
 static int s2mpg1415_gpio_xlate(struct gpio_regmap *gpio,
@@ -36,7 +45,8 @@ static int s2mpg1415_gpio_xlate(struct gpio_regmap *gpio,
 				unsigned int base, unsigned int offset,
 				unsigned int *reg, unsigned int *mask)
 {
-	const struct s2mpg1415_gpio_data *d = gpio_regmap_get_drvdata(gpio);
+	const struct s2mpg1415_gpio *priv = gpio_regmap_get_drvdata(gpio);
+	const struct s2mpg1415_gpio_data *d = priv->data;
 
 	if (base == d->status) {
 		*reg = d->status + offset / 8;
@@ -54,23 +64,51 @@ static int s2mpg1415_gpio_probe(struct platform_device *pdev)
 {
 	const struct s2mpg1415_gpio_data *d = device_get_match_data(&pdev->dev);
 	struct gpio_regmap_config config = {};
-	struct regmap *regmap;
+	struct s2mpg1415_gpio *priv;
 
-	regmap = dev_get_regmap(pdev->dev.parent, "gpio");
-	if (!regmap)
+	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
+	if (!priv)
+		return -ENOMEM;
+
+	priv->data = d;
+	priv->regmap = dev_get_regmap(pdev->dev.parent, "gpio");
+	if (!priv->regmap)
 		return -ENODEV;
 
+	platform_set_drvdata(pdev, priv);
+
 	config.parent = &pdev->dev;
-	config.regmap = regmap;
+	config.regmap = priv->regmap;
 	config.ngpio = d->ngpio;
 	config.reg_dat_base = d->status;
 	config.reg_set_base = d->ctrl;
 	config.reg_dir_out_base = d->ctrl;
 	config.reg_mask_xlate = s2mpg1415_gpio_xlate;
-	config.drvdata = (void *)d;
+	config.drvdata = priv;
 
 	return PTR_ERR_OR_ZERO(devm_gpio_regmap_register(&pdev->dev, &config));
 }
+
+static int s2mpg1415_gpio_freeze(struct device *dev)
+{
+	struct s2mpg1415_gpio *priv = dev_get_drvdata(dev);
+
+	return regmap_bulk_read(priv->regmap, priv->data->ctrl, priv->ctrl,
+				priv->data->ngpio);
+}
+
+static int s2mpg1415_gpio_restore(struct device *dev)
+{
+	struct s2mpg1415_gpio *priv = dev_get_drvdata(dev);
+
+	return regmap_bulk_write(priv->regmap, priv->data->ctrl, priv->ctrl,
+				 priv->data->ngpio);
+}
+
+static const struct dev_pm_ops s2mpg1415_gpio_pm_ops = {
+	.freeze = pm_sleep_ptr(s2mpg1415_gpio_freeze),
+	.restore = pm_sleep_ptr(s2mpg1415_gpio_restore),
+};
 
 static const struct of_device_id s2mpg1415_gpio_of_match[] = {
 	{ .compatible = "samsung,s2mpg14-gpio", .data = &s2mpg14_gpio_data },
@@ -83,6 +121,7 @@ static struct platform_driver s2mpg1415_gpio_driver = {
 	.driver = {
 		.name = "s2mpg1415-gpio",
 		.of_match_table = s2mpg1415_gpio_of_match,
+		.pm = pm_ptr(&s2mpg1415_gpio_pm_ops),
 	},
 	.probe = s2mpg1415_gpio_probe,
 };
