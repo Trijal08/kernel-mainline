@@ -98,6 +98,8 @@ struct max77759_charger {
 	struct mutex temp_lock; /* protects the limits and what follows */
 	u32 cc_ua;
 	u32 limit_ua; /* from userspace, can only lower cc_ua */
+	int input_ua; /* what USB-C allows, 0 without a cable */
+	int input_limit_ua; /* from userspace, can only lower input_ua */
 	u32 fv_mv;
 	bool online;
 	bool temp_stop;
@@ -453,28 +455,53 @@ static int max77759_charger_get_property(struct power_supply *psy,
 	return ret < 0 ? ret : 0;
 }
 
-/* Can only lower the current, and stops charging if it is below the first step */
+/* A negative one keeps what was there before */
+static int update_input_limit(struct max77759_charger *chg, int input_ua, int limit_ua)
+{
+	guard(mutex)(&chg->temp_lock);
+
+	if (input_ua >= 0)
+		chg->input_ua = input_ua;
+	if (limit_ua >= 0)
+		chg->input_limit_ua = limit_ua;
+	if (!chg->input_ua)
+		return 0;
+
+	return set_input_current_limit(chg, min(chg->input_ua, chg->input_limit_ua));
+}
+
+/*
+ * Both can only lower the current. Below the first step the battery is not
+ * charged, while the input keeps its lowest step of 100 mA.
+ */
 static int max77759_charger_set_property(struct power_supply *psy,
 					 enum power_supply_property psp,
 					 const union power_supply_propval *pval)
 {
 	struct max77759_charger *chg = power_supply_get_drvdata(psy);
 
-	if (psp != POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT || pval->intval < 0)
+	if (pval->intval < 0)
 		return -EINVAL;
 
-	WRITE_ONCE(chg->limit_ua, pval->intval);
-	/* Without an input it counts from the next one on */
-	if (READ_ONCE(chg->online))
-		mod_delayed_work(system_wq, &chg->temp_work, 0);
-
-	return 0;
+	switch (psp) {
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
+		WRITE_ONCE(chg->limit_ua, pval->intval);
+		/* Without an input it counts from the next one on */
+		if (READ_ONCE(chg->online))
+			mod_delayed_work(system_wq, &chg->temp_work, 0);
+		return 0;
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		return update_input_limit(chg, -1, pval->intval);
+	default:
+		return -EINVAL;
+	}
 }
 
 static int max77759_charger_property_is_writeable(struct power_supply *psy,
 						  enum power_supply_property psp)
 {
-	return psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT;
+	return psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT ||
+	       psp == POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT;
 }
 
 static const struct power_supply_desc max77759_charger_desc = {
@@ -860,7 +887,8 @@ static void psy_work_item(struct work_struct *work)
 	}
 
 	if (online.intval && current_limit.intval) {
-		ret = set_input_current_limit(chg, current_limit.intval);
+		ret = current_limit.intval < 0 ? -EINVAL :
+		      update_input_limit(chg, current_limit.intval, -1);
 		if (ret) {
 			dev_err(chg->dev,
 				"Unable to set current limit, ret=%d\n", ret);
@@ -871,6 +899,7 @@ static void psy_work_item(struct work_struct *work)
 		set_online(chg, true);
 		mod_delayed_work(system_wq, &chg->temp_work, 0);
 	} else {
+		update_input_limit(chg, 0, -1);
 		set_online(chg, false);
 		charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
 	}
@@ -1038,6 +1067,7 @@ static int max77759_charger_probe(struct platform_device *pdev)
 
 	chg->needs_temp = battery_has_temp_limits(chg);
 	chg->limit_ua = INT_MAX;
+	chg->input_limit_ua = INT_MAX;
 
 	psy_cfg.fwnode = dev_fwnode(dev);
 	psy_cfg.drv_data = chg;
