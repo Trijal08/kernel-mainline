@@ -20,6 +20,7 @@
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include <linux/units.h>
 
 #include <ufs/ufshcd.h>
 #include "ufshcd-pltfrm.h"
@@ -1213,7 +1214,10 @@ static void exynos_ufs_fit_aggr_timeout(struct exynos_ufs *ufs)
 		hci_writel(ufs, val, HCI_V2P1_CTRL);
 	}
 
-	val = exynos_ufs_calc_time_cntr(ufs, IATOVAL_NSEC / CNTR_DIV_VAL);
+	if (ufs->opts & EXYNOS_UFS_OPT_TIMER_TICK_USES_MCLK)
+		val = ufs->mclk_rate / HZ_PER_MHZ;
+	else
+		val = exynos_ufs_calc_time_cntr(ufs, IATOVAL_NSEC / CNTR_DIV_VAL);
 	hci_writel(ufs, val & CNT_VAL_1US_MASK, HCI_1US_TO_CNT_VAL);
 }
 
