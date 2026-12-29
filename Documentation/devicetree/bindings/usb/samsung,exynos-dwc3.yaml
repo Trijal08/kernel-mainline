@@ -27,6 +27,11 @@ properties:
       - items:
           - const: samsung,exynos990-dwusb3
           - const: samsung,exynos850-dwusb3
+      - items:
+          - enum:
+              - google,gs301-dwusb3
+              - google,gs401-dwusb3
+          - const: google,gs101-dwusb3
 
   '#address-cells':
     const: 1
