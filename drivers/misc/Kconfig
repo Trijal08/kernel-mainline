@@ -578,6 +578,19 @@ config MCHP_LAN966X_PCI
 	    - lan966x-miim (MDIO_MSCC_MIIM)
 	    - lan966x-switch (LAN966X_SWITCH)
 
+config GOODIX_FP
+	tristate "Goodix fingerprint sensor behind a secure SPI bus"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on GPIOLIB
+	help
+	  Say Y here for the under-display fingerprint sensor of the Google
+	  Pixel 8. The secure world owns the SPI bus of the sensor and matches
+	  the fingers. This driver only powers the sensor while a program has
+	  /dev/goodix_fp open, which then talks to the trusted application.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called goodix-fp.
+
 config QCOM_QBT_HANDLER
 	tristate "Qualcomm ultrasonic fingerprint IPC handler"
 	depends on OF
