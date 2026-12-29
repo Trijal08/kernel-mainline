@@ -249,6 +249,15 @@ MODULE_PARM_DESC(ntc_stall_s,
  */
 #define S2MPG1415_NTC_SLEW_MILLIC	5000
 
+/*
+ * A zone that is not polled can really have moved that far since somebody last
+ * read it. If that is longer ago than this (time asleep does not count), do not
+ * wait for the next reading, which may never come, but take it right away. The
+ * time between the two is the shortest polling interval in use.
+ */
+#define S2MPG1415_NTC_OLD_MS		3000
+#define S2MPG1415_NTC_REPEAT_MS		250
+
 /* Falling code, rising temperature in millidegrees Celsius. */
 struct s2mpg1415_ntc_pt {
 	u16 code;
@@ -274,6 +283,7 @@ struct s2mpg1415_ntc {
 	struct thermal_zone_device *tz;
 	unsigned int chan;
 	/* Previous reading, and whether one was held back as suspect. */
+	unsigned long last_time;
 	int last_millic;
 	bool have_last;
 	bool suspect;
@@ -494,6 +504,7 @@ static int s2mpg1415_ntc_restart(struct device *dev,
 		 * sample has to be plausible against.
 		 */
 		millic = s2mpg1415_ntc_millic(code);
+		meter->ntc[chan]->last_time = jiffies;
 		meter->ntc[chan]->last_millic = millic;
 		meter->ntc[chan]->have_last = true;
 		dev_dbg(dev, "NTC%u unfiltered code %#05x = %d mC\n",
@@ -508,6 +519,7 @@ static int s2mpg1415_ntc_get_temp(struct thermal_zone_device *tz, int *temp)
 	struct s2mpg1415_ntc *ntc = thermal_zone_device_priv(tz);
 	struct s2mpg1415_meter *meter = ntc->meter;
 	unsigned int stall_s = READ_ONCE(ntc_stall_s);
+	bool old;
 	u16 code;
 	int ret;
 
@@ -544,20 +556,33 @@ static int s2mpg1415_ntc_get_temp(struct thermal_zone_device *tz, int *temp)
 
 	*temp = s2mpg1415_ntc_millic(code);
 
+	old = time_after(jiffies, ntc->last_time +
+				  msecs_to_jiffies(S2MPG1415_NTC_OLD_MS));
+
 	/*
 	 * Hold a lone jump upwards for one sample. If the heat is real the next
 	 * reading confirms it, which costs one polling interval on a sensor
 	 * that takes seconds to move; if it was a glitch, nothing downstream
-	 * ever sees it.
+	 * ever sees it. Without a recent reading to hold on to, confirm it here.
 	 */
-	if (ntc->have_last && !ntc->suspect &&
+	if (ntc->have_last &&
 	    *temp - ntc->last_millic > S2MPG1415_NTC_SLEW_MILLIC) {
-		ntc->suspect = true;
-		*temp = ntc->last_millic;
-		return 0;
+		if (old) {
+			msleep(S2MPG1415_NTC_REPEAT_MS);
+			ret = s2mpg1415_ntc_read_code(meter, ntc->chan, &code);
+			if (ret)
+				return ret;
+			*temp = s2mpg1415_ntc_millic(code);
+		} else if (!ntc->suspect) {
+			ntc->suspect = true;
+			ntc->last_time = jiffies;
+			*temp = ntc->last_millic;
+			return 0;
+		}
 	}
 
 	ntc->suspect = false;
+	ntc->last_time = jiffies;
 	ntc->last_millic = *temp;
 	ntc->have_last = true;
 
