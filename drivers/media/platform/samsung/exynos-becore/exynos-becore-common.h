@@ -1063,6 +1063,7 @@ u32 becore_bayer_code(u32 phase);
 void becore_video_return_all(struct becore_device *becore,
 			     enum vb2_buffer_state state);
 void becore_video_controls_ungrab(struct becore_device *becore);
+void becore_video_discard_ready(struct becore_device *becore);
 void becore_params_drain_idle(struct becore_device *becore);
 void becore_video_work(struct work_struct *work);
 int becore_video_init(struct becore_device *becore);
