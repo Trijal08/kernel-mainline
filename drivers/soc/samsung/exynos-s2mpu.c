@@ -240,6 +240,7 @@ static int __maybe_unused exynos_s2mpu_resume_early(struct device *dev)
 
 static const struct dev_pm_ops exynos_s2mpu_pm_ops = {
 	.resume_early = exynos_s2mpu_resume_early,
+	.restore_early = exynos_s2mpu_resume_early,
 };
 
 static const struct of_device_id exynos_s2mpu_of_match[] = {
