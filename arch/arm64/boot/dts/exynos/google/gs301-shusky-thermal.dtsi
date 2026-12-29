@@ -4,7 +4,8 @@
  *
  * The S2MPG15's meter block drives eight NTC channels, and which thermistor
  * sits on which channel is a property of the board. Only the skin zone
- * throttles, the vendor's device tree has no policy for the others.
+ * throttles, the vendor's device tree has no policy for the others. They are
+ * only there to be read, so the kernel does not poll them.
  *
  * Copyright 2026 Trijal Saha - <trijalsaha2012@gmail.com>
  */
@@ -83,49 +84,35 @@
 	};
 
 	neutral-thermal {
-		polling-delay = <1000>;
-		polling-delay-passive = <1000>;
 		thermal-sensors = <&s2mpg15_meter 0>;
 	};
 
 	/* charge path */
 	charging-thermal {
-		polling-delay = <1000>;
-		polling-delay-passive = <1000>;
 		thermal-sensors = <&s2mpg15_meter 2>;
 	};
 
 	/* USB connector power path */
 	usb-pwr-thermal {
-		polling-delay = <1000>;
-		polling-delay-passive = <1000>;
 		thermal-sensors = <&s2mpg15_meter 3>;
 	};
 
 	camera-thermal {
-		polling-delay = <1000>;
-		polling-delay-passive = <1000>;
 		thermal-sensors = <&s2mpg15_meter 4>;
 	};
 
 	/* display panel */
 	display-thermal {
-		polling-delay = <1000>;
-		polling-delay-passive = <1000>;
 		thermal-sensors = <&s2mpg15_meter 5>;
 	};
 
 	/* top of the board, by the camera bar */
 	north-thermal {
-		polling-delay = <1000>;
-		polling-delay-passive = <1000>;
 		thermal-sensors = <&s2mpg15_meter 6>;
 	};
 
 	/* board beside the SoC; not a die sensor */
 	soc-board-thermal {
-		polling-delay = <1000>;
-		polling-delay-passive = <1000>;
 		thermal-sensors = <&s2mpg15_meter 7>;
 	};
 };
