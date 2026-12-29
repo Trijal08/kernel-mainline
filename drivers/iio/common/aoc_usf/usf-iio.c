@@ -1316,7 +1316,7 @@ static struct device *usf_iio_get_aoc(struct device *dev)
 	if (!aoc_pdev)
 		return ERR_PTR(-EPROBE_DEFER);
 
-	if (!platform_get_drvdata(aoc_pdev)) {
+	if (!aoc_is_ready(&aoc_pdev->dev)) {
 		put_device(&aoc_pdev->dev);
 		return ERR_PTR(-EPROBE_DEFER);
 	}

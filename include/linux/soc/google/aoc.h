@@ -18,6 +18,18 @@ struct device;
 struct aoc_service;
 
 /**
+ * aoc_is_ready() - whether the AOC has its driver and can be used
+ * @aoc_dev: the AOC platform device (from a DT phandle)
+ *
+ * For the probe of a consumer, which has to defer if this is false. It waits
+ * for a probe of the AOC that is still running, as the services are only known
+ * at the end of it.
+ *
+ * Return: true if the AOC has been probed successfully.
+ */
+bool aoc_is_ready(struct device *aoc_dev);
+
+/**
  * aoc_service_find() - look up an AOC service by name
  * @aoc_dev: the AOC platform device (from a DT phandle)
  * @name: the service name, e.g. "audio_playback0"
