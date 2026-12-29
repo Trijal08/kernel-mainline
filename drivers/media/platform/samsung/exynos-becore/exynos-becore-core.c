@@ -3660,11 +3660,14 @@ static int becore_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	/* Nothing takes its video device away again, so nothing may fail after */
 	ret = becore_gdc_init(pdev, &becore->gdc);
 	if (ret)
 		return ret;
 
-	return becore_debugfs_init(becore);
+	becore_debugfs_init(becore);
+
+	return 0;
 }
 
 /*
