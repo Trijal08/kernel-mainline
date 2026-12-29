@@ -157,6 +157,7 @@ static const char * const eusb2_hsphy_vreg_names[] = {
 
 struct snps_eusb2_phy_drvdata {
 	int (*phy_init)(struct phy *p);
+	void (*phy_exit)(struct phy *p);	/* optional */
 	const char * const *clk_names;
 	int num_clks;
 	/* Clear the PLL charge-pump bias control (eUSB rev 0x701, e.g. gs401) */
@@ -182,6 +183,7 @@ struct snps_eusb2_hsphy {
 	struct regulator_bulk_data vregs[EUSB2_NUM_VREGS];
 
 	enum phy_mode mode;
+	bool stopped;	/* by our own exit, not by the bootloader */
 
 	struct phy *repeater;
 
@@ -351,10 +353,45 @@ static int qcom_eusb2_ref_clk_init(struct snps_eusb2_hsphy *phy)
 	return 0;
 }
 
+/*
+ * Enable the PHY and wait for the databook power-up times. Busy-wait udelay(),
+ * NOT sleeping delays: usleep_range()/fsleep() can overshoot by milliseconds
+ * under boot-time load, and the T5 window bounds how long the PHY broadcasts
+ * Port-Reset (ESE1) on the eUSB lines before utmi_port_reset is released;
+ * overshooting holds ESE1 too long and an external repeater fails to latch.
+ */
+static void exynos_snps_eusb2_hsphy_enable(struct snps_eusb2_hsphy *phy)
+{
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
+				    PHY_ENABLE, PHY_ENABLE);
+	udelay(1000);	/* REXT calibration after phy_enable */
+	udelay(28);	/* T4: analog/digital powered up, utmi_clk starts */
+	udelay(2500);	/* T5: Port-Reset (ESE1) transmitted on eUSB lines */
+}
+
 static int exynos_snps_eusb2_hsphy_init(struct phy *p)
 {
 	struct snps_eusb2_hsphy *phy = phy_get_drvdata(p);
+	bool stopped = phy->stopped;
 	int ret;
+
+	phy->stopped = false;
+
+	/*
+	 * RPTR_MODE is set below and lost with the power. If it is still set,
+	 * the PHY kept its power and settings, as in a suspend that was called
+	 * off. Do not assert phy_reset again then: the next core soft reset of
+	 * the USB controller would never complete.
+	 */
+	if (stopped && (readl(phy->base + EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON) &
+			RPTR_MODE)) {
+		snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
+					    UTMI_PORT_RST_MASK, UTMI_PORT_RST_MASK);
+		exynos_snps_eusb2_hsphy_enable(phy);
+		snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
+					    UTMI_PORT_RST_MASK, 0);
+		return 0;
+	}
 
 	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_RST,
 				    USB_PHY_RST_MASK | UTMI_PORT_RST_MASK,
@@ -388,15 +425,6 @@ static int exynos_snps_eusb2_hsphy_init(struct phy *p)
 				    TEST_IDDQ, 0);
 
 	if (phy->data->databook_power_up_timing) {
-		/*
-		 * Full eUSB2 databook power-up timing. Busy-wait udelay(), NOT
-		 * sleeping delays: usleep_range()/fsleep() can overshoot by
-		 * milliseconds under boot-time load, and the T5 window bounds
-		 * how long the PHY broadcasts Port-Reset (ESE1) on the eUSB
-		 * lines before utmi_port_reset is released; overshooting holds
-		 * ESE1 too long and an external repeater fails to latch.
-		 */
-
 		/* Keep the PHY disabled while running the power-up sequence. */
 		snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
 					    PHY_ENABLE, 0);
@@ -410,11 +438,7 @@ static int exynos_snps_eusb2_hsphy_init(struct phy *p)
 					    USB_PHY_RESET, 0);
 		udelay(10);	/* REXT calibration */
 
-		snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
-					    PHY_ENABLE, PHY_ENABLE);
-		udelay(1000);	/* REXT calibration after phy_enable */
-		udelay(28);	/* T4: analog/digital powered up, utmi_clk starts */
-		udelay(2500);	/* T5: Port-Reset (ESE1) transmitted on eUSB lines */
+		exynos_snps_eusb2_hsphy_enable(phy);
 	} else {
 		fsleep(10); /* required after releasing test_iddq */
 
@@ -431,6 +455,16 @@ static int exynos_snps_eusb2_hsphy_init(struct phy *p)
 	return 0;
 }
 
+/* Leaves the settings alone, see the start of exynos_snps_eusb2_hsphy_init() */
+static void google_gs301_snps_eusb2_hsphy_exit(struct phy *p)
+{
+	struct snps_eusb2_hsphy *phy = phy_get_drvdata(p);
+
+	snps_eusb2_hsphy_write_mask(phy->base, EXYNOS_USB_PHY_HS_PHY_CTRL_COMMON,
+				    PHY_ENABLE, 0);
+	phy->stopped = true;
+}
+
 static const char * const exynos_eusb2_hsphy_clock_names[] = {
 	"ref", "bus", "ctrl",
 };
@@ -443,6 +477,7 @@ static const struct snps_eusb2_phy_drvdata exynos2200_snps_eusb2_phy = {
 
 static const struct snps_eusb2_phy_drvdata google_gs301_snps_eusb2_phy = {
 	.phy_init		= exynos_snps_eusb2_hsphy_init,
+	.phy_exit		= google_gs301_snps_eusb2_hsphy_exit,
 	.clk_names		= exynos_eusb2_hsphy_clock_names,
 	.num_clks		= ARRAY_SIZE(exynos_eusb2_hsphy_clock_names),
 	.databook_power_up_timing = true,
@@ -599,6 +634,9 @@ disable_vreg:
 static int snps_eusb2_hsphy_exit(struct phy *p)
 {
 	struct snps_eusb2_hsphy *phy = phy_get_drvdata(p);
+
+	if (phy->data->phy_exit)
+		phy->data->phy_exit(p);
 
 	clk_bulk_disable_unprepare(phy->data->num_clks, phy->clks);
 
