@@ -1619,6 +1619,11 @@ void digital_tg_recv_atr_req(struct nfc_digital_dev *ddev, void *arg,
 
 	rc = nfc_tm_activated(ddev->nfc_dev, NFC_PROTO_NFC_DEP_MASK,
 			      NFC_COMM_PASSIVE, atr_req->gb, gb_len);
+	if (rc == -EBUSY) {
+		/* polling was stopped meanwhile, don't start it again */
+		ddev->curr_protocol = 0;
+		goto exit;
+	}
 	if (rc) {
 		ddev->poll_tech_count = poll_tech_count;
 		goto exit;
