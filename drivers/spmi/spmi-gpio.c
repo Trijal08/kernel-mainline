@@ -33,7 +33,7 @@ struct spmi_gpio {
 	int			error;
 };
 
-/* Finish the transfer and release both lines even after an error. */
+/* Remember the first error of a transfer */
 static void spmi_gpio_check(struct spmi_gpio *bus, int ret)
 {
 	if (ret < 0 && !bus->error)
@@ -247,6 +247,7 @@ static int spmi_gpio_start(struct spmi_gpio *bus, u8 opcode, u8 sid, u16 addr,
 		return -EOPNOTSUPP;
 	}
 
+	/* Go on after an error from here on, so that both lines are released */
 	bus->error = 0;
 	spmi_gpio_bus_claim(bus);
 	if (bus->error) {
