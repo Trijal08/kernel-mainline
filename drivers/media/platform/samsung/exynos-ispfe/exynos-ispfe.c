@@ -3308,10 +3308,6 @@ static int ispfe_runtime_resume(struct device *dev)
 	return 0;
 }
 
-static const struct dev_pm_ops ispfe_pm_ops = {
-	RUNTIME_PM_OPS(NULL, ispfe_runtime_resume, NULL)
-};
-
 static void ispfe_genpd_notifier_remove(void *dev)
 {
 	dev_pm_genpd_remove_notifier(dev);
@@ -13507,6 +13503,38 @@ static void ispfe_remove(struct platform_device *pdev)
 		ispfe_buffers_free(ispfe);
 	}
 }
+
+/*
+ * Sleep ends a capture, and the application gets an error for it.  That has to
+ * happen before any device goes to sleep: the sensors turn off with the others,
+ * and the receiver can only be stopped while they still send.  Applications are
+ * frozen by now, so none can start again before the system is awake.
+ */
+static int ispfe_pm_prepare(struct device *dev)
+{
+	struct ispfe_device *ispfe = dev_get_drvdata(dev);
+	struct vb2_queue *q = &ispfe->queue;
+
+	scoped_guard(mutex, &ispfe->lock)
+		if (vb2_is_streaming(q))
+			vb2_streamoff(q, q->type);
+
+	/*
+	 * And what was started through debugfs.  These refuse to stop anything
+	 * else, and a stream of the back end is stopped by its own driver.
+	 */
+	ispfe_backend_queue_set(ispfe, 0);
+	ispfe_capture_set(ispfe, 0);
+	ispfe_enable_set(ispfe, 0);
+
+	return 0;
+}
+
+static const struct dev_pm_ops ispfe_pm_ops = {
+	.prepare = pm_sleep_ptr(ispfe_pm_prepare),
+	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+	RUNTIME_PM_OPS(NULL, ispfe_runtime_resume, NULL)
+};
 
 static const struct of_device_id ispfe_of_match[] = {
 	{ .compatible = "google,gs401-ispfe" },
