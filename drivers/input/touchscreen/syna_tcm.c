@@ -1317,8 +1317,25 @@ static int syna_tcm_resume(struct device *dev)
 	return 0;
 }
 
-static DEFINE_SIMPLE_DEV_PM_OPS(syna_tcm_pm_ops,
-				syna_tcm_suspend, syna_tcm_resume);
+/*
+ * After hibernation the AoC, which owns the bus, comes back later than this
+ * device, so wait until all devices are back.
+ */
+static void syna_tcm_complete(struct device *dev)
+{
+	struct syna_tcm *ts = spi_get_drvdata(to_spi_device(dev));
+
+	if (READ_ONCE(ts->off_by_pm))
+		syna_tcm_resume(dev);
+}
+
+static const struct dev_pm_ops syna_tcm_pm_ops = {
+	.suspend = pm_sleep_ptr(syna_tcm_suspend),
+	.resume = pm_sleep_ptr(syna_tcm_resume),
+	.freeze = pm_sleep_ptr(syna_tcm_suspend),
+	.poweroff = pm_sleep_ptr(syna_tcm_suspend),
+	.complete = pm_sleep_ptr(syna_tcm_complete),
+};
 
 static const struct of_device_id syna_tcm_of_match[] = {
 	{ .compatible = "syna,tcm-spi" },
@@ -1336,7 +1353,7 @@ static struct spi_driver syna_tcm_driver = {
 	.driver = {
 		.name		= "syna_tcm",
 		.of_match_table	= syna_tcm_of_match,
-		.pm		= pm_sleep_ptr(&syna_tcm_pm_ops),
+		.pm		= pm_ptr(&syna_tcm_pm_ops),
 	},
 	.id_table	= syna_tcm_spi_id,
 	.probe		= syna_tcm_probe,
