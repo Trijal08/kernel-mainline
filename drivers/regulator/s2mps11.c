@@ -1790,6 +1790,9 @@ S2MPG10_VOLTAGE_RANGE(s2mpg14_ldo, 5, 700000, 1600000, 1950000, STEP_25_MV);
 /* voltage range for s2mpg14 LDO 4, 14 (group 5: offset at sel 0 = 1.8 V, TS_AVDD) */
 S2MPG10_VOLTAGE_RANGE(s2mpg14_ldo, 4, 1800000, 1800000, 3300000, STEP_25_MV);
 
+/* voltage range for s2mpg14 LDO 22 (group 3: offset at sel 0 = 0.725 V) */
+S2MPG10_VOLTAGE_RANGE(s2mpg14_ldo, 22, 725000, 725000, 1300000, STEP_12_5_MV);
+
 /* voltage range for s2mpg15 BUCK 2, 8, 11 */
 S2MPG10_VOLTAGE_RANGE(s2mpg15_buck, 1, 200000, 450000, 1300000, STEP_6_25_MV);
 
@@ -1805,8 +1808,11 @@ S2MPG10_VOLTAGE_RANGE(s2mpg15_ldo, 2, 300000, 700000, 1087500, STEP_12_5_MV);
 /* voltage range for s2mpg15 LDO 9 */
 S2MPG10_VOLTAGE_RANGE(s2mpg15_ldo, 9, 725000, 725000, 1512500, STEP_12_5_MV);
 
-/* voltage range for s2mpg15 LDO 10, 11 */
+/* voltage range for s2mpg15 LDO 10, 11, 12 */
 S2MPG10_VOLTAGE_RANGE(s2mpg15_ldo, 10, 700000, 700000, 2275000, STEP_25_MV);
+
+/* voltage range for s2mpg15 LDO 26 */
+S2MPG10_VOLTAGE_RANGE(s2mpg15_ldo, 26, 1800000, 1800000, 3375000, STEP_25_MV);
 
 #define regulator_desc_s2mpg14_buck(_num, _supply, _range) {		\
 	.name		= "buck"#_num"m",				\
@@ -1895,6 +1901,7 @@ S2MPG10_VOLTAGE_RANGE(s2mpg15_ldo, 10, 700000, 700000, 2275000, STEP_25_MV);
 	.enable_reg	= _eregreg,					\
 	.enable_mask	= _emask,					\
 	.enable_val	= _emask,	/* operating mode ON, see below */	\
+	.enable_time	= 130,						\
 }
 
 static const struct regulator_desc s2mpg14_regulators[] = {
@@ -1902,6 +1909,7 @@ static const struct regulator_desc s2mpg14_regulators[] = {
 	regulator_desc_s2mpg14_ldo(4, "vinl4m", s2mpg14_ldo_vranges4, GENMASK(7, 6)),
 	regulator_desc_s2mpg14_ldo(5, "vinl5m", s2mpg14_ldo_vranges5, GENMASK(7, 6)),
 	regulator_desc_s2mpg14_ldo(14, "vinl14m", s2mpg14_ldo_vranges4, BIT(7)),
+	regulator_desc_s2mpg14_ldo(22, "vinl22m", s2mpg14_ldo_vranges22, GENMASK(7, 6)),
 	regulator_desc_s2mpg14_ldo(25, "vinl25m", s2mpg14_ldo_vranges5, GENMASK(7, 6)),
 };
 
@@ -1988,11 +1996,19 @@ static const struct regulator_desc s2mpg15_regulators[] = {
 	regulator_desc_s2mpg15_ldo(11, "vinl11s", s2mpg15_ldo_vranges10,
 				   GENMASK(5, 0), S2MPG15_PMIC_L11S_CTRL,
 				   GENMASK(7, 6)),
+	/* Camera I/O and laser autofocus rails */
+	regulator_desc_s2mpg15_ldo(12, "vinl12s", s2mpg15_ldo_vranges10,
+				   GENMASK(5, 0), S2MPG15_PMIC_L12S_CTRL,
+				   GENMASK(7, 6)),
+	regulator_desc_s2mpg15_ldo(26, "vinl26s", s2mpg15_ldo_vranges26,
+				   GENMASK(5, 0), S2MPG15_PMIC_L26S_CTRL,
+				   BIT(7)),
 	/* AoC sensor rails; see s2mpg15_reg_enable_only_ops above */
 	regulator_desc_s2mpg15_ldo_en(5),
 	regulator_desc_s2mpg15_ldo_en(7),
+	/* L15S_UDFPS_AVDD (3.3 V): optical fingerprint sensor, switched only */
+	regulator_desc_s2mpg15_ldo_en(15),
 	/* UWB rails (L16S_UWB, L17S_UWB): OTP-set levels, switched only */
-	regulator_desc_s2mpg15_ldo_en(12),
 	regulator_desc_s2mpg15_ldo_en(16),
 	regulator_desc_s2mpg15_ldo_en(17),
 	/*
