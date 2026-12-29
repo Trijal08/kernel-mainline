@@ -2149,10 +2149,13 @@ brcmf_set_key_mgmt(struct net_device *ndev, struct cfg80211_connect_params *sme)
 		case WLAN_AKM_SUITE_FT_PSK:
 			val = WPA2_AUTH_PSK | WPA2_AUTH_FT;
 			profile->is_ft = true;
-			if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_FWSUP))
-				profile->use_fwsup = BRCMF_PROFILE_FWSUP_PSK;
-			else if (fwsup_roam)
+			if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_FWSUP)) {
+				/* without a PSK the host does the handshake */
+				if (sme->crypto.psk)
+					profile->use_fwsup = BRCMF_PROFILE_FWSUP_PSK;
+			} else if (fwsup_roam) {
 				profile->use_fwsup = BRCMF_PROFILE_FWSUP_ROAM;
+			}
 			break;
 		case WLAN_AKM_SUITE_WFA_DPP:
 			val = WFA_AUTH_DPP;
@@ -2540,6 +2543,15 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
 			}
 		}
 		brcmf_fil_iovar_data_set(ifp, "wpaie", ie, ie_len);
+
+		if (drvr->bus_if->chip == BRCM_CC_4398_CHIP_ID &&
+		    brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE_EXT)) {
+			/* goes along with the RSNE */
+			ie = cfg80211_find_ie(WLAN_EID_RSNX, sme->ie,
+					      sme->ie_len);
+			ie_len = ie ? ((const u8 *)ie)[1] + TLV_HDR_LEN : 0;
+			brcmf_fil_iovar_data_set(ifp, "rsnxe", ie, ie_len);
+		}
 	}
 
 	err = brcmf_vif_set_mgmt_ie(ifp->vif, BRCMF_VNDR_IE_ASSOCREQ_FLAG,
@@ -9242,8 +9254,12 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
 	if (!ifp->drvr->settings->roamoff)
 		wiphy->flags |= WIPHY_FLAG_SUPPORTS_FW_ROAM;
 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_FWSUP)) {
-		wiphy_ext_feature_set(wiphy,
-				      NL80211_EXT_FEATURE_4WAY_HANDSHAKE_STA_PSK);
+		/* This is about SAE as well. On the BCM4398 the supplicant does
+		 * the authentication and the firmware doesn't get the PMK.
+		 */
+		if (ifp->drvr->bus_if->chip != BRCM_CC_4398_CHIP_ID)
+			wiphy_ext_feature_set(wiphy,
+					      NL80211_EXT_FEATURE_4WAY_HANDSHAKE_STA_PSK);
 		wiphy_ext_feature_set(wiphy,
 				      NL80211_EXT_FEATURE_4WAY_HANDSHAKE_STA_1X);
 		if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE) &&
@@ -9563,6 +9579,7 @@ static bool brmcf_use_iso3166_ccode_fallback(struct brcmf_pub *drvr)
 	case BRCM_CC_43602_CHIP_ID:
 	case BRCM_CC_4383_CHIP_ID:
 	case BRCM_CC_4390_CHIP_ID:
+	case BRCM_CC_4398_CHIP_ID:
 		return true;
 	default:
 		return false;

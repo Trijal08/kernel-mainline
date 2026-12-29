@@ -584,6 +584,19 @@ struct brcmf_assoc_params_v1_le {
 	__le16 chanspec_list[];
 };
 
+/* adds how to treat the other links of an MLD, 0 for the default */
+struct brcmf_assoc_params_v2_le {
+	__le16 version;
+	__le16 flags;
+	u8 bssid[ETH_ALEN];
+	__le16 bssid_cnt;
+	u8 ml_assoc_mode;
+	u8 ml_scan_mode;
+	u8 pad[2];
+	__le32 chanspec_num;
+	__le16 chanspec_list[];
+};
+
 /* adds the MLD address of the peer */
 struct brcmf_assoc_params_v3_le {
 	__le16 version;
