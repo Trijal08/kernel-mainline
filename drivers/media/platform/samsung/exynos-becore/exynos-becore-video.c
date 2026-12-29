@@ -408,7 +408,7 @@ void becore_video_controls_ungrab(struct becore_device *becore)
 	v4l2_ctrl_unlock(becore->red_balance);
 }
 
-static void becore_video_discard_ready(struct becore_device *becore)
+void becore_video_discard_ready(struct becore_device *becore)
 {
 	unsigned int i;
 

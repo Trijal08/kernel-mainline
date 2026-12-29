@@ -3670,44 +3670,47 @@ static int becore_probe(struct platform_device *pdev)
 	return 0;
 }
 
-/*
- * Sleep ends a stream, and the application gets an error for it.  This stops
- * the front end as well, which has to happen before the sensors turn off.
- */
-static int becore_pm_prepare(struct device *dev)
+static int becore_suspend(struct device *dev)
 {
 	struct becore_device *becore = dev_get_drvdata(dev);
-	struct vb2_queue *q = &becore->queue;
+	int ret;
 
-	/* Without this there is no queue */
-	if (becore->video_ready) {
-		scoped_guard(mutex, &becore->video_lock)
-			if (vb2_is_streaming(q))
-				vb2_streamoff(q, q->type);
-	}
-
-	/* Its streams go on after the sleep */
+	/*
+	 * The producer has stopped already, so finish the frame in work and
+	 * free the slots it filled: it needs them when it starts again.
+	 */
+	flush_work(&becore->video_work);
+	becore_video_discard_ready(becore);
 	if (becore->gdc)
 		becore_gdc_suspend(becore->gdc);
+
+	ret = pm_runtime_force_suspend(dev);
+	if (ret && becore->gdc)
+		becore_gdc_resume(becore->gdc);
+
+	return ret;
+}
+
+static int becore_resume(struct device *dev)
+{
+	struct becore_device *becore = dev_get_drvdata(dev);
+	int ret;
+
+	ret = pm_runtime_force_resume(dev);
+	if (ret)
+		return ret;
+	if (becore->reset_failed)
+		return -EIO;
+
+	if (becore->gdc)
+		becore_gdc_resume(becore->gdc);
 
 	return 0;
 }
 
-/* This also runs if the system did not sleep after all */
-static void becore_pm_complete(struct device *dev)
-{
-	struct becore_device *becore = dev_get_drvdata(dev);
-
-	if (becore->gdc)
-		becore_gdc_resume(becore->gdc);
-}
-
 static const struct dev_pm_ops becore_pm_ops = {
-	.prepare = pm_sleep_ptr(becore_pm_prepare),
-	.complete = pm_sleep_ptr(becore_pm_complete),
-	SET_RUNTIME_PM_OPS(becore_runtime_suspend, becore_runtime_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
-				pm_runtime_force_resume)
+	RUNTIME_PM_OPS(becore_runtime_suspend, becore_runtime_resume, NULL)
+	SYSTEM_SLEEP_PM_OPS(becore_suspend, becore_resume)
 };
 
 static const struct of_device_id becore_of_match[] = {
