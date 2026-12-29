@@ -2,7 +2,7 @@
 /*
  * Samsung Exynos Modem 5300/5400 boot
  *
- * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
+ * Copyright (C) 2025 Steffen Deusch <steffen@deusch.me>
  * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
  * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  *
@@ -156,7 +156,8 @@ const struct s5xxx_variant s5400_variant = {
 };
 
 /*
- * The image is large, so read it in parts. The firmware loader does not cache
+ * The main image is large, so the callers read it and the settings in parts.
+ * The GNSS image is read at once. The firmware loader does not cache any of
  * these for a system sleep.
  */
 int s5xxx_read_file(struct s5xxx_modem *sm, enum s5xxx_file file, void *buf,

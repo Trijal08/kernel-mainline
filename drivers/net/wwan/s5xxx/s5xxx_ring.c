@@ -2,13 +2,14 @@
 /*
  * Samsung Exynos Modem 5300/5400 message rings
  *
- * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
+ * Copyright (C) 2025 Steffen Deusch <steffen@deusch.me>
  * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
  * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  *
  * The shared memory has two pairs of byte rings. "FMT" is small and carries the
  * control protocols, "RAW" carries everything else. Several channels share
- * them, which the header of each frame tells apart.
+ * them. The channel field in the header of a frame tells which protocol the
+ * frame carries.
  */
 
 #include <linux/align.h>
@@ -137,6 +138,7 @@ static int s5xxx_ring_tx_pos(struct s5xxx_ring *ring, u32 len, u32 *pos)
 
 	if (head >= size || tail >= size)
 		return -EIO;
+	s5xxx_tx_progress(ring->sm, &ring->stall, tail);
 	if (s5xxx_ring_space(size, head, tail) < len)
 		return -EAGAIN;
 

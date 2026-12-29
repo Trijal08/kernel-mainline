@@ -10,5 +10,5 @@ s5xxx_modem-y :=	s5xxx_pci.o \
 			s5xxx_gnss.o \
 			s5xxx_trace.o
 
-# for tracing framework to find s5xxx_trace.h
+# For tracing framework to find s5xxx_trace.h
 CFLAGS_s5xxx_trace.o := -I$(src)

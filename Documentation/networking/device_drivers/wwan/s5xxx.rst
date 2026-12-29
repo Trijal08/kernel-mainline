@@ -7,16 +7,23 @@ Samsung Exynos Modem 5300/5400 driver
 The s5xxx_modem driver boots the Samsung Exynos Modem 5300 and 5400 over
 PCIe. User space handles the control protocols.
 
-The device tree describes the shared memory as reserved memory. The kernel
-needs REGULATOR on boards that switch the supplies of the modem or of the
-GNSS receiver. Crash reports need ALLOW_DEV_COREDUMP, which is on unless it
-was turned off with EXPERT.
+The device tree describes the shared memory as reserved memory. The host
+controller sends its MSIs to the same region that has the boot status of
+the modem. On the Google Tensor SoCs, the ``memory-region`` of the host and
+the ``msi`` entry of the modem have to point to one page of 4 KiB. It has
+to be aligned to 4 KiB and below 4 GiB.
+
+The kernel needs REGULATOR on boards that switch the supplies of the modem
+or of the GNSS receiver. Crash reports need ALLOW_DEV_COREDUMP, which is on
+unless it was turned off with EXPERT.
 
 The host controller must support PCI power control and runtime suspend.
 Connect the root port to the modem PMU through the device tree graph.
-Enable PCI_PWRCTRL_GENERIC for the root port and provide the PMU supply,
-clock buffer and reset. The modem must be the only device below its root
-port, as the driver resets the whole bus.
+Enable PCI_PWRCTRL_GENERIC for the root port and provide the PMU supply and
+reset. The modem 5400 also needs its clock buffer, or it does not turn on.
+The modem 5300 works without it, but then the buffer keeps drawing power
+after a shutdown. The modem must be the only device below its root port, as
+the driver resets the whole bus.
 
 The bootloader needs the host link to go down within a second. Other users
 of the same host can prevent this. The PMU must stay on meanwhile, as the
@@ -30,7 +37,12 @@ the driver reads them again after a crash. A copy in the initramfs alone
 is not enough. The driver reads the main image and the settings in several
 parts, so do not change the files while the modem boots, which also happens
 after a crash. Most of them are specific to the board or device. Their names
-are fixed and start with ``samsung/s5300/`` or ``samsung/s5400/``.
+are fixed and start with ``samsung/s5300/`` or ``samsung/s5400/``, so there
+can only be one modem of each kind.
+
+An older device tree can have the property ``firmware-name`` with files in
+another directory. The driver ignores it, so make the files available under
+the names above. The settings still have to be those of the same phone.
 
 If the boot fails or the modem crashes, the driver resets the modem and
 boots it again at once. If this happens again before the modem was online
@@ -102,12 +114,13 @@ wwan0wfc0 and wwan0wfc1       WFC        Wi-Fi calling
 wwan0gnssdump0                GNSS-DUMP  Dump of the GNSS receiver
 ============================  =========  =============================
 
-Each read returns at most one message. A short read leaves the rest for
-the next read. The driver keeps complete messages until they use 16 MiB of
-memory for ``wwan0dm0`` or 8 MiB for any other port, and at most 64 of them
-for a closed port. It drops newer ones, as the modem cannot be told to
-wait. The memory includes the overhead of the buffers, so fewer bytes of
-payload fit, above all with short messages.
+Each read returns at most one message. A short read leaves the rest for the
+next read, but only use one reader per port. With several of them, another
+one can get the next message in between. The driver keeps complete messages
+until they use 16 MiB of memory for ``wwan0dm0`` or 8 MiB for any other
+port, and at most 64 of them for a closed port. It drops newer ones, as the
+modem cannot be told to wait. The memory includes the overhead of the
+buffers, so fewer bytes of payload fit, above all with short messages.
 
 These limits are not for all memory that the driver uses. A message that
 comes in fragments is only counted once it is complete. The buffer for it
@@ -115,16 +128,20 @@ depends on the number of fragments, which usually have 2036 bytes, and
 there can be several such messages at a time.
 
 Each write queues one message. Transmission can still time out after the
-write returns. A write can fail with EAGAIN if several applications write
-to the same port, and can then be repeated. The maximum write size is
-521216 bytes for ``wwan0sit*``, ``wwan0oemipc0`` to ``wwan0oemipc7`` and
-``wwan0wfc0``, 4096 for ``wwan0rfs0`` and 2036 for the others.
+write returns. A write can fail with EAGAIN and can then be repeated. This
+happens with O_NONBLOCK while 16 messages wait to be sent, or if several
+applications write to the same port. The maximum write size is 521216 bytes
+for ``wwan0sit*``, ``wwan0oemipc0`` to ``wwan0oemipc7`` and ``wwan0wfc0``,
+4096 for ``wwan0rfs0`` and 2036 for the others.
 
 Data of the GNSS receiver does not come from ``wwan0gnssdump0``, but from
-the GNSS device of its own driver. After a crash of the modem, the driver
-tries up to five times to start the receiver for an application that has
-this device open. If all of them fail, there is no more data, but reads do
-not return an error. Close the device and open it again to try once more.
+the GNSS device of its own driver. If the receiver ran before a crash of
+the modem, the driver starts it again afterwards, even if no application
+has the device open any more. It tries this up to five times, and waits ten
+seconds after each failed attempt. If all of them fail, there is no more
+data, but reads do not return an error. Close the device and open it again
+to try once more. If the driver of the modem is unbound, the GNSS device
+goes away and comes back with it.
 
 Only the AT port takes AT commands. Applications that probe ports must
 skip the types they do not know, as the firmware of the modem 5400
