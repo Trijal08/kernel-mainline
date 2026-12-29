@@ -461,6 +461,46 @@ static void agw_remove(struct platform_device *pdev)
 	put_device(agw->aoc_dev);
 }
 
+static int agw_freeze(struct device *dev)
+{
+	struct agw *agw = dev_get_drvdata(dev);
+	int i;
+
+	cancel_delayed_work_sync(&agw->bootstrap_work);
+
+	mutex_lock(&agw->lock);
+	agw->ready = false;
+	for (i = 0; i < AGW_NR_GESTURES; i++) {
+		agw_set_sampling(agw, i, false);
+		agw->handle[i] = 0;
+	}
+	mutex_unlock(&agw->lock);
+	cancel_work_sync(&agw->rearm_work);
+
+	usf_session_close(agw->usf);
+
+	return 0;
+}
+
+static int agw_restore(struct device *dev)
+{
+	struct agw *agw = dev_get_drvdata(dev);
+
+	agw->retries = 0;
+	agw->gated = false;
+	schedule_delayed_work(&agw->bootstrap_work, 0);
+
+	return 0;
+}
+
+/* The session lasts as long as the firmware runs, only hibernation ends it */
+static const struct dev_pm_ops agw_pm_ops = {
+	.freeze = pm_sleep_ptr(agw_freeze),
+	.thaw = pm_sleep_ptr(agw_restore),
+	.poweroff = pm_sleep_ptr(agw_freeze),
+	.restore = pm_sleep_ptr(agw_restore),
+};
+
 static const struct of_device_id agw_of_match[] = {
 	{ .compatible = "google,aoc-gesture-wake" },
 	{ }
@@ -471,6 +511,7 @@ static struct platform_driver agw_driver = {
 	.driver = {
 		.name = "aoc-gesture-wake",
 		.of_match_table = agw_of_match,
+		.pm = pm_ptr(&agw_pm_ops),
 	},
 	.probe = agw_probe,
 	.remove = agw_remove,
