@@ -40,6 +40,8 @@ properties:
       - items:
           - enum:
               - google,gs101-hsi2c
+              - google,gs301-hsi2c
+              - google,gs401-hsi2c
               - samsung,exynos2200-hsi2c
               - samsung,exynos850-hsi2c
               - samsung,exynos990-hsi2c
