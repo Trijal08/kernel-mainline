@@ -39,6 +39,7 @@
  * GCMP: GCMP Cipher suite support
  * WOWL_ANY: firmware remains associated in bus host sleep and wakes for any
  *           received traffic, without the classic wowl iovars.
+ * HOST_SFHLLC: the host adds the LLC/SNAP header to packets it sends.
  */
 #define BRCMF_FEAT_LIST \
 	BRCMF_FEAT_DEF(MBSS) \
@@ -72,7 +73,8 @@
 	BRCMF_FEAT_DEF(EVENT_MSGS_EXT) \
 	BRCMF_FEAT_DEF(GCMP) \
 	BRCMF_FEAT_DEF(NAN) \
-	BRCMF_FEAT_DEF(WOWL_ANY)
+	BRCMF_FEAT_DEF(WOWL_ANY) \
+	BRCMF_FEAT_DEF(HOST_SFHLLC)
 
 /*
  * Quirks:

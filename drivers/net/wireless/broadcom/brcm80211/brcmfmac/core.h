@@ -128,7 +128,7 @@ struct brcmf_pub {
 	struct brcmf_ampdu_rx_reorder
 		*reorder_flows[BRCMF_AMPDU_RX_REORDER_MAXFLOWS];
 
-	u32 feat_flags;
+	u64 feat_flags;
 	u32 chip_quirks;
 	bool fw_preinit;	/* firmware configured itself at boot */
 

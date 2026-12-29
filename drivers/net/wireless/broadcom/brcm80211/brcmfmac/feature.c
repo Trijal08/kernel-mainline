@@ -52,6 +52,7 @@ static const struct brcmf_feat_fwcap brcmf_fwcap_map[] = {
 	{ BRCMF_FEAT_OKC, "okc" },
 	{ BRCMF_FEAT_GCMP, "gcmp" },
 	{ BRCMF_FEAT_NAN, "nan " },
+	{ BRCMF_FEAT_HOST_SFHLLC, "host_sfhllc" },
 };
 
 #ifdef DEBUG
@@ -425,7 +426,7 @@ int brcmf_feat_attach(struct brcmf_pub *drvr)
 	brcmf_fwvid_feat_attach(ifp);
 
 	if (drvr->settings->feature_disable) {
-		brcmf_dbg(INFO, "Features: 0x%02x, disable: 0x%02x\n",
+		brcmf_dbg(INFO, "Features: 0x%02llx, disable: 0x%02llx\n",
 			  ifp->drvr->feat_flags,
 			  drvr->settings->feature_disable);
 		ifp->drvr->feat_flags &= ~drvr->settings->feature_disable;
