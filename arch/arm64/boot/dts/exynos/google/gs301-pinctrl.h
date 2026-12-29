@@ -23,6 +23,7 @@
 #define GS101_PIN_DRV_5_MA		1
 #define GS101_PIN_DRV_7_5_MA		2
 #define GS101_PIN_DRV_10_MA		3
+#define GS301_PIN_DRV_X5			4
 
 #define GS101_PIN_FUNC_INPUT		0
 #define GS101_PIN_FUNC_OUTPUT		1
