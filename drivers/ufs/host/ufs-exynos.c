@@ -2077,7 +2077,7 @@ static inline u32 get_mclk_period_unipro_18(struct exynos_ufs *ufs)
 	return (16 * 1000 * 1000000UL / ufs->mclk_rate);
 }
 
-static int gs101_ufs_pre_link(struct exynos_ufs *ufs)
+static void gs101_ufs_config_lanes(struct exynos_ufs *ufs, u32 rx_2f)
 {
 	struct ufs_hba *hba = ufs->hba;
 	int i;
@@ -2087,10 +2087,6 @@ static int gs101_ufs_pre_link(struct exynos_ufs *ufs)
 				/ NSEC_PER_MSEC;
 	tx_line_reset_period = (TX_LINE_RESET_TIME * ufs->mclk_rate)
 				/ NSEC_PER_MSEC;
-
-	unipro_writel(ufs, get_mclk_period_unipro_18(ufs), COMP_CLK_PERIOD);
-
-	ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x40);
 
 	for_each_ufs_rx_lane(ufs, i) {
 		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_CLK_PRD, i),
@@ -2102,7 +2098,7 @@ static int gs101_ufs_pre_link(struct exynos_ufs *ufs)
 			       (rx_line_reset_period >> 8) & 0xFF);
 		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE0, i),
 			       (rx_line_reset_period) & 0xFF);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x2f, i), 0x69);
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x2f, i), rx_2f);
 		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x84, i), 0x1);
 		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x25, i), 0xf6);
 	}
@@ -2121,6 +2117,17 @@ static int gs101_ufs_pre_link(struct exynos_ufs *ufs)
 		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x04, i), 1);
 		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x7F, i), 0);
 	}
+}
+
+static int gs101_ufs_pre_link(struct exynos_ufs *ufs)
+{
+	struct ufs_hba *hba = ufs->hba;
+
+	unipro_writel(ufs, get_mclk_period_unipro_18(ufs), COMP_CLK_PERIOD);
+
+	ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x40);
+
+	gs101_ufs_config_lanes(ufs, 0x69);
 
 	ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x0);
 	ufshcd_dme_set(hba, UIC_ARG_MIB(PA_LOCAL_TX_LCC_ENABLE), 0x0);
