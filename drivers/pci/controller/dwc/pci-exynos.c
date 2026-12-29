@@ -955,8 +955,22 @@ static int gs301_pcie_reset_root_port(struct pci_host_bridge *bridge,
 				     struct pci_dev *pdev)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(bridge->sysdata);
+	struct exynos_pcie *ep = to_exynos_pcie(pci);
+	int ret;
 
-	return gs301_pcie_link_on(to_exynos_pcie(pci), GS301_PCIE_LINK_ATTEMPTS);
+	/*
+	 * PERST# alone does not reset every device, so also cut the power if
+	 * the slot has a supply of its own.
+	 */
+	if (of_property_present(pdev->dev.of_node, "vpcie3v3-supply")) {
+		gs301_pcie_link_off(ep);
+		pci_pwrctrl_power_off_devices(pci->dev);
+		ret = pci_pwrctrl_power_on_devices(pci->dev);
+		if (ret)
+			return ret;
+	}
+
+	return gs301_pcie_link_on(ep, GS301_PCIE_LINK_ATTEMPTS);
 }
 
 /* The driver of a device with a reset also has to get the link back */
