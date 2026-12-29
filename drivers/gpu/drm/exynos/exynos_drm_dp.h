@@ -770,6 +770,8 @@ struct exynos_dp_subdev {
 	 * USB-C, and the register only reads back what we force into it.
 	 */
 	bool oob_plugged;
+	/* the link has to stay down, and its registers may be off */
+	bool suspended;
 	bool training_state;
 	/* in a row, on the link that is plugged in */
 	int failed_trainings;
