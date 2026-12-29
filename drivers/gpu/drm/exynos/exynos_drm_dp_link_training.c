@@ -50,14 +50,13 @@ static void exynos_dp_phy_configure(struct exynos_dp_subdev *dp,
 static void exynos_dp_dump_symbol_error(struct exynos_dp_subdev *dp)
 {
 	int i;
-	struct device *dev = dp->dev;
 	u8 info[MAX_LANE_CNT * 2] = {0, };
 	unsigned int offset = DP_SINK_COUNT + 0x10;
 	size_t size = sizeof(info);
 
 	drm_dp_dpcd_read(&dp->aux, offset, info, size);
 	for (i = 0; i < size; i = i + 2)
-		dp_log_info(dev, "SYMBOL_ERROR_COUNT(addr:%#4x), %02x, %02x\n",
+		dp_log_lt(dp, "SYMBOL_ERROR_COUNT(addr:%#4x), %02x, %02x\n",
 			    offset, info[i], info[i + 1]);
 };
 
@@ -154,7 +153,6 @@ static void exynos_dp_dsc_prepare(struct exynos_dp_subdev *dp, bool enable)
 
 static void exynos_dp_phy_init(struct exynos_dp_subdev *dp)
 {
-	struct device *dev = dp->dev;
 	u32 id = dp->id;
 	u8 dpcd_val[2];
 
@@ -173,7 +171,7 @@ static void exynos_dp_phy_init(struct exynos_dp_subdev *dp)
 	/* Retune the combo PHY's MPLLB and enable it; the lanes stay in P2. */
 	exynos_dp_phy_configure(dp, &dp->lt_info, true, false, false);
 
-	dp_log_info(dev, "link_rate = %d Mbps, lane_cnt = %x\n",
+	dp_log_lt(dp, "link_rate = %d Mbps, lane_cnt = %x\n",
 			drm_dp_bw_code_to_link_rate(dpcd_val[0])/100, dpcd_val[1]);
 
 	if (dp->lt_info.enhanced_frame_cap) {
@@ -201,7 +199,7 @@ static void exynos_dp_phy_init(struct exynos_dp_subdev *dp)
 	exynos_dp_phy_configure(dp, &dp->lt_info, false, true, false);
 	dp_reg_set_snps_tx_data_en(id, dp->lt_info.lane_cnt);
 
-	dp_log_info(dev, "GFMUX status %#x\n", dp_reg_get_gfmux_status(id));
+	dp_log_lt(dp, "GFMUX status %#x\n", dp_reg_get_gfmux_status(id));
 
 	dp_reg_set_training_pattern(id, TRAINING_PATTERN_1);
 
@@ -285,7 +283,7 @@ exynos_drm_dp_lt_clock_recovery(struct exynos_dp_subdev *dp)
 	bool max_swing;
 	int retry, i, ret;
 
-	dp_log_info(dev, "Start Clock Recovery(CR)\n");
+	dp_log_lt(dp, "Start Clock Recovery(CR)\n");
 
 	memset(lt->voltage_swing, 0, sizeof(lt->voltage_swing));
 	memset(lt->pre_emphasis, 0, sizeof(lt->pre_emphasis));
@@ -305,7 +303,7 @@ exynos_drm_dp_lt_clock_recovery(struct exynos_dp_subdev *dp)
 			return ret;
 
 		if (drm_dp_clock_recovery_ok(link_status, lt->lane_cnt)) {
-			dp_log_info(dev, "LANE_CR_DONE - TRAINING_LANEx_SET : %*ph\n",
+			dp_log_lt(dp, "LANE_CR_DONE - TRAINING_LANEx_SET : %*ph\n",
 				    MAX_LANE_CNT, dpcd_buf);
 			return 1;
 		}
@@ -323,7 +321,7 @@ exynos_drm_dp_lt_clock_recovery(struct exynos_dp_subdev *dp)
 			break;
 	}
 
-	dp_log_info(dev, "LANE_CR_FAIL after %d tries, TRAINING_LANEx_SET: %*ph\n",
+	dp_log_lt(dp, "LANE_CR_FAIL after %d tries, TRAINING_LANEx_SET: %*ph\n",
 		    retry, MAX_LANE_CNT, dpcd_buf);
 	return 0;
 }
@@ -370,7 +368,7 @@ exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 
 	training_pattern = exynos_drm_dp_lt_training_pattern(dp);
 
-	dp_log_info(dev, "Start Equalization(EQ) - TPS%d supported\n",
+	dp_log_lt(dp, "Start Equalization(EQ) - TPS%d supported\n",
 			(training_pattern > DP_TRAINING_PATTERN_3) ? 4 : training_pattern);
 
 	if (training_pattern != DP_TRAINING_PATTERN_4)
@@ -395,7 +393,7 @@ exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 		cr_done = drm_dp_clock_recovery_ok(link_status, lane_cnt);
 
 		if (!cr_done) {
-			dp_log_info(dev, "LANE_CR_FAIL in LT_EQ\n");
+			dp_log_lt(dp, "LANE_CR_FAIL in LT_EQ\n");
 			goto LT_EQ_FAIL;
 		}
 
@@ -404,7 +402,7 @@ exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 		if (cr_done && eq_done)
 			goto LT_EQ_DONE;
 
-		dp_log_info(dev, "(EQ) LINK_STATUS: %02x %02x %02x %02x %02x %02x\n",
+		dp_log_lt(dp, "(EQ) LINK_STATUS: %02x %02x %02x %02x %02x %02x\n",
 			    link_status[0], link_status[1], link_status[2],
 			    link_status[3], link_status[4], link_status[5]);
 
@@ -413,15 +411,15 @@ exynos_drm_dp_lt_equalization(struct exynos_dp_subdev *dp)
 		exynos_dp_adjust_levels(lt_info, link_status);
 	}
 
-	dp_log_info(dev, "LANE_EQ_FAIL, Maximum Retry %d times\n", eq_retry_no);
+	dp_log_lt(dp, "LANE_EQ_FAIL, Maximum Retry %d times\n", eq_retry_no);
 
 LT_EQ_FAIL:
-	dp_log_info(dev, "TRAINING_LANEx_SET: %02x %02x %02x %02x\n",
+	dp_log_lt(dp, "TRAINING_LANEx_SET: %02x %02x %02x %02x\n",
 			dpcd_buf[0], dpcd_buf[1], dpcd_buf[2], dpcd_buf[3]);
 	return 0;
 
 LT_EQ_DONE:
-	dp_log_info(dev, "LANE_EQ_DONE - TRAINING_LANEx_SET: %02x %02x %02x %02x\n",
+	dp_log_lt(dp, "LANE_EQ_DONE - TRAINING_LANEx_SET: %02x %02x %02x %02x\n",
 			dpcd_buf[0], dpcd_buf[1], dpcd_buf[2], dpcd_buf[3]);
 	return 1;
 }
@@ -474,7 +472,7 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 		return -EINVAL;
 	}
 	max_link_rate = dp->lt_info.link_rate;
-	dp_log_info(dev, "Start Full Link Training + : DP_REV%02x\n", dp->dpcd[DP_DPCD_REV]);
+	dp_log_lt(dp, "Start Full Link Training + : DP_REV%02x\n", dp->dpcd[DP_DPCD_REV]);
 
 	/*
 	 * This is work-around code when using DP MST serializer.
@@ -536,7 +534,7 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 
 LINK_TRAINING_END:
 	lt_done = cr_done && eq_done && !debug_lt;
-	dp_log_info(dev, "%s Full Link Training -\n", lt_done ? "Finished" : "Failed");
+	dp_log_lt(dp, "%s Full Link Training -\n", lt_done ? "Finished" : "Failed");
 	/* Stop sending a training pattern before the sink stops expecting one. */
 	dp_reg_set_training_pattern(dp->id, NORAMAL_DATA);
 	drm_dp_dpcd_writeb(&dp->aux, DP_TRAINING_PATTERN_SET, 0);
@@ -550,7 +548,7 @@ static void exynos_dp_mst_configure(struct exynos_dp_subdev *dp, bool is_mst)
 
 	if (dp->mst_config && is_mst)
 		dp->mst_config(dev, is_mst);
-	dp_log_info(dev, "DP link use %s protocol\n", is_mst ? "MST" : "SST");
+	dp_log_lt(dp, "DP link use %s protocol\n", is_mst ? "MST" : "SST");
 }
 
 static int exynos_dp_get_dpcd_receiver_capability(struct exynos_dp_subdev *dp)
@@ -613,14 +611,14 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 	int ret = 0;
 
 	if (!dp->hpd_state) {
-		dp_log_info(dev, "hpd is low in link training\n");
+		dp_log_lt(dp, "hpd is low in link training\n");
 		return 0;
 	}
 
-	dp_log_info(dev, "exynos_drm_dp_link_training\n");
+	dp_log_lt(dp, "exynos_drm_dp_link_training\n");
 	dp_reg_set_plug_interrupt(dp->id, 0);
 
-	dp_log_info(dev, "exynos_drm_dp_link_training1\n");
+	dp_log_lt(dp, "exynos_drm_dp_link_training1\n");
 
 	ret = exynos_dp_get_dpcd_receiver_capability(dp);
 
@@ -633,7 +631,7 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 	if (ret < 0)
 		dp_log_err(dev, "cannot wake the sink, %d\n", ret);
 
-	dp_log_info(dev, "exynos_drm_dp_link_training2\n");
+	dp_log_lt(dp, "exynos_drm_dp_link_training2\n");
 	mutex_lock(&dp->lock);
 	ret = exynos_dp_full_link_training(dp);
 	mutex_unlock(&dp->lock);
@@ -652,7 +650,7 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 	 * slices, while uncompressed output remained stable.
 	 */
 	exynos_dp_dsc_prepare(dp, !exynos_dp_use_uncompressed_policy());
-	dp_log_info(dev, "exynos_drm_dp_link_training3\n");
+	dp_log_lt(dp, "exynos_drm_dp_link_training3\n");
 
 	if (is_mst) {
 		exynos_drm_dp_set_normal_data(dp);
