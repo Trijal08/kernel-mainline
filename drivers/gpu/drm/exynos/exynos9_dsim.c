@@ -16,6 +16,7 @@
  * DSC config), so the encoder itself carries no panel constants.
  */
 
+#include <linux/cleanup.h>
 #include <linux/clk.h>
 #include <linux/component.h>
 #include <linux/io.h>
@@ -27,6 +28,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
+#include <linux/string.h>
 
 #include <drm/display/drm_dsc.h>
 #include <drm/drm_atomic_helper.h>
@@ -1213,6 +1215,70 @@ static const struct component_ops gs301_dsim_component_ops = {
 	.bind = gs301_dsim_bind,
 };
 
+#define GS301_PANEL_PARAM	"exynos_drm.panel_name=google-"
+
+/* The panels of the Pixel 8, which are wired the same */
+static const char * const gs301_shiba_panels[] = {
+	"google,bigsurf",
+	"google,shoreline",
+	NULL
+};
+
+/*
+ * Pixel 8 phones come with panels of different makers, and only the bootloader
+ * knows which: exynos_drm.panel_name=google-<panel>.<panel id>
+ *
+ * That is not the name of this module, which would never get to see it as a
+ * parameter, so look it up. Correct the panel's compatible before the DSI host
+ * makes a device of it.
+ */
+static int gs301_dsim_fixup_panel(struct device *dev)
+{
+	struct device_node *np __free(device_node) =
+		of_get_child_by_name(dev->of_node, "panel");
+	const char *args = "", *name = NULL;
+	struct of_changeset ocs;
+	char compatible[32];
+	int ret;
+
+	if (!np || !of_device_compatible_match(np, gs301_shiba_panels))
+		return 0;
+
+	of_property_read_string(of_chosen, "bootargs", &args);
+
+	/* The last one counts, as with any parameter. */
+	while ((args = strstr(args, GS301_PANEL_PARAM))) {
+		args += strlen(GS301_PANEL_PARAM);
+		name = args;
+	}
+	if (!name) {
+		dev_warn_once(dev, "the bootloader names no panel, using %pOFc\n",
+			      np);
+		return 0;
+	}
+
+	snprintf(compatible, sizeof(compatible), "google,%.*s",
+		 (int)strcspn(name, ". "), name);
+	if (match_string(gs301_shiba_panels, -1, compatible) < 0) {
+		dev_warn(dev, "unknown panel %s\n", compatible);
+		return 0;
+	}
+	if (of_device_is_compatible(np, compatible))
+		return 0;
+
+	dev_info(dev, "the panel is a %s\n", compatible);
+
+	of_changeset_init(&ocs);
+	ret = of_changeset_update_prop_string(&ocs, np, "compatible", compatible);
+	if (!ret)
+		ret = of_changeset_apply(&ocs);
+	/* The new property is in use from here on, so the changeset stays. */
+	if (ret)
+		of_changeset_destroy(&ocs);
+
+	return ret;
+}
+
 static int gs301_dsim_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1272,6 +1338,10 @@ static int gs301_dsim_probe(struct platform_device *pdev)
 	 * its own for the DCS that runs outside it.
 	 */
 	pm_runtime_enable(dev);
+
+	ret = gs301_dsim_fixup_panel(dev);
+	if (ret)
+		dev_warn(dev, "cannot correct the panel, %d\n", ret);
 
 	ret = mipi_dsi_host_register(&dsim->dsi_host);
 	if (ret) {

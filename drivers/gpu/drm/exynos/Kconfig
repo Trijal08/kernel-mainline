@@ -4,6 +4,7 @@ config DRM_EXYNOS
 	depends on OF && DRM && COMMON_CLK
 	depends on ARCH_S3C64XX || ARCH_S5PV210 || ARCH_EXYNOS || COMPILE_TEST
 	depends on MMU
+	depends on TYPEC || !TYPEC
 	select DRM_CLIENT_SELECTION
 	select DRM_DISPLAY_HELPER if DRM_EXYNOS_DP
 	select DRM_KMS_HELPER
@@ -22,6 +23,7 @@ config DRM_EXYNOS9_DECON
 	bool "DECON on Exynos9"
 	default DRM_EXYNOS
 	select EXYNOS_IOMMU
+	select OF_DYNAMIC
 	select DRM_DISPLAY_HELPER
 	select DRM_DISPLAY_DSC_HELPER
 	help
