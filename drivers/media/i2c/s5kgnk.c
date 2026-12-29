@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Samsung S5KGNK image sensor, as fitted in the Pixel 9 Pro (rear main).
+ * Samsung S5KGNK image sensor, as fitted in the Pixel 9 Pro and the Pixel 8
+ * (rear main).
  *
  * One mode, 4032x3024 RAW10 (2x2 binned) over 3-trio C-PHY, replayed from
  * the vendor register tables. Only the streaming controls libcamera needs.
@@ -10,7 +11,9 @@
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/pm_runtime.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <media/v4l2-cci.h>
@@ -52,9 +55,61 @@
 #define S5KGNK_PIXEL_RATE	2007040000ULL
 #define S5KGNK_PIXEL_RATE_FULL	1761280000ULL
 
-/* Vendor power-up order; delays after each rail. */
-static const char *const s5kgnk_supplies[] = { "pp3200_bb", "pp1350", "ldo1", "vdig", "vddio", "ldo5", "ldo4" };
-static const unsigned int s5kgnk_supply_delay_us[] = { 0, 0, 1000, 1000, 1000, 0, 0 };
+/*
+ * The vendor's power-up order, which is the board's; power-down is the same
+ * backwards.  Delays are after each step.
+ */
+enum s5kgnk_step_type { S5KGNK_SUPPLY, S5KGNK_RESET, S5KGNK_MCLK };
+
+struct s5kgnk_step {
+	enum s5kgnk_step_type type;
+	const char *supply;
+	unsigned int on_us, off_us;
+};
+
+struct s5kgnk_power {
+	const struct s5kgnk_step *steps;
+	unsigned int num_steps;
+	bool mclk_sleep;	/* hold the clock pin low while off */
+};
+
+#define S5KGNK_MAX_STEPS	9
+
+static const struct s5kgnk_step s5kgnk_steps[] = {
+	{ S5KGNK_SUPPLY, "pp3200_bb" },
+	{ S5KGNK_SUPPLY, "pp1350" },
+	{ S5KGNK_SUPPLY, "ldo1", 1000 },
+	{ S5KGNK_SUPPLY, "vdig", 1000 },
+	{ S5KGNK_SUPPLY, "vddio", 1000 },
+	{ S5KGNK_SUPPLY, "ldo5" },
+	{ S5KGNK_SUPPLY, "ldo4" },
+	{ S5KGNK_RESET, NULL, 1000 },
+	{ S5KGNK_MCLK, NULL, 9000 },
+};
+
+/* Pixel 8: the clock runs before the reset ends, and the OIS is switched too */
+static const struct s5kgnk_step s5kgnk_shiba_steps[] = {
+	{ S5KGNK_SUPPLY, "ldo1", 500 },
+	{ S5KGNK_SUPPLY, "vdig", 750, 500 },
+	{ S5KGNK_SUPPLY, "tof", 0, 500 },
+	{ S5KGNK_SUPPLY, "vddio" },
+	{ S5KGNK_SUPPLY, "ldo4", 1000 },
+	{ S5KGNK_MCLK, NULL, 0, 1000 },
+	{ S5KGNK_SUPPLY, "ldo5", 1000, 1000 },
+	{ S5KGNK_SUPPLY, "ois-vm", 6000, 1000 },
+	{ S5KGNK_RESET, NULL, 9000 },
+};
+
+static_assert(ARRAY_SIZE(s5kgnk_steps) <= S5KGNK_MAX_STEPS);
+static_assert(ARRAY_SIZE(s5kgnk_shiba_steps) <= S5KGNK_MAX_STEPS);
+
+static const struct s5kgnk_power s5kgnk_power = {
+	s5kgnk_steps, ARRAY_SIZE(s5kgnk_steps)
+};
+
+static const struct s5kgnk_power s5kgnk_shiba_power = {
+	s5kgnk_shiba_steps, ARRAY_SIZE(s5kgnk_shiba_steps), true
+};
 
 static const struct cci_reg_sequence s5kgnk_reset[] = {
 	{ CCI_REG16(0xfcfc), 0x4000 },
@@ -4457,7 +4512,8 @@ struct s5kgnk {
 	struct v4l2_subdev sd;
 	struct media_pad pad;
 	struct regmap *regmap;
-	struct regulator *supplies[ARRAY_SIZE(s5kgnk_supplies)];
+	const struct s5kgnk_power *power;
+	struct regulator *supplies[S5KGNK_MAX_STEPS];	/* by step */
 	struct gpio_desc *reset;
 	struct clk *mclk;
 	struct v4l2_ctrl_handler ctrls;
@@ -4811,41 +4867,80 @@ static const struct v4l2_subdev_internal_ops s5kgnk_internal_ops = {
 	.init_state = s5kgnk_init_state,
 };
 
+static int s5kgnk_step_on(struct s5kgnk *gnk, unsigned int i)
+{
+	int ret;
+
+	switch (gnk->power->steps[i].type) {
+	case S5KGNK_SUPPLY:
+		return regulator_enable(gnk->supplies[i]);
+	case S5KGNK_RESET:
+		gpiod_set_value_cansleep(gnk->reset, 1);
+		return 0;
+	case S5KGNK_MCLK:
+		ret = clk_prepare_enable(gnk->mclk);
+		if (ret || !gnk->power->mclk_sleep)
+			return ret;
+		ret = pinctrl_pm_select_default_state(gnk->sd.dev);
+		if (ret)
+			clk_disable_unprepare(gnk->mclk);
+		return ret;
+	}
+	return -EINVAL;
+}
+
+/* Undo the first @n steps, last one first */
+static void s5kgnk_steps_off(struct s5kgnk *gnk, unsigned int n)
+{
+	while (n-- > 0) {
+		const struct s5kgnk_step *step = &gnk->power->steps[n];
+
+		switch (step->type) {
+		case S5KGNK_SUPPLY:
+			regulator_disable(gnk->supplies[n]);
+			break;
+		case S5KGNK_RESET:
+			gpiod_set_value_cansleep(gnk->reset, 0);
+			break;
+		case S5KGNK_MCLK:
+			if (gnk->power->mclk_sleep)
+				pinctrl_pm_select_sleep_state(gnk->sd.dev);
+			clk_disable_unprepare(gnk->mclk);
+			break;
+		}
+		if (step->off_us)
+			fsleep(step->off_us);
+	}
+}
+
 static int s5kgnk_power_on(struct device *dev)
 {
 	struct s5kgnk *gnk = to_s5kgnk(dev_get_drvdata(dev));
-	int i, ret;
+	unsigned int i;
+	int ret;
 
-	for (i = 0; i < ARRAY_SIZE(s5kgnk_supplies); i++) {
-		ret = regulator_enable(gnk->supplies[i]);
+	for (i = 0; i < gnk->power->num_steps; i++) {
+		const struct s5kgnk_step *step = &gnk->power->steps[i];
+
+		ret = s5kgnk_step_on(gnk, i);
 		if (ret) {
-			dev_err(dev, "%s: %d\n", s5kgnk_supplies[i], ret);
-			while (i-- > 0)
-				regulator_disable(gnk->supplies[i]);
+			dev_err(dev, "power-up step %u (%s): %d\n", i,
+				step->supply ?: "clock", ret);
+			s5kgnk_steps_off(gnk, i);
 			return ret;
 		}
-		if (s5kgnk_supply_delay_us[i])
-			fsleep(s5kgnk_supply_delay_us[i]);
+		if (step->on_us)
+			fsleep(step->on_us);
 	}
-	gpiod_set_value_cansleep(gnk->reset, 1);
-	fsleep(1000);
-	ret = clk_prepare_enable(gnk->mclk);
-	if (ret)
-		dev_err(dev, "mclk: %d\n", ret);
-	fsleep(9000);
-	return ret;
+	return 0;
 }
 
 static int s5kgnk_power_off(struct device *dev)
 {
 	struct s5kgnk *gnk = to_s5kgnk(dev_get_drvdata(dev));
-	int i;
 
 	gnk->loaded = NULL;
-	clk_disable_unprepare(gnk->mclk);
-	gpiod_set_value_cansleep(gnk->reset, 0);
-	for (i = ARRAY_SIZE(s5kgnk_supplies); i-- > 0;)
-		regulator_disable(gnk->supplies[i]);
+	s5kgnk_steps_off(gnk, gnk->power->num_steps);
 	return 0;
 }
 
@@ -4854,7 +4949,8 @@ static int s5kgnk_probe(struct i2c_client *client)
 	struct device *dev = &client->dev;
 	struct s5kgnk *gnk;
 	u64 id;
-	int i, ret;
+	unsigned int i;
+	int ret;
 
 	gnk = devm_kzalloc(dev, sizeof(*gnk), GFP_KERNEL);
 	if (!gnk)
@@ -4864,10 +4960,20 @@ static int s5kgnk_probe(struct i2c_client *client)
 	gnk->regmap = devm_cci_regmap_init_i2c(client, 16);
 	if (IS_ERR(gnk->regmap))
 		return PTR_ERR(gnk->regmap);
-	for (i = 0; i < ARRAY_SIZE(s5kgnk_supplies); i++) {
-		gnk->supplies[i] = devm_regulator_get(dev, s5kgnk_supplies[i]);
+	gnk->power = device_get_match_data(dev);
+	if (!gnk->power)
+		return -ENODEV;
+	/* No clock into the sensor while it has no power */
+	if (gnk->power->mclk_sleep)
+		pinctrl_pm_select_sleep_state(dev);
+	for (i = 0; i < gnk->power->num_steps; i++) {
+		const char *supply = gnk->power->steps[i].supply;
+
+		if (!supply)
+			continue;
+		gnk->supplies[i] = devm_regulator_get(dev, supply);
 		if (IS_ERR(gnk->supplies[i]))
-			return dev_err_probe(dev, PTR_ERR(gnk->supplies[i]), "%s\n", s5kgnk_supplies[i]);
+			return dev_err_probe(dev, PTR_ERR(gnk->supplies[i]), "%s\n", supply);
 	}
 	gnk->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);	/* high = run */
 	if (IS_ERR(gnk->reset))
@@ -4945,11 +5051,13 @@ static void s5kgnk_remove(struct i2c_client *client)
 }
 
 static const struct dev_pm_ops s5kgnk_pm_ops = {
+	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
 	RUNTIME_PM_OPS(s5kgnk_power_off, s5kgnk_power_on, NULL)
 };
 
 static const struct of_device_id s5kgnk_of_match[] = {
-	{ .compatible = "samsung,s5kgnk" },
+	{ .compatible = "google,shiba-s5kgnk", .data = &s5kgnk_shiba_power },
+	{ .compatible = "samsung,s5kgnk", .data = &s5kgnk_power },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, s5kgnk_of_match);
