@@ -421,6 +421,14 @@
 		samsung,pin-function = <GS401_PIN_FUNC_2>;
 		samsung,pin-pud = <GS401_PIN_PULL_NONE>;
 	};
+
+	hsi2c6_bus: hsi2c6-bus-pins {
+		samsung,pins = "gpp12-0", "gpp12-1";
+		samsung,pin-function = <GS401_PIN_FUNC_3>;
+		samsung,pin-pud = <GS401_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS401_PIN_DRV_2_5_MA>;
+		samsung,pin-pud-pdn = <GS401_PIN_PULL_NONE>;
+	};
 };
 
 &pinctrl_peric1 {
@@ -464,5 +472,12 @@
 		#gpio-cells = <2>;
 		interrupt-controller;
 		#interrupt-cells = <2>;
+	};
+
+	hsi2c9_bus: hsi2c9-bus-pins {
+		samsung,pins = "gpp19-4", "gpp19-5";
+		samsung,pin-function = <GS401_PIN_FUNC_2>;
+		samsung,pin-pud = <GS401_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS401_PIN_DRV_2_5_MA>;
 	};
 };
