@@ -941,13 +941,6 @@
 &usbdrd31_phy {
 	orientation-switch;
 	mode-switch;
-	/* TODO: Update these once PMIC is implemented */
-	pll-supply = <&reg_placeholder>;
-	dvdd-usb20-supply = <&reg_placeholder>;
-	vddh-usb20-supply = <&reg_placeholder>;
-	vdd33-usb20-supply = <&reg_placeholder>;
-	vdda-usbdp-supply = <&reg_placeholder>;
-	vddh-usbdp-supply = <&reg_placeholder>;
 
 	status = "okay";
 
@@ -997,13 +990,12 @@
 &hsi2c_9 {
 	status = "okay";
 
-	eusb_repeater: eusb-repeater@3e {
-		compatible = "samsung,eusb-repeater";
+	eusb_repeater: phy@3e {
+		compatible = "ti,tusb2e11";
 		reg = <0x3e>;
 		#phy-cells = <0>;
-		vdd33-supply = <&reg_placeholder>;
 		/* board signal tuning, as <register value> pairs */
-		samsung,tune-param = <0x50 0x0a>,
+		ti,tune-param = <0x50 0x0a>,
 				     <0x70 0x7c>,
 				     <0x71 0x3c>,
 				     <0x72 0x92>,

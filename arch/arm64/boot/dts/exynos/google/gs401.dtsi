@@ -1584,7 +1584,7 @@
 		};
 
 		efuse@10000000 {
-			compatible = "google,gs401-otp";
+			compatible = "google,gs401-otp", "google,gs301-otp";
 			reg = <0x10000000 0xf084>;
 			clocks = <&cmu_misc CLK_GOUT_MISC_OTP_CON_TOP_PCLK>;
 			clock-names = "pclk";
@@ -4361,7 +4361,7 @@
 		};
 
 		cmu_hsi0: clock-controller@11000000 {
-			compatible = "google,gs301-cmu-hsi0";
+			compatible = "google,gs401-cmu-hsi0";
 			reg = <0x11000000 0x10000>;
 			power-domains = <&pd_hsi0>;
 			#clock-cells = <1>;
@@ -4379,7 +4379,7 @@
 		};
 
 		sysreg_hsi0: syscon@11020000 {
-			compatible = "google,gs101-hsi0-sysreg", "syscon";
+			compatible = "google,gs401-hsi0-sysreg", "syscon";
 			reg = <0x11020000 0x10000>;
 			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_SYSREG_HSI0_PCLK>;
 		};
@@ -4409,13 +4409,12 @@
 		 * pin receives.
 		 */
 		usb_hsphy: phy@11110000 {
-			compatible = "google,gs301-eusb2-phy";
+			compatible = "google,gs401-eusb2-phy";
 			reg = <0x11110000 0x0200>;
 			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_EUSB_PHY_REFCLK_26>,
 				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_EUSB_APB_CLK>,
 				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_EUSB_CTRL_PCLK>;
 			clock-names = "ref", "bus", "ctrl";
-			samsung,ref-clock-frequency = <19200000>;
 			#phy-cells = <0>;
 			phys = <&eusb_repeater>;
 			power-domains = <&pd_hsi0>;
@@ -4423,34 +4422,17 @@
 		};
 
 		usbdrd31_phy: phy@11100000 {
-			compatible = "google,gs301-usb31drd-phy";
+			compatible = "google,gs401-usb31drd-phy",
+				     "google,gs301-usb31drd-phy";
 			reg = <0x11100000 0x0200>,
 			      <0x11130000 0x2800>,
-			      <0x11140000 0x0800>,
-			      <0x11210000 0x10000>;
-			/*
-			 * "pma" is the Synopsys USB-DP PHY controller / CR-para
-			 * block, "tca" the Type-C Aggregator, and "link" the
-			 * USB31DRD link CSRs (overlaps the dwc3 wrapper, mapped
-			 * non-exclusively). pma/tca/link are only used by the
-			 * SuperSpeed (pipe3) path.
-			 */
-			reg-names = "phy", "pma", "tca", "link";
-			/*
-			 * "phy": HSI0 PHY-control ACLK gates register access;
-			 * "ref": HS UTMI reference clock (FSEL). The SuperSpeed
-			 * USB-DP PMA needs its own SoC-PLL reference
-			 * ("ss_phy_ref") plus the PCS/PHY APB and PHY ACLK
-			 * gates, else the SS PLL never locks.
-			 */
+			      <0x11140000 0x0800>;
+			reg-names = "phy", "pma", "tca";
 			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_CTRL_PCLK>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_EUSB_PHY_REFCLK_26>,
 				 <&cmu_hsi0 CLK_MOUT_HSI0_USBDPDBG_USER>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_CTRL_PCLK>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_TCA_APB_CLK>,
-				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBSUBCTL_APB_PCLK>;
-			clock-names = "phy", "ref", "ss_phy_ref",
-				      "scl_apb", "pcs_apb", "ss_phy_aclk";
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBSUBCTL_APB_PCLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_TCA_APB_CLK>;
+			clock-names = "phy", "ref", "ctrl_pclk", "tca_pclk";
 			#phy-cells = <1>;
 			phys = <&usb_hsphy>;
 			phy-names = "hs";
@@ -4567,20 +4549,8 @@
 		};
 
 		usbdrd31: usb@11210000 {
-			compatible = "google,gs301-dwusb3", "google,gs101-dwusb3";
+			compatible = "google,gs401-dwusb3", "google,gs101-dwusb3";
 			ranges = <0x0 0x11210000 0x10000>;
-
-			/*
-			 * The USB31DRD PHY isolates the link when it exits,
-			 * which the controller does on the way into suspend, so
-			 * on resume the PHY has to be back before the core
-			 * reads its GUSB* registers -- otherwise that first
-			 * read never completes and the core soft reset times
-			 * out.  Needed on the controller's own side because an
-			 * aborted suspend can resume it without resuming the
-			 * PHY.
-			 */
-			samsung,phy-init-before-setup;
 			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USBLINK_ACLK>,
 				 <&cmu_hsi0 CLK_GOUT_HSI0_USB32DRD_I_USB32DRD_SUSPEND_CLK_26>,
 				 <&cmu_hsi0 CLK_GOUT_HSI0_UASC_HSI0_LINK_ACLK>,
@@ -4610,7 +4580,7 @@
 				 * on, and the host left out of initiating U1
 				 * or U2.
 				 */
-				snps,lpm-nyet-threshold = <0>;
+				snps,lpm-nyet-threshold = /bits/ 8 <0>;
 				snps,usb2-gadget-lpm-disable;
 				snps,dis-u2-freeclk-exists-quirk;
 				snps,dis-u1-entry-quirk;
