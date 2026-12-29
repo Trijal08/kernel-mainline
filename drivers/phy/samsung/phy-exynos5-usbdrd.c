@@ -327,12 +327,63 @@
 #define GS301_USBDP_TCA_CONFIG			0x16c
 #define TCA_CONFIG_TYPEC_FLIP_INVERT		BIT(2)
 
+#define GS301_USBDP_DP_AUX_CONFIG0		0x200
+#define DP_AUX_CONFIG0_AUX_PWDNB		BIT(9)
+
+#define GS301_USBDP_DP_CONFIG1			0x208
+#define DP_CONFIG1_CP_PROP_GS			GENMASK(30, 24)
+#define DP_CONFIG1_CP_PROP			GENMASK(22, 16)
+#define DP_CONFIG1_CP_INT_GS			GENMASK(14, 8)
+#define DP_CONFIG1_CP_INT			GENMASK(6, 0)
+
+#define GS301_USBDP_DP_CONFIG2			0x20c
+#define DP_CONFIG2_FRACN_DEN			GENMASK(31, 16)
+#define DP_CONFIG2_FRACN_EN			BIT(15)
+#define DP_CONFIG2_FRACN_CFG_UPDATE		BIT(14)
+#define DP_CONFIG2_DIV5_CLK_EN			BIT(0)
+
+#define GS301_USBDP_DP_CONFIG3			0x210
+#define DP_CONFIG3_FRACN_QUOT			GENMASK(15, 0)
+
+#define GS301_USBDP_DP_CONFIG4			0x214
+#define DP_CONFIG4_SSC_EN			BIT(17)
+#define DP_CONFIG4_PMIX_EN			BIT(16)
+#define DP_CONFIG4_MULTIPLIER			GENMASK(15, 4)
+#define DP_CONFIG4_FREQ_VCO			GENMASK(1, 0)
+
+#define GS301_USBDP_DP_CONFIG5			0x218
+#define DP_CONFIG5_SSC_PEAK			GENMASK(19, 0)
+
+#define GS301_USBDP_DP_CONFIG6			0x21c
+#define DP_CONFIG6_SSC_STEPSIZE			GENMASK(20, 0)
+
+#define GS301_USBDP_DP_CONFIG7			0x220
+#define DP_CONFIG7_REF_CLK_EN			BIT(8)
+#define DP_CONFIG7_WORD_DIV2_EN			BIT(6)
+#define DP_CONFIG7_V2I				GENMASK(5, 4)
+#define DP_CONFIG7_TX_CLK_DIV			GENMASK(3, 1)
+#define DP_CONFIG7_SSC_UP_SPREAD		BIT(0)
+
+#define GS301_USBDP_DP_CONFIG8			0x224
+#define GS301_USBDP_DP_CONFIG9			0x228
+#define GS301_USBDP_DP_CONFIG10			0x22c
+#define DP_CONFIG8_10_EQ(lane)			(GENMASK(5, 0) << ((lane) * 8))
+
+#define GS301_USBDP_DP_CONFIG11			0x230
+#define DP_CONFIG11_TX_PSTATE			GENMASK(11, 4)
+
 #define GS301_USBDP_DP_CONFIG12			0x234
+#define DP_CONFIG12_TX_ACK			GENMASK(19, 16)
+#define DP_CONFIG12_TX_REQ			GENMASK(15, 12)
 #define DP_CONFIG12_TX_MPLL_EN			GENMASK(11, 8)
+#define DP_CONFIG12_TX_WIDTH			GENMASK(7, 0)
 
 #define GS301_USBDP_DP_CONFIG13			0x238
 #define DP_CONFIG13_TX_RESET			GENMASK(7, 4)
 #define DP_CONFIG13_TX_DISABLE			GENMASK(3, 0)
+
+#define GS301_USBDP_DP_CONFIG17			0x248
+#define DP_CONFIG17_DCC_BYP_AC_CAP		GENMASK(3, 0)
 
 #define GS301_USBDP_DP_CONFIG19			0x250
 #define DP_CONFIG19_DPALT_DISABLE_ACK		BIT(1)
@@ -347,6 +398,12 @@
 
 #define GS301_CR_MPLLA_CP_INT			0x005c
 #define CR_MPLLA_CP_INT_VAL			0xc0c4
+#define CR_TX_VBOOST_DP				5
+#define GS301_CR_TX_DP_CTRL			0x1002
+#define CR_TX_DP_CTRL_VAL			0x0180
+#define GS301_CR_TX_DP_BOOST			0x1005
+#define CR_TX_DP_BOOST_HBR			0x0040
+#define CR_TX_DP_BOOST_HBR2			0x0070
 #define GS301_CR_TX_BOOST			0x10eb
 #define CR_TX_BOOST_IBOOST_EN			BIT(3)
 #define CR_TX_BOOST_RBOOST			GENMASK(2, 1)
@@ -379,9 +436,17 @@
 #define TCA_MUX_DP				2
 #define TCA_MUX_USB31_DP			3
 
+#define GS301_DP_MAX_LANES			4
+#define DP_TX_PSTATE_P2				3
+#define DP_CP_INT_VAL				0x0e
+#define DP_CP_PROP_GS_VAL			0x7f
+#define DP_LINK_RATE_RBR			1620
+#define DP_LINK_RATE_HBR			2700
+
 #define GS301_CR_ACK_CYCLES			10
 #define GS301_SRAM_INIT_CYCLES			5000
 #define GS301_RX_CAL_RETRIES			100
+#define GS301_DP_ACK_TIMEOUT_US			2000
 
 /* Exynos9 - GS101 */
 #define EXYNOS850_DRD_SECPMACTL			0x48
@@ -595,6 +660,8 @@ struct exynos5_usbdrd_phy_drvdata {
  * @sw: TypeC orientation switch handle
  * @orientation: TypeC connector orientation - normal or flipped
  * @mux: TypeC mode switch handle
+ * @dp_on: whether DisplayPort uses its lanes
+ * @dp_reroute: whether the lanes must be routed again for DisplayPort
  * @pipe3_on: whether the SuperSpeed PHY is initialized
  * @tca_mux: functions which the Type-C assist block connects to the lanes
  */
@@ -622,6 +689,8 @@ struct exynos5_usbdrd_phy {
 	struct typec_switch_dev *sw;
 	enum typec_orientation orientation;
 	struct typec_mux_dev *mux;
+	bool dp_on;
+	bool dp_reroute;
 	bool pipe3_on;
 	u32 tca_mux;
 };
@@ -3433,6 +3502,7 @@ static int gs301_usbdrd_pipe3_init(struct exynos5_usbdrd_phy *phy_drd)
 	gs301_usbdrd_combo_route(phy_drd, phy_drd->tca_mux);
 
 	phy_drd->pipe3_on = true;
+	phy_drd->dp_reroute = true;
 
 	return 0;
 
@@ -3513,6 +3583,383 @@ static int gs301_usbdrd_mode_sw_set(struct typec_mux_dev *mux,
 	return 0;
 }
 
+/* Settings of the DisplayPort PLL for a reference clock of 38.4 MHz */
+struct gs301_dp_pll {
+	unsigned int link_rate;
+	u32 ssc_peak;
+	u32 ssc_stepsize;
+	u16 fracn_quot;
+	u16 multiplier;
+	u8 cp_int_gs;
+	u8 cp_prop;
+	u8 freq_vco;
+	u8 tx_clk_div;
+	u8 v2i;
+};
+
+static const struct gs301_dp_pll gs301_dp_plls[] = {
+	{
+		.link_rate	= 1620,
+		.ssc_peak	= 0xd800,
+		.ssc_stepsize	= 0x16ae1,
+		.fracn_quot	= 0xc000,
+		.multiplier	= 0x130,
+		.cp_int_gs	= 0x41,
+		.cp_prop	= 0x1c,
+		.freq_vco	= 3,
+		.tx_clk_div	= 2,
+		.v2i		= 2,
+	}, {
+		.link_rate	= 2700,
+		.ssc_peak	= 0xb400,
+		.ssc_stepsize	= 0x12e66,
+		.fracn_quot	= 0xa000,
+		.multiplier	= 0x0f8,
+		.cp_int_gs	= 0x43,
+		.cp_prop	= 0x14,
+		.freq_vco	= 3,
+		.tx_clk_div	= 1,
+		.v2i		= 3,
+	}, {
+		.link_rate	= 5400,
+		.ssc_peak	= 0xb400,
+		.ssc_stepsize	= 0x12e66,
+		.fracn_quot	= 0xa000,
+		.multiplier	= 0x0f8,
+		.cp_int_gs	= 0x43,
+		.cp_prop	= 0x14,
+		.freq_vco	= 3,
+		.tx_clk_div	= 0,
+		.v2i		= 3,
+	}, {
+		.link_rate	= 8100,
+		.ssc_peak	= 0x10e00,
+		.ssc_stepsize	= 0x1c59a,
+		.fracn_quot	= 0xf000,
+		.multiplier	= 0x184,
+		.cp_int_gs	= 0x43,
+		.cp_prop	= 0x19,
+		.freq_vco	= 2,
+		.tx_clk_div	= 0,
+		.v2i		= 3,
+	},
+};
+
+struct gs301_dp_eq {
+	u8 main;
+	u8 post;
+};
+
+/* Indexed by voltage swing and pre-emphasis */
+static const struct gs301_dp_eq gs301_dp_eq_hbr[4][4] = {
+	{ { 21, 0 }, { 26, 5 }, { 31, 10 }, { 41, 20 } },
+	{ { 31, 0 }, { 38, 7 }, { 46, 15 } },
+	{ { 43, 0 }, { 52, 9 } },
+	{ { 62, 0 } },
+};
+
+static const struct gs301_dp_eq gs301_dp_eq_hbr2[4][4] = {
+	{ { 21, 0 }, { 25, 4 }, { 29, 8 }, { 35, 14 } },
+	{ { 31, 0 }, { 37, 6 }, { 42, 11 } },
+	{ { 43, 0 }, { 51, 8 } },
+	{ { 62, 0 } },
+};
+
+static const struct gs301_dp_pll *gs301_dp_find_pll(unsigned int link_rate)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(gs301_dp_plls); i++) {
+		if (gs301_dp_plls[i].link_rate == link_rate)
+			return &gs301_dp_plls[i];
+	}
+
+	return NULL;
+}
+
+static void gs301_dp_set_pstate(struct exynos5_usbdrd_phy *phy_drd,
+				unsigned int lanes)
+{
+	u32 pstate = 0;
+	int i;
+
+	for (i = lanes; i < GS301_DP_MAX_LANES; i++)
+		pstate |= DP_TX_PSTATE_P2 << (i * 2);
+
+	gs301_usbdrd_rmw(phy_drd->reg_pma + GS301_USBDP_DP_CONFIG11,
+			 DP_CONFIG11_TX_PSTATE,
+			 FIELD_PREP(DP_CONFIG11_TX_PSTATE, pstate));
+}
+
+static void gs301_dp_disable_lanes(struct exynos5_usbdrd_phy *phy_drd)
+{
+	void __iomem *reg_pma = phy_drd->reg_pma;
+
+	gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG13, 0,
+			 DP_CONFIG13_TX_RESET);
+	gs301_dp_set_pstate(phy_drd, 0);
+	gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG13,
+			 DP_CONFIG13_TX_RESET, DP_CONFIG13_TX_DISABLE);
+	gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG19, 0,
+			 DP_CONFIG19_DPALT_DISABLE_ACK);
+}
+
+static int gs301_dp_update_lanes(struct exynos5_usbdrd_phy *phy_drd,
+				 unsigned int lanes)
+{
+	void __iomem *cfg = phy_drd->reg_pma + GS301_USBDP_DP_CONFIG12;
+	u32 mask = GENMASK(lanes - 1, 0);
+	int ret;
+	u32 reg;
+
+	gs301_usbdrd_rmw(cfg, DP_CONFIG12_TX_REQ,
+			 FIELD_PREP(DP_CONFIG12_TX_REQ, mask));
+
+	ret = readl_poll_timeout(cfg, reg,
+				 !(FIELD_GET(DP_CONFIG12_TX_REQ, reg) & mask),
+				 10, GS301_DP_ACK_TIMEOUT_US);
+	if (ret)
+		return ret;
+
+	return readl_poll_timeout(cfg, reg,
+				  (FIELD_GET(DP_CONFIG12_TX_ACK, reg) & mask) ==
+				  mask, 10, GS301_DP_ACK_TIMEOUT_US);
+}
+
+static int gs301_dp_set_rate(struct exynos5_usbdrd_phy *phy_drd,
+			     const struct phy_configure_opts_dp *dp)
+{
+	const struct gs301_dp_pll *pll = gs301_dp_find_pll(dp->link_rate);
+	void __iomem *reg_pma = phy_drd->reg_pma;
+	u32 lanes = GENMASK(dp->lanes - 1, 0);
+
+	gs301_dp_disable_lanes(phy_drd);
+
+	writel(FIELD_PREP(DP_CONFIG1_CP_INT, DP_CP_INT_VAL) |
+	       FIELD_PREP(DP_CONFIG1_CP_INT_GS, pll->cp_int_gs) |
+	       FIELD_PREP(DP_CONFIG1_CP_PROP, pll->cp_prop) |
+	       FIELD_PREP(DP_CONFIG1_CP_PROP_GS, DP_CP_PROP_GS_VAL),
+	       reg_pma + GS301_USBDP_DP_CONFIG1);
+	writel(DP_CONFIG2_DIV5_CLK_EN | DP_CONFIG2_FRACN_CFG_UPDATE |
+	       DP_CONFIG2_FRACN_EN | FIELD_PREP(DP_CONFIG2_FRACN_DEN, 1),
+	       reg_pma + GS301_USBDP_DP_CONFIG2);
+	writel(FIELD_PREP(DP_CONFIG3_FRACN_QUOT, pll->fracn_quot),
+	       reg_pma + GS301_USBDP_DP_CONFIG3);
+	writel(FIELD_PREP(DP_CONFIG4_FREQ_VCO, pll->freq_vco) |
+	       FIELD_PREP(DP_CONFIG4_MULTIPLIER, pll->multiplier) |
+	       DP_CONFIG4_PMIX_EN | (dp->ssc ? DP_CONFIG4_SSC_EN : 0),
+	       reg_pma + GS301_USBDP_DP_CONFIG4);
+
+	gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG5, DP_CONFIG5_SSC_PEAK,
+			 dp->ssc ? pll->ssc_peak : 0);
+	gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG6,
+			 DP_CONFIG6_SSC_STEPSIZE,
+			 dp->ssc ? pll->ssc_stepsize : 0);
+	gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG7,
+			 DP_CONFIG7_SSC_UP_SPREAD | DP_CONFIG7_TX_CLK_DIV |
+			 DP_CONFIG7_V2I | DP_CONFIG7_WORD_DIV2_EN,
+			 FIELD_PREP(DP_CONFIG7_TX_CLK_DIV, pll->tx_clk_div) |
+			 FIELD_PREP(DP_CONFIG7_V2I, pll->v2i) |
+			 DP_CONFIG7_REF_CLK_EN);
+
+	gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG17, 0,
+			 DP_CONFIG17_DCC_BYP_AC_CAP);
+	gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG13, lanes, 0);
+	gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG19,
+			 DP_CONFIG19_DPALT_DISABLE_ACK, 0);
+
+	gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG12,
+			 DP_CONFIG12_TX_WIDTH | DP_CONFIG12_TX_MPLL_EN,
+			 FIELD_PREP(DP_CONFIG12_TX_WIDTH,
+				    GENMASK(dp->lanes * 2 - 1, 0)) |
+			 FIELD_PREP(DP_CONFIG12_TX_MPLL_EN, lanes));
+
+	return gs301_dp_update_lanes(phy_drd, dp->lanes);
+}
+
+/* The lanes only acknowledge this once the link uses the clock of the PLL */
+static int gs301_dp_set_lanes(struct exynos5_usbdrd_phy *phy_drd,
+			      const struct phy_configure_opts_dp *dp)
+{
+	int ret;
+
+	gs301_dp_set_pstate(phy_drd, dp->lanes);
+
+	ret = gs301_dp_update_lanes(phy_drd, dp->lanes);
+	if (ret)
+		return ret;
+
+	if (dp->link_rate > DP_LINK_RATE_RBR)
+		gs301_usbdrd_rmw(phy_drd->reg_pma + GS301_USBDP_DP_CONFIG17,
+				 DP_CONFIG17_DCC_BYP_AC_CAP, 0);
+
+	return 0;
+}
+
+static int gs301_dp_set_voltages(struct exynos5_usbdrd_phy *phy_drd,
+				 const struct phy_configure_opts_dp *dp)
+{
+	bool hbr2 = dp->link_rate > DP_LINK_RATE_HBR;
+	void __iomem *reg_pma = phy_drd->reg_pma;
+	const struct gs301_dp_eq *eq;
+	int i, ret;
+
+	ret = gs301_usbdrd_cr_write(phy_drd, GS301_CR_SUP_LVL_OVRD,
+				    CR_SUP_LVL_OVRD_TX_VBOOST_EN |
+				    FIELD_PREP(CR_SUP_LVL_OVRD_TX_VBOOST,
+					       CR_TX_VBOOST_DP));
+	if (ret)
+		return ret;
+
+	for (i = 0; i < dp->lanes; i++) {
+		if (hbr2)
+			eq = &gs301_dp_eq_hbr2[dp->voltage[i]][dp->pre[i]];
+		else
+			eq = &gs301_dp_eq_hbr[dp->voltage[i]][dp->pre[i]];
+
+		gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG8,
+				 DP_CONFIG8_10_EQ(i), eq->main << (i * 8));
+		gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG9,
+				 DP_CONFIG8_10_EQ(i), eq->post << (i * 8));
+		gs301_usbdrd_rmw(reg_pma + GS301_USBDP_DP_CONFIG10,
+				 DP_CONFIG8_10_EQ(i), 0);
+
+		ret = gs301_usbdrd_cr_write(phy_drd,
+					    GS301_CR_LANE(i, GS301_CR_TX_DP_BOOST),
+					    hbr2 ? CR_TX_DP_BOOST_HBR2 :
+						   CR_TX_DP_BOOST_HBR);
+		if (ret)
+			return ret;
+	}
+
+	ret = gs301_usbdrd_cr_write(phy_drd, GS301_CR_TX_DP_CTRL,
+				    CR_TX_DP_CTRL_VAL);
+	if (ret)
+		return ret;
+
+	ret = gs301_usbdrd_cr_write(phy_drd, GS301_CR_TX_BOOST, 0);
+	if (ret)
+		return ret;
+
+	return gs301_dp_update_lanes(phy_drd, dp->lanes);
+}
+
+static int gs301_usbdrd_phy_validate(struct phy *phy, enum phy_mode mode,
+				     int submode, union phy_configure_opts *opts)
+{
+	struct phy_usb_instance *inst = phy_get_drvdata(phy);
+	const struct phy_configure_opts_dp *dp = &opts->dp;
+	int i;
+
+	if (inst->phy_cfg->id != EXYNOS5_DRDPHY_PIPE3 || mode != PHY_MODE_DP)
+		return -EINVAL;
+
+	if (dp->lanes != 1 && dp->lanes != 2 && dp->lanes != 4)
+		return -EINVAL;
+
+	if (!gs301_dp_find_pll(dp->link_rate))
+		return -EINVAL;
+
+	if (!dp->set_voltages)
+		return 0;
+
+	for (i = 0; i < dp->lanes; i++) {
+		if (dp->voltage[i] > 3 || dp->pre[i] > 3 - dp->voltage[i])
+			return -EINVAL;
+	}
+
+	return 0;
+}
+
+static int gs301_usbdrd_phy_configure(struct phy *phy,
+				      union phy_configure_opts *opts)
+{
+	struct phy_usb_instance *inst = phy_get_drvdata(phy);
+	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
+	const struct phy_configure_opts_dp *dp = &opts->dp;
+	int ret;
+
+	ret = gs301_usbdrd_phy_validate(phy, PHY_MODE_DP, 0, opts);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&phy_drd->phy_mutex);
+
+	if (!phy_drd->dp_on || !phy_drd->pipe3_on)
+		return -EAGAIN;
+
+	if (dp->set_rate) {
+		ret = gs301_dp_set_rate(phy_drd, dp);
+		if (ret)
+			return ret;
+	}
+
+	if (dp->set_lanes) {
+		ret = gs301_dp_set_lanes(phy_drd, dp);
+		if (ret)
+			return ret;
+	}
+
+	if (dp->set_voltages)
+		return gs301_dp_set_voltages(phy_drd, dp);
+
+	return 0;
+}
+
+static int gs301_dp_max_lanes(struct exynos5_usbdrd_phy *phy_drd)
+{
+	switch (phy_drd->tca_mux) {
+	case TCA_MUX_DP:
+		return 4;
+	case TCA_MUX_USB31_DP:
+		return 2;
+	default:
+		return 0;
+	}
+}
+
+static int gs301_usbdrd_phy_set_mode(struct phy *phy, enum phy_mode mode,
+				     int submode)
+{
+	struct phy_usb_instance *inst = phy_get_drvdata(phy);
+	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
+
+	if (inst->phy_cfg->id != EXYNOS5_DRDPHY_PIPE3)
+		return 0;
+
+	/* The USB controller sets its mode on the same PHY */
+	if (mode != PHY_MODE_DP && mode != PHY_MODE_INVALID)
+		return 0;
+
+	guard(mutex)(&phy_drd->phy_mutex);
+
+	phy_drd->dp_on = mode == PHY_MODE_DP && phy_drd->pipe3_on;
+
+	if (!phy_drd->pipe3_on)
+		return mode == PHY_MODE_DP ? -EAGAIN : 0;
+
+	if (mode == PHY_MODE_INVALID) {
+		gs301_usbdrd_rmw(phy_drd->reg_pma + GS301_USBDP_DP_AUX_CONFIG0,
+				 DP_AUX_CONFIG0_AUX_PWDNB, 0);
+		gs301_dp_disable_lanes(phy_drd);
+		return 0;
+	}
+
+	phy_set_bus_width(phy, gs301_dp_max_lanes(phy_drd));
+
+	/* Equalization fails if the lanes were routed before the PHY started */
+	if (phy_drd->dp_reroute) {
+		gs301_usbdrd_combo_route(phy_drd, TCA_MUX_NC);
+		gs301_usbdrd_combo_route(phy_drd, phy_drd->tca_mux);
+		phy_drd->dp_reroute = false;
+	}
+
+	gs301_usbdrd_rmw(phy_drd->reg_pma + GS301_USBDP_DP_AUX_CONFIG0, 0,
+			 DP_AUX_CONFIG0_AUX_PWDNB);
+
+	return 0;
+}
+
 static int gs301_usbdrd_link_on(struct exynos5_usbdrd_phy *phy_drd)
 {
 	void __iomem *regs_base = phy_drd->reg_phy;
@@ -3587,6 +4034,9 @@ static int gs301_usbdrd_phy_exit(struct phy *phy)
 static const struct phy_ops gs301_usbdrd_phy_ops = {
 	.init		= gs301_usbdrd_phy_init,
 	.exit		= gs301_usbdrd_phy_exit,
+	.set_mode	= gs301_usbdrd_phy_set_mode,
+	.configure	= gs301_usbdrd_phy_configure,
+	.validate	= gs301_usbdrd_phy_validate,
 	.owner		= THIS_MODULE,
 };
 
