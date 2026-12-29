@@ -52,7 +52,7 @@
 /* The rows of the back end's pictures, which are what the GDC warps */
 #define GDC_STRIDE_ALIGN	64
 
-#define GDC_RESET_TIMEOUT_US	10000
+#define GDC_RESET_TIMEOUT_US	60000
 
 /* Much longer than any frame takes */
 #define GDC_FRAME_TIMEOUT_MS	1000
@@ -85,6 +85,8 @@ struct gdc_device {
 	atomic_t			users;
 	/* Ends a frame for which no interrupt comes */
 	struct delayed_work		watchdog;
+	/* The last reset failed, so the block may still use old buffers */
+	bool				broken;
 };
 
 struct gdc_fmt {
@@ -709,6 +711,7 @@ static int gdc_hw_init(struct gdc_device *gdc)
 	gdc_write(gdc, GDC_SW_RESET, 1);
 	ret = readl_poll_timeout(gdc->mmio + GDC_SW_RESET, val, !val, 10,
 				 GDC_RESET_TIMEOUT_US);
+	WRITE_ONCE(gdc->broken, ret);
 	if (ret) {
 		dev_err(gdc->dev, "reset did not complete\n");
 		return ret;
@@ -793,6 +796,12 @@ static void gdc_device_run(void *priv)
 	src_buf->sequence = ctx->q_data[GDC_QUEUE_SRC].sequence++;
 	dst_buf->sequence = ctx->q_data[GDC_QUEUE_DST].sequence++;
 	v4l2_m2m_buf_copy_metadata(src_buf, dst_buf);
+
+	if (READ_ONCE(gdc->broken)) {
+		v4l2_m2m_buf_done_and_job_finish(gdc->m2m_dev, ctx->fh.m2m_ctx,
+						 VB2_BUF_STATE_ERROR);
+		return;
+	}
 
 	gdc_write(gdc, GDC_INT0_CLEAR, ~0u);
 	gdc_write(gdc, GDC_CMDQ_INT_CLEAR, ~0u);
@@ -940,6 +949,8 @@ static int gdc_power_on(struct gdc_device *gdc)
 	/* This resets the block, which others may use already */
 	if (!atomic_read(&gdc->users))
 		ret = gdc_hw_init(gdc);
+	else if (READ_ONCE(gdc->broken))
+		ret = -EIO;
 	if (!ret)
 		atomic_inc(&gdc->users);
 	mutex_unlock(&gdc->power_lock);
@@ -973,7 +984,7 @@ void becore_gdc_suspend(struct gdc_device *gdc)
 /* Applications are still frozen, so none can start or stop a stream here */
 void becore_gdc_resume(struct gdc_device *gdc)
 {
-	/* If this fails, the watchdog ends the frames with an error */
+	/* If this fails, the frames end with an error */
 	if (atomic_read(&gdc->users))
 		gdc_hw_init(gdc);
 
