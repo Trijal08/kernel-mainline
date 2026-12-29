@@ -331,7 +331,6 @@ const struct exynos_pmu_data gs101_pmu_data = {
 
 const struct exynos_pmu_data gs301_pmu_data = {
 	.pmu_secure = true,
-	.no_clkout = true,
 };
 
 /*
