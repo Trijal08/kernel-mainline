@@ -44,6 +44,7 @@ struct lc898130 {
 	/* Serialises following the supply against removal */
 	struct mutex lock;
 	bool running;
+	atomic_t lost_power;
 };
 
 static int lc898130_wait_ready(struct lc898130 *ois)
@@ -105,10 +106,18 @@ static void lc898130_follow(struct work_struct *work)
 {
 	struct lc898130 *ois = container_of(to_delayed_work(work),
 					    struct lc898130, work);
-	bool powered = regulator_is_enabled(ois->avdd) > 0;
+	bool powered;
 	int ret;
 
 	guard(mutex)(&ois->lock);
+
+	/* It may be back already, but the controller has forgotten everything */
+	if (atomic_xchg(&ois->lost_power, 0) && ois->running) {
+		lc898130_stop(ois);
+		ois->running = false;
+	}
+
+	powered = regulator_is_enabled(ois->avdd) > 0;
 
 	if (powered == ois->running)
 		return;
@@ -133,12 +142,37 @@ static int lc898130_notify(struct notifier_block *nb, unsigned long event,
 {
 	struct lc898130 *ois = container_of(nb, struct lc898130, nb);
 
+	if (event & REGULATOR_EVENT_DISABLE)
+		atomic_set(&ois->lost_power, 1);
+
 	if (event & (REGULATOR_EVENT_ENABLE | REGULATOR_EVENT_DISABLE))
-		mod_delayed_work(system_dfl_wq, &ois->work,
+		mod_delayed_work(system_freezable_wq, &ois->work,
 				 msecs_to_jiffies(LC898130_SETTLE_MS));
 
 	return NOTIFY_OK;
 }
+
+/*
+ * The work is frozen when the sensor turns the module off for system sleep, so
+ * let go of the other supplies here.  The work starts it again afterwards.
+ */
+static int lc898130_suspend_late(struct device *dev)
+{
+	struct lc898130 *ois = dev_get_drvdata(dev);
+
+	guard(mutex)(&ois->lock);
+
+	if (ois->running && regulator_is_enabled(ois->avdd) <= 0) {
+		lc898130_stop(ois);
+		ois->running = false;
+	}
+
+	return 0;
+}
+
+static const struct dev_pm_ops lc898130_pm_ops = {
+	LATE_SYSTEM_SLEEP_PM_OPS(lc898130_suspend_late, NULL)
+};
 
 static const struct regmap_config lc898130_regmap_config = {
 	.reg_bits = 16,
@@ -191,7 +225,7 @@ static int lc898130_probe(struct i2c_client *client)
 		return dev_err_probe(dev, ret, "failed to follow avdd\n");
 
 	/* The module may be powered already */
-	mod_delayed_work(system_dfl_wq, &ois->work, 0);
+	mod_delayed_work(system_freezable_wq, &ois->work, 0);
 
 	return 0;
 }
@@ -218,6 +252,7 @@ static struct i2c_driver lc898130_i2c_driver = {
 	.driver = {
 		.name = "lc898130",
 		.of_match_table = lc898130_of_table,
+		.pm = pm_sleep_ptr(&lc898130_pm_ops),
 	},
 	.probe = lc898130_probe,
 	.remove = lc898130_remove,
