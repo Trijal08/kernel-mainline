@@ -480,6 +480,7 @@ struct exynos5_usbdrd_phy_drvdata {
 	int n_phy_cfg;
 	const struct exynos5_usbdrd_phy_tuning **phy_tunes;
 	const struct phy_ops *phy_ops;
+	int (*link_on)(struct exynos5_usbdrd_phy *phy_drd);
 	const char * const *clk_names;
 	int n_clks;
 	const char * const *core_clk_names;
@@ -2960,10 +2961,108 @@ static const struct exynos5_usbdrd_phy_drvdata gs101_usbd31rd_phy = {
 	.n_regulators			= ARRAY_SIZE(gs101_regulator_names),
 };
 
+static const char * const gs301_clk_names[] = {
+	"phy", "ref", "ctrl_pclk", "tca_pclk",
+};
+
+static int gs301_usbdrd_link_on(struct exynos5_usbdrd_phy *phy_drd)
+{
+	void __iomem *regs_base = phy_drd->reg_phy;
+	int i, ret;
+	u32 reg;
+
+	for (i = 0; i < phy_drd->drv_data->n_phy_cfg; i++)
+		exynos5_usbdrd_phy_isol(&phy_drd->phys[i], false);
+
+	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks, phy_drd->clks);
+	if (ret)
+		return ret;
+
+	reg = readl(regs_base + EXYNOS850_DRD_LINKCTRL);
+	reg |= LINKCTRL_BUS_FILTER_BYPASS;
+	writel(reg, regs_base + EXYNOS850_DRD_LINKCTRL);
+
+	reg = readl(regs_base + EXYNOS2200_DRD_CLKRST);
+	reg |= CLKRST_LINK_SW_RST;
+	writel(reg, regs_base + EXYNOS2200_DRD_CLKRST);
+	fsleep(10);
+
+	exynos2200_usbdrd_link_init(phy_drd);
+
+	clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks, phy_drd->clks);
+
+	return 0;
+}
+
+static int gs301_usbdrd_phy_init(struct phy *phy)
+{
+	struct phy_usb_instance *inst = phy_get_drvdata(phy);
+	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
+	int ret;
+
+	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks, phy_drd->clks);
+	if (ret)
+		return ret;
+
+	/* The PHY can still run from an earlier use */
+	inst->phy_cfg->phy_isol(inst, true);
+	inst->phy_cfg->phy_isol(inst, false);
+
+	exynos2200_usbdrd_link_init(phy_drd);
+	exynos2200_usbdrd_link_attach_detach_pipe3_phy(inst);
+
+	ret = inst->phy_cfg->phy_init(phy_drd);
+	if (ret)
+		clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks,
+					   phy_drd->clks);
+
+	return ret;
+}
+
+static int gs301_usbdrd_phy_exit(struct phy *phy)
+{
+	struct phy_usb_instance *inst = phy_get_drvdata(phy);
+	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
+
+	phy_exit(phy_drd->hs_phy);
+
+	clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks, phy_drd->clks);
+
+	return 0;
+}
+
+static const struct phy_ops gs301_usbdrd_phy_ops = {
+	.init		= gs301_usbdrd_phy_init,
+	.exit		= gs301_usbdrd_phy_exit,
+	.owner		= THIS_MODULE,
+};
+
+static const struct exynos5_usbdrd_phy_config phy_cfg_gs301[] = {
+	{
+		.id		= EXYNOS5_DRDPHY_UTMI,
+		.phy_isol	= exynos5_usbdrd_phy_isol,
+		.phy_init	= exynos2200_usbdrd_utmi_init,
+	},
+};
+
+static const struct exynos5_usbdrd_phy_drvdata gs301_usb31drd_phy = {
+	.phy_cfg			= phy_cfg_gs301,
+	.n_phy_cfg			= ARRAY_SIZE(phy_cfg_gs301),
+	.phy_ops			= &gs301_usbdrd_phy_ops,
+	.link_on			= gs301_usbdrd_link_on,
+	.pmu_offset_usbdrd0_phy		= GS101_PHY_CTRL_USB20,
+	.pmu_offset_usbdrd0_phy_ss	= GS101_PHY_CTRL_USBDP,
+	.clk_names			= gs301_clk_names,
+	.n_clks				= ARRAY_SIZE(gs301_clk_names),
+};
+
 static const struct of_device_id exynos5_usbdrd_phy_of_match[] = {
 	{
 		.compatible = "google,gs101-usb31drd-phy",
 		.data = &gs101_usbd31rd_phy
+	}, {
+		.compatible = "google,gs301-usb31drd-phy",
+		.data = &gs301_usb31drd_phy,
 	}, {
 		.compatible = "samsung,exynos2200-usb32drd-phy",
 		.data = &exynos2200_usb32drd_phy,
@@ -3041,10 +3140,12 @@ static int exynos5_usbdrd_phy_probe(struct platform_device *pdev)
 			return PTR_ERR(reg);
 		phy_drd->reg_phy = reg;
 
-		reg = devm_platform_ioremap_resource_byname(pdev, "pcs");
-		if (IS_ERR(reg))
-			return PTR_ERR(reg);
-		phy_drd->reg_pcs = reg;
+		if (of_property_match_string(node, "reg-names", "pcs") >= 0) {
+			reg = devm_platform_ioremap_resource_byname(pdev, "pcs");
+			if (IS_ERR(reg))
+				return PTR_ERR(reg);
+			phy_drd->reg_pcs = reg;
+		}
 
 		reg = devm_platform_ioremap_resource_byname(pdev, "pma");
 		if (IS_ERR(reg))
@@ -3135,6 +3236,14 @@ static int exynos5_usbdrd_phy_probe(struct platform_device *pdev)
 		phy_set_drvdata(phy, &phy_drd->phys[i]);
 	}
 
+	/* The controller cannot be accessed while its PHY is isolated */
+	if (drv_data->link_on) {
+		ret = drv_data->link_on(phy_drd);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Failed to start the link\n");
+	}
+
 	phy_provider = devm_of_phy_provider_register(dev,
 						     exynos5_usbdrd_phy_xlate);
 	if (IS_ERR(phy_provider))
@@ -3144,11 +3253,40 @@ static int exynos5_usbdrd_phy_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static int exynos5_usbdrd_phy_suspend(struct device *dev)
+{
+	struct exynos5_usbdrd_phy *phy_drd = dev_get_drvdata(dev);
+	int i;
+
+	if (!phy_drd->drv_data->link_on)
+		return 0;
+
+	for (i = 0; i < phy_drd->drv_data->n_phy_cfg; i++)
+		exynos5_usbdrd_phy_isol(&phy_drd->phys[i], true);
+
+	return 0;
+}
+
+static int exynos5_usbdrd_phy_resume(struct device *dev)
+{
+	struct exynos5_usbdrd_phy *phy_drd = dev_get_drvdata(dev);
+
+	if (!phy_drd->drv_data->link_on)
+		return 0;
+
+	return phy_drd->drv_data->link_on(phy_drd);
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(exynos5_usbdrd_phy_pm_ops,
+				exynos5_usbdrd_phy_suspend,
+				exynos5_usbdrd_phy_resume);
+
 static struct platform_driver exynos5_usb3drd_phy = {
 	.probe	= exynos5_usbdrd_phy_probe,
 	.driver = {
 		.of_match_table	= exynos5_usbdrd_phy_of_match,
 		.name		= "exynos5_usb3drd_phy",
+		.pm		= pm_sleep_ptr(&exynos5_usbdrd_phy_pm_ops),
 		.suppress_bind_attrs = true,
 	}
 };
