@@ -642,9 +642,8 @@ static void imx858_remove(struct i2c_client *client)
 	pm_runtime_set_suspended(&client->dev);
 }
 
-static const struct dev_pm_ops imx858_pm_ops = {
-	RUNTIME_PM_OPS(imx858_power_off, imx858_power_on, NULL)
-};
+static DEFINE_RUNTIME_DEV_PM_OPS(imx858_pm_ops, imx858_power_off,
+				 imx858_power_on, NULL);
 
 static const struct of_device_id imx858_of_match[] = {
 	{ .compatible = "sony,imx858" },
