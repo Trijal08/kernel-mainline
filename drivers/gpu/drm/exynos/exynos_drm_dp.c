@@ -3427,7 +3427,10 @@ static bool exynos_drm_dp_check_dpcd_status(struct exynos_dp_subdev *dp)
 	u8 link_lane = dp->lt_info.lane_cnt;
 	bool status_err = false;
 
-	drm_dp_dpcd_read_link_status(&dp->aux, link_status);
+	if (drm_dp_dpcd_read_link_status(&dp->aux, link_status) < 0) {
+		dp_log_err(dp->dev, "cannot read the link status\n");
+		return true;
+	}
 
 	if (!drm_dp_clock_recovery_ok(link_status, link_lane)) {
 		dp_log_err(dp->dev, "failed w/ LANE_CR_DONE(0x202~0x203)\n");
@@ -3520,7 +3523,10 @@ static void exynos_drm_dp_hpd_changed(struct exynos_dp_subdev *dp, int state)
 			dp->detect(dev);
 	} else {
 		dp->hpd_state = HPD_UNPLUG;
+		/* a next try that waits is not for what is plugged in next */
+		cancel_delayed_work(&dp->hpd_irq_work);
 		dp->failed_trainings = 0;
+		dp->lost_trainings = 0;
 		exynos_drm_dp_stop(dp);
 		dp->training_state = false;
 		/* so the next plug runs start() again rather than skipping it */
@@ -3601,8 +3607,8 @@ void exynos_drm_dp_hpd_en(struct exynos_dp_subdev *dp)
 		exynos_drm_dp_hpd_changed(dp, HPD_CHECK);
 }
 
-static void exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
-					 enum dp_state state);
+static int exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
+					enum dp_state state);
 
 static void exynos_drm_dp_hpd_plug_work(struct work_struct *work)
 {
@@ -3643,10 +3649,11 @@ static void exynos_drm_dp_hpd_unplug_work(struct work_struct *work)
 /*
  * Start the stream over on a link that was trained again underneath it, or
  * start one that is missing. A modeset can have come in between, so this does
- * nothing if the link is not in @state any more.
+ * nothing if the link is not in @state any more. It fails if the link can no
+ * longer carry the mode.
  */
-static void exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
-					 enum dp_state state)
+static int exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
+					enum dp_state state)
 {
 	struct drm_modeset_acquire_ctx ctx;
 	int ret;
@@ -3657,13 +3664,30 @@ static void exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
 	DRM_MODESET_LOCK_ALL_END(drm_dp->drm_dev, ctx, ret);
 	if (ret)
 		dp_log_err(drm_dp->dev, "cannot restart the stream, %d\n", ret);
+
+	return ret;
 }
 
 /*
+ * The wait doubles this often, from a second on: after each failed training,
+ * and after each one that worked if the last one did not hold until the next
+ * look.
+ */
+#define DP_RETRAIN_MAX_SHIFT	5
+
+/* After so many the wait is long, and any sign of the sink ends it. */
+#define DP_RETRAIN_LONG_WAIT	4
+
+/*
  * The sink has something to say, which on USB-C arrives as another Attention
- * with HPD still high. If it lost the signal, train again. Userspace only
- * hears about it when the link can no longer carry the mode in use, so this
- * cannot chase its own hotplug events.
+ * with HPD still high. If it lost the signal, train again. Userspace is told
+ * once when the link cannot be trained or can no longer carry the mode in use,
+ * and once when it is back.
+ *
+ * Userspace answers with a probe, which gets here as well. So the next look at
+ * the link is queued before that. It is also there after a training that
+ * worked, so that a link that comes and goes is not followed at once, and less
+ * often each time.
  */
 static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 {
@@ -3671,29 +3695,47 @@ static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 		container_of(to_delayed_work(work), struct exynos_dp_subdev,
 			     hpd_irq_work);
 	struct exynos_drm_dp *drm_dp = dev_get_drvdata(dp->dev);
-	int lanes = dp->lt_info.lane_cnt, rate = dp->lt_info.link_rate;
-	int ret;
+	bool failed = dp->failed_trainings;
+	int ret, secs;
 
 	/* An idle link is trained again when it is needed, not before. */
 	if (!dp->oob_plugged || dp->state != DP_STATE_ON ||
 	    dp->hpd_state != HPD_PLUG)
 		return;
 
-	if (exynos_drm_dp_check_dpcd_status(dp)) {
+	/* After a failed training the stream has to start over in any case. */
+	if (failed || exynos_drm_dp_check_dpcd_status(dp)) {
 		dp_log_info(dp->dev, "signal lost, training again\n");
 		ret = exynos_drm_dp_link_training(dp);
+		/* It was called off, by an unplug that comes next. */
+		if (ret == -ENODEV)
+			return;
 
-		if (!ret && dp->lt_info.lane_cnt * dp->lt_info.link_rate >=
-			    lanes * rate) {
-			exynos_drm_dp_restart_stream(drm_dp, DP_STATE_ON);
+		if (ret) {
+			secs = 1 << min(dp->failed_trainings, DP_RETRAIN_MAX_SHIFT);
+			dp->failed_trainings++;
 		} else {
+			secs = 1 << min(dp->lost_trainings, DP_RETRAIN_MAX_SHIFT);
+			dp->lost_trainings++;
+			dp->failed_trainings = 0;
+		}
+		mod_delayed_work(dp->dp_wq, &dp->hpd_irq_work, secs * HZ);
+
+		if (!ret)
+			ret = exynos_drm_dp_restart_stream(drm_dp, DP_STATE_ON);
+
+		if (ret && dp->failed_trainings <= 1) {
 			mutex_lock(&drm_dp->drm_dev->mode_config.mutex);
 			drm_connector_set_link_status_property(drm_dp->connector,
 							       DRM_LINK_STATUS_BAD);
 			mutex_unlock(&drm_dp->drm_dev->mode_config.mutex);
-			if (dp->detect)
-				dp->detect(dp->dev);
 		}
+
+		/* The first failure, and the end of a row of them. */
+		if (dp->detect && dp->failed_trainings <= 1 && (ret || failed))
+			dp->detect(dp->dev);
+	} else {
+		dp->lost_trainings = 0;
 	}
 
 	if (dp->mst_irq)
@@ -4674,6 +4716,17 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 	exynos_drm_dp_audio_stream_on(dp);
 
 	mutex_unlock(&subdev->pwlock);
+
+	/*
+	 * The sink can have lost the link while the output was off, and what it
+	 * says about that is not listened to then. So have a look, but not right
+	 * now: it may still be waking up. If the link is known to be down, do
+	 * not wait for the next try.
+	 */
+	if (subdev->failed_trainings)
+		mod_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, 0);
+	else
+		queue_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, HZ);
 }
 
 static void exynos_drm_dp_disable(struct drm_encoder *encoder)
@@ -5005,11 +5058,18 @@ static void exynos_drm_dp_bridge_hpd_notify(struct drm_bridge *bridge,
 	dp_log_info(dp->dev, "HPD notify: %s\n", plugged ? "plug" : "unplug");
 
 	if (subdev->oob_plugged == plugged) {
-		if (plugged && READ_ONCE(subdev->state) == DP_STATE_ON)
-			queue_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, 0);
-		/* It may be ready now. This does nothing if a next try waits. */
-		else if (plugged && READ_ONCE(subdev->hpd_state) == HPD_LT_FAILED)
+		if (!plugged)
+			return;
+
+		/* Queueing does nothing if a next try waits already. */
+		if (READ_ONCE(subdev->hpd_state) == HPD_LT_FAILED)
 			queue_delayed_work(subdev->dp_wq, &subdev->hpd_plug_work, 0);
+		else if (READ_ONCE(subdev->state) != DP_STATE_ON)
+			return;
+		else if (READ_ONCE(subdev->failed_trainings) > DP_RETRAIN_LONG_WAIT)
+			mod_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, 0);
+		else
+			queue_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, 0);
 		return;
 	}
 
