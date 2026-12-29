@@ -528,8 +528,9 @@ static void goodix_berlin_touch_handler(struct goodix_berlin_core *cd)
 		int len = touch_num * cd->touch_size +
 			  GOODIX_BERLIN_CHECKSUM_SIZE;
 		if (!goodix_berlin_checksum_valid(cd->event.data, len)) {
-			dev_err(cd->dev, "touch data checksum error: %*ph\n",
-				len, cd->event.data);
+			dev_err_ratelimited(cd->dev,
+					    "touch data checksum error: %*ph\n",
+					    len, cd->event.data);
 			return;
 		}
 	}
