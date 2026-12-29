@@ -16,6 +16,7 @@
 #include <linux/i2c.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
+#include <linux/ktime.h>
 #include <linux/math.h>
 #include <linux/platform_device.h>
 #include <linux/pm.h>
@@ -78,6 +79,9 @@
 #define MAX17055_REFRESH_POLL_US		10000
 #define MAX17055_REFRESH_TIMEOUT_US	1000000
 
+/* Until the thermistor was measured for sure after it is set up */
+#define MAX77759_THERMISTOR_WAIT_MS	5000
+
 struct max17042_chip {
 	struct device *dev;
 	struct regmap *regmap;
@@ -98,6 +102,7 @@ struct max17042_chip {
 	int    vmax;	/* in millivolts */
 	int    temp_min;	/* in tenths of degree Celsius */
 	int    temp_max;	/* in tenths of degree Celsius */
+	ktime_t temp_ready;	/* no real temperature before this */
 };
 
 static enum power_supply_property max17042_battery_props[] = {
@@ -137,12 +142,14 @@ static enum power_supply_property max17042_battery_props[] = {
  * instead, if its conversion is known. A gauge that is set up already is left
  * alone.
  */
-static int max77759_init_thermistor(struct device *dev, struct regmap *map)
+static int max77759_init_thermistor(struct max17042_chip *chip)
 {
 	static const u8 regs[] = {
 		MAX17042_TGAIN, MAX17042_TOFF, MAX77759_TCURVE
 	};
 	const char *prop = "maxim,thermistor-conversion";
+	struct regmap *map = chip->regmap;
+	struct device *dev = chip->dev;
 	u16 conversion[ARRAY_SIZE(regs)];
 	u32 val;
 	int i, ret;
@@ -158,6 +165,10 @@ static int max77759_init_thermistor(struct device *dev, struct regmap *map)
 	ret = regmap_read(map, MAX17042_CONFIG, &val);
 	if (ret || !(val & CFG_EXT_TEMP_BIT))
 		return ret;
+
+	dev_info_ratelimited(dev, "Setting up the thermistor\n");
+	WRITE_ONCE(chip->temp_ready,
+		   ktime_add_ms(ktime_get(), MAX77759_THERMISTOR_WAIT_MS));
 
 	for (i = 0; i < ARRAY_SIZE(regs); i++) {
 		ret = regmap_write(map, regs[i], conversion[i]);
@@ -175,6 +186,15 @@ static int max17042_get_temperature(struct max17042_chip *chip, int *temp)
 	int ret;
 	u32 data;
 	struct regmap *map = chip->regmap;
+
+	/* It can lose power, and with it the setup, at any time */
+	if (chip->chip_type == MAXIM_DEVICE_TYPE_MAX77759) {
+		ret = max77759_init_thermistor(chip);
+		if (ret)
+			return ret;
+		if (ktime_before(ktime_get(), READ_ONCE(chip->temp_ready)))
+			return -EAGAIN;
+	}
 
 	ret = regmap_read(map, MAX17042_TEMP, &data);
 	if (ret < 0)
@@ -1603,7 +1623,7 @@ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq
 					     "failed to read task period\n");
 		chip->task_period = val;
 
-		ret = max77759_init_thermistor(dev, chip->regmap);
+		ret = max77759_init_thermistor(chip);
 		if (ret)
 			return dev_err_probe(dev, ret,
 					     "failed to set up the thermistor\n");
