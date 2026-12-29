@@ -22,16 +22,14 @@ int s5p_mfc_wait_for_done_dev(struct s5p_mfc_dev *dev, int command)
 {
 	int ret;
 
-	ret = wait_event_interruptible_timeout(dev->queue,
+	/* An abandoned command would leave the firmware running unattended */
+	ret = wait_event_timeout(dev->queue,
 		(dev->int_cond && (dev->int_type == command
 		|| dev->int_type == S5P_MFC_R2H_CMD_ERR_RET)),
 		msecs_to_jiffies(MFC_INT_TIMEOUT));
 	if (ret == 0) {
 		mfc_err("Interrupt (dev->int_type:%d, command:%d) timed out\n",
 							dev->int_type, command);
-		return 1;
-	} else if (ret == -ERESTARTSYS) {
-		mfc_err("Interrupted by a signal\n");
 		return 1;
 	}
 	mfc_debug(1, "Finished waiting (dev->int_type:%d, command: %d)\n",
