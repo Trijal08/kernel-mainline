@@ -180,6 +180,8 @@ struct decon_context {
 	u32 win_stale;
 	struct videomode v_mode;
 	struct decon_config config;
+	/* the pipe must not be deeper than the output */
+	bool no_dither;
 
 	struct clk *aclk;
 

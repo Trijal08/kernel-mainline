@@ -1078,7 +1078,8 @@ static void gs301_decon_set_color(struct decon_context *ctx,
  * The panel link carries 8 bits a colour. Left to itself the output takes the
  * bottom eight of a 10-bit pipe, which wraps around every quarter of the range,
  * so something has to bring the depth down: the last stage of the DQE on
- * DECON0, and a plain ditherer that needs no setting up on the others.
+ * DECON0, and a plain ditherer that needs no setting up on the others. Where
+ * that one does not work, the pipe is never deeper than the output.
  */
 static void gs301_decon_set_in_bpc(struct decon_context *ctx)
 {
