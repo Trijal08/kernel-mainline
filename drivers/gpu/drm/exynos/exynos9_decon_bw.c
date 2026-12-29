@@ -161,14 +161,41 @@ static void decon_bw_calc(struct decon_context *ctx, struct decon_bw *bw)
 		     drm_mode_vrefresh(mode) >= DECON_URGENT_PIXEL_RATE;
 }
 
+/* Without this the clock stays at what this DECON needed, until the other asks */
+static void decon_clk_lowest(struct decon_context *ctx)
+{
+	unsigned long rate = 0;
+	struct dev_pm_opp *opp;
+
+	if (!ctx->max_clk)
+		return;
+
+	opp = dev_pm_opp_find_freq_ceil(ctx->dev, &rate);
+	if (IS_ERR(opp))
+		return;
+
+	dev_pm_opp_put(opp);
+	clk_set_rate(ctx->dvfs, rate);
+}
+
+/*
+ * All DECONs run from this one clock. Each asks for the least it can do with,
+ * and the clock goes by the highest of these.
+ */
 static void decon_clk_apply(struct decon_context *ctx, u32 khz)
 {
 	unsigned long rate = khz * 1000UL, cur;
 	struct dev_pm_opp *opp;
 	int ret;
 
-	if (!ctx->max_clk || !khz)
+	if (!ctx->max_clk)
 		return;
+
+	if (!khz) {
+		clk_set_min_rate(ctx->dvfs, 0);
+		ctx->clk_set = 0;
+		return;
+	}
 
 	opp = dev_pm_opp_find_freq_ceil(ctx->dev, &rate);
 	if (IS_ERR(opp))
@@ -178,10 +205,12 @@ static void decon_clk_apply(struct decon_context *ctx, u32 khz)
 	if (rate == ctx->clk_set)
 		return;
 
-	ret = dev_pm_opp_set_rate(ctx->dev, rate);
+	ret = clk_set_min_rate(ctx->dvfs, rate);
+	if (!ret)
+		ret = clk_set_rate(ctx->dvfs, rate);
 	/* a frame that needs it must not start before it is there */
 	if (!ret && rate > ctx->clk_set)
-		ret = read_poll_timeout(clk_get_rate, cur, cur == rate, 50,
+		ret = read_poll_timeout(clk_get_rate, cur, cur >= rate, 50,
 					DECON_CLK_TIMEOUT_US, false, ctx->dvfs);
 	if (ret)
 		drm_warn_once(ctx->drm_dev, "no clock of %lu Hz: %d\n", rate, ret);
@@ -257,6 +286,7 @@ void decon_bw_stop(struct decon_context *ctx)
 	guard(mutex)(&ctx->bw_lock);
 	ctx->bw_wanted = (struct decon_bw) { };
 	decon_bw_apply(ctx, &ctx->bw_wanted);
+	decon_clk_lowest(ctx);
 }
 
 /* Without a table of rates the clock stays as it is. */
