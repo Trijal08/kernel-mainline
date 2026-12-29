@@ -642,6 +642,8 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 		exynos_drm_dp_dpcd_status_dump(dp);
 		goto LT_END;
 	}
+	WRITE_ONCE(dp->good_lanes, dp->lt_info.lane_cnt);
+	WRITE_ONCE(dp->good_rate, dp->lt_info.link_rate);
 
 	is_mst = exynos_dp_mst_cap(dp);
 	/*
