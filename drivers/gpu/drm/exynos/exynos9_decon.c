@@ -416,8 +416,12 @@ static int decon_atomic_check(struct exynos_drm_crtc *crtc,
 	    decon_connector_bpc(ctx, state) != 10)
 		return -EINVAL;
 
-	/* The degamma stage drops the top bits of what it makes of 10. */
-	if (crtc_state->degamma_lut && decon_state_needs_10bpc(crtc_state))
+	/*
+	 * The degamma stage drops the top bits of what it makes of 10, which is
+	 * the depth for an output of 10 bits as well, see decon_pipe_bpc().
+	 */
+	if (crtc_state->degamma_lut && (decon_state_needs_10bpc(crtc_state) ||
+					decon_connector_bpc(ctx, state) == 10))
 		return -EINVAL;
 
 	decon_pipe_signal(ctx, state, &signal);

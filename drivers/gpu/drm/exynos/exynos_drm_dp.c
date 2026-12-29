@@ -5089,8 +5089,9 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 	    !exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
 		return -EINVAL;
 
+	/* The degamma stage only works at 8 bits, see decon_atomic_check(). */
 	conn_state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
-	if (conn_state->max_requested_bpc >= 10 &&
+	if (conn_state->max_requested_bpc >= 10 && !crtc_state->degamma_lut &&
 	    conn_state->connector->display_info.bpc >= 10 &&
 	    READ_ONCE(dp->good_lanes) && !exynos_dp_mst_cap(dp) &&
 	    exynos_drm_dp_mode_fits(dp, mode, 10))
