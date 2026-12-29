@@ -32,6 +32,7 @@
 #include <drm/drm_drv.h>
 #include <drm/drm_modeset_lock.h>
 #include <drm/drm_probe_helper.h>
+#include <sound/asoundef.h>
 #include <sound/hdmi-codec.h>
 #include <sound/pcm.h>
 
@@ -5394,6 +5395,9 @@ static int exynos_drm_dp_audio_prepare(struct drm_bridge *bridge,
 		return -EINVAL;
 	if (hparms->sample_width != 16 && hparms->sample_width != 20 &&
 	    hparms->sample_width != 24)
+		return -EINVAL;
+	/* It would go out marked as PCM, and be played as noise. */
+	if (hparms->iec.status[0] & IEC958_AES0_NONAUDIO)
 		return -EINVAL;
 
 	mutex_lock(&dp->audio.lock);
