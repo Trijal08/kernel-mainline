@@ -1575,6 +1575,53 @@ static void aoc_audio_remove(struct platform_device *pdev)
 	aoc_audio_put_aoc(aud);
 }
 
+/*
+ * Stop the streams for sleep, or the AOC goes on with them and the amplifiers
+ * and microphones stay on.  An application has to prepare its stream again.
+ *
+ * This is not snd_soc_suspend(), as that turns off all the widgets that a call
+ * needs too.  Here only what a stream used goes off, as when it is closed.
+ *
+ * A stream that was prepared but never started keeps the amplifiers on.  ASoC
+ * would skip the back end in the next prepare, and they would stay off.
+ */
+static int aoc_audio_suspend(struct device *dev)
+{
+	struct snd_soc_card *card = dev_get_drvdata(dev);
+	struct aoc_audio *aud = container_of(card, struct aoc_audio, card);
+	struct snd_soc_pcm_runtime *play, *rec, *tdm;
+
+	if (!snd_soc_card_is_instantiated(card))
+		return 0;
+
+	play = snd_soc_get_pcm_runtime(card, &aud->links[AOC_LINK_PLAYBACK]);
+	rec = snd_soc_get_pcm_runtime(card, &aud->links[AOC_LINK_CAPTURE]);
+	tdm = snd_soc_get_pcm_runtime(card, &aud->links[AOC_LINK_TDM0]);
+	if (!play || !rec || !tdm)
+		return 0;
+
+	snd_pcm_suspend_all(play->pcm);
+	snd_pcm_suspend_all(rec->pcm);
+
+	switch (tdm->dpcm[SNDRV_PCM_STREAM_PLAYBACK].state) {
+	case SND_SOC_DPCM_STATE_SUSPEND:
+	case SND_SOC_DPCM_STATE_STOP:
+		snd_soc_dapm_stream_stop(tdm, SNDRV_PCM_STREAM_PLAYBACK);
+		snd_soc_dapm_stream_stop(play, SNDRV_PCM_STREAM_PLAYBACK);
+		break;
+	default:
+		break;
+	}
+
+	/* ASoC waits some seconds before it turns them off, do it now */
+	flush_delayed_work(&tdm->delayed_work);
+	flush_delayed_work(&play->delayed_work);
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(aoc_audio_pm_ops, aoc_audio_suspend, NULL);
+
 static const struct of_device_id aoc_audio_of_match[] = {
 	{ .compatible = "google,aoc-sound" },
 	{}
@@ -1587,6 +1634,7 @@ static struct platform_driver aoc_audio_driver = {
 	.driver = {
 		.name = "aoc-audio",
 		.of_match_table = aoc_audio_of_match,
+		.pm = pm_sleep_ptr(&aoc_audio_pm_ops),
 	},
 };
 module_platform_driver(aoc_audio_driver);
