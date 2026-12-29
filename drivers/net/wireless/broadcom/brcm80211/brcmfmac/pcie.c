@@ -1845,6 +1845,8 @@ static int brcmf_pcie_reset(struct device *dev)
 	/* the old firmware may have reported its crash more than once */
 	bus_if->fw_crashed = false;
 
+	kfree(bus_if->msgbuf->flowrings);
+	bus_if->msgbuf->flowrings = NULL;
 	brcmf_pcie_release_irq(devinfo);
 	pci_clear_master(devinfo->pdev);
 	brcmf_pcie_release_scratchbuffers(devinfo);
@@ -2775,10 +2777,7 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 	ret = brcmf_chip_get_raminfo(devinfo->ci);
 	if (ret) {
 		brcmf_err(bus, "Failed to get RAM info\n");
-		release_firmware(fw);
-		release_firmware(fwsig);
-		brcmf_fw_nvram_free(nvram);
-		goto fail;
+		goto fail_release;
 	}
 
 	/* Some of the firmwares have the size of the memory of the device
@@ -2792,7 +2791,7 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 	brcmf_pcie_select_core(devinfo, BCMA_CORE_PCIE2);
 	ret = brcmf_pcie_request_irq(devinfo);
 	if (ret)
-		goto fail;
+		goto fail_release;
 
 	brcmf_pcie_init_tcm_window(devinfo);
 
@@ -2843,6 +2842,10 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 
 	return;
 
+fail_release:
+	release_firmware(fw);
+	release_firmware(fwsig);
+	brcmf_fw_nvram_free(nvram);
 fail:
 	brcmf_err(bus, "Dongle setup failed\n");
 	brcmf_pcie_bus_console_read(devinfo, true);
