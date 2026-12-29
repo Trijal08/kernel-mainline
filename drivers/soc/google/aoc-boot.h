@@ -30,6 +30,8 @@ struct device;
  *		errno.
  * @start:	set the core up and release it from reset. Returns the state
  *		the secure side reports afterwards, or a negative errno.
+ * @stop:	put a running core back in reset and drop its image. Returns 0,
+ *		also if there was nothing to stop, or a negative errno.
  */
 struct aoc_boot_backend {
 	const char *name;
@@ -37,6 +39,7 @@ struct aoc_boot_backend {
 	void (*detach)(void *priv);
 	int (*get_state)(void *priv);
 	int (*start)(void *priv);
+	int (*stop)(void *priv);
 };
 
 /*

@@ -159,6 +159,8 @@ struct aoc_data {
 	size_t carveout_size;
 	void *carveout;			/* mapped for staging the body */
 	u32 ipc_offset;			/* control block offset within the carveout */
+	const char *fw_name;
+	unsigned int boots;		/* how often the firmware was started */
 	u32 board_id;
 	u32 board_rev;
 	u32 chip_product_id;
@@ -530,6 +532,13 @@ static int aoc_boot_start(struct aoc_data *aoc)
 	if (!aoc->boot)
 		return -ENODEV;
 	return aoc->boot->start(aoc->boot_priv);
+}
+
+static int aoc_boot_stop(struct aoc_data *aoc)
+{
+	if (!aoc->boot || !aoc->boot->stop)
+		return 0;
+	return aoc->boot->stop(aoc->boot_priv);
 }
 
 /* Poll the AOC state + control block over a few seconds; log the trajectory. */
@@ -1545,12 +1554,87 @@ static const struct attribute_group *aoc_dev_groups[] = {
 	NULL,
 };
 
+unsigned int aoc_boot_count(struct device *aoc_dev)
+{
+	struct aoc_data *aoc = dev_get_drvdata(aoc_dev);
+
+	return aoc ? READ_ONCE(aoc->boots) : 0;
+}
+EXPORT_SYMBOL_GPL(aoc_boot_count);
+
+static void aoc_free_iommu(struct aoc_data *aoc)
+{
+	if (!aoc->domain)
+		return;
+
+	iommu_detach_device(aoc->domain, aoc->dev);
+	iommu_domain_free(aoc->domain);
+	aoc->domain = NULL;
+}
+
+/* Load the firmware and start the core */
+static int aoc_boot(struct aoc_data *aoc)
+{
+	const struct firmware *fw;
+	int ret;
+
+	ret = request_firmware(&fw, aoc->fw_name, aoc->dev);
+	if (ret) {
+		dev_err(aoc->dev, "cannot load %s: %d\n", aoc->fw_name, ret);
+		return ret;
+	}
+
+	/* Ask the power controller to keep the AOC on before we start it. */
+	aoc_request_on(aoc);
+	aoc_configure_ssmt(aoc);
+
+	ret = aoc_load_image(aoc, fw);
+	if (ret)
+		goto out_release;
+
+	/*
+	 * Program the SysMMU from the image's mapping table so the core can
+	 * reach its DRAM/MMIO, then hand it its boot parameters.
+	 */
+	ret = aoc_setup_iommu(aoc, fw);
+	if (ret)
+		goto out_release;
+	aoc_write_params(aoc);
+
+	/*
+	 * The core's reset and its SysMMU secure context are in the secure
+	 * domain - the AP cannot touch them and the GSA mailbox will not - so
+	 * the boot backend has to take it out of reset.
+	 */
+	ret = aoc_boot_start(aoc);
+	if (ret < 0) {
+		dev_err(aoc->dev, "%s backend failed to start the AOC: %d\n",
+			aoc->boot ? aoc->boot->name : "no", ret);
+		goto err_iommu;
+	}
+	dev_info(aoc->dev, "AOC started via %s (state now %d)\n",
+		 aoc->boot->name, ret);
+
+	if (!aoc_check_alive(aoc)) {
+		ret = -ENODEV;
+		goto err_iommu;
+	}
+
+	WRITE_ONCE(aoc->boots, aoc->boots + 1);
+	release_firmware(fw);
+	return 0;
+
+err_iommu:
+	aoc_free_iommu(aoc);
+out_release:
+	release_firmware(fw);
+	return ret;
+}
+
 static int aoc_probe(struct platform_device *pdev)
 {
-	const char *fw_name = AOC_FIRMWARE_NAME;
 	struct device *dev = &pdev->dev;
 	struct platform_device *gsa_pdev;
-	const struct firmware *fw;
 	struct reserved_mem *rmem;
 	struct device_node *np;
 	struct aoc_data *aoc;
@@ -1585,6 +1669,10 @@ static int aoc_probe(struct platform_device *pdev)
 	if (!aoc->gsa->driver) {
 		put_device(aoc->gsa);
 		return -EPROBE_DEFER;
+	}
+	if (!device_link_add(dev, aoc->gsa, DL_FLAG_AUTOREMOVE_CONSUMER)) {
+		ret = -EINVAL;
+		goto err_put_gsa;
 	}
 
 	/* The AOC DRAM carveout the firmware body is staged into. */
@@ -1638,64 +1726,30 @@ static int aoc_probe(struct platform_device *pdev)
 		gsa_aoc_get_state(aoc->gsa),
 		le32_to_cpu(*(const __le32 *)aoc->carveout));
 
-	/* Loaded as a module after the rootfs is up, so a plain synchronous
-	 * request is fine and reports the authentication result inline.
-	 */
-	of_property_read_string(dev->of_node, "firmware-name", &fw_name);
-	ret = request_firmware(&fw, fw_name, dev);
-	if (ret) {
-		dev_err(dev, "cannot load %s: %d\n", fw_name, ret);
-		goto err_put_gsa;
-	}
-	dev_info(dev, "loaded %s (%zu bytes)\n", fw_name, fw->size);
-
-	/* Ask the power controller to keep the AOC on before we start it. */
-	aoc_request_on(aoc);
-	aoc_configure_ssmt(aoc);
+	aoc->fw_name = AOC_FIRMWARE_NAME;
+	of_property_read_string(dev->of_node, "firmware-name", &aoc->fw_name);
 
 	aoc->dbgfs = debugfs_create_dir("aoc", NULL);
 	debugfs_create_file("services", 0444, aoc->dbgfs, aoc,
 			    &aoc_services_fops);
 
-	if (aoc_load_image(aoc, fw) == 0) {
-		dev_dbg(dev, "post-load pre-start: GSA state %d\n",
-			gsa_aoc_get_state(aoc->gsa));
-		/*
-		 * Program the SysMMU from the image's mapping table so the core
-		 * can reach its DRAM/MMIO, then hand it its boot parameters.
-		 */
-		ret = aoc_setup_iommu(aoc, fw);
-		if (ret) {
-			release_firmware(fw);
-			goto err_put_gsa;
-		}
-		aoc_write_params(aoc);
-		/*
-		 * The core's reset and its SysMMU secure context are in the
-		 * secure domain - the AP cannot touch them and the GSA mailbox
-		 * will not - so the boot backend has to take it out of reset.
-		 */
-		ret = aoc_boot_start(aoc);
-		if (ret < 0) {
-			dev_err(dev, "%s backend failed to start the AOC: %d\n",
-				aoc->boot ? aoc->boot->name : "no", ret);
-		} else {
-			dev_info(dev, "AOC started via %s (state now %d)\n",
-				 aoc->boot->name, ret);
-			if (aoc_check_alive(aoc)) {
-				ret = aoc_ipc_init(aoc, pdev);
-				if (ret)
-					dev_warn(dev, "AOC IPC init failed: %d\n",
-						 ret);
-				else
-					aoc_ipc_selftest(aoc);
-			}
-		}
+	ret = aoc_boot(aoc);
+	if (ret)
+		goto err_debugfs;
+
+	ret = aoc_ipc_init(aoc, pdev);
+	if (ret) {
+		dev_err(dev, "AOC IPC init failed: %d\n", ret);
+		goto err_domain;
 	}
-	release_firmware(fw);
+	aoc_ipc_selftest(aoc);
 
 	return 0;
 
+err_domain:
+	aoc_free_iommu(aoc);
+err_debugfs:
+	debugfs_remove_recursive(aoc->dbgfs);
 err_put_gsa:
 	put_device(aoc->gsa);
 	return ret;
@@ -1708,10 +1762,7 @@ static void aoc_remove(struct platform_device *pdev)
 	debugfs_remove_recursive(aoc->dbgfs);
 	cancel_delayed_work_sync(&aoc->log_work);
 	aoc_boot_detach(aoc);
-	if (aoc->domain) {
-		iommu_detach_device(aoc->domain, aoc->dev);
-		iommu_domain_free(aoc->domain);
-	}
+	aoc_free_iommu(aoc);
 	put_device(aoc->gsa);
 }
 
@@ -1766,7 +1817,87 @@ static int aoc_resume(struct device *dev)
 	return 0;
 }
 
-static DEFINE_SIMPLE_DEV_PM_OPS(aoc_pm_ops, aoc_suspend, aoc_resume);
+/* The core keeps running, but nobody listens while the image is taken */
+static int aoc_freeze(struct device *dev)
+{
+	struct aoc_data *aoc = dev_get_drvdata(dev);
+	int b;
+
+	cancel_delayed_work_sync(&aoc->log_work);
+
+	for (b = 0; b < AOC_MBOX_BLOCKS; b++) {
+		if (!aoc->mbox_irq[b].irq)
+			continue;
+
+		writel(AOC_MBOX_ALL, aoc->mbox[b] + MB_INTMR1);
+		synchronize_irq(aoc->mbox_irq[b].irq);
+	}
+
+	return 0;
+}
+
+static int aoc_thaw(struct device *dev)
+{
+	struct aoc_data *aoc = dev_get_drvdata(dev);
+	int b;
+
+	for (b = 0; b < AOC_MBOX_BLOCKS; b++) {
+		if (aoc->mbox_irq[b].irq)
+			writel(0, aoc->mbox[b] + MB_INTMR1);
+	}
+
+	if (aoc->log_svc)
+		schedule_delayed_work(&aoc->log_work, msecs_to_jiffies(200));
+
+	return 0;
+}
+
+static int aoc_restore(struct device *dev)
+{
+	struct aoc_data *aoc = dev_get_drvdata(dev);
+	const void *cb = (const u8 *)aoc->carveout + aoc->ipc_offset;
+	int b, ret;
+
+	for (b = 0; b < AOC_MBOX_BLOCKS; b++)
+		writel(AOC_MBOX_ALL, aoc->mbox[b] + MB_INTMR1);
+
+	/* The core knows nothing about the state in the image */
+	aoc_request_on(aoc);
+	ret = aoc_boot_stop(aoc);
+	if (ret) {
+		dev_err(dev, "cannot stop the AOC: %d\n", ret);
+		return ret;
+	}
+
+	/* The reset of the core takes the setup of its SysMMU with it */
+	aoc_free_iommu(aoc);
+
+	ret = aoc_boot(aoc);
+	if (ret)
+		return ret;
+
+	/* The consumers keep their handles, so the table must be the same */
+	if (cb_rd(cb, AOC_CB_SERVICES) != aoc->n_services ||
+	    cb_rd(cb, AOC_CB_SERVICE_SIZE) != aoc->service_size ||
+	    cb_rd(cb, AOC_CB_SERVICES_OFFSET) != aoc->services_offset) {
+		dev_err(dev, "the firmware has other services than before\n");
+		return -EIO;
+	}
+
+	for (b = 0; b < AOC_MBOX_BLOCKS; b++)
+		writel(AOC_MBOX_ALL, aoc->mbox[b] + MB_INTCR1);
+
+	return aoc_thaw(dev);
+}
+
+static const struct dev_pm_ops aoc_pm_ops = {
+	.suspend = pm_sleep_ptr(aoc_suspend),
+	.resume = pm_sleep_ptr(aoc_resume),
+	.freeze = pm_sleep_ptr(aoc_freeze),
+	.thaw = pm_sleep_ptr(aoc_thaw),
+	.poweroff = pm_sleep_ptr(aoc_freeze),
+	.restore = pm_sleep_ptr(aoc_restore),
+};
 
 static const struct aoc_soc_data zuma_aoc_data = {
 	.non_wake = GENMASK(15, 12),
