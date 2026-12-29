@@ -506,6 +506,41 @@
 			};
 		};
 
+		usi6: usi@108d00c0 {
+			compatible = "google,gs401-usi",
+				     "samsung,exynos850-usi";
+			reg = <0x108d00c0 0x20>;
+			ranges;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			clocks = <&cmu_peric0
+				  CLK_GOUT_PERIC0_USI6_USI_PCLK>,
+				 <&cmu_peric0
+				  CLK_GOUT_PERIC0_USI6_USI_IPCLK>;
+			clock-names = "pclk", "ipclk";
+			samsung,sysreg = <&sysreg_peric0 0x1014>;
+
+			status = "disabled";
+
+			hsi2c_6: i2c@108d0000 {
+				compatible = "google,gs401-hsi2c",
+					     "samsung,exynosautov9-hsi2c";
+				reg = <0x108d0000 0xc0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				clocks = <&cmu_peric0
+					  CLK_GOUT_PERIC0_USI6_USI_IPCLK>,
+					 <&cmu_peric0
+					  CLK_GOUT_PERIC0_USI6_USI_PCLK>;
+				clock-names = "hsi2c", "hsi2c_pclk";
+				interrupts = <GIC_SPI 647 IRQ_TYPE_LEVEL_HIGH 0>;
+				pinctrl-0 = <&hsi2c6_bus>;
+				pinctrl-names = "default";
+
+				status = "disabled";
+			};
+		};
+
 		cmu_peric1: clock-controller@10c00000 {
 			compatible = "google,gs401-cmu-peric1",
 				     "google,gs301-cmu-peric1";
@@ -533,6 +568,41 @@
 			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_GPIO_PERIC1_PCLK>;
 			clock-names = "pclk";
 			interrupts = <GIC_SPI 649 IRQ_TYPE_LEVEL_HIGH 0>;
+		};
+
+		usi9: usi@10c900c0 {
+			compatible = "google,gs401-usi",
+				     "samsung,exynos850-usi";
+			reg = <0x10c900c0 0x20>;
+			ranges;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			clocks = <&cmu_peric1
+				  CLK_GOUT_PERIC1_USI9_USI_PCLK>,
+				 <&cmu_peric1
+				  CLK_GOUT_PERIC1_USI9_USI_IPCLK>;
+			clock-names = "pclk", "ipclk";
+			samsung,sysreg = <&sysreg_peric1 0x1004>;
+
+			status = "disabled";
+
+			hsi2c_9: i2c@10c90000 {
+				compatible = "google,gs401-hsi2c",
+					     "samsung,exynosautov9-hsi2c";
+				reg = <0x10c90000 0xc0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				clocks = <&cmu_peric1
+					  CLK_GOUT_PERIC1_USI9_USI_IPCLK>,
+					 <&cmu_peric1
+					  CLK_GOUT_PERIC1_USI9_USI_PCLK>;
+				clock-names = "hsi2c", "hsi2c_pclk";
+				interrupts = <GIC_SPI 657 IRQ_TYPE_LEVEL_HIGH 0>;
+				pinctrl-0 = <&hsi2c9_bus>;
+				pinctrl-names = "default";
+
+				status = "disabled";
+			};
 		};
 
 		cmu_hsi0: clock-controller@11000000 {
