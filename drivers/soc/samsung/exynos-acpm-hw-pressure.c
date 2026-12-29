@@ -101,7 +101,6 @@ static bool acpm_hwp_update_policy(struct acpm_hw_pressure *ahp,
 				   struct cpufreq_policy *policy)
 {
 	unsigned long applied_khz;
-	unsigned int capped_khz;
 	int domain;
 
 	if (!policy->cur)
@@ -113,17 +112,17 @@ static bool acpm_hwp_update_policy(struct acpm_hw_pressure *ahp,
 
 	applied_khz = ahp->handle->ops->dvfs.get_rate(ahp->handle, ahp->chan,
 						      domain) / HZ_PER_KHZ;
-	if (!applied_khz)
-		return false;
 
 	/*
 	 * Only a rate below the request is a cap. Running at or above it means
 	 * the governor simply asked for less, which is not pressure, so report
-	 * the policy's own ceiling and let the core clear the pressure.
+	 * the policy's own ceiling and let the core clear the pressure. Do the
+	 * same for 0, which only says that the rate is not known: an old cap
+	 * would stay otherwise.
 	 */
-	if (applied_khz >= policy->cur) {
-		capped_khz = policy->cpuinfo.max_freq;
-		arch_update_hw_pressure(policy->related_cpus, capped_khz);
+	if (!applied_khz || applied_khz >= policy->cur) {
+		arch_update_hw_pressure(policy->related_cpus,
+					policy->cpuinfo.max_freq);
 		return false;
 	}
 
