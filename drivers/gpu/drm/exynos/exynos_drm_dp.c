@@ -3597,7 +3597,9 @@ static void exynos_drm_dp_hpd_plug_work(struct work_struct *work)
 	struct exynos_dp_subdev *dp =
 		container_of(delay_work, struct exynos_dp_subdev, hpd_plug_work);
 
-	flush_delayed_work(&dp->hpd_unplug_work);
+	if (!dp->oob_plugged)
+		return;
+
 	exynos_drm_dp_hpd_changed(dp, HPD_PLUG);
 }
 
@@ -3644,10 +3646,9 @@ static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 	int lanes = dp->lt_info.lane_cnt, rate = dp->lt_info.link_rate;
 	int ret;
 
-	flush_delayed_work(&dp->hpd_unplug_work);
-
 	/* An idle link is trained again when it is needed, not before. */
-	if (dp->state != DP_STATE_ON || dp->hpd_state != HPD_PLUG)
+	if (!dp->oob_plugged || dp->state != DP_STATE_ON ||
+	    dp->hpd_state != HPD_PLUG)
 		return;
 
 	if (exynos_drm_dp_check_dpcd_status(dp)) {
@@ -4972,10 +4973,11 @@ static void exynos_drm_dp_bridge_hpd_notify(struct drm_bridge *bridge,
 	dp_log_info(dp->dev, "HPD force now %#x\n",
 		    dp_link_read(subdev->id, SYSTEM_HPD_CONTROL));
 
+	/* The last one has to run last, even if it is waiting already. */
 	if (plugged)
-		queue_delayed_work(subdev->dp_wq, &subdev->hpd_plug_work, 0);
+		mod_delayed_work(subdev->dp_wq, &subdev->hpd_plug_work, 0);
 	else
-		queue_delayed_work(subdev->dp_wq, &subdev->hpd_unplug_work, 0);
+		mod_delayed_work(subdev->dp_wq, &subdev->hpd_unplug_work, 0);
 }
 
 /*
@@ -5525,6 +5527,10 @@ static void exynos_drm_dp_unbind(struct device *dev, struct device *master,
 
 	dp_log_enter(dev);
 
+	cancel_delayed_work_sync(&subdev->hpd_plug_work);
+	cancel_delayed_work_sync(&subdev->hpd_unplug_work);
+	cancel_delayed_work_sync(&subdev->hpd_irq_work);
+
 	kfree(subdev->aux.name);
 
 	destroy_workqueue(subdev->dp_wq);
@@ -5533,7 +5539,6 @@ static void exynos_drm_dp_unbind(struct device *dev, struct device *master,
 
 	drm_dp_aux_unregister(&subdev->aux);
 
-	flush_delayed_work(&subdev->hpd_irq_work);
 	cancel_work_sync(&dp->audio.plugged_work);
 
 	disable_irq(subdev->irq);
