@@ -315,6 +315,9 @@ EXPORT_SYMBOL_GPL(usf_session_open);
 
 void usf_session_close(struct usf_session *s)
 {
+	/* a request that still runs uses the channels */
+	guard(mutex)(&s->ctl_lock);
+
 	if (s->nonwake) {
 		aocc_kernel_close_channel(s->nonwake);
 		s->nonwake = NULL;
