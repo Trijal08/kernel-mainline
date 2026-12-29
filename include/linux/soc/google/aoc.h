@@ -103,4 +103,15 @@ void aoc_service_set_handler(struct aoc_service *svc,
  */
 u64 aoc_ts_to_boottime_ns(struct device *aoc_dev, u64 aoc_ts);
 
+/**
+ * aoc_boot_count() - tell one run of the firmware from another
+ * @aoc_dev: the AOC platform device
+ *
+ * The AOC starts again when the system comes back from hibernation, and has
+ * then lost all that was uploaded to it.
+ *
+ * Return: how often the firmware was started, or 0 if it never was.
+ */
+unsigned int aoc_boot_count(struct device *aoc_dev);
+
 #endif /* __LINUX_SOC_GOOGLE_AOC_H */
