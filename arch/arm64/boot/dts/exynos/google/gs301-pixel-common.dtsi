@@ -794,7 +794,11 @@
 	dr_mode = "otg";
 	usb-role-switch;
 	role-switch-default-mode = "peripheral";
-	maximum-speed = "super-speed-plus";
+	/*
+	 * 10 Gbit/s works too, but can drown the 5 GHz Wi-Fi. To get it:
+	 * maximum-speed = "super-speed-plus";
+	 */
+	maximum-speed = "super-speed";
 
 	status = "okay";
 
