@@ -98,6 +98,19 @@ config PHY_TUSB1210
 	help
 	  Support for TI TUSB1210 USB ULPI PHY.
 
+config PHY_TUSB2E11
+	tristate "TI TUSB2E11 eUSB2 to USB 2.0 repeater"
+	depends on I2C && OF
+	select GENERIC_PHY
+	select REGMAP_I2C
+	help
+	  Enable this to support the TI TUSB2E11 repeater, which converts
+	  between the signals of an eUSB2 PHY and USB 2.0. It is found on
+	  the Google Pixel 8 and Pixel 9 phones.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called phy-tusb2e11.
+
 config TI_PIPE3
 	tristate "TI PIPE3 PHY Driver"
 	depends on ARCH_OMAP2PLUS || COMPILE_TEST
