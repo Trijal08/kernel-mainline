@@ -4797,7 +4797,10 @@ static bool exynos_drm_dp_mode_fits(struct exynos_dp_subdev *dp,
 	if (exynos_dp_mst_cap(dp))
 		return true;
 
-	/* HPD can become visible before link training has finished. */
+	/*
+	 * HPD can become visible before link training has finished. After sleep
+	 * the outputs come back before that too, but with what fit until then.
+	 */
 	lanes = READ_ONCE(dp->good_lanes);
 	rate = drm_dp_bw_code_to_link_rate(READ_ONCE(dp->good_rate));
 	if (!lanes || !rate)
@@ -4989,20 +4992,31 @@ exynos_drm_dp_bridge_edid_read(struct drm_bridge *bridge,
 {
 	struct exynos_drm_dp *dp = bridge_to_dp(bridge);
 	struct exynos_dp_subdev *subdev = dp->subdev;
+	const struct drm_edid *drm_edid = NULL;
 	u8 support_edid;
 
+	/* After sleep there is no link yet, but it is still the same display. */
 	if (exynos_dp_use_uncompressed_policy() && !READ_ONCE(subdev->training_state))
-		return NULL;
+		return READ_ONCE(subdev->good_lanes) ?
+			drm_edid_dup(dp->last_edid) : NULL;
 
 	if (drm_dp_dpcd_readb(&subdev->aux, DP_RECEIVE_PORT_0_CAP_0,
-			     &support_edid) != 1 ||
-	    !(support_edid & DP_LOCAL_EDID_PRESENT))
-		return NULL;
+			     &support_edid) == 1 &&
+	    support_edid & DP_LOCAL_EDID_PRESENT) {
+		/* Runs once the caller has let go of the mode config mutex. */
+		schedule_work(&dp->audio.plugged_work);
 
-	/* Runs once the caller has let go of the mode config mutex. */
-	schedule_work(&dp->audio.plugged_work);
+		drm_edid = drm_edid_read_ddc(connector, &subdev->aux.ddc);
+	}
 
-	return drm_edid_read_ddc(connector, &subdev->aux.ddc);
+	/* The same goes for a link that was lost, and AUX with it. */
+	if (!drm_edid && READ_ONCE(subdev->failed_trainings))
+		return drm_edid_dup(dp->last_edid);
+
+	drm_edid_free(dp->last_edid);
+	dp->last_edid = drm_edid_dup(drm_edid);
+
+	return drm_edid;
 }
 
 /* See exynos_drm_resume(). A mode that is no good is then left without stream. */
@@ -5023,8 +5037,13 @@ exynos_drm_dp_bridge_mode_valid(struct drm_bridge *bridge,
 	if (exynos_drm_dp_restoring(bridge_to_dp(bridge)))
 		return MODE_OK;
 
-	/* Wait for the post-training hotplug before exposing modes to fbdev. */
-	if (exynos_dp_use_uncompressed_policy() && !READ_ONCE(dp->training_state))
+	/*
+	 * Wait for the post-training hotplug before exposing modes to fbdev.
+	 * After sleep a mode that worked is still good. Saying no would fail
+	 * the commit, which often has the internal panel in it too.
+	 */
+	if (exynos_dp_use_uncompressed_policy() &&
+	    !READ_ONCE(dp->training_state) && !READ_ONCE(dp->good_lanes))
 		return MODE_BAD;
 
 	if (!exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
@@ -5073,7 +5092,7 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 	conn_state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
 	if (conn_state->max_requested_bpc >= 10 &&
 	    conn_state->connector->display_info.bpc >= 10 &&
-	    READ_ONCE(dp->training_state) && !exynos_dp_mst_cap(dp) &&
+	    READ_ONCE(dp->good_lanes) && !exynos_dp_mst_cap(dp) &&
 	    exynos_drm_dp_mode_fits(dp, mode, 10))
 		conn_state->max_bpc = 10;
 
@@ -5725,6 +5744,8 @@ static void exynos_drm_dp_unbind(struct device *dev, struct device *master,
 	mutex_destroy(&subdev->lock);
 	mutex_destroy(&subdev->pwlock);
 	kfree(subdev->aux.name);
+	drm_edid_free(dp->last_edid);
+	dp->last_edid = NULL;
 
 	clk_disable_unprepare(dp->pclk);
 	clk_disable_unprepare(dp->dposc);

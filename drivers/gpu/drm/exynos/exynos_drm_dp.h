@@ -886,6 +886,7 @@ struct exynos_drm_dp {
 	struct clk			*dposc;
 	struct clk			*pclk;
 	struct drm_remote		remote[DP_SST_MAX];
+	const struct drm_edid		*last_edid;	/* for the time without a link */
 };
 
 #if IS_ENABLED(CONFIG_DRM_EXYNOS9_DP)
