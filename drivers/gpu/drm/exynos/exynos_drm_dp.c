@@ -3387,7 +3387,6 @@ void exynos_drm_dp_dpcd_status_dump(struct exynos_dp_subdev *dp)
 	u8 link_lane = dp->lt_info.lane_cnt;
 	int max_rate;
 	int link_rate = drm_dp_bw_code_to_link_rate(dp->lt_info.link_rate);
-	struct device *dev = dp->dev;
 	bool enhance, tps3, tps4, dsc;
 	u8 info[DP_LINK_STATUS_SIZE] = { };
 
@@ -3399,25 +3398,25 @@ void exynos_drm_dp_dpcd_status_dump(struct exynos_dp_subdev *dp)
 	dsc		= drm_dp_sink_supports_dsc(dp->dsc_dpcd);
 
 	drm_dp_dpcd_read(&dp->aux, DP_SINK_COUNT, info, DP_LINK_STATUS_SIZE);
-	dp_log_info(dev, "======= DP%d DPCD Link/Sink Dump =======\n", dp->id);
-	dp_log_info(dev, "SINK:: RATE(%d) LANE(%d) ENHANCED(%d)\n",
+	dp_log_lt(dp, "======= DP%d DPCD Link/Sink Dump =======\n", dp->id);
+	dp_log_lt(dp, "SINK:: RATE(%d) LANE(%d) ENHANCED(%d)\n",
 			max_rate, max_lane, enhance);
-	dp_log_info(dev, "       TPS3(%d) TPS4(%d)\n",
+	dp_log_lt(dp, "       TPS3(%d) TPS4(%d)\n",
 			tps3, tps4);
-	dp_log_info(dev, "Link:: RATE(%d) LANE(%d)\n",
+	dp_log_lt(dp, "Link:: RATE(%d) LANE(%d)\n",
 			link_rate, link_lane);
-	dp_log_info(dev, "DPCD(0x200~205) %*ph\n", DP_LINK_STATUS_SIZE, info);
+	dp_log_lt(dp, "DPCD(0x200~205) %*ph\n", DP_LINK_STATUS_SIZE, info);
 
 	if (dsc) {
 		drm_dp_dpcd_readb(&dp->aux, 0x20F, &info[0]);
-		dp_log_info(dev, "DSC_STATUS(0x20f):: %#2x\n", info[0]);
+		dp_log_lt(dp, "DSC_STATUS(0x20f):: %#2x\n", info[0]);
 
 		drm_dp_dpcd_read(&dp->aux, DP_FEC_STATUS, info,
 				DP_FEC_ERROR_COUNT_MSB - DP_FEC_STATUS);
-		dp_log_info(dev, "FEC_STATUS(0x280~281):: %#2x, %#2x\n",
+		dp_log_lt(dp, "FEC_STATUS(0x280~281):: %#2x, %#2x\n",
 				info[0], info[1]);
 	}
-	dp_log_info(dev, "======= DP%d                     =======\n", dp->id);
+	dp_log_lt(dp, "======= DP%d                     =======\n", dp->id);
 }
 
 static bool exynos_drm_dp_check_dpcd_status(struct exynos_dp_subdev *dp)
@@ -3723,7 +3722,7 @@ static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 
 	/* After a failed training the stream has to start over in any case. */
 	if (failed || exynos_drm_dp_check_dpcd_status(dp)) {
-		dp_log_info(dp->dev, "signal lost, training again\n");
+		dp_log_lt(dp, "signal lost, training again\n");
 		ret = exynos_drm_dp_link_training(dp);
 		/* It was called off, by an unplug that comes next. */
 		if (ret == -ENODEV)
@@ -3735,6 +3734,10 @@ static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 		} else {
 			secs = 1 << min(dp->lost_trainings, DP_RETRAIN_MAX_SHIFT);
 			dp->lost_trainings++;
+			if (failed)
+				dp_log_info(dp->dev, "the link is back, %d lanes at %d Mbps\n",
+					    dp->good_lanes,
+					    drm_dp_bw_code_to_link_rate(dp->good_rate) / 100);
 			dp->failed_trainings = 0;
 		}
 		mod_delayed_work(dp->dp_wq, &dp->hpd_irq_work, secs * HZ);

@@ -643,6 +643,16 @@ void dp_reg_set_dsc_fec(u32 id, u32 en);
 #define dp_log_err(dev, f, ...)  dp_msg(DRM_DEV_ERROR, dev, f, ##__VA_ARGS__)
 #define dp_log_errl(dev, f, ...) dp_msg(DRM_DEV_ERROR_RATELIMITED, dev, f, ##__VA_ARGS__)
 
+/* For the steps of a training, which a link that is lost goes on repeating. */
+#define dp_log_lt(dp, f, ...)						\
+do {									\
+	if ((dp)->training_state &&					\
+	    ((dp)->failed_trainings || (dp)->lost_trainings))		\
+		dp_log_dbg((dp)->dev, f, ##__VA_ARGS__);		\
+	else								\
+		dp_log_info((dp)->dev, f, ##__VA_ARGS__);		\
+} while (0)
+
 #define MAX_LANE_CNT 4
 
 enum dp_state {
