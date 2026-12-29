@@ -173,6 +173,20 @@
 				regulator-max-microvolt = <3300000>;
 			};
 
+			m_ldo14_reg: ldo14m {
+				/* L14M_DISP_VCI */
+				regulator-name = "vdd_disp_vci";
+				regulator-min-microvolt = <2500000>;
+				regulator-max-microvolt = <3300000>;
+			};
+
+			m_ldo22_reg: ldo22m {
+				/* L22M_DISP */
+				regulator-name = "vdd_disp_vddd";
+				regulator-min-microvolt = <1150000>;
+				regulator-max-microvolt = <1150000>;
+			};
+
 			m_ldo25_reg: ldo25m {
 				/* L25M_TSP_DVDD: touchscreen digital 1.8V */
 				regulator-name = "vdd_ts_dvdd";
@@ -304,9 +318,23 @@
 				regulator-always-on;
 			};
 
-			/* Camera VDDIO (L12S_CAMIO, 1.85 V).  Enable-only, as above. */
 			s_ldo12_reg: ldo12s {
+				/* I/O of the cameras and the laser autofocus */
 				regulator-name = "L12S_CAMIO";
+				regulator-min-microvolt = <1850000>;
+				regulator-max-microvolt = <1850000>;
+			};
+
+			s_ldo26_reg: ldo26s {
+				/* laser autofocus */
+				regulator-name = "L26S_LDAF";
+				regulator-min-microvolt = <3300000>;
+				regulator-max-microvolt = <3300000>;
+			};
+
+			/* Fingerprint sensor, 3.3 V.  Enable-only, as above. */
+			s_ldo15_reg: ldo15s {
+				regulator-name = "L15S_UDFPS_AVDD";
 			};
 		};
 

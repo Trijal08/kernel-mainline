@@ -7,6 +7,7 @@
 
 /dts-v1/;
 
+#include <dt-bindings/leds/common.h>
 #include "gs301-pixel-common.dtsi"
 #include "gs301-shusky-s5300.dtsi"
 #include "gs301-shusky-cs35l41.dtsi"
@@ -25,6 +26,7 @@
 	sound-dp {
 		compatible = "simple-audio-card";
 		simple-audio-card,name = "DisplayPort";
+		simple-audio-card,format = "i2s";
 
 		simple-audio-card,cpu {
 			sound-dai = <&dp_audio>;
@@ -43,12 +45,24 @@
 	aoc_usf: aoc-usf {
 		compatible = "google,aoc-usf";
 		google,aoc = <&aoc>;
+		/* the light and proximity sensors are below it */
+		panel = <&panel>;
 	};
 };
 
 &battery {
 	charge-full-design-microamp-hours = <4485000>;
 	constant-charge-voltage-max-microvolt = <4480000>;
+	operating-range-celsius = <0 55>;
+	alert-celsius = <20 46>;
+};
+
+&fuel_gauge {
+	maxim,thermistor-conversion = /bits/ 16 <0xed51 0x1eba 0x0014>;
+};
+
+&aoc_sound {
+	google,num-mics = <3>;
 };
 
 &cs35l41_l {
@@ -80,25 +94,26 @@
 			      "google/usf/shiba/shiba_dvt.reg",
 			      "google/usf/shiba/append/motion_state.reg",
 			      "google/usf/shiba/append/power.reg";
+
+	/* From the persist partition of the phone, where there are any */
+	google,usf-calibration = "google/usf/fac_cal/tmd3719_als_fac_cal.reg",
+				 "google/usf/fac_cal/tmd3719_prox_fac_cal.reg",
+				 "google/usf/fac_cal/vd6282_rls_fac_cal.reg",
+				 "google/usf/fac_cal/vd6282_spectral_fac_cal.reg",
+				 "google/usf/fac_cal/icm45631_accel_fac_cal.reg",
+				 "google/usf/fac_cal/icm45631_gyro_fac_cal.reg",
+				 "google/usf/fac_cal/icp20100_baro_fac_cal.reg";
 };
 
+/*
+ * The bootloader leaves the display running, and it goes on reading the picture
+ * from here until the driver takes over.
+ */
 &cont_splash_mem {
 	reg = <0x0 0xfac00000 (1080 * 2400 * 4)>;
 	status = "okay";
 };
 
-&framebuffer0 {
-	width = <1080>;
-	height = <2400>;
-	stride = <(1080 * 4)>;
-	format = "a8r8g8b8";
-	status = "okay";
-};
-
-/*
- * dsim0 stays disabled until there is a panel driver: it only joins the DRM
- * device once a panel has attached to it, and the DRM device waits for it.
- */
 &decon0 {
 	status = "okay";
 };
@@ -111,11 +126,7 @@
 	status = "okay";
 };
 
-/*
- * DP alt mode output. The external SBU switch, whose orientation select is
- * gpa7-5, is not described yet, so AUX only reaches the sink with one of the
- * two plug orientations.
- */
+/* DP alt mode output */
 &decon1 {
 	status = "okay";
 };
@@ -181,5 +192,190 @@
 };
 
 &dpp_l13 {
+	status = "okay";
+};
+
+&dsim0 {
+	status = "okay";
+
+	/* Some phones have a "google,bigsurf" panel instead, wired the same */
+	panel: panel@0 {
+		compatible = "google,shoreline";
+		reg = <0>;
+		reset-gpios = <&gpa6 0 GPIO_ACTIVE_LOW>;
+		vddi-supply = <&s_bucka_reg>;
+		vci-supply = <&m_ldo14_reg>;
+		vddd-supply = <&m_ldo22_reg>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsim0_out>;
+			};
+		};
+	};
+
+	ports {
+		port@1 {
+			reg = <1>;
+
+			dsim0_out: endpoint {
+				remote-endpoint = <&panel_in>;
+			};
+		};
+	};
+};
+
+&pinctrl_gpio_custom_alive {
+	ts_irq: ts-irq-pins {
+		samsung,pins = "gpn0-0";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+};
+
+/* The pins are dedicated to this bus, the bootloader sets them up */
+&spi_20 {
+	num-cs = <1>;
+	status = "okay";
+
+	touchscreen@0 {
+		compatible = "goodix,gt9916";
+		reg = <0>;
+		pinctrl-0 = <&ts_irq>, <&ts_reset>;
+		pinctrl-names = "default";
+		interrupts-extended = <&gpn0 0 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&gpp21 2 GPIO_ACTIVE_LOW>;
+		avdd-supply = <&m_ldo4_reg>;
+		vddio-supply = <&m_ldo25_reg>;
+		spi-max-frequency = <10000000>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2400>;
+
+		controller-data {
+			samsung,spi-chip-select-mode = <0>;
+			samsung,spi-feedback-delay = <0>;
+		};
+	};
+};
+
+&usi20 {
+	samsung,mode = <USI_MODE_SPI>;
+	status = "okay";
+};
+
+/* PCIe channel 1 (HSI2) connects to the Broadcom Wi-Fi. */
+&pcie_1_phy {
+	status = "okay";
+};
+
+&pcie_1 {
+	pinctrl-0 = <&pcie1_clkreq &pcie1_perst>;
+	pinctrl-names = "default";
+	reset-gpios = <&gph3 0 GPIO_ACTIVE_LOW>;
+	supports-clkreq;
+	status = "okay";
+
+	pcie@0 {
+		compatible = "pciclass,0604";
+		device_type = "pci";
+		reg = <0x0 0x0 0x0 0x0 0x0>;
+		bus-range = <0x01 0xff>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+		vpcie3v3-supply = <&wlan_reg_on>;
+	};
+};
+
+/ {
+	wlan_reg_on: regulator-wlan-reg-on {
+		compatible = "regulator-fixed";
+		regulator-name = "wlan-reg-on";
+		pinctrl-0 = <&wlan_reg_on_pin>;
+		pinctrl-names = "default";
+		gpio = <&gph3 4 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <200000>;
+		off-on-delay-us = <100000>;
+	};
+
+	/*
+	 * The Bluetooth half of the same chip. Its UART is wired to the AoC, so
+	 * only the power and wake pins are here.
+	 */
+	bluetooth: bluetooth {
+		compatible = "google,aoc-bluetooth";
+		aoc = <&aoc>;
+		pinctrl-0 = <&bt_power>, <&bt_latch>;
+		pinctrl-names = "default";
+		shutdown-gpios = <&gpn8 0 GPIO_ACTIVE_HIGH>;	  /* BT_REG_ON */
+		device-wakeup-gpios = <&gpn9 0 GPIO_ACTIVE_HIGH>; /* BT_DEV_WAKE */
+		/* BT_REG_ON goes through a flip-flop clocked by this line. */
+		reg-on-latch-gpios = <&gpp24 3 GPIO_ACTIVE_HIGH>;
+		/* Both halves have to be off for the chip to reset. */
+		wlan-supply = <&wlan_reg_on>;
+	};
+};
+
+&pinctrl_hsi2 {
+	wlan_reg_on_pin: wlan-reg-on-pins {
+		samsung,pins = "gph3-4";
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+	};
+};
+
+/* Outputs have to keep their level in suspend-to-RAM, or what they reset is reset */
+&pinctrl_peric1 {
+	ts_reset: ts-reset-pins {
+		samsung,pins = "gpp21-2";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+	};
+
+	bt_latch: bt-latch-pins {
+		samsung,pins = "gpp24-3";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_gpio_custom_alive {
+	bt_power: bt-power-pins {
+		samsung,pins = "gpn8-0", "gpn9-0";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+	};
+};
+
+&hsi2c_14 {
+	status = "okay";
+
+	flash_led: led-controller@63 {
+		compatible = "ti,lm3644";
+		reg = <0x63>;
+		enable-gpios = <&gpp8 2 GPIO_ACTIVE_HIGH>;
+
+		led {
+			function = LED_FUNCTION_FLASH;
+			color = <LED_COLOR_ID_WHITE>;
+			led-sources = <0>, <1>;
+			led-max-microamp = <90000>;
+			flash-max-microamp = <750000>;
+			flash-max-timeout-us = <100000>;
+		};
+	};
+};
+
+&usi14 {
+	samsung,mode = <USI_MODE_I2C>;
 	status = "okay";
 };
