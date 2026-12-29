@@ -750,6 +750,8 @@ struct exynos_dp_subdev {
 
 	enum dp_state state;
 	struct exynos_dp_lt_info lt_info;
+	/* of the last training that worked, 0 if there was none since the plug */
+	u8 good_lanes, good_rate;
 
 	int hpd_state;
 	/*
