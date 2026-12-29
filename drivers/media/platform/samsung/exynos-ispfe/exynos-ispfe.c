@@ -2297,6 +2297,11 @@ struct ispfe_link {
 	 */
 	struct v4l2_subdev *sensor;
 	u32 sensor_pad;
+
+	/* Waits for this camera alone: its sensor, and that one's lens. */
+	struct v4l2_async_notifier notifier;
+	/* Whether the sensor's media link exists.  Under the graph mutex. */
+	bool linked;
 };
 
 /*
@@ -2676,7 +2681,9 @@ struct ispfe_device {
 	 * streaming, so it does not move under a session.
 	 */
 	struct ispfe_link *active_link;
-	struct v4l2_async_notifier notifier;
+	/* Registers the media device, once.  Only the work uses the flag. */
+	struct delayed_work publish_work;
+	bool published;
 	struct video_device vdev;
 	struct media_pad vdev_pad;
 	struct media_pipeline pipe;
@@ -12542,8 +12549,8 @@ static int ispfe_link_setup(struct media_entity *entity,
 {
 	struct v4l2_subdev *sd = media_entity_to_v4l2_subdev(entity);
 	struct ispfe_device *ispfe = sd_to_ispfe(sd);
+	struct ispfe_link *link, *active;
 	struct v4l2_subdev_state *state;
-	struct ispfe_link *link;
 
 	/* The graph below the source pad is fixed; only a sink link chooses. */
 	if (!(local->flags & MEDIA_PAD_FL_SINK))
@@ -12562,7 +12569,9 @@ static int ispfe_link_setup(struct media_entity *entity,
 		return 0;
 	}
 
-	if (ispfe_active_link(ispfe) && ispfe_active_link(ispfe) != link)
+	/* A camera that is not there has no link that could be disabled. */
+	active = ispfe_active_link(ispfe);
+	if (active && active != link && active->linked)
 		return -EBUSY;
 
 	WRITE_ONCE(ispfe->active_link, link);
@@ -12625,28 +12634,23 @@ static const struct media_entity_operations ispfe_subdev_entity_ops = {
 /* ---- binding the sensor ------------------------------------------------ */
 
 /*
- * One async connection per camera, each carrying the link it was added for.
- * The connection's own fwnode is the *sensor's* endpoint, which says nothing
- * about which of the receiver's sink pads the data arrives on, so the mapping
- * has to be recorded when the connection is made.
+ * How long to wait for the other cameras once one is ready.  Userspace reads
+ * the graph when the media device appears, so it should find all of them, but a
+ * camera that is broken or has no driver must not take the others away.
  */
-struct ispfe_asc {
-	struct v4l2_async_connection base;
-	struct ispfe_link *link;
-};
+#define ISPFE_PUBLISH_DELAY		msecs_to_jiffies(5000)
 
-static struct ispfe_asc *to_ispfe_asc(struct v4l2_async_connection *asc)
+static struct ispfe_device *ispfe_from_notifier(struct v4l2_async_notifier *nf)
 {
-	return container_of(asc, struct ispfe_asc, base);
+	return container_of(nf->v4l2_dev, struct ispfe_device, v4l2_dev);
 }
 
 static int ispfe_notify_bound(struct v4l2_async_notifier *nf,
 			      struct v4l2_subdev *sd,
 			      struct v4l2_async_connection *asc)
 {
-	struct ispfe_device *ispfe =
-		container_of(nf, struct ispfe_device, notifier);
-	struct ispfe_link *link = to_ispfe_asc(asc)->link;
+	struct ispfe_link *link = container_of(nf, struct ispfe_link, notifier);
+	struct ispfe_device *ispfe = ispfe_from_notifier(nf);
 	int pad;
 
 	pad = media_entity_get_fwnode_pad(&sd->entity, asc->match.fwnode,
@@ -12668,11 +12672,46 @@ static void ispfe_notify_unbind(struct v4l2_async_notifier *nf,
 				struct v4l2_subdev *sd,
 				struct v4l2_async_connection *asc)
 {
-	struct ispfe_device *ispfe =
-		container_of(nf, struct ispfe_device, notifier);
+	struct ispfe_link *link = container_of(nf, struct ispfe_link, notifier);
+	struct ispfe_device *ispfe = ispfe_from_notifier(nf);
 
-	guard(mutex)(&ispfe->lock);
-	to_ispfe_asc(asc)->link->sensor = NULL;
+	scoped_guard(mutex, &ispfe->lock)
+		link->sensor = NULL;
+
+	/* The link itself goes with the sensor's entity. */
+	guard(mutex)(&ispfe->mdev.graph_mutex);
+	link->linked = false;
+}
+
+static void ispfe_publish_work(struct work_struct *work)
+{
+	struct ispfe_device *ispfe = container_of(to_delayed_work(work),
+						  struct ispfe_device,
+						  publish_work);
+	unsigned int i;
+	int ret;
+
+	if (ispfe->published) {
+		/* The graph has grown since userspace read it */
+		kobject_uevent(&ispfe->mdev.devnode->dev.kobj, KOBJ_CHANGE);
+		return;
+	}
+
+	scoped_guard(mutex, &ispfe->mdev.graph_mutex)
+		for (i = 0; i < CSIS_NUM_LINKS; i++)
+			if (ispfe->links[i].present && !ispfe->links[i].linked)
+				dev_warn(ispfe->dev,
+					 "going on without the camera on link %u\n",
+					 i);
+
+	ret = media_device_register(&ispfe->mdev);
+	if (ret) {
+		dev_err(ispfe->dev, "cannot register the media device: %d\n",
+			ret);
+		return;
+	}
+
+	WRITE_ONCE(ispfe->published, true);
 }
 
 /*
@@ -12685,40 +12724,49 @@ static void ispfe_notify_unbind(struct v4l2_async_notifier *nf,
  *
  * With a single camera there is no choice to make, so its link is immutable
  * too and the graph is as rigid as it was before this could hold two.
+ *
+ * This runs once per camera, and again when a camera or only its lens comes
+ * back.  If the camera the graph starts on is missing, no link is enabled.
  */
 static int ispfe_notify_complete(struct v4l2_async_notifier *nf)
 {
-	struct ispfe_device *ispfe =
-		container_of(nf, struct ispfe_device, notifier);
-	struct ispfe_link *active = ispfe_active_link(ispfe);
+	struct ispfe_link *link = container_of(nf, struct ispfe_link, notifier);
+	struct ispfe_device *ispfe = ispfe_from_notifier(nf);
+	bool all = true;
 	unsigned int i;
+	u32 flags = 0;
 	int ret;
 
-	for (i = 0; i < CSIS_NUM_LINKS; i++) {
-		struct ispfe_link *link = &ispfe->links[i];
-		u32 flags = 0;
+	scoped_guard(mutex, &ispfe->mdev.graph_mutex) {
+		if (!link->linked) {
+			if (link == ispfe_active_link(ispfe))
+				flags = MEDIA_LNK_FL_ENABLED;
+			if (ispfe->num_links == 1)
+				flags |= MEDIA_LNK_FL_IMMUTABLE;
 
-		if (!link->present)
-			continue;
+			ret = media_create_pad_link(&link->sensor->entity,
+						    link->sensor_pad,
+						    &ispfe->sd.entity,
+						    link->pad, flags);
+			if (ret)
+				return ret;
 
-		if (link == active)
-			flags = MEDIA_LNK_FL_ENABLED;
-		if (ispfe->num_links == 1)
-			flags |= MEDIA_LNK_FL_IMMUTABLE;
+			link->linked = true;
+		}
 
-		ret = media_create_pad_link(&link->sensor->entity,
-					    link->sensor_pad,
-					    &ispfe->sd.entity, link->pad,
-					    flags);
-		if (ret)
-			return ret;
+		for (i = 0; i < CSIS_NUM_LINKS; i++)
+			if (ispfe->links[i].present && !ispfe->links[i].linked)
+				all = false;
 	}
 
 	ret = v4l2_device_register_subdev_nodes(&ispfe->v4l2_dev);
 	if (ret)
 		return ret;
 
-	return media_device_register(&ispfe->mdev);
+	mod_delayed_work(system_percpu_wq, &ispfe->publish_work,
+			 all || READ_ONCE(ispfe->published) ? 0 : ISPFE_PUBLISH_DELAY);
+
+	return 0;
 }
 
 static const struct v4l2_async_notifier_operations ispfe_notifier_ops = {
@@ -12850,6 +12898,20 @@ static int ispfe_parse_endpoints(struct ispfe_device *ispfe)
 	return 0;
 }
 
+static void ispfe_async_unregister(struct ispfe_device *ispfe)
+{
+	unsigned int i;
+
+	/* Both do nothing for a notifier that was never set up. */
+	for (i = 0; i < CSIS_NUM_LINKS; i++) {
+		v4l2_async_nf_unregister(&ispfe->links[i].notifier);
+		v4l2_async_nf_cleanup(&ispfe->links[i].notifier);
+	}
+
+	/* Only a notifier queues it. */
+	cancel_delayed_work_sync(&ispfe->publish_work);
+}
+
 static int ispfe_media_register(struct ispfe_device *ispfe)
 {
 	struct vb2_queue *q = &ispfe->queue;
@@ -12876,6 +12938,7 @@ static int ispfe_media_register(struct ispfe_device *ispfe)
 	ispfe->mdev.dev = ispfe->dev;
 	strscpy(ispfe->mdev.model, "gs401 ISPFE", sizeof(ispfe->mdev.model));
 	media_device_init(&ispfe->mdev);
+	INIT_DELAYED_WORK(&ispfe->publish_work, ispfe_publish_work);
 	ispfe->v4l2_dev.mdev = &ispfe->mdev;
 
 	ret = v4l2_device_register(ispfe->dev, &ispfe->v4l2_dev);
@@ -12986,46 +13049,49 @@ static int ispfe_media_register(struct ispfe_device *ispfe)
 		goto err_params;
 
 	/*
-	 * A connection per camera, each told which link it is for.  The port
-	 * number was bounds-checked and marked present by
+	 * A notifier per camera, so that each comes up without the others.  The
+	 * port number was bounds-checked and marked present by
 	 * ispfe_parse_endpoints() above, so indexing links[] with it here is
 	 * safe by construction.
 	 */
-	v4l2_async_nf_init(&ispfe->notifier, &ispfe->v4l2_dev);
 	fwnode_graph_for_each_endpoint(dev_fwnode(ispfe->dev), ep) {
+		struct v4l2_async_connection *asc;
+		struct v4l2_async_notifier *nf;
 		struct fwnode_endpoint fwep = {};
-		struct ispfe_asc *asc;
 
 		ret = fwnode_graph_parse_endpoint(ep, &fwep);
 		if (ret)
 			break;
 
-		asc = v4l2_async_nf_add_fwnode_remote(&ispfe->notifier, ep,
-						      struct ispfe_asc);
+		nf = &ispfe->links[fwep.port].notifier;
+		v4l2_async_nf_init(nf, &ispfe->v4l2_dev);
+		nf->ops = &ispfe_notifier_ops;
+
+		asc = v4l2_async_nf_add_fwnode_remote(nf, ep,
+						      struct v4l2_async_connection);
 		if (IS_ERR(asc)) {
 			ret = PTR_ERR(asc);
 			break;
 		}
 
-		asc->link = &ispfe->links[fwep.port];
+		ret = v4l2_async_nf_register(nf);
+		if (ret)
+			break;
 	}
 	if (ret) {
 		fwnode_handle_put(ep);
 		goto err_nf;
 	}
 
-	ispfe->notifier.ops = &ispfe_notifier_ops;
-	ret = v4l2_async_nf_register(&ispfe->notifier);
-	if (ret)
-		goto err_nf;
-
 	return 0;
 
 err_nf:
-	v4l2_async_nf_cleanup(&ispfe->notifier);
+	ispfe_async_unregister(ispfe);
 	/* Sever the callbacks before the node whose teardown can raise one. */
 	exynos_becore_input_disconnect(ispfe->backend_input);
 	exynos_becore_input_unregister_graph(ispfe->backend_input);
+	/* A camera that came up before the failure can have published it. */
+	media_device_unregister(&ispfe->mdev);
 err_params:
 	vb2_video_unregister_device(&ispfe->params_vdev);
 	media_entity_cleanup(&ispfe->params_vdev.entity);
@@ -13065,8 +13131,7 @@ static void ispfe_media_unregister(struct ispfe_device *ispfe)
 	vb2_video_unregister_device(&ispfe->stats_vdev);
 	/* The capture teardown above can have scheduled it one last time. */
 	cancel_work_sync(&ispfe->stats_work);
-	v4l2_async_nf_unregister(&ispfe->notifier);
-	v4l2_async_nf_cleanup(&ispfe->notifier);
+	ispfe_async_unregister(ispfe);
 	/* Before the media device goes, since it holds the back end's three. */
 	exynos_becore_input_unregister_graph(ispfe->backend_input);
 	media_device_unregister(&ispfe->mdev);
