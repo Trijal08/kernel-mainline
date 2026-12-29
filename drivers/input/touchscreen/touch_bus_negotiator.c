@@ -34,6 +34,7 @@
 
 #define TBN_MODULE_NAME "touch_bus_negotiator"
 #define TBN_AOC_CHANNEL_THREAD_NAME "tbn_aoc_channel"
+#define TBN_AOC_READY_TIMEOUT_MS 2000
 #define TBN_AOC_SERVICE "com.google.tbn_service"
 
 #undef pr_fmt
@@ -125,6 +126,7 @@ static int aoc_channel_kthread(void *data)
 			break;
 
 		if (header.operation == TBN_OPERATION_AOC_RESET) {
+			complete_all(&tbn->aoc_ready);
 			if (tbn->event_wq)
 				queue_work(tbn->event_wq, &tbn->aoc_reset_work);
 		} else if (header.operation == TBN_OPERATION_AOC_SEND_LPTW_EVENT) {
@@ -246,6 +248,10 @@ static int tbn_handshaking(struct tbn_context *tbn, enum TbnOperation operation)
 
 	if (tbn->mode != TBN_MODE_AOC_CHANNEL)
 		return -EINVAL;
+
+	if (!wait_for_completion_timeout(&tbn->aoc_ready,
+					 msecs_to_jiffies(TBN_AOC_READY_TIMEOUT_MS)))
+		pr_warn("%s: AOC has not said that it is ready\n", __func__);
 
 	tbn->event_resp.lptw_triggered = false;
 	tbn->event_resp.err = 0;
@@ -391,10 +397,14 @@ static void tbn_aoc_reset_work(struct work_struct *work)
 					       aoc_reset_work);
 
 	pr_warn("%s: AOC has been reset\n", __func__);
+
+	/* The answer to a consumer must not be taken for the answer to this */
+	mutex_lock(&tbn->dev_mask_mutex);
 	if (tbn->requested_dev_mask == 0)
 		tbn_handshaking(tbn, TBN_OPERATION_AP_RELEASE_BUS);
 	else
 		tbn_handshaking(tbn, TBN_OPERATION_AP_REQUEST_BUS);
+	mutex_unlock(&tbn->dev_mask_mutex);
 }
 
 static void tbn_impl_unregister(u32 *output)
@@ -417,6 +427,7 @@ static int tbn_attach_aoc(struct device *dev)
 {
 	struct platform_device *aoc_pdev;
 	struct aoc_service *svc;
+	struct device_link *link;
 	struct device_node *np;
 
 	np = of_parse_phandle(dev->of_node, "google,aoc", 0);
@@ -436,11 +447,17 @@ static int tbn_attach_aoc(struct device *dev)
 	}
 
 	svc = aoc_service_find(&aoc_pdev->dev, TBN_AOC_SERVICE);
-	put_device(&aoc_pdev->dev);
 	if (!svc) {
+		put_device(&aoc_pdev->dev);
 		dev_dbg(dev, "AoC has no %s yet\n", TBN_AOC_SERVICE);
 		return -EPROBE_DEFER;
 	}
+
+	link = device_link_add(dev, &aoc_pdev->dev,
+			       DL_FLAG_AUTOREMOVE_CONSUMER);
+	put_device(&aoc_pdev->dev);
+	if (!link)
+		return -EINVAL;
 
 	aoc_service_set_handler(svc, tbn_service_doorbell, NULL);
 	WRITE_ONCE(tbn_service, svc);
@@ -496,6 +513,8 @@ static int tbn_probe(struct platform_device *pdev)
 	init_completion(&tbn->bus_released);
 	complete_all(&tbn->bus_requested);
 	complete_all(&tbn->bus_released);
+	init_completion(&tbn->aoc_ready);
+	complete_all(&tbn->aoc_ready);
 
 	tbn->event_wq = alloc_workqueue("tbn_wq",
 					WQ_UNBOUND | WQ_HIGHPRI | WQ_CPU_INTENSIVE,
@@ -553,6 +572,30 @@ static void tbn_remove(struct platform_device *pdev)
 		destroy_workqueue(tbn->event_wq);
 }
 
+/* The image must have this, as the AoC can be ready before the restore of us */
+static int tbn_freeze(struct device *dev)
+{
+	struct tbn_context *tbn = dev_get_drvdata(dev);
+
+	reinit_completion(&tbn->aoc_ready);
+
+	return 0;
+}
+
+static int tbn_thaw(struct device *dev)
+{
+	struct tbn_context *tbn = dev_get_drvdata(dev);
+
+	complete_all(&tbn->aoc_ready);
+
+	return 0;
+}
+
+static const struct dev_pm_ops tbn_pm_ops = {
+	.freeze = pm_sleep_ptr(tbn_freeze),
+	.thaw = pm_sleep_ptr(tbn_thaw),
+};
+
 static const struct of_device_id tbn_of_match_table[] = {
 	{ .compatible = TBN_MODULE_NAME, },
 	{ },
@@ -561,6 +604,7 @@ MODULE_DEVICE_TABLE(of, tbn_of_match_table);
 
 static struct platform_driver tbn_driver = {
 	.driver = {
+		.pm = pm_ptr(&tbn_pm_ops),
 		.name = TBN_MODULE_NAME,
 		.of_match_table = tbn_of_match_table,
 	},
