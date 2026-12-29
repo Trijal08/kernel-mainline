@@ -136,6 +136,11 @@ int usf_session_start_sampling(struct usf_session *s, u32 handle,
 			       enum usf_sampling_mode mode, s64 period_ns,
 			       u32 client_id, u32 *sampling_id);
 
+/** usf_session_set_display() - tell the firmware what the panel does */
+int usf_session_set_display(struct usf_session *s, u32 brightness,
+			    u32 refresh_hz, enum usf_display_state state,
+			    u32 glow, u32 luma);
+
 /**
  * usf_session_stop_sampling() - StopSampling on a live stream
  *
