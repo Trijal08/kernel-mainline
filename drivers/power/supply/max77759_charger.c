@@ -491,7 +491,7 @@ static int max77759_charger_set_property(struct power_supply *psy,
 		WRITE_ONCE(chg->limit_ua, pval->intval);
 		/* Without an input it counts from the next one on */
 		if (READ_ONCE(chg->online))
-			mod_delayed_work(system_wq, &chg->temp_work, 0);
+			mod_delayed_work(system_percpu_wq, &chg->temp_work, 0);
 		return 0;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
 		return update_input_limit(chg, -1, pval->intval);
@@ -927,7 +927,7 @@ static void psy_work_item(struct work_struct *work)
 
 		/* This also turns the charger on, if the battery allows it */
 		set_online(chg, true);
-		mod_delayed_work(system_wq, &chg->temp_work, 0);
+		mod_delayed_work(system_percpu_wq, &chg->temp_work, 0);
 	} else {
 		update_input_limit(chg, 0, -1);
 		set_online(chg, false);
@@ -1022,7 +1022,7 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *data)
 	if (READ_ONCE(chg->online) && is_our_battery(psy)) {
 		/* Do not wait for the next round if it is needed to charge */
 		if (READ_ONCE(chg->temp_missing))
-			mod_delayed_work(system_wq, &chg->temp_work, 0);
+			mod_delayed_work(system_percpu_wq, &chg->temp_work, 0);
 		else
 			schedule_delayed_work(&chg->temp_work, 0);
 	}
@@ -1032,7 +1032,7 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *data)
 
 	use_tcpm_psy(chg, psy);
 	/* It may wait for the next slow try */
-	mod_delayed_work(system_wq, &chg->psy_work, 0);
+	mod_delayed_work(system_percpu_wq, &chg->psy_work, 0);
 
 	return NOTIFY_OK;
 }
@@ -1183,7 +1183,7 @@ static int max77759_charger_resume(struct device *dev)
 	struct max77759_charger *chg = dev_get_drvdata(dev);
 
 	set_asleep(chg, false);
-	mod_delayed_work(system_wq, &chg->temp_work, 0);
+	mod_delayed_work(system_percpu_wq, &chg->temp_work, 0);
 	return 0;
 }
 
