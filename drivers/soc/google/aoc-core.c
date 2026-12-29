@@ -1716,6 +1716,22 @@ static void aoc_remove(struct platform_device *pdev)
 }
 
 
+/* The channel of the AOC's own log in this block, if it has it to itself. */
+static u32 aoc_log_mask(struct aoc_data *aoc, int block)
+{
+	struct aoc_service *log = aoc->log_svc;
+	unsigned int i;
+
+	if (!log || log->mbox / AOC_MBOX_CH_PER_BLOCK != block)
+		return 0;
+
+	for (i = 0; i < aoc->n_services; i++)
+		if (&aoc->svc_tbl[i] != log && aoc->svc_tbl[i].mbox == log->mbox)
+			return 0;
+
+	return BIT(log->mbox % AOC_MBOX_CH_PER_BLOCK);
+}
+
 /* The mailboxes wake the AP on their own, whatever the GIC is set to. */
 static int aoc_suspend(struct device *dev)
 {
@@ -1732,7 +1748,8 @@ static int aoc_suspend(struct device *dev)
 			if (ret)
 				goto err_undo;
 		}
-		writel(wake ? aoc->soc->non_wake : AOC_MBOX_ALL,
+		writel(wake ? aoc->soc->non_wake | aoc_log_mask(aoc, b) :
+			      AOC_MBOX_ALL,
 		       aoc->mbox[b] + MB_INTMR1);
 	}
 
