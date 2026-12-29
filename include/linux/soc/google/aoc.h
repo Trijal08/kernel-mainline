@@ -43,7 +43,8 @@ int aoc_service_write(struct aoc_service *svc, const void *buf, size_t len);
  * aoc_service_write(), this does not look at how much the AOC has read, so the
  * caller must wait for the reply to the previous command.
  *
- * Return: 0, or -EINVAL if @len is not the size of the ring.
+ * Return: 0, -EINVAL if @len is not the size of the ring, or -EIO if the ring
+ * is described wrongly.
  */
 int aoc_service_replace(struct aoc_service *svc, const void *buf, size_t len);
 

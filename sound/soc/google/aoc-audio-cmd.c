@@ -61,8 +61,9 @@ static int aoc_audio_cmd_to(struct aoc_audio *aud, struct aoc_service *ctrl,
 	mutex_lock(&aud->cmd_lock);
 
 	/* Discard any stale replies left in the channel. */
-	while (aoc_service_can_read(ctrl))
-		aoc_service_read(ctrl, drain, sizeof(drain));
+	while (aoc_service_can_read(ctrl) &&
+	       aoc_service_read(ctrl, drain, sizeof(drain)) >= 0)
+		;
 
 	reinit_completion(&aud->cmd_done);
 	ret = aoc_service_write(ctrl, req, req_len);
