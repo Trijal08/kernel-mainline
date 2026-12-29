@@ -318,6 +318,7 @@ struct samsung_pin_ctrl {
  *	device resume, see samsung_pinctrl_resume()
  * @syscore: system core callbacks, only used with syscore_pm.
  * @syscore_pm: save and restore the banks in the system core callbacks.
+ * @hibernate: the saved state has to outlast a power cycle.
  */
 struct samsung_pinctrl_drv_data {
 	struct list_head		node;
@@ -345,6 +346,7 @@ struct samsung_pinctrl_drv_data {
 
 	struct syscore			syscore;
 	bool				syscore_pm;
+	bool				hibernate;
 };
 
 /**
