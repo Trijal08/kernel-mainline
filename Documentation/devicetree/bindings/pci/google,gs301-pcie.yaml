@@ -68,7 +68,8 @@ properties:
       Memory for an endpoint that also writes other data next to its MSI
       address, such as a Samsung Exynos modem. The controller intercepts the
       MSIs. The other writes reach the memory. The MSI address is the start of
-      the region, and the endpoint sees the same address as the CPU. The region
+      the region, and the endpoint sees the same address as the CPU. The node of
+      the endpoint has to use the same region, if it has one. The region
       has to be below 4 GiB and as large as the endpoint needs, which is one
       page of 4 KiB with the same alignment for these modems. Endpoints that
       only send MSIs do not need it.

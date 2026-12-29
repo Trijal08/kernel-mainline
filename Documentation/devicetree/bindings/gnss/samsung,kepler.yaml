@@ -11,11 +11,11 @@ maintainers:
   - Luka Gejak <luka.gejak@linux.dev>
 
 description:
-  This GNSS receiver is in the package of the Samsung Exynos Modem 5400. The
-  host uses it over SPI, with one GPIO in each direction for a handshake. The
-  modem loads its firmware. The bus has one data line for each direction. The
-  receiver can send data during a write, so the SPI controller also has to use
-  both of them at the same time.
+  This GNSS receiver is in the package of the Samsung Exynos Modem 5400, and
+  some boards have it with a Modem 5300. The host uses it over SPI, with one
+  GPIO in each direction for a handshake. The modem loads its firmware. The bus
+  has one data line for each direction. The receiver can send data during a
+  write, so the SPI controller also has to use both of them at the same time.
 
 allOf:
   - $ref: gnss-common.yaml#
