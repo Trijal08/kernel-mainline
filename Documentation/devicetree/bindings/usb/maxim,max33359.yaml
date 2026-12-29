@@ -17,7 +17,9 @@ properties:
       - enum:
           - maxim,max33359
       - items:
-          - const: maxim,max77759-tcpci
+          - enum:
+              - maxim,max77759-tcpci
+              - maxim,max77779-tcpci
           - const: maxim,max33359
 
   reg:
