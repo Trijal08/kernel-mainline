@@ -4924,13 +4924,12 @@
 			 * One channel per plane, the primary first. It can read
 			 * video, so that a video can go on it, or below it with
 			 * the rest above. Then those that only read RGB, and the
-			 * other ones that take video.
+			 * other ones that take video. The DP has &dpp_l6.
 			 */
 			dpps = <&dpp_l1>,
 			       <&dpp_l0>,
 			       <&dpp_l2>,
 			       <&dpp_l4>,
-			       <&dpp_l6>,
 			       <&dpp_l7>,
 			       <&dpp_l9>,
 			       <&dpp_l11>,
@@ -4981,9 +4980,14 @@
 				     <GIC_SPI 246 IRQ_TYPE_LEVEL_HIGH 0>; /* extra */
 			interrupt-names = "frame_done", "frame_start", "extra";
 			/* one ACLK_DECON gate serves the whole DPUB block */
-			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>;
-			clock-names = "aclk";
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>,
+				 <&acpm_ipc GS101_CLK_ACPM_DVFS_DISP>;
+			clock-names = "aclk", "dvfs";
 			power-domains = <&pd_dpuf0>;
+			interconnects = <&bts GS401_BTS_MASTER_DISP
+					 &bts GS401_BTS_SLAVE_MIF>;
+			interconnect-names = "memory";
+			operating-points-v2 = <&disp_opp_table>;
 			decon,id = <1>;
 			dpps = <&dpp_l6>;
 
