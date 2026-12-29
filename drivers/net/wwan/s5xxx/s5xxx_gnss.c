@@ -494,7 +494,6 @@ int s5xxx_gnss_init(struct s5xxx_modem *sm)
 	sm->gnss_rcdev.of_node = sm->dev->of_node;
 	sm->gnss_rcdev.of_xlate = s5xxx_gnss_rcdev_xlate;
 	sm->gnss_rcdev.nr_resets = 1;
-	sm->gnss_rcdev.can_sleep = true;
 
 	return devm_reset_controller_register(sm->dev, &sm->gnss_rcdev);
 }

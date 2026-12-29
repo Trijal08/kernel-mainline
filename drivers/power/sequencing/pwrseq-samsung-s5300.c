@@ -454,7 +454,6 @@ static int pwrseq_s5300_probe(struct platform_device *pdev)
 	ctx->rcdev.dev = dev;
 	ctx->rcdev.of_node = dev->of_node;
 	ctx->rcdev.nr_resets = PWRSEQ_S5300_NUM_RESETS;
-	ctx->rcdev.can_sleep = true;
 
 	ret = devm_reset_controller_register(dev, &ctx->rcdev);
 	if (ret)

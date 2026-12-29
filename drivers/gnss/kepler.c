@@ -225,7 +225,7 @@ static irqreturn_t kepler_irq_hard(int irq, void *data)
 	guard(spinlock)(&kp->irq_lock);
 	if (kp->wake) {
 		kp->wake = false;
-		pm_wakeup_event(&kp->spi->dev, KEPLER_WAKE_MS);
+		pm_wakeup_dev_event(&kp->spi->dev, KEPLER_WAKE_MS, true);
 		return IRQ_HANDLED;
 	}
 
