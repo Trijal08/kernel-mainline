@@ -410,6 +410,7 @@ static int s5xxx_ul_queue(struct s5xxx_modem *sm, u8 ch,
 				    rear);
 		return -EIO;
 	}
+	s5xxx_tx_progress(sm, &sm->ul_stall, rear);
 	if (!s5xxx_ring_space(UL_NUM_DESC, sm->ul_pos, rear))
 		return -ENOSPC;
 

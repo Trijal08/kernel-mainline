@@ -2,7 +2,7 @@
 /*
  * Samsung Exynos Modem 5300/5400 PCIe driver
  *
- * Copyright (c) 2025 Steffen Deusch <steffen@deusch.me>
+ * Copyright (C) 2025 Steffen Deusch <steffen@deusch.me>
  * Copyright (C) 2025-2026 Trijal Saha <trijalsaha2012@gmail.com>
  * Copyright (C) 2026 Luka Gejak <luka.gejak@linux.dev>
  */
@@ -28,10 +28,10 @@
 
 #define S5XXX_BAR_DOORBELL	0
 
-/* Time for user space to open a port before the modem starts to ask for it */
+/* Time for user space to open the RFS port before the modem asks for files */
 #define OPEN_TIMEOUT_MS		2000
 
-/* A crash before this delays the next boot */
+/* A crash before this delays the next boot if there was a retry before */
 #define STABLE_BOOT_MS		(60 * MSEC_PER_SEC)
 
 /* The first retry is immediate, then the delay doubles up to the maximum */
@@ -75,16 +75,17 @@ void s5xxx_crashed(struct s5xxx_modem *sm, const char *reason)
 	s5xxx_boot_again(sm, state);
 }
 
-/* Boot a modem that has lost its firmware, but did not crash */
+/*
+ * Boot a modem that has lost its firmware, but did not crash. Called while
+ * @boot_work is frozen. An interrupt can already have taken this for a crash.
+ */
 void s5xxx_restart(struct s5xxx_modem *sm)
 {
 	enum s5xxx_state state = s5xxx_set_crashed(sm);
 
-	if (state != S5XXX_STATE_READY && state != S5XXX_STATE_ONLINE)
-		return;
-
 	sm->restarted = true;
-	s5xxx_boot_again(sm, state);
+	if (state == S5XXX_STATE_READY || state == S5XXX_STATE_ONLINE)
+		s5xxx_boot_again(sm, state);
 }
 
 static irqreturn_t s5xxx_active_irq(int irq, void *data)
@@ -354,11 +355,8 @@ static void s5xxx_report_crash(struct s5xxx_modem *sm)
 		return;
 
 	/* The warm reset does not bring back a link that was down */
-	if (!sm->link_ref) {
-		if (pm_runtime_get_if_active(sm->dev) <= 0)
-			return;
-		sm->link_ref = true;
-	}
+	if (!s5xxx_link_get_if_up(sm))
+		return;
 
 	ret = s5xxx_coredump(sm);
 	if (ret)
