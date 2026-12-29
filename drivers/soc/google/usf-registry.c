@@ -44,9 +44,11 @@
  * A script is NUL-terminated on the wire and the terminator is counted.  Most
  * firmware files already end in one; append it when they do not rather than
  * trusting the packaging.
+ *
+ * Return: 1, 0 if an @optional file cannot be read, or a negative errno.
  */
 static int usf_upload_script(struct usf_session *s, struct device *dev,
-			     const char *name, u32 cdt)
+			     const char *name, u32 cdt, bool optional)
 {
 	const struct firmware *fw;
 	const u8 *script;
@@ -57,7 +59,7 @@ static int usf_upload_script(struct usf_session *s, struct device *dev,
 	ret = request_firmware(&fw, name, dev);
 	if (ret) {
 		dev_err(dev, "registry script %s not found: %d\n", name, ret);
-		return ret;
+		return optional ? 0 : ret;
 	}
 
 	if (fw->size && fw->data[fw->size - 1] == '\0') {
@@ -85,7 +87,7 @@ static int usf_upload_script(struct usf_session *s, struct device *dev,
 	kfree(tmp);
 	release_firmware(fw);
 
-	return ret;
+	return ret ?: 1;
 }
 
 /*
@@ -179,8 +181,8 @@ static int usf_load_from_manifest(struct usf_session *s, struct device *dev,
 		if (!*line || *line == '#')
 			continue;
 
-		ret = usf_upload_script(s, dev, line, cdt);
-		if (ret)
+		ret = usf_upload_script(s, dev, line, cdt, false);
+		if (ret < 0)
 			goto out;
 		n++;
 	}
@@ -235,25 +237,26 @@ static int usf_registry_load_locked(struct usf_session *s)
 		count = usf_load_from_manifest(s, dev, np, cdt);
 		if (count < 0)
 			return count;
-		goto loaded;
-	}
+	} else {
+		for (i = 0; i < count; i++) {
+			const char *name;
 
-	for (i = 0; i < count; i++) {
-		const char *name;
+			ret = of_property_read_string_index(np,
+							    "google,usf-registry",
+							    i, &name);
+			if (ret)
+				return ret;
 
-		ret = of_property_read_string_index(np, "google,usf-registry",
-						    i, &name);
-		if (ret)
-			return ret;
-
-		ret = usf_upload_script(s, dev, name, cdt);
-		if (ret)
-			return ret;
+			ret = usf_upload_script(s, dev, name, cdt, false);
+			if (ret < 0)
+				return ret;
+		}
 	}
 
 	/*
 	 * What the factory measured on this very device. The sensors work without
-	 * it, so do not let a device that lacks a file go without all of them.
+	 * it, so do not let a device with a missing or broken file go without all
+	 * of them.
 	 */
 	ncal = of_property_count_strings(np, "google,usf-calibration");
 	for (i = 0; i < ncal; i++) {
@@ -264,15 +267,11 @@ static int usf_registry_load_locked(struct usf_session *s)
 		if (ret)
 			return ret;
 
-		ret = usf_upload_script(s, dev, name, cdt);
-		if (ret == -ENOENT)
-			continue;
-		if (ret)
+		ret = usf_upload_script(s, dev, name, cdt, true);
+		if (ret < 0)
 			return ret;
-		count++;
+		count += ret;
 	}
-
-loaded:
 
 	/*
 	 * Only now: the AoC starts USF on the falling edge of this write, and
