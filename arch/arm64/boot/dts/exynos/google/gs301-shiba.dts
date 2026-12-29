@@ -124,15 +124,10 @@
 	sensor_3v3-supply = <&s_ldo5_reg>;
 
 	/*
-	 * The vendor's sensor registry, loaded in this order. Each script
-	 * carries a filter on the hardware revision, so the ones for other
-	 * revisions exclude themselves.
+	 * The vendor's sensor registry, loaded in this order. The scripts for
+	 * prototypes are left out, they do not apply to any phone that was sold.
 	 */
 	google,usf-registry = "google/usf/shiba/shiba_common.reg",
-			      "google/usf/shiba/shiba_proto_1_0.reg",
-			      "google/usf/shiba/shiba_proto_1_1.reg",
-			      "google/usf/shiba/shiba_evt.reg",
-			      "google/usf/shiba/shiba_evt_win.reg",
 			      "google/usf/shiba/shiba_dvt.reg",
 			      "google/usf/shiba/append/motion_state.reg",
 			      "google/usf/shiba/append/power.reg";
