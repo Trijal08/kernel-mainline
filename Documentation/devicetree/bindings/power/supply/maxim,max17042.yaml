@@ -11,6 +11,15 @@ maintainers:
 
 allOf:
   - $ref: power-supply.yaml#
+  - if:
+      properties:
+        compatible:
+          not:
+            contains:
+              const: maxim,max77759-fg
+    then:
+      properties:
+        maxim,thermistor-conversion: false
 
 properties:
   compatible:
@@ -67,6 +76,18 @@ properties:
       Voltage threshold to report battery as over voltage (in mV).
       Default is not to report over-voltage events.
 
+  maxim,thermistor-conversion:
+    $ref: /schemas/types.yaml#/definitions/uint16-array
+    items:
+      - description: Value of the TGAIN register
+      - description: Value of the TOFF register
+      - description: Value of the TCURVE register
+    description:
+      How to convert the reading of the thermistor in the battery pack to a
+      temperature. Without it the fuel gauge is not switched to the thermistor
+      if it waits for the host to write the temperature, as it does after it
+      lost power.
+
 required:
   - compatible
   - reg
@@ -85,5 +106,17 @@ examples:
         maxim,rsns-microohm = <10000>;
         maxim,over-heat-temp = <600>;
         maxim,over-volt = <4300>;
+      };
+    };
+  - |
+    i2c {
+      #address-cells = <1>;
+      #size-cells = <0>;
+
+      fuel-gauge@36 {
+        compatible = "maxim,max77759-fg";
+        reg = <0x36>;
+        shunt-resistor-micro-ohms = <5000>;
+        maxim,thermistor-conversion = /bits/ 16 <0xed51 0x1eba 0x0014>;
       };
     };
