@@ -81,6 +81,7 @@
 
 /* Until the thermistor was measured for sure after it is set up */
 #define MAX77759_THERMISTOR_WAIT_MS	5000
+#define MAX77759_SETUP_RETRY_MS		10000
 
 struct max17042_chip {
 	struct device *dev;
@@ -95,6 +96,7 @@ struct max17042_chip {
 	bool   enable_por_init;
 	bool   enable_vchg_override;
 	bool   init_complete;
+	bool   setup_pending;	/* the gauge did not answer yet */
 	bool   hib_restore_pending;
 	u16    hib_cfg;
 	unsigned int r_sns;
@@ -179,6 +181,20 @@ static int max77759_init_thermistor(struct max17042_chip *chip)
 	return regmap_update_bits(map, MAX17042_CONFIG,
 				  CFG_EXT_TEMP_BIT | CFG_THERM_EN_BIT,
 				  CFG_THERM_EN_BIT);
+}
+
+static int max77759_setup(struct max17042_chip *chip)
+{
+	u32 val;
+	int ret;
+
+	ret = regmap_read(chip->regmap, MAX17042_TaskPeriod, &val);
+	if (ret)
+		return ret;
+
+	chip->task_period = val;
+
+	return max77759_init_thermistor(chip);
 }
 
 static int max17042_get_temperature(struct max17042_chip *chip, int *temp)
@@ -1300,11 +1316,30 @@ static irqreturn_t max17042_thread_handler(int id, void *dev)
 	return IRQ_HANDLED;
 }
 
+static void max17042_enable_alerts(struct max17042_chip *chip)
+{
+	regmap_update_bits(chip->regmap, MAX17042_CONFIG, CFG_ALRT_BIT_ENBL,
+			   CFG_ALRT_BIT_ENBL);
+	max17042_enable_soc_alerts(chip);
+}
+
 static void max17042_init_worker(struct work_struct *work)
 {
 	struct max17042_chip *chip = container_of(to_delayed_work(work),
 				struct max17042_chip, work);
 	int ret = 0;
+
+	if (chip->setup_pending) {
+		if (max77759_setup(chip)) {
+			queue_delayed_work(system_freezable_wq, &chip->work,
+				msecs_to_jiffies(MAX77759_SETUP_RETRY_MS));
+			return;
+		}
+		chip->setup_pending = false;
+		dev_info(chip->dev, "The gauge answers now\n");
+		if (chip->irq)
+			max17042_enable_alerts(chip);
+	}
 
 	/* Initialize registers according to values from config_data */
 	if (chip->enable_por_init && chip->config_data)
@@ -1563,6 +1598,7 @@ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq
 	int ret;
 	u32 val;
 	bool use_default_config = false;
+	bool keep_trying;
 
 	if (!i2c_check_functionality(adapter, I2C_FUNC_SMBUS_WORD_DATA))
 		return -EIO;
@@ -1615,18 +1651,17 @@ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq
 		regmap_write(chip->regmap, MAX17042_LearnCFG, 0x0007);
 	}
 
+	/* The charger waits for the temperature of the battery then */
+	keep_trying = chip->chip_type == MAXIM_DEVICE_TYPE_MAX77759 &&
+		      device_property_present(dev, "maxim,thermistor-conversion");
+
 	chip->task_period = MAX17042_DEFAULT_TASK_PERIOD;
 	if (chip->chip_type == MAXIM_DEVICE_TYPE_MAX77759) {
-		ret = regmap_read(chip->regmap, MAX17042_TaskPeriod, &val);
-		if (ret)
+		ret = max77759_setup(chip);
+		if (ret && !keep_trying)
 			return dev_err_probe(dev, ret,
 					     "failed to read task period\n");
-		chip->task_period = val;
-
-		ret = max77759_init_thermistor(chip);
-		if (ret)
-			return dev_err_probe(dev, ret,
-					     "failed to set up the thermistor\n");
+		chip->setup_pending = !!ret;
 	}
 	dev_dbg(dev, "task period: %#.4x (%d)\n", chip->task_period,
 		chip->task_period);
@@ -1656,10 +1691,7 @@ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq
 						chip->battery->desc->name,
 						chip);
 		if (!ret) {
-			regmap_update_bits(chip->regmap, MAX17042_CONFIG,
-					CFG_ALRT_BIT_ENBL,
-					CFG_ALRT_BIT_ENBL);
-			max17042_enable_soc_alerts(chip);
+			max17042_enable_alerts(chip);
 		} else {
 			irq = 0;
 			if (ret != -EBUSY)
@@ -1673,10 +1705,20 @@ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq
 	chip->irq = irq;
 
 	ret = regmap_read(chip->regmap, MAX17042_STATUS, &val);
-	if (ret)
+	if (ret && !keep_trying)
 		return dev_err_probe(dev, ret, "failed to read status\n");
+	if (ret)
+		chip->setup_pending = true;
 
-	if (val & STATUS_POR_BIT) {
+	if (chip->setup_pending) {
+		dev_warn(dev, "The gauge does not answer, trying again\n");
+		ret = devm_delayed_work_autocancel(dev, &chip->work,
+						   max17042_init_worker);
+		if (ret)
+			return ret;
+		queue_delayed_work(system_freezable_wq, &chip->work,
+				   msecs_to_jiffies(MAX77759_SETUP_RETRY_MS));
+	} else if (val & STATUS_POR_BIT) {
 		ret = devm_delayed_work_autocancel(dev, &chip->work,
 						   max17042_init_worker);
 		if (ret)
