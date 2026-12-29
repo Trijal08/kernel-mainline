@@ -15,6 +15,7 @@
 #include <drm/display/drm_dp_mst_helper.h>
 
 #include <drm/drm_bridge.h>
+#include <sound/hdmi-codec.h>
 #include <drm/drm_print.h>
 #include <video/videomode.h>
 
@@ -849,6 +850,20 @@ struct exynos_drm_dp {
 
 	/* vmst */
 	struct drm_bridge		bridge;
+
+	/*
+	 * What the sound card asked for. It can ask with no stream running, so
+	 * this is kept and written whenever a stream starts.
+	 */
+	struct {
+		struct mutex		lock;
+		struct work_struct	plugged_work;
+		struct hdmi_codec_params params;
+		int			container_width;
+		bool			prepared;
+		bool			unmuted;
+		bool			stream_on;
+	} audio;
 	/* Held at probe, enabled at bring-up: ungating earlier resets the SoC. */
 	struct clk			*dposc;
 	struct clk			*pclk;

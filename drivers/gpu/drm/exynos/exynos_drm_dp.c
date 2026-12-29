@@ -23,6 +23,7 @@
 #include <drm/display/drm_dp_helper.h>
 #include <drm/display/drm_dp_mst_helper.h>
 #include <drm/display/drm_dsc_helper.h>
+#include <drm/display/drm_hdmi_audio_helper.h>
 
 #include <drm/drm_of.h>
 #include <drm/drm_atomic_state_helper.h>
@@ -3464,6 +3465,8 @@ void exynos_drm_dp_set_normal_data(struct exynos_dp_subdev *dp)
 }
 
 static int exynos_drm_dp_start(struct exynos_dp_subdev *dp);
+static void exynos_drm_dp_audio_stream_on(struct exynos_drm_dp *dp);
+static void exynos_drm_dp_audio_stream_off(struct exynos_drm_dp *dp);
 static void exynos_drm_dp_stop(struct exynos_dp_subdev *dp);
 static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 		const struct drm_display_mode *mode,
@@ -4359,6 +4362,8 @@ static void exynos_drm_dp_stop(struct exynos_dp_subdev *dp)
 
 	dp_log_info(dev, "+, state: %d\n", dp->state);
 
+	exynos_drm_dp_audio_stream_off(dev_get_drvdata(dev));
+
 	disable_irq(dp->irq);
 
 	dp_reg_set_snps_tx_data_en(dp->id, 0);
@@ -4624,6 +4629,8 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 	exynos_drm_dp_stream_enable(subdev, sst_idx);
 
 	subdev->state = DP_STATE_ON;
+
+	exynos_drm_dp_audio_stream_on(dp);
 }
 
 static void exynos_drm_dp_disable(struct drm_encoder *encoder)
@@ -4647,6 +4654,8 @@ static void exynos_drm_dp_disable(struct drm_encoder *encoder)
 		mutex_unlock(&subdev->pwlock);
 		return;
 	}
+
+	exynos_drm_dp_audio_stream_off(dp);
 
 	sst_idx = exynos_drm_dp_get_sst_idx(encoder);
 	/* DSC */
@@ -4871,6 +4880,9 @@ exynos_drm_dp_bridge_edid_read(struct drm_bridge *bridge,
 	    !(support_edid & DP_LOCAL_EDID_PRESENT))
 		return NULL;
 
+	/* Runs once the caller has let go of the mode config mutex. */
+	schedule_work(&dp->audio.plugged_work);
+
 	return drm_edid_read_ddc(connector, &subdev->aux.ddc);
 }
 
@@ -5037,25 +5049,26 @@ static int dp_audio_container_width(snd_pcm_format_t fmt)
 	}
 }
 
-static int exynos_drm_dp_audio_prepare(struct drm_bridge *bridge,
-				       struct drm_connector *connector,
-				       struct hdmi_codec_daifmt *fmt,
-				       struct hdmi_codec_params *hparms)
+static int dp_audio_rate_code(unsigned int rate)
 {
-	struct exynos_drm_dp *dp = bridge_to_dp(bridge);
-	struct exynos_dp_subdev *sd = dp->subdev;
-	u8 frame[HDMI_INFOFRAME_SIZE(AUDIO)];
-	u32 id = sd->id, ls_clk, burst, pcm_size, word_len, word_max, ch, fs;
-	int phys = dp_audio_container_width(fmt->bit_fmt);
-
-	if (sd->state != DP_STATE_ON)
-		return -ENODEV;
+	int fs;
 
 	for (fs = 0; fs < ARRAY_SIZE(dp_audio_fs_hz); fs++)
-		if (dp_audio_fs_hz[fs] == hparms->sample_rate)
-			break;
-	if (fs == ARRAY_SIZE(dp_audio_fs_hz) || phys < 0)
-		return -EINVAL;
+		if (dp_audio_fs_hz[fs] == rate)
+			return fs;
+
+	return -EINVAL;
+}
+
+/* Called with audio.lock held and a stream running. */
+static void exynos_drm_dp_audio_configure(struct exynos_drm_dp *dp)
+{
+	const struct hdmi_codec_params *hparms = &dp->audio.params;
+	int phys = dp->audio.container_width;
+	u32 fs = dp_audio_rate_code(hparms->sample_rate);
+	u32 ls_clk, burst, pcm_size, word_len, word_max, ch = hparms->channels;
+	u8 frame[HDMI_INFOFRAME_SIZE(AUDIO)];
+	u32 id = dp->subdev->id;
 
 	switch (hparms->sample_width) {
 	case 16:
@@ -5064,18 +5077,13 @@ static int exynos_drm_dp_audio_prepare(struct drm_bridge *bridge,
 	case 20:
 		pcm_size = 1; word_len = 5; word_max = 0;
 		break;
-	case 24:
+	default:
 		pcm_size = 2; word_len = 5; word_max = 1;
 		break;
-	default:
-		return -EINVAL;
 	}
 
-	ch = hparms->channels;
 	/* words per frame, the DMA's burst; same formula as exynos-dp-dma.c */
 	burst = phys * ch / 32;
-	if (!burst || burst > 8)
-		return -EINVAL;
 
 	ls_clk = dp_reg_get_ls_clk(id);
 
@@ -5115,26 +5123,21 @@ static int exynos_drm_dp_audio_prepare(struct drm_bridge *bridge,
 	dp_log_info(dp->dev, "audio: %u Hz, %u ch, %d-bit in %d, burst %u, ls %u\n",
 		    hparms->sample_rate, ch, hparms->sample_width, phys, burst,
 		    ls_clk);
-	return 0;
 }
 
-static int exynos_drm_dp_audio_mute_stream(struct drm_bridge *bridge,
-					   struct drm_connector *connector,
-					   bool mute, int direction)
+/* The DMA requests are up to the sound driver, which knows when the DMA runs. */
+static void exynos_drm_dp_audio_start(struct exynos_drm_dp *dp)
 {
-	struct exynos_drm_dp *dp = bridge_to_dp(bridge);
 	u32 id = dp->subdev->id;
 
-	if (dp->subdev->state != DP_STATE_ON)
-		return mute ? 0 : -ENODEV;
+	dp_link_write_mask(id, SST1_AUDIO_ENABLE, ~0, AUDIO_EN);
+	dp_link_write_mask(id, SST1_AUDIO_MASTER_TIMING_GEN, ~0,
+			   AUDIO_MASTER_TIME_GEN);
+}
 
-	if (!mute) {
-		dp_link_write_mask(id, SST1_AUDIO_ENABLE, ~0, AUDIO_EN);
-		dp_link_write_mask(id, SST1_AUDIO_MASTER_TIMING_GEN, ~0,
-				   AUDIO_MASTER_TIME_GEN);
-		dp_link_write_mask(id, SST1_AUDIO_CONTROL, ~0, DMA_REQ_GEN_EN);
-		return 0;
-	}
+static void exynos_drm_dp_audio_stop(struct exynos_drm_dp *dp)
+{
+	u32 id = dp->subdev->id;
 
 	dp_link_write_mask(id, SST1_AUDIO_CONTROL, 0, DMA_REQ_GEN_EN);
 	if (dp_link_read(id, SST1_AUDIO_ENABLE) & AUDIO_EN) {
@@ -5144,6 +5147,100 @@ static int exynos_drm_dp_audio_mute_stream(struct drm_bridge *bridge,
 		dp_link_write_mask(id, SST1_AUDIO_ENABLE, 0, AUDIO_EN);
 		dp_link_write_mask(id, SST1_MAIN_FIFO_CONTROL, ~0, CLEAR_AUDIO_FIFO);
 	}
+}
+
+/*
+ * The display can play sound once it is known to have speakers and a stream is
+ * running, in either order. get_modes() fills in display_info under the mode
+ * config mutex.
+ */
+static void exynos_drm_dp_audio_plugged_work(struct work_struct *work)
+{
+	struct exynos_drm_dp *dp = container_of(work, struct exynos_drm_dp,
+						audio.plugged_work);
+	bool plugged;
+
+	mutex_lock(&dp->drm_dev->mode_config.mutex);
+	plugged = dp->connector->display_info.has_audio;
+	mutex_unlock(&dp->drm_dev->mode_config.mutex);
+
+	mutex_lock(&dp->audio.lock);
+	plugged &= dp->audio.stream_on;
+	mutex_unlock(&dp->audio.lock);
+
+	drm_connector_hdmi_audio_plugged_notify(dp->connector, plugged);
+}
+
+/* The registers are only to be touched between these two. */
+static void exynos_drm_dp_audio_stream_on(struct exynos_drm_dp *dp)
+{
+	mutex_lock(&dp->audio.lock);
+	dp->audio.stream_on = true;
+	if (dp->audio.prepared)
+		exynos_drm_dp_audio_configure(dp);
+	if (dp->audio.unmuted) {
+		exynos_drm_dp_audio_start(dp);
+		/* except here, where the DMA is waiting for a stream */
+		dp_link_write_mask(dp->subdev->id, SST1_AUDIO_CONTROL, ~0,
+				   DMA_REQ_GEN_EN);
+	}
+	mutex_unlock(&dp->audio.lock);
+	schedule_work(&dp->audio.plugged_work);
+}
+
+static void exynos_drm_dp_audio_stream_off(struct exynos_drm_dp *dp)
+{
+	mutex_lock(&dp->audio.lock);
+	if (dp->audio.stream_on)
+		exynos_drm_dp_audio_stop(dp);
+	dp->audio.stream_on = false;
+	mutex_unlock(&dp->audio.lock);
+	schedule_work(&dp->audio.plugged_work);
+}
+
+static int exynos_drm_dp_audio_prepare(struct drm_bridge *bridge,
+				       struct drm_connector *connector,
+				       struct hdmi_codec_daifmt *fmt,
+				       struct hdmi_codec_params *hparms)
+{
+	struct exynos_drm_dp *dp = bridge_to_dp(bridge);
+	int phys = dp_audio_container_width(fmt->bit_fmt);
+	int burst = phys * hparms->channels / 32;
+
+	if (phys < 0 || burst < 1 || burst > 8 ||
+	    dp_audio_rate_code(hparms->sample_rate) < 0)
+		return -EINVAL;
+	if (hparms->sample_width != 16 && hparms->sample_width != 20 &&
+	    hparms->sample_width != 24)
+		return -EINVAL;
+
+	mutex_lock(&dp->audio.lock);
+	dp->audio.params = *hparms;
+	dp->audio.container_width = phys;
+	dp->audio.prepared = true;
+	if (dp->audio.stream_on)
+		exynos_drm_dp_audio_configure(dp);
+	mutex_unlock(&dp->audio.lock);
+
+	return 0;
+}
+
+static int exynos_drm_dp_audio_mute_stream(struct drm_bridge *bridge,
+					   struct drm_connector *connector,
+					   bool mute, int direction)
+{
+	struct exynos_drm_dp *dp = bridge_to_dp(bridge);
+
+	mutex_lock(&dp->audio.lock);
+	dp->audio.unmuted = !mute;
+	if (dp->audio.stream_on) {
+		if (mute)
+			exynos_drm_dp_audio_stop(dp);
+		else
+			exynos_drm_dp_audio_start(dp);
+	}
+	mutex_unlock(&dp->audio.lock);
+
 	return 0;
 }
 
@@ -5153,11 +5250,15 @@ static void exynos_drm_dp_audio_shutdown(struct drm_bridge *bridge,
 	struct exynos_drm_dp *dp = bridge_to_dp(bridge);
 	u32 id = dp->subdev->id;
 
-	exynos_drm_dp_audio_mute_stream(bridge, connector, true, 0);
-	if (dp->subdev->state != DP_STATE_ON)
-		return;
-	dp_link_write_mask(id, SYSTEM_SST1_FUNCTION_ENABLE, 0, SST1_AUDIO_FIFO_FUNC_EN);
-	dp_link_write_mask(id, SYSTEM_SST1_FUNCTION_ENABLE, 0, SST1_AUDIO_FUNC_EN);
+	mutex_lock(&dp->audio.lock);
+	dp->audio.prepared = false;
+	dp->audio.unmuted = false;
+	if (dp->audio.stream_on) {
+		exynos_drm_dp_audio_stop(dp);
+		dp_link_write_mask(id, SYSTEM_SST1_FUNCTION_ENABLE, 0, SST1_AUDIO_FIFO_FUNC_EN);
+		dp_link_write_mask(id, SYSTEM_SST1_FUNCTION_ENABLE, 0, SST1_AUDIO_FUNC_EN);
+	}
+	mutex_unlock(&dp->audio.lock);
 }
 
 static const struct drm_bridge_funcs exynos_drm_dp_bridge_funcs = {
@@ -5433,6 +5534,7 @@ static void exynos_drm_dp_unbind(struct device *dev, struct device *master,
 	drm_dp_aux_unregister(&subdev->aux);
 
 	flush_delayed_work(&subdev->hpd_irq_work);
+	cancel_work_sync(&dp->audio.plugged_work);
 
 	disable_irq(subdev->irq);
 
@@ -5475,6 +5577,8 @@ static int exynos_drm_dp_probe(struct platform_device *pdev)
 	dp->output_type = EXYNOS_DISPLAY_TYPE_NONE;
 
 	platform_set_drvdata(pdev, dp);
+	mutex_init(&dp->audio.lock);
+	INIT_WORK(&dp->audio.plugged_work, exynos_drm_dp_audio_plugged_work);
 
 	/*
 	 * Taken but not enabled: ungating at probe resets the SoC. Both are
