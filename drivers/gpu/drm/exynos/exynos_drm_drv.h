@@ -245,6 +245,9 @@ struct exynos_drm_private {
 	u32			pending;
 	spinlock_t		lock;
 	wait_queue_head_t	wait;
+
+	/* the outputs are being put back to what they were before sleep */
+	bool			restoring;
 };
 
 static inline bool is_drm_iommu_supported(struct drm_device *drm_dev)
