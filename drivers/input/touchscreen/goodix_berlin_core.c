@@ -145,6 +145,17 @@ struct goodix_berlin_touch {
 };
 #define GOODIX_BERLIN_TOUCH_SIZE	sizeof(struct goodix_berlin_touch)
 
+/* Some firmware reports the shape of the contact as well */
+struct goodix_berlin_touch_ext {
+	struct goodix_berlin_touch touch;
+	u8 pressure;
+	__le16 major;
+	__le16 minor;
+	s8 angle;
+} __packed;
+#define GOODIX_BERLIN_TOUCH_EXT_SIZE	sizeof(struct goodix_berlin_touch_ext)
+static_assert(GOODIX_BERLIN_TOUCH_EXT_SIZE == 14);
+
 struct goodix_berlin_header {
 	u8 status;
 	u8 reserved1;
@@ -157,7 +168,7 @@ struct goodix_berlin_header {
 struct goodix_berlin_event {
 	struct goodix_berlin_header hdr;
 	/* The data below is u16/__le16 aligned */
-	u8 data[GOODIX_BERLIN_TOUCH_SIZE * GOODIX_BERLIN_MAX_TOUCH +
+	u8 data[GOODIX_BERLIN_TOUCH_EXT_SIZE * GOODIX_BERLIN_MAX_TOUCH +
 		GOODIX_BERLIN_CHECKSUM_SIZE];
 };
 
@@ -174,6 +185,7 @@ struct goodix_berlin_core {
 
 	/* Runtime parameters extracted from IC_INFO buffer  */
 	u32 touch_data_addr;
+	u16 touch_size;
 
 	const struct goodix_berlin_ic_data *ic_data;
 
@@ -323,6 +335,7 @@ static int goodix_berlin_parse_ic_info(struct goodix_berlin_core *cd,
 {
 	struct goodix_berlin_ic_info_misc *misc;
 	unsigned int offset = 0;
+	u16 touch_size;
 
 	offset += sizeof(__le16); /* length */
 	offset += sizeof(struct goodix_berlin_ic_info_version);
@@ -349,6 +362,16 @@ static int goodix_berlin_parse_ic_info(struct goodix_berlin_core *cd,
 
 	misc = (struct goodix_berlin_ic_info_misc *)&data[offset];
 	cd->touch_data_addr = le32_to_cpu(misc->touch_data_addr);
+
+	/* The other lengths are not known to have the same layout */
+	touch_size = le16_to_cpu(misc->point_struct_len);
+	if (touch_size != GOODIX_BERLIN_TOUCH_SIZE &&
+	    touch_size != GOODIX_BERLIN_TOUCH_EXT_SIZE) {
+		dev_warn(cd->dev, "unknown touch size %u, using %zu\n",
+			 touch_size, GOODIX_BERLIN_TOUCH_SIZE);
+		touch_size = GOODIX_BERLIN_TOUCH_SIZE;
+	}
+	cd->touch_size = touch_size;
 
 	return 0;
 
@@ -416,14 +439,14 @@ static int goodix_berlin_get_ic_info(struct goodix_berlin_core *cd)
 static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
 						int n)
 {
-	size_t offset = 2 * GOODIX_BERLIN_TOUCH_SIZE +
+	size_t offset = 2 * cd->touch_size +
 				GOODIX_BERLIN_CHECKSUM_SIZE;
 	u32 addr = cd->touch_data_addr + GOODIX_BERLIN_HEADER_SIZE + offset;
 	int error;
 
 	error = regmap_raw_read(cd->regmap, addr,
 				&cd->event.data[offset],
-				(n - 2) * GOODIX_BERLIN_TOUCH_SIZE);
+				(n - 2) * cd->touch_size);
 	if (error) {
 		dev_err_ratelimited(cd->dev, "failed to get touch data, %d\n",
 				    error);
@@ -435,14 +458,14 @@ static int goodix_berlin_get_remaining_contacts(struct goodix_berlin_core *cd,
 
 static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
 {
-	struct goodix_berlin_touch *touch_data =
-			(struct goodix_berlin_touch *)cd->event.data;
+	struct goodix_berlin_touch_ext *ext;
 	struct goodix_berlin_touch *t;
+	u16 major;
 	int i;
 	u8 type, id;
 
 	for (i = 0; i < n; i++) {
-		t = &touch_data[i];
+		t = (struct goodix_berlin_touch *)&cd->event.data[i * cd->touch_size];
 
 		type = FIELD_GET(GOODIX_BERLIN_POINT_TYPE_MASK, t->status);
 		if (type == GOODIX_BERLIN_POINT_TYPE_STYLUS ||
@@ -463,8 +486,14 @@ static void goodix_berlin_report_state(struct goodix_berlin_core *cd, int n)
 		touchscreen_report_pos(cd->input_dev, &cd->props,
 				       __le16_to_cpu(t->x), __le16_to_cpu(t->y),
 				       true);
-		input_report_abs(cd->input_dev, ABS_MT_TOUCH_MAJOR,
-				 __le16_to_cpu(t->w));
+
+		if (cd->touch_size == GOODIX_BERLIN_TOUCH_EXT_SIZE) {
+			ext = (struct goodix_berlin_touch_ext *)t;
+			major = __le16_to_cpu(ext->major);
+		} else {
+			major = __le16_to_cpu(t->w);
+		}
+		input_report_abs(cd->input_dev, ABS_MT_TOUCH_MAJOR, major);
 	}
 
 	input_mt_sync_frame(cd->input_dev);
@@ -491,7 +520,7 @@ static void goodix_berlin_touch_handler(struct goodix_berlin_core *cd)
 	}
 
 	if (touch_num) {
-		int len = touch_num * GOODIX_BERLIN_TOUCH_SIZE +
+		int len = touch_num * cd->touch_size +
 			  GOODIX_BERLIN_CHECKSUM_SIZE;
 		if (!goodix_berlin_checksum_valid(cd->event.data, len)) {
 			dev_err(cd->dev, "touch data checksum error: %*ph\n",
@@ -557,7 +586,7 @@ static irqreturn_t goodix_berlin_irq(int irq, void *data)
 	error = regmap_raw_read(cd->regmap, cd->touch_data_addr,
 				&cd->event,
 				GOODIX_BERLIN_HEADER_SIZE +
-					2 * GOODIX_BERLIN_TOUCH_SIZE +
+					2 * cd->touch_size +
 					GOODIX_BERLIN_CHECKSUM_SIZE);
 	if (error) {
 		dev_warn_ratelimited(cd->dev,
