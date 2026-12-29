@@ -787,8 +787,13 @@ static snd_pcm_uframes_t aoc_pcm_pointer(struct snd_soc_component *comp,
 	 * One period is all the core needs: it keeps the hardware pointer off
 	 * appl_ptr, which is what the XRUN came from, and costs a period of
 	 * reported latency, which the stream genuinely has.
+	 *
+	 * Nothing is written while the stream drains, and the core waits for
+	 * the pointer to reach the end, so report all of it then.
 	 */
-	hold = frames_to_bytes(rt, rt->period_size);
+	hold = 0;
+	if (READ_ONCE(rt->state) != SNDRV_PCM_STATE_DRAINING)
+		hold = frames_to_bytes(rt, rt->period_size);
 	pos = taken > hold ? taken - hold : 0;
 	dev_dbg(s->dev,
 		"pointer: taken %u ring %u played %u -> %lu of %lu, hw %lu pushed %lu\n",
@@ -806,6 +811,7 @@ static int aoc_pcm_hw_params(struct snd_soc_component *comp,
 {
 	struct aoc_audio *aud = substream_to_aud(substream);
 	struct aoc_audio_stream *s = substream->runtime->private_data;
+	unsigned int ticks;
 	int ret;
 
 	if (aoc_pcm_is_be(substream))
@@ -833,9 +839,17 @@ static int aoc_pcm_hw_params(struct snd_soc_component *comp,
 	 * One tick per period, which is what an interrupt-driven endpoint would
 	 * give: a boundary always coincides with a tick, and the fixed cost of
 	 * reporting one is paid once per period rather than twice.
+	 *
+	 * The tick refills the ring too, and a period can be longer than the
+	 * ring lasts. Split such a period evenly, so that the ring never gets
+	 * below half between two ticks and the boundaries still fall on one.
 	 */
+	ticks = 1;
+	if (s->ring > 1)
+		ticks = DIV_ROUND_UP(params_period_bytes(params), s->ring / 2);
 	s->tick_ns = max_t(u64, div_u64((u64)params_period_size(params) *
-					NSEC_PER_SEC, params_rate(params)),
+					NSEC_PER_SEC,
+					params_rate(params) * ticks),
 			   NSEC_PER_MSEC);
 
 	/* A stream describes its ring to the AOC before anything is bound to it. */
