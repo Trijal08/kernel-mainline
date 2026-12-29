@@ -65,6 +65,7 @@
 #include "exynos-ispfe-pdma-program-caimito-rear-fhd.h"
 #include "exynos-ispfe-pdma-program-caimito-uw.h"
 #include "exynos-ispfe-pdma-program-caimito-tele.h"
+#include "exynos-ispfe-pdma-program-shiba-uw.h"
 
 /*
  * CSIS is licensed Samsung IP that mainline already drives as
@@ -274,10 +275,22 @@ static const struct ispfe_link_channel ispfe_channels_s5kgnk[] = {
 	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), ISPFE_CHANNEL_QUARTER_HEIGHT },
 	{ CSIS_ISPCFG_EMBEDDED, 4 },
 };
+
+static const struct ispfe_link_channel ispfe_channels_imx386[] = {
+	{ CSIS_ISPCFG_IMAGE, ISPFE_CHANNEL_STREAM_HEIGHT },
+};
+
+static const struct ispfe_link_channel ispfe_channels_s5k3j1[] = {
+	{ CSIS_ISPCFG_IMAGE, ISPFE_CHANNEL_STREAM_HEIGHT },
+	{ CSIS_ISPCFG_IMAGE | CSIS_ISPCFG_VIRTUAL_CHANNEL(1), ISPFE_CHANNEL_QUARTER_HEIGHT },
+	{ CSIS_ISPCFG_EMBEDDED, 2 },
+};
 static_assert(ARRAY_SIZE(ispfe_channels_imx712) <= CSIS_NUM_CHANNELS);
 static_assert(ARRAY_SIZE(ispfe_channels_imx858) <= CSIS_NUM_CHANNELS);
 static_assert(ARRAY_SIZE(ispfe_channels_s5kgnk) <= CSIS_NUM_CHANNELS);
 static_assert(ARRAY_SIZE(ispfe_channels_s5kgn8) <= CSIS_NUM_CHANNELS);
+static_assert(ARRAY_SIZE(ispfe_channels_imx386) <= CSIS_NUM_CHANNELS);
+static_assert(ARRAY_SIZE(ispfe_channels_s5k3j1) <= CSIS_NUM_CHANNELS);
 
 /*
  * Low-power spacer insertion, from Samsung's register table for this IP
@@ -1923,6 +1936,24 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.required_fcctx = 3,
 		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
 	},
+	{	/* Pixel 8 rear ultrawide IMX386, derived from the Pixel 9 Pro's */
+		.cmds = ispfe_pdma_shiba_uw_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_shiba_uw_recipe),
+		.relocs = ispfe_pdma_shiba_uw_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_shiba_uw_relocs),
+		.inputs = ispfe_pdma_shiba_uw_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_shiba_uw_inputs),
+		.width = 4032, .height = 3016, .stride = 8064,
+		.recipe_bytes = ISPFE_PDMA_SHIBA_UW_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_SHIBA_UW_BLOCKS_BYTES,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},
 	{
 		.cmds = ispfe_pdma_mainbe_recipe,
 		.num_cmds = ARRAY_SIZE(ispfe_pdma_mainbe_recipe),
@@ -1964,6 +1995,7 @@ static_assert(ISPFE_PDMA_CAIMITO_REAR_4K_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_REAR_FHD_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_TELE_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+static_assert(ISPFE_PDMA_SHIBA_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 
 /* Whether a program is one of those that feed the back end */
 static bool ispfe_program_is_backend(const struct ispfe_pdma_program *prog)
@@ -2198,6 +2230,11 @@ static const char * const ispfe_window_names[ISPFE_NUM_WINDOWS] = {
  */
 #define ISPFE_CAM_RATE_IMX858		310000000UL
 #define ISPFE_CAM_RATE_S5KGNK		465000000UL
+/*
+ * The front and ultrawide cameras of the Pixel 8 need 94 MHz at most, but what
+ * the vendor holds for them is not known.  Take what the IMX858 gets.
+ */
+#define ISPFE_CAM_RATE_SHIBA_DPHY	310000000UL
 
 struct ispfe_link_cfg {
 	bool known;
@@ -2213,6 +2250,16 @@ struct ispfe_link_cfg {
 	 * follow the lane rate and the board; zero keeps the recorded value.
 	 */
 	u16 cphy_ana0, cphy_ana1;
+	/*
+	 * A D-PHY lane block's +0x30, the settle time, where the lane rate asks
+	 * for another one than ispfe_phy_lane has.  From the vendor's table.
+	 */
+	u16 dphy_settle;
+	/*
+	 * Another PHY whose clock has to run beside the link's own for four
+	 * D-PHY lanes, or zero: instance 0 never is one.
+	 */
+	u8 clock_phy;
 };
 
 #define ISPFE_CHANNELS(set)	.channels = (set), \
@@ -2261,6 +2308,26 @@ static const struct ispfe_link_cfg ispfe_link_cfg_caimito[CSIS_NUM_LINKS] = {
 };
 
 /*
+ * The Pixel 8 has the Pixel 9's rear main sensor, but on link 1.  The analog
+ * words are those of the same sensor there, not read back from this board.
+ */
+static const struct ispfe_link_cfg ispfe_link_cfg_shiba[CSIS_NUM_LINKS] = {
+	[0] = {	/* rear ultrawide IMX386, D-PHY at 1548 Mbps */
+		.known = true, .phy = 0, .cam_rate = ISPFE_CAM_RATE_SHIBA_DPHY,
+		.dphy_settle = 0x007,
+		ISPFE_CHANNELS(ispfe_channels_imx386) },
+	[1] = {	/* rear main */
+		.known = true, .phy = 1, .cam_rate = ISPFE_CAM_RATE_S5KGNK,
+		.cphy_ana0 = 0x11, .cphy_ana1 = 0xf239,
+		ISPFE_CHANNELS(ispfe_channels_s5kgnk) },
+	[6] = {	/* front S5K3J1, D-PHY at 1665 Mbps */
+		.known = true, .phy = 5, .clock_phy = 6,
+		.cam_rate = ISPFE_CAM_RATE_SHIBA_DPHY,
+		.dphy_settle = 0x008,
+		ISPFE_CHANNELS(ispfe_channels_s5k3j1) },
+};
+
+/*
  * One camera as the board describes it: which link bank its data arrives on --
  * that is the device tree port number -- and what the link and its mode look
  * like.  Fixed at probe and never written afterwards.
@@ -2287,6 +2354,8 @@ struct ispfe_link {
 	const struct ispfe_link_channel *channels;
 	unsigned int num_channels;
 	u16 cphy_ana0, cphy_ana1;
+	u16 dphy_settle;
+	u8 clock_phy;
 
 	/*
 	 * The sensor on this link, and which of its pads the link comes from.
@@ -2339,6 +2408,8 @@ struct ispfe_source {
 	const struct ispfe_link_channel *channels;
 	unsigned int num_channels;
 	u16 cphy_ana0, cphy_ana1;
+	u16 dphy_settle;
+	u8 clock_phy;
 };
 
 /*
@@ -2827,6 +2898,8 @@ static void ispfe_link_to_src(struct ispfe_device *ispfe,
 	ispfe->src.num_channels = link->num_channels;
 	ispfe->src.cphy_ana0 = link->cphy_ana0;
 	ispfe->src.cphy_ana1 = link->cphy_ana1;
+	ispfe->src.dphy_settle = link->dphy_settle;
+	ispfe->src.clock_phy = link->clock_phy;
 }
 
 /* The camera on a given sink pad, or NULL if that is not a sink pad of ours. */
@@ -3396,14 +3469,43 @@ static void ispfe_phy_write_lane_cphy(struct ispfe_device *ispfe,
 	}
 }
 
+/* The same for a D-PHY lane block and its settle time */
+static void ispfe_phy_write_lane_dphy(struct ispfe_device *ispfe,
+				      void __iomem *lane)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(ispfe_phy_lane); i++) {
+		u32 off = ispfe_phy_lane[i].off;
+		u32 val = ispfe_phy_lane[i].val;
+
+		if (off == 0x30 && ispfe->active.dphy_settle)
+			val = ispfe->active.dphy_settle;
+		writel_relaxed(val, lane + off);
+	}
+}
+
+/* The common block of the second clock of a D-PHY link, or NULL */
+static void __iomem *ispfe_clock_phy(struct ispfe_device *ispfe)
+{
+	if (!ispfe->active.clock_phy)
+		return NULL;
+
+	return ispfe->base[ISPFE_WIN_CSIS] +
+	       ispfe_phy_base[ispfe->active.clock_phy];
+}
+
 static void ispfe_phy_start(struct ispfe_device *ispfe)
 {
 	void __iomem *csis = ispfe->base[ISPFE_WIN_CSIS];
+	void __iomem *clock_phy = ispfe_clock_phy(ispfe);
 	void __iomem *phy = ispfe_phy(ispfe);
 	u32 lane;
 
 	if (!ispfe->active.cphy) {
 		writel_relaxed(0, phy);
+		if (clock_phy)
+			writel_relaxed(0, clock_phy);
 		for (lane = 0; lane < ispfe->active.lanes; lane++)
 			writel_relaxed(0, phy + PHY_LANE(lane));
 	}
@@ -3418,10 +3520,11 @@ static void ispfe_phy_start(struct ispfe_device *ispfe)
 
 	ispfe_write_seq(phy, ispfe_phy_common, ARRAY_SIZE(ispfe_phy_common));
 	writel_relaxed(PHY_ENABLE_COMMON, phy);
+	if (clock_phy)
+		writel_relaxed(PHY_ENABLE_COMMON, clock_phy);
 
 	for (lane = 0; lane < ispfe->active.lanes; lane++) {
-		ispfe_write_seq(phy + PHY_LANE(lane), ispfe_phy_lane,
-				ARRAY_SIZE(ispfe_phy_lane));
+		ispfe_phy_write_lane_dphy(ispfe, phy + PHY_LANE(lane));
 		writel_relaxed(PHY_ENABLE_LANE, phy + PHY_LANE(lane));
 	}
 }
@@ -3436,11 +3539,15 @@ static void ispfe_phy_reset_set(struct ispfe_device *ispfe, bool released)
 	void __iomem *reg = ispfe->base[ISPFE_WIN_SYSREG] +
 			    SYSREG_CSIS_PHY_RESET;
 	u32 val = readl_relaxed(reg);
+	u32 phys = BIT(ispfe->active.phy);
+
+	if (ispfe->active.clock_phy)
+		phys |= BIT(ispfe->active.clock_phy);
 
 	if (released)
-		val |= BIT(ispfe->active.phy);
+		val |= phys;
 	else
-		val &= ~BIT(ispfe->active.phy);
+		val &= ~phys;
 
 	/*
 	 * Not relaxed.  This register is in the sysreg window and everything
@@ -9631,13 +9738,15 @@ static int ispfe_regs_show(struct seq_file *s, void *unused)
 	/*
 	 * The common block.  A D-PHY source's is configured and enabled; a
 	 * C-PHY source's is neither, so what its lane blocks sit on top of is
-	 * otherwise an assumption.  Only the active instance's is printed,
-	 * which is a blind spot for the front camera: the vendor brings up a
-	 * second common block at +0x0c3600 beside its +0x0c3100 and this
-	 * driver brings up one -- see reference/ispfe.md.
+	 * otherwise an assumption.  The vendor brings up a second common block
+	 * at +0x0c3600 beside the front camera's +0x0c3100, which this driver
+	 * does where the link table names it.
 	 */
 	seq_printf(s, "phycmn         %#010x\n",
 		   readl_relaxed(ispfe_phy(ispfe)));
+	if (ispfe->active.clock_phy)
+		seq_printf(s, "phyclk         %#010x\n",
+			   readl_relaxed(ispfe_clock_phy(ispfe)));
 	for (i = 0; i < ispfe->active.lanes; i++)
 		seq_printf(s, "phylane%u       %#010x\n", i,
 			   readl_relaxed(ispfe_phy(ispfe) + PHY_LANE(i)));
@@ -12835,6 +12944,8 @@ static int ispfe_parse_endpoint(struct ispfe_device *ispfe,
 	link->num_channels = cfg->num_channels;
 	link->cphy_ana0 = cfg->cphy_ana0;
 	link->cphy_ana1 = cfg->cphy_ana1;
+	link->dphy_settle = cfg->dphy_settle;
+	link->clock_phy = cfg->clock_phy;
 
 	/*
 	 * A rate of zero is the bug this table exists to prevent, and it is
@@ -13287,10 +13398,14 @@ static int ispfe_probe(struct platform_device *pdev)
 
 	ispfe->dev = dev;
 	/* Which cameras sit on which links is the board's */
-	ispfe->link_cfg = of_machine_is_compatible("google,komodo") ||
-			  of_machine_is_compatible("google,caiman") ||
-			  of_machine_is_compatible("google,tokay") ?
-			  ispfe_link_cfg_caimito : ispfe_link_cfg_tegu;
+	if (of_machine_is_compatible("google,komodo") ||
+	    of_machine_is_compatible("google,caiman") ||
+	    of_machine_is_compatible("google,tokay"))
+		ispfe->link_cfg = ispfe_link_cfg_caimito;
+	else if (of_machine_is_compatible("google,shiba"))
+		ispfe->link_cfg = ispfe_link_cfg_shiba;
+	else
+		ispfe->link_cfg = ispfe_link_cfg_tegu;
 	ispfe->cam_clk = devm_clk_get(dev, "cam");
 	if (IS_ERR(ispfe->cam_clk))
 		return dev_err_probe(dev, PTR_ERR(ispfe->cam_clk),
