@@ -409,7 +409,6 @@ struct brcmf_pciedev_info {
 	bool irq_ready;
 	bool have_msi;
 	bool wowl_enabled;
-	bool fw_loading;	/* until the firmware runs */
 	u8 dma_idx_sz;
 	void *idxbuf;
 	u32 idxbuf_sz;
@@ -1831,7 +1830,6 @@ static int brcmf_pcie_reset(struct device *dev)
 	struct brcmf_fw_request *fwreq;
 	int err;
 
-	WRITE_ONCE(devinfo->fw_loading, true);
 	brcmf_pcie_intr_disable(devinfo);
 	/* wait for a handler that is still delivering frames */
 	synchronize_irq(devinfo->pdev->irq);
@@ -1840,6 +1838,8 @@ static int brcmf_pcie_reset(struct device *dev)
 	brcmf_pcie_bus_console_read(devinfo, true);
 
 	brcmf_detach(dev);
+	/* the old firmware may have reported its crash more than once */
+	bus_if->fw_crashed = false;
 
 	brcmf_pcie_release_irq(devinfo);
 	pci_clear_master(devinfo->pdev);
@@ -1865,14 +1865,14 @@ static int brcmf_pcie_reset(struct device *dev)
 	fwreq = brcmf_pcie_prepare_fw_request(devinfo);
 	if (!fwreq) {
 		dev_err(dev, "Failed to prepare FW request\n");
-		WRITE_ONCE(devinfo->fw_loading, false);
+		WRITE_ONCE(bus_if->fw_loading, false);
 		return -ENOMEM;
 	}
 
 	err = brcmf_fw_get_firmwares(dev, fwreq, brcmf_pcie_setup);
 	if (err) {
 		dev_err(dev, "Failed to prepare FW request\n");
-		WRITE_ONCE(devinfo->fw_loading, false);
+		WRITE_ONCE(bus_if->fw_loading, false);
 		kfree(fwreq);
 	}
 
@@ -2832,7 +2832,7 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 	brcmf_pcie_bus_console_read(devinfo, false);
 
 	brcmf_pcie_fwcon_timer(devinfo, true);
-	WRITE_ONCE(devinfo->fw_loading, false);
+	brcmf_bus_fw_loaded(bus);
 
 	return;
 
@@ -3180,7 +3180,7 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		goto fail_brcmf;
 	}
 
-	WRITE_ONCE(devinfo->fw_loading, true);
+	bus->fw_loading = true;
 	ret = brcmf_fw_get_firmwares(bus->dev, fwreq, brcmf_pcie_setup);
 	if (ret < 0) {
 		kfree(fwreq);
@@ -3290,7 +3290,7 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
 	 * the load must not lose the link. A chip that hangs cannot be used
 	 * after sleep either. Stay awake until both are over.
 	 */
-	if (READ_ONCE(devinfo->fw_loading) || brcmf_bus_reset_pending(bus)) {
+	if (READ_ONCE(bus->fw_loading)) {
 		brcmf_err(bus, "Not going to sleep before the firmware runs\n");
 		return -EBUSY;
 	}
