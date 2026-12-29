@@ -10,6 +10,7 @@
 #include <linux/of_graph.h>
 #include <linux/phy/phy.h>
 #include <linux/of_device.h>
+#include <linux/usb/typec_mux.h>
 #include <video/of_display_timing.h>
 #include <video/videomode.h>
 #include <linux/clk.h>
@@ -26,6 +27,9 @@
 #include <drm/drm_of.h>
 #include <drm/drm_atomic_state_helper.h>
 #include <drm/drm_bridge_connector.h>
+#include <drm/drm_bridge_helper.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_modeset_lock.h>
 #include <drm/drm_probe_helper.h>
 #include <sound/hdmi-codec.h>
 #include <sound/pcm.h>
@@ -2504,6 +2508,12 @@ static void dp_reg_aux_defer_ctrl(u32 id, u32 en)
 	dp_link_write_mask(id, AUX_COMMAND_CONTROL, val, DEFER_CTRL_EN);
 }
 
+/* the two AUX lines trade places with a flipped Type-C plug */
+static void dp_reg_set_aux_pn_inv(u32 id, bool inv)
+{
+	dp_link_write_mask(id, AUX_CONTROL, inv ? ~0 : 0, AUX_PN_INV);
+}
+
 /* 1800us reply window and no hardware retries, as the vendor: the engine
  * otherwise re-issues a deferred I2C request on its own, past our 50ms wait */
 static void dp_reg_set_aux_reply_timeout(u32 id)
@@ -3603,41 +3613,55 @@ static void exynos_drm_dp_hpd_unplug_work(struct work_struct *work)
 	exynos_drm_dp_hpd_changed(dp, HPD_UNPLUG);
 }
 
+/* Start the stream over on a link that was trained again underneath it. */
+static void exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp)
+{
+	struct drm_modeset_acquire_ctx ctx;
+	int ret;
+
+	DRM_MODESET_LOCK_ALL_BEGIN(drm_dp->drm_dev, ctx, 0, ret);
+	ret = drm_bridge_helper_reset_crtc(&drm_dp->bridge, &ctx);
+	DRM_MODESET_LOCK_ALL_END(drm_dp->drm_dev, ctx, ret);
+	if (ret)
+		dp_log_err(drm_dp->dev, "cannot restart the stream, %d\n", ret);
+}
+
+/*
+ * The sink has something to say, which on USB-C arrives as another Attention
+ * with HPD still high. If it lost the signal, train again. Userspace only
+ * hears about it when the link can no longer carry the mode in use, so this
+ * cannot chase its own hotplug events.
+ */
 static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 {
-	struct delayed_work *delay_work =
-		container_of(work, struct delayed_work, work);
 	struct exynos_dp_subdev *dp =
-		container_of(delay_work, struct exynos_dp_subdev, hpd_irq_work);
+		container_of(to_delayed_work(work), struct exynos_dp_subdev,
+			     hpd_irq_work);
+	struct exynos_drm_dp *drm_dp = dev_get_drvdata(dp->dev);
+	int lanes = dp->lt_info.lane_cnt, rate = dp->lt_info.link_rate;
+	int ret;
 
 	flush_delayed_work(&dp->hpd_unplug_work);
 
-	if (dp->state == DP_STATE_OFF || dp->hpd_state == HPD_UNPLUG)
+	/* An idle link is trained again when it is needed, not before. */
+	if (dp->state != DP_STATE_ON || dp->hpd_state != HPD_PLUG)
 		return;
 
 	if (exynos_drm_dp_check_dpcd_status(dp)) {
-		dp_log_info(dp->dev, "link training in HPD_IRQ work\n");
-		if (exynos_drm_dp_link_training(dp) < 0) {
-			dp_log_err(dp->dev, "failed link_training in HPD_IRQ work\n");
-			dp->hpd_state = HPD_IRQ;
-			dp->training_state = false;
-			if (dp->detect)
-				dp->detect(dp->dev);
-			dp_reg_set_plug_interrupt(dp->id, 1);
-			return;
-		}
-		if (dp->hpd_state == HPD_IRQ) {
-			dp->hpd_state = HPD_PLUG;
-			dp->training_state = true;
-			if (dp->detect)
-				dp->detect(dp->dev);
-			return;
-		}
-		if (dp_reg_get_sst_pstate(dp->id))
-			exynos_drm_dp_set_normal_data(dp);
+		dp_log_info(dp->dev, "signal lost, training again\n");
+		ret = exynos_drm_dp_link_training(dp);
 
-		if (dp->detect)
-			dp->detect(dp->dev);
+		if (!ret && dp->lt_info.lane_cnt * dp->lt_info.link_rate >=
+			    lanes * rate) {
+			exynos_drm_dp_restart_stream(drm_dp);
+		} else {
+			mutex_lock(&drm_dp->drm_dev->mode_config.mutex);
+			drm_connector_set_link_status_property(drm_dp->connector,
+							       DRM_LINK_STATUS_BAD);
+			mutex_unlock(&drm_dp->drm_dev->mode_config.mutex);
+			if (dp->detect)
+				dp->detect(dp->dev);
+		}
 	}
 
 	if (dp->mst_irq)
@@ -3906,6 +3930,43 @@ static ssize_t sysfs_store_bist_mode(struct device *dev,
 static DEVICE_ATTR(bist_mode, 0644,
 		sysfs_show_bist_mode, sysfs_store_bist_mode);
 
+/* Takes effect when the link starts, which the hotplug event comes after. */
+static int exynos_drm_dp_orien_sw_set(struct typec_switch_dev *sw,
+				      enum typec_orientation orientation)
+{
+	struct exynos_dp_subdev *dp = typec_switch_get_drvdata(sw);
+
+	WRITE_ONCE(dp->orientation, orientation);
+
+	return 0;
+}
+
+static void exynos_drm_dp_orien_sw_unregister(void *data)
+{
+	typec_switch_unregister(data);
+}
+
+static int exynos_drm_dp_orien_sw_register(struct exynos_dp_subdev *dp)
+{
+	struct typec_switch_desc desc = {
+		.fwnode = dev_fwnode(dp->dev),
+		.set = exynos_drm_dp_orien_sw_set,
+		.drvdata = dp,
+	};
+
+	if (!device_property_present(dp->dev, "orientation-switch"))
+		return 0;
+
+	dp->sw = typec_switch_register(dp->dev, &desc);
+	if (IS_ERR(dp->sw))
+		return dev_err_probe(dp->dev, PTR_ERR(dp->sw),
+				     "cannot register the orientation switch\n");
+
+	return devm_add_action_or_reset(dp->dev,
+					exynos_drm_dp_orien_sw_unregister,
+					dp->sw);
+}
+
 /*** Exposed functions for exynos_drm_dp ***/
 static int exynos_drm_dp_subdev_probe(u32 id, struct device *dev,
 		struct drm_device *drm_dev, struct exynos_dp_subdev **subdev)
@@ -3985,6 +4046,10 @@ static int exynos_drm_dp_subdev_probe(u32 id, struct device *dev,
 	INIT_LIST_HEAD(&dp->mst_list);
 	mutex_init(&dp->lock);
 	mutex_init(&dp->pwlock);
+
+	ret = exynos_drm_dp_orien_sw_register(dp);
+	if (ret)
+		goto err_devm_alloc;
 
 	dp_log_info(dev, "is successfully\n");
 	return ret;
@@ -4254,6 +4319,8 @@ static int exynos_drm_dp_start(struct exynos_dp_subdev *dp)
 	dp_reg_set_osc_clk_div(dp->id, dp->osc_mhz);
 	dp_reg_set_txclk(dp->id, false);
 	dp_reg_init(dp->id);
+	dp_reg_set_aux_pn_inv(dp->id,
+			      dp->orientation == TYPEC_ORIENTATION_REVERSE);
 	/* the soft reset wipes SYSTEM_HPD_CONTROL, so re-assert the force */
 	dp_reg_set_hpd_force(dp->id, dp->oob_plugged);
 
@@ -4882,8 +4949,11 @@ static void exynos_drm_dp_bridge_hpd_notify(struct drm_bridge *bridge,
 
 	dp_log_info(dp->dev, "HPD notify: %s\n", plugged ? "plug" : "unplug");
 
-	if (subdev->oob_plugged == plugged)
+	if (subdev->oob_plugged == plugged) {
+		if (plugged && READ_ONCE(subdev->state) == DP_STATE_ON)
+			queue_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, 0);
 		return;
+	}
 
 	subdev->oob_plugged = plugged;
 	dp_reg_set_hpd_force(subdev->id, plugged);

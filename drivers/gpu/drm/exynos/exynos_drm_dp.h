@@ -25,6 +25,7 @@
 #include <linux/kernel.h> /* DIV_ROUND_CLOSEST */
 #include <linux/printk.h> /* pr_xxx */
 #include <linux/io.h> /* for use 'readl()', 'writel()' functions */
+#include <linux/usb/typec.h>
 
 #define CHECK_RANGE(param, min, max) ((min) <= (param) && (param) <= (max))
 
@@ -735,6 +736,8 @@ struct exynos_dp_subdev {
 	int irq;
 
 	struct phy *phy;
+	struct typec_switch_dev *sw;
+	enum typec_orientation orientation;
 	spinlock_t slock;
 
 	struct workqueue_struct *dp_wq;
