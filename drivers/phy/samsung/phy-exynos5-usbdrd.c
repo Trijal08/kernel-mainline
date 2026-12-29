@@ -2199,7 +2199,7 @@ static int exynos5_usbdrd_mode_sw_set(struct typec_mux_dev *mux,
 				      struct typec_mux_state *state)
 {
 	struct exynos5_usbdrd_phy *phy_drd = typec_mux_get_drvdata(mux);
-	int tca_mux, ret;
+	int tca_mux, ret, dp_lanes = 0;
 
 	/* Only the gs301 combo PHY has a TCA block to switch. */
 	if (!phy_drd->reg_tca)
@@ -2215,15 +2215,22 @@ static int exynos5_usbdrd_mode_sw_set(struct typec_mux_dev *mux,
 	case TYPEC_DP_STATE_C:
 	case TYPEC_DP_STATE_E:
 		tca_mux = GS301_TCA_MUX_DP;
+		dp_lanes = 4;
 		break;
 	case TYPEC_DP_STATE_D:
 	case TYPEC_DP_STATE_F:
 		tca_mux = GS301_TCA_MUX_USB31_DP;
+		dp_lanes = 2;
 		break;
 	default:
 		/* Accessory and other alternate modes: not ours to route. */
 		return 0;
 	}
+
+	/* How many lanes the DP driver may use; the PHYs come after the mux. */
+	if (phy_drd->phys[EXYNOS5_DRDPHY_PIPE3].phy)
+		phy_set_bus_width(phy_drd->phys[EXYNOS5_DRDPHY_PIPE3].phy,
+				  dp_lanes);
 
 	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks, phy_drd->clks);
 	if (ret) {
