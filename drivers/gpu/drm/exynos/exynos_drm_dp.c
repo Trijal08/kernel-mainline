@@ -4361,6 +4361,8 @@ void exynos_drm_dp_videomode_set(struct exynos_dp_subdev *dp,
 	cur_vi->hsync_pol = vi->hsync_pol;
 	cur_vi->vsync_pol = vi->vsync_pol;
 	memcpy(&cur_vi->vm, &vi->vm, sizeof(struct videomode));
+	cur_vi->avi_len = vi->avi_len;
+	memcpy(cur_vi->avi_data, vi->avi_data, sizeof(vi->avi_data));
 
 	/* DSC */
 	cur_vi->dsc.enable = vi->dsc.enable;
