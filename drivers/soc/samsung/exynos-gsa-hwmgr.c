@@ -114,18 +114,20 @@ static int hwmgr_connect(struct gsa_hwmgr *hw)
 		return ret;
 	}
 	hw->chan = chan;
+
+	/* The coprocessor needs the service to come back from hibernation */
+	if (!device_link_add(hw->dev, tipc_chan_device(chan),
+			     DL_FLAG_AUTOREMOVE_CONSUMER))
+		dev_warn(hw->dev, "no link to the hardware manager\n");
 	dev_dbg(hw->dev, "connected to %s\n", hw->port);
 
 	return 0;
 }
 
-/* Send a request and wait for its reply, which has at least @len bytes */
-static int hwmgr_xchg(struct gsa_hwmgr *hw, const u32 *req, size_t req_len, size_t len)
+static int hwmgr_send(struct gsa_hwmgr *hw, const u32 *req, size_t req_len)
 {
 	struct tipc_msg_buf *txbuf;
 	int ret;
-
-	guard(mutex)(&hw->lock);
 
 	if (!hw->chan) {
 		ret = hwmgr_connect(hw);
@@ -145,10 +147,27 @@ static int hwmgr_xchg(struct gsa_hwmgr *hw, const u32 *req, size_t req_len, size
 	ret = tipc_chan_queue_msg(hw->chan, txbuf);
 	if (ret) {
 		tipc_chan_put_txbuf(hw->chan, txbuf);
-		/* The service may have closed the channel; reconnect next time */
 		hwmgr_disconnect(hw);
-		return ret;
 	}
+
+	return ret;
+}
+
+/* Send a request and wait for its reply, which has at least @len bytes */
+static int hwmgr_xchg(struct gsa_hwmgr *hw, const u32 *req, size_t req_len,
+		      size_t len)
+{
+	int ret;
+
+	guard(mutex)(&hw->lock);
+
+	ret = hwmgr_send(hw, req, req_len);
+	/* The service closes the channel when it goes away; connect again */
+	if (ret == -ESHUTDOWN || ret == -ENOTCONN)
+		ret = hwmgr_send(hw, req, req_len);
+	if (ret)
+		return ret;
+
 	if (!wait_for_completion_timeout(&hw->reply, HWMGR_TIMEOUT)) {
 		hwmgr_disconnect(hw);
 		return -ETIMEDOUT;
