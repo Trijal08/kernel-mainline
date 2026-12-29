@@ -22,6 +22,7 @@
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/string.h>
 #include <linux/unaligned.h>
 
 #include <linux/soc/google/aoc_channel.h>
@@ -412,15 +413,13 @@ int usf_session_load_script(struct usf_session *s, const u8 *script,
 }
 EXPORT_SYMBOL_GPL(usf_session_load_script);
 
-int usf_session_set_loaded(struct usf_session *s)
+int usf_session_registry_set(struct usf_session *s, const char *path,
+			     const char *name, const char *value)
 {
-	static const u8 path[] = "/";
-	static const u8 name[] = "loaded";
-	static const u8 value[] = "1";
 	const struct usf_prop prop = {
-		/* sizeof() counts the NUL, which the wire format expects. */
-		.name = name, .name_len = sizeof(name),
-		.value = value, .value_len = sizeof(value),
+		/* The wire format expects the NULs. */
+		.name = name, .name_len = strlen(name) + 1,
+		.value = value, .value_len = strlen(value) + 1,
 	};
 	const u8 *req, *resp;
 	size_t reqlen;
@@ -433,14 +432,14 @@ int usf_session_set_loaded(struct usf_session *s)
 	mutex_lock(&s->ctl_lock);
 	txn = s->txn++;
 	ret = usf_build_registry_set(s->fbb, txn, s->registry, path,
-				     sizeof(path), &prop, 1, &req, &reqlen);
+				     strlen(path) + 1, &prop, 1, &req, &reqlen);
 	if (!ret)
 		ret = usf_ctl(s, txn, req, reqlen, &resp, &rlen);
 	mutex_unlock(&s->ctl_lock);
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(usf_session_set_loaded);
+EXPORT_SYMBOL_GPL(usf_session_registry_set);
 
 int usf_session_sensor_list(struct usf_session *s, u32 *handles, int max)
 {

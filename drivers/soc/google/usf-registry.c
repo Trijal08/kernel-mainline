@@ -201,6 +201,41 @@ out:
 }
 
 /*
+ * The values for the light and proximity sensors depend on the panel above them.
+ * The scripts have those of all panels, by names that only the vendor uses.
+ */
+static const struct of_device_id usf_panel_names[] = {
+	{ .compatible = "google,bigsurf", .data = "panel-b" },
+	{ .compatible = "google,shoreline", .data = "panel-a" },
+	{ }
+};
+
+static void usf_registry_set_panel(struct usf_session *s, struct device *dev)
+{
+	const struct of_device_id *match;
+	struct device_node *np;
+	int ret;
+
+	/* The caller follows this panel, so the DSI host has corrected it */
+	np = of_parse_phandle(dev->of_node, "panel", 0);
+	if (!np)
+		return;
+	match = of_match_node(usf_panel_names, np);
+	of_node_put(np);
+	if (!match)
+		return;
+
+	ret = usf_session_registry_set(s, "/dev/display_info/0", "panel_name",
+				       match->data);
+	if (ret)
+		dev_warn(dev, "cannot name the panel to the sensors: %d\n",
+			 ret);
+	else
+		dev_dbg(dev, "the sensors are below %s\n",
+			(const char *)match->data);
+}
+
+/*
  * The registry is AoC-global state, not per-session: the IIO bridge and the
  * wake-gesture driver each hold their own session but talk to one AoC, and
  * /.loaded fires a one-shot startup.  Whichever probes first loads it; the
@@ -231,6 +266,8 @@ static int usf_registry_load_locked(struct usf_session *s)
 	}
 
 	cdt = usf_registry_cdt(dev, np);
+
+	usf_registry_set_panel(s, dev);
 
 	count = of_property_count_strings(np, "google,usf-registry");
 	if (count <= 0) {
@@ -277,7 +314,7 @@ static int usf_registry_load_locked(struct usf_session *s)
 	 * Only now: the AoC starts USF on the falling edge of this write, and
 	 * anything not yet uploaded would be missed by that one-shot.
 	 */
-	ret = usf_session_set_loaded(s);
+	ret = usf_session_registry_set(s, "/", "loaded", "1");
 	if (ret) {
 		dev_err(dev, "setting /.loaded failed: %d\n", ret);
 		return ret;

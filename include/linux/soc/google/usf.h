@@ -78,20 +78,22 @@ int usf_session_load_script(struct usf_session *s, const u8 *script,
 			    size_t len, u32 cdt);
 
 /**
- * usf_session_set_loaded() - set /.loaded = 1
+ * usf_session_registry_set() - set one property in the registry
+ * @path: the node, for example "/dev/display_info/0"
+ * @name: name of the property
+ * @value: its value, as text
  *
- * Fires the AoC's one-shot USF startup, after which the sensors probe and
- * usf_session_bootstrap() can resolve the remaining servers.  Call once, after
- * every script has been uploaded.  Return: 0 or errno.
+ * Return: 0 or errno.
  */
-int usf_session_set_loaded(struct usf_session *s);
+int usf_session_registry_set(struct usf_session *s, const char *path,
+			     const char *name, const char *value);
 
 /**
  * usf_registry_load() - load and upload the whole sensor registry
  * @s: an open session
  *
  * Reads each script through request_firmware(), uploads it, and finishes with
- * usf_session_set_loaded().  The scripts are named on the AOC's own node, since
+ * setting /.loaded.  The scripts are named on the AOC's own node, since
  * the registry is AoC-global; it is loaded once however many consumers ask.
  *
  * Return: 0, or a negative errno.
