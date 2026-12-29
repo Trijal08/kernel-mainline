@@ -3601,17 +3601,28 @@ void exynos_drm_dp_hpd_en(struct exynos_dp_subdev *dp)
 		exynos_drm_dp_hpd_changed(dp, HPD_CHECK);
 }
 
+static void exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
+					 enum dp_state state);
+
 static void exynos_drm_dp_hpd_plug_work(struct work_struct *work)
 {
 	struct delayed_work *delay_work =
 		container_of(work, struct delayed_work, work);
 	struct exynos_dp_subdev *dp =
 		container_of(delay_work, struct exynos_dp_subdev, hpd_plug_work);
+	struct exynos_drm_dp *drm_dp = dev_get_drvdata(dp->dev);
 
 	if (!dp->oob_plugged)
 		return;
 
 	exynos_drm_dp_hpd_changed(dp, HPD_PLUG);
+
+	/*
+	 * An output that is still on from before the unplug has lost its stream,
+	 * and a modeset that came too early found no link to start one on.
+	 */
+	if (dp->hpd_state == HPD_PLUG && dp->state == DP_STATE_LINKED)
+		exynos_drm_dp_restart_stream(drm_dp, DP_STATE_LINKED);
 }
 
 static void exynos_drm_dp_hpd_unplug_work(struct work_struct *work)
@@ -3629,14 +3640,20 @@ static void exynos_drm_dp_hpd_unplug_work(struct work_struct *work)
 	exynos_drm_dp_hpd_changed(dp, HPD_UNPLUG);
 }
 
-/* Start the stream over on a link that was trained again underneath it. */
-static void exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp)
+/*
+ * Start the stream over on a link that was trained again underneath it, or
+ * start one that is missing. A modeset can have come in between, so this does
+ * nothing if the link is not in @state any more.
+ */
+static void exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
+					 enum dp_state state)
 {
 	struct drm_modeset_acquire_ctx ctx;
 	int ret;
 
 	DRM_MODESET_LOCK_ALL_BEGIN(drm_dp->drm_dev, ctx, 0, ret);
-	ret = drm_bridge_helper_reset_crtc(&drm_dp->bridge, &ctx);
+	if (drm_dp->subdev->state == state && drm_dp->connector->state->crtc)
+		ret = drm_bridge_helper_reset_crtc(&drm_dp->bridge, &ctx);
 	DRM_MODESET_LOCK_ALL_END(drm_dp->drm_dev, ctx, ret);
 	if (ret)
 		dp_log_err(drm_dp->dev, "cannot restart the stream, %d\n", ret);
@@ -3668,7 +3685,7 @@ static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 
 		if (!ret && dp->lt_info.lane_cnt * dp->lt_info.link_rate >=
 			    lanes * rate) {
-			exynos_drm_dp_restart_stream(drm_dp);
+			exynos_drm_dp_restart_stream(drm_dp, DP_STATE_ON);
 		} else {
 			mutex_lock(&drm_dp->drm_dev->mode_config.mutex);
 			drm_connector_set_link_status_property(drm_dp->connector,
@@ -4632,7 +4649,21 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 	if (i)
 		dp_log_info(dev, "waited %dms for link training\n", i * 5);
 
-	exynos_drm_dp_hpd_en(subdev);
+	/* An unplug must not park the link halfway through this. */
+	mutex_lock(&subdev->pwlock);
+
+	/*
+	 * The link is parked, with its clocks off, or still being trained. Leave
+	 * all of that to the plug work, which starts the stream once there is a
+	 * link. A training from here would make it miss an unplug.
+	 */
+	if (!subdev->training_state) {
+		dp_log_info(dev, "no link to start a stream on yet\n");
+		mutex_unlock(&subdev->pwlock);
+		if (subdev->oob_plugged)
+			mod_delayed_work(subdev->dp_wq, &subdev->hpd_plug_work, 0);
+		return;
+	}
 
 	sst_idx = exynos_drm_dp_get_sst_idx(encoder);
 
@@ -4641,6 +4672,8 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 	subdev->state = DP_STATE_ON;
 
 	exynos_drm_dp_audio_stream_on(dp);
+
+	mutex_unlock(&subdev->pwlock);
 }
 
 static void exynos_drm_dp_disable(struct drm_encoder *encoder)
