@@ -4039,12 +4039,12 @@ static const struct gs301_dp_eq gs301_dp_eq_hbr23[4][4] = {
 
 /*
  * Lane counts map onto per-lane nibbles/byte-fields: 4 lanes is all bits, 2
- * lanes is the low half. The PSTATE and DISABLE fields are active-low in the
- * sense that the "off" encoding is all-ones.
+ * lanes is the low half, 1 lane the lowest. The PSTATE and DISABLE fields are
+ * active-low in the sense that the "off" encoding is all-ones.
  */
 static u32 gs301_dp_lane_mask(unsigned int lanes)
 {
-	return lanes >= 4 ? 0xf : (lanes >= 2 ? 0x3 : 0x0);
+	return lanes >= 4 ? 0xf : (lanes >= 2 ? 0x3 : (lanes ? 0x1 : 0x0));
 }
 
 static void gs301_dp_update(struct exynos5_usbdrd_phy *phy_drd, u32 offset,
@@ -4395,7 +4395,8 @@ static int gs301_usbdrd_phy_dp_validate(struct phy *phy, enum phy_mode mode,
 	if (mode != PHY_MODE_DP)
 		return -EINVAL;
 
-	if (dp->set_lanes && dp->lanes != 0 && dp->lanes != 2 && dp->lanes != 4)
+	if (dp->set_lanes && dp->lanes != 0 && dp->lanes != 1 &&
+	    dp->lanes != 2 && dp->lanes != 4)
 		return -EINVAL;
 
 	if (dp->set_rate) {
