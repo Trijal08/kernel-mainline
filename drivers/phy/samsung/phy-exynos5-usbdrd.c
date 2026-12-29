@@ -662,6 +662,7 @@ struct exynos5_usbdrd_phy_drvdata {
  * @mux: TypeC mode switch handle, driving the TCA lane mux
  * @tca_mux: tcpc_mux_control value the mode switch last asked for
  * @tca_sysmode: TCA driven in system-configuration mode (controller never acked)
+ * @dp_on: the DisplayPort driver uses its lanes and AUX
  * @orientation: TypeC connector orientation - normal or flipped
  */
 struct exynos5_usbdrd_phy {
@@ -693,6 +694,8 @@ struct exynos5_usbdrd_phy {
 	u8 tca_mux;
 	/* controller never acked a TCA request; drive the crossbar directly */
 	bool tca_sysmode;
+	/* the DisplayPort driver uses its lanes and AUX */
+	bool dp_on;
 	enum typec_orientation orientation;
 };
 
@@ -4317,6 +4320,12 @@ static int gs301_usbdrd_phy_dp_set_mode(struct phy *phy, enum phy_mode mode,
 
 	if (inst->phy_cfg->id != EXYNOS5_DRDPHY_PIPE3 || !phy_drd->reg_pma)
 		return 0;
+
+	/* The USB controller sets its modes here too, even while DP is on. */
+	if (phy_drd->dp_on && mode != PHY_MODE_DP && mode != PHY_MODE_INVALID)
+		return 0;
+
+	phy_drd->dp_on = mode == PHY_MODE_DP;
 
 	gs301_dp_update(phy_drd, GS301_USBDP_PHY_DP_AUX_CONFIG0,
 		       GS301_USBDP_PHY_DP_AUX_CONFIG0_PWDNB,
