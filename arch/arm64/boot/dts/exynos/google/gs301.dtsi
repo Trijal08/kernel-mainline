@@ -1136,6 +1136,18 @@
 			no-map;
 		};
 
+		/* The secure world's log */
+		seclog_reserved: seclog@c3000000 {
+			reg = <0x0 0xc3000000 0x00090000>;
+			no-map;
+		};
+
+		/* Firmware records each CPU's power state here on every idle */
+		dss_header_reserved: dss-header@d8100000 {
+			reg = <0x0 0xd8100000 0x00010000>;
+			no-map;
+		};
+
 		abl_reserved: abl@f8800000 {
 			reg = <0x0 0xf8800000 0x02000000>;
 			no-map;
