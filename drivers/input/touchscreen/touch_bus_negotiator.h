@@ -83,6 +83,7 @@ struct tbn_context {
 	struct device *dev;
 	struct completion bus_requested;
 	struct completion bus_released;
+	struct completion aoc_ready;	/* it takes requests */
 	struct mutex dev_mask_mutex;
 	u32 mode;
 	u32 max_devices;
