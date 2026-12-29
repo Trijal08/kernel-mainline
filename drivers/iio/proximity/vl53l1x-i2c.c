@@ -25,6 +25,7 @@
 #include <linux/interrupt.h>
 #include <linux/math.h>
 #include <linux/module.h>
+#include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/reset.h>
@@ -66,11 +67,12 @@
 #define VL53L1X_REG_IDENTIFICATION__MODEL_ID				0x010F
 
 #define VL53L1X_MODEL_ID_VAL		0xEACC
+#define VL53L3_MODEL_ID_VAL		0xEAAA	/* close relative */
 
 #define VL53L1X_MODE_START_TIMED	0x40
 #define VL53L1X_MODE_START_STOP		0x00
 
-#define VL53L1X_INT_NEW_SAMPLE_READY	0x02
+#define VL53L1X_INT_NEW_SAMPLE_READY	0x20
 
 #define VL53L1X_GPIO_HV_MUX_POLARITY	BIT(4)
 
@@ -95,10 +97,15 @@ enum vl53l1x_distance_mode {
 	VL53L1X_LONG,
 };
 
+/* Starting takes about 100 ms, so stay on for a while after a measurement */
+#define VL53L1X_AUTOSUSPEND_MS		2000
+
 struct vl53l1x_data {
 	struct regmap *regmap;
 	struct completion completion;
 	struct reset_control *xshut_reset;
+	struct regulator *vdd;
+	struct regulator *vddio;	/* may be missing */
 	enum vl53l1x_distance_mode distance_mode;
 	u8 gpio_polarity;
 	int irq;
@@ -254,7 +261,7 @@ static int vl53l1x_chip_init(struct vl53l1x_data *data)
 	if (ret)
 		return ret;
 
-	if (model_id != VL53L1X_MODEL_ID_VAL)
+	if (model_id != VL53L1X_MODEL_ID_VAL && model_id != VL53L3_MODEL_ID_VAL)
 		dev_info(dev, "unknown model id: 0x%04x, continuing\n", model_id);
 
 	ret = regmap_bulk_write(data->regmap, VL53L1X_REG_DEFAULT_CONFIG,
@@ -517,6 +524,7 @@ static int vl53l1x_read_raw(struct iio_dev *indio_dev,
 			    int *val, int *val2, long mask)
 {
 	struct vl53l1x_data *data = iio_priv(indio_dev);
+	struct device *dev = regmap_get_device(data->regmap);
 	int ret;
 
 	if (chan->type != IIO_DISTANCE)
@@ -526,7 +534,11 @@ static int vl53l1x_read_raw(struct iio_dev *indio_dev,
 	case IIO_CHAN_INFO_RAW:
 		if (!iio_device_claim_direct(indio_dev))
 			return -EBUSY;
-		ret = vl53l1x_read_proximity(data, val);
+		ret = pm_runtime_resume_and_get(dev);
+		if (!ret) {
+			ret = vl53l1x_read_proximity(data, val);
+			pm_runtime_put_autosuspend(dev);
+		}
 		iio_device_release_direct(indio_dev);
 		if (ret)
 			return ret;
@@ -598,29 +610,156 @@ static const struct iio_trigger_ops vl53l1x_trigger_ops = {
 	.validate_device = iio_trigger_validate_own_device,
 };
 
-static void vl53l1x_stop_ranging_action(void *priv)
-{
-	vl53l1x_stop_ranging(priv);
-}
-
-static int vl53l1x_configure_irq(struct device *dev, int irq,
-				 struct iio_dev *indio_dev)
+static int vl53l1x_buffer_preenable(struct iio_dev *indio_dev)
 {
 	struct vl53l1x_data *data = iio_priv(indio_dev);
+
+	return pm_runtime_resume_and_get(regmap_get_device(data->regmap));
+}
+
+static int vl53l1x_buffer_postdisable(struct iio_dev *indio_dev)
+{
+	struct vl53l1x_data *data = iio_priv(indio_dev);
+
+	pm_runtime_put_autosuspend(regmap_get_device(data->regmap));
+	return 0;
+}
+
+static const struct iio_buffer_setup_ops vl53l1x_buffer_ops = {
+	.preenable = vl53l1x_buffer_preenable,
+	.postdisable = vl53l1x_buffer_postdisable,
+};
+
+static int vl53l1x_setup(struct vl53l1x_data *data)
+{
 	int ret;
 
-	ret = devm_request_irq(dev, irq, vl53l1x_irq_handler, IRQF_NO_THREAD,
-			       indio_dev->name, indio_dev);
+	ret = vl53l1x_chip_init(data);
 	if (ret)
 		return ret;
 
-	ret = regmap_write(data->regmap, VL53L1X_REG_SYSTEM__INTERRUPT_CONFIG_GPIO,
-			   VL53L1X_INT_NEW_SAMPLE_READY);
+	ret = vl53l1x_set_distance_mode(data, VL53L1X_LONG);
 	if (ret)
-		return dev_err_probe(dev, ret, "failed to configure IRQ\n");
+		return ret;
+
+	/* 50 ms timing budget (per ST Ultra Lite Driver) */
+	ret = vl53l1x_set_timing_budget(data, 50);
+	if (ret)
+		return ret;
+
+	/* 50 ms inter-measurement period (per ST Ultra Lite Driver) */
+	ret = vl53l1x_set_inter_measurement_ms(data, 50);
+	if (ret)
+		return ret;
+
+	if (data->irq) {
+		ret = regmap_write(data->regmap,
+				   VL53L1X_REG_SYSTEM__INTERRUPT_CONFIG_GPIO,
+				   VL53L1X_INT_NEW_SAMPLE_READY);
+		if (ret)
+			return ret;
+	}
+
+	/*
+	 * The hardware only supports "autonomous" continuous ranging mode.
+	 * It runs for as long as the chip is on. Both direct reads and the
+	 * buffer path rely on this.
+	 */
+	return vl53l1x_start_ranging(data);
+}
+
+static void vl53l1x_power_off(struct vl53l1x_data *data)
+{
+	reset_control_assert(data->xshut_reset);
+	regulator_disable(data->vdd);
+	if (data->vddio)
+		regulator_disable(data->vddio);
+}
+
+static int vl53l1x_power_on(struct vl53l1x_data *data)
+{
+	int ret;
+
+	if (data->vddio) {
+		ret = regulator_enable(data->vddio);
+		if (ret)
+			return ret;
+	}
+
+	ret = regulator_enable(data->vdd);
+	if (ret)
+		goto err_vddio;
+
+	/*
+	 * XSHUT held low puts the chip in hardware standby. All register
+	 * state is lost on de-assert so this is functionally a reset.
+	 */
+	ret = reset_control_deassert(data->xshut_reset);
+	if (ret)
+		goto err_vdd;
+
+	/*
+	 * 1.2 ms max boot duration.
+	 * Datasheet Section 3.6 "Power up and boot sequence".
+	 */
+	fsleep(1200);
+
+	regcache_drop_region(data->regmap, 0,
+			     VL53L1X_REG_IDENTIFICATION__MODEL_ID + 1);
+
+	ret = vl53l1x_setup(data);
+	if (ret)
+		goto err_reset;
+
+	return 0;
+
+err_reset:
+	reset_control_assert(data->xshut_reset);
+err_vdd:
+	regulator_disable(data->vdd);
+err_vddio:
+	if (data->vddio)
+		regulator_disable(data->vddio);
+	return ret;
+}
+
+static int vl53l1x_runtime_suspend(struct device *dev)
+{
+	struct vl53l1x_data *data = iio_priv(dev_get_drvdata(dev));
+
+	if (data->irq)
+		disable_irq(data->irq);
+	vl53l1x_stop_ranging(data);
+	vl53l1x_power_off(data);
 
 	return 0;
 }
+
+static int vl53l1x_runtime_resume(struct device *dev)
+{
+	struct vl53l1x_data *data = iio_priv(dev_get_drvdata(dev));
+	int ret;
+
+	ret = vl53l1x_power_on(data);
+	if (ret)
+		return ret;
+
+	if (data->irq)
+		enable_irq(data->irq);
+
+	return 0;
+}
+
+/* Runs after runtime PM is disabled */
+static void vl53l1x_off_action(void *dev)
+{
+	if (!pm_runtime_status_suspended(dev))
+		vl53l1x_runtime_suspend(dev);
+	pm_runtime_set_suspended(dev);
+}
+
+static DEFINE_RUNTIME_DEV_PM_OPS(vl53l1x_pm_ops, vl53l1x_runtime_suspend,
+				 vl53l1x_runtime_resume, NULL);
 
 static int vl53l1x_probe(struct i2c_client *client)
 {
@@ -641,55 +780,26 @@ static int vl53l1x_probe(struct i2c_client *client)
 		return dev_err_probe(dev, PTR_ERR(data->regmap),
 				     "regmap initialization failed\n");
 
-	ret = devm_regulator_get_enable(dev, "vdd");
-	if (ret)
-		return dev_err_probe(dev, ret, "Failed to enable VDD regulator\n");
+	data->vddio = devm_regulator_get_optional(dev, "vddio");
+	if (IS_ERR(data->vddio)) {
+		if (PTR_ERR(data->vddio) != -ENODEV)
+			return dev_err_probe(dev, PTR_ERR(data->vddio),
+					     "Cannot get VDDIO regulator\n");
+		data->vddio = NULL;
+	}
 
-	/*
-	 * XSHUT held low puts the chip in hardware standby. All register
-	 * state is lost on de-assert so this is functionally a reset.
-	 */
-	data->xshut_reset = devm_reset_control_get_optional_exclusive_deasserted(dev, NULL);
+	data->vdd = devm_regulator_get(dev, "vdd");
+	if (IS_ERR(data->vdd))
+		return dev_err_probe(dev, PTR_ERR(data->vdd),
+				     "Cannot get VDD regulator\n");
+
+	data->xshut_reset = devm_reset_control_get_optional_exclusive(dev, NULL);
 	if (IS_ERR(data->xshut_reset))
 		return dev_err_probe(dev, PTR_ERR(data->xshut_reset),
 				     "Cannot get reset control\n");
 
-	/*
-	 * 1.2 ms max boot duration.
-	 * Datasheet Section 3.6 "Power up and boot sequence".
-	 */
-	fsleep(1200);
-
-	ret = vl53l1x_chip_init(data);
-	if (ret)
-		return ret;
-
-	ret = vl53l1x_set_distance_mode(data, VL53L1X_LONG);
-	if (ret)
-		return ret;
-
-	/* 50 ms timing budget (per ST Ultra Lite Driver) */
-	ret = vl53l1x_set_timing_budget(data, 50);
-	if (ret)
-		return ret;
-
-	/* 50 ms inter-measurement period (per ST Ultra Lite Driver) */
-	ret = vl53l1x_set_inter_measurement_ms(data, 50);
-	if (ret)
-		return ret;
-
-	/*
-	 * The hardware only supports "autonomous" continuous ranging mode.
-	 * Start ranging here and leave it running for the lifetime of
-	 * the device. Both direct reads and the buffer path rely on this.
-	 */
-	ret = vl53l1x_start_ranging(data);
-	if (ret)
-		return ret;
-
-	ret = devm_add_action_or_reset(dev, vl53l1x_stop_ranging_action, data);
-	if (ret)
-		return ret;
+	i2c_set_clientdata(client, indio_dev);
+	init_completion(&data->completion);
 
 	indio_dev->name = "vl53l1x";
 	indio_dev->info = &vl53l1x_info;
@@ -699,8 +809,6 @@ static int vl53l1x_probe(struct i2c_client *client)
 
 	if (client->irq) {
 		struct iio_trigger *trig;
-
-		init_completion(&data->completion);
 
 		trig = devm_iio_trigger_alloc(dev, "%s-dev%d", indio_dev->name,
 					      iio_device_id(indio_dev));
@@ -715,16 +823,36 @@ static int vl53l1x_probe(struct i2c_client *client)
 
 		indio_dev->trig = iio_trigger_get(trig);
 
-		ret = vl53l1x_configure_irq(dev, client->irq, indio_dev);
+		ret = devm_request_irq(dev, client->irq, vl53l1x_irq_handler,
+				       IRQF_NO_THREAD | IRQF_NO_AUTOEN,
+				       indio_dev->name, indio_dev);
 		if (ret)
 			return ret;
 
 		ret = devm_iio_triggered_buffer_setup(dev, indio_dev, NULL,
 						      &vl53l1x_trigger_handler,
-						      NULL);
+						      &vl53l1x_buffer_ops);
 		if (ret)
 			return ret;
 	}
+
+	/* Find out now whether the chip answers, it goes off again after this */
+	ret = vl53l1x_runtime_resume(dev);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to start the chip\n");
+
+	ret = devm_add_action_or_reset(dev, vl53l1x_off_action, dev);
+	if (ret)
+		return ret;
+
+	pm_runtime_get_noresume(dev);
+	pm_runtime_set_active(dev);
+	pm_runtime_set_autosuspend_delay(dev, VL53L1X_AUTOSUSPEND_MS);
+	pm_runtime_use_autosuspend(dev);
+	ret = devm_pm_runtime_enable(dev);
+	pm_runtime_put_autosuspend(dev);
+	if (ret)
+		return ret;
 
 	return devm_iio_device_register(dev, indio_dev);
 }
@@ -745,6 +873,7 @@ static struct i2c_driver vl53l1x_driver = {
 	.driver = {
 		.name = "vl53l1x-i2c",
 		.of_match_table = st_vl53l1x_dt_match,
+		.pm = pm_ptr(&vl53l1x_pm_ops),
 	},
 	.probe = vl53l1x_probe,
 	.id_table = vl53l1x_id,
