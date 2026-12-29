@@ -776,6 +776,8 @@ static struct i2c_driver imx386_driver = {
 		.name = "imx386",
 		.of_match_table = imx386_of_match,
 		.pm = pm_ptr(&imx386_pm_ops),
+		/* a running stream uses the pad of the sensor */
+		.suppress_bind_attrs = true,
 	},
 	.probe = imx386_probe,
 	.remove = imx386_remove,
