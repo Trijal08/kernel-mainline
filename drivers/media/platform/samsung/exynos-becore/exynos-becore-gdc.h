@@ -17,9 +17,13 @@
 
 #include <linux/bits.h>
 
+struct gdc_device;
 struct platform_device;
 
-int becore_gdc_init(struct platform_device *pdev);
+/* Leaves @out as it is if there is no GDC */
+int becore_gdc_init(struct platform_device *pdev, struct gdc_device **out);
+void becore_gdc_suspend(struct gdc_device *gdc);
+void becore_gdc_resume(struct gdc_device *gdc);
 
 /* Control, shared with the back end's processors */
 #define GDC_GLOBAL_ENABLE		0x0000
