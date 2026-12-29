@@ -86,6 +86,7 @@ static const struct reg_sequence pwrseq_s5300_clkbuf_off_seq[] = {
 	REG_SEQ0(0x240, 0x10),
 };
 
+/* The clock buffer of the modem 5300 needs no settings at power up */
 static const struct pwrseq_s5300_pdata pwrseq_s5300_of_data = { };
 
 static const struct pwrseq_s5300_pdata pwrseq_s5400_of_data = {
