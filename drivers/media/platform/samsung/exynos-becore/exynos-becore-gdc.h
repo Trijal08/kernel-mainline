@@ -19,7 +19,11 @@
 
 struct platform_device;
 
-int becore_gdc_init(struct platform_device *pdev);
+struct gdc_device;
+
+int becore_gdc_init(struct platform_device *pdev, struct gdc_device **gdcp);
+void becore_gdc_suspend(struct gdc_device *gdc);
+int becore_gdc_resume(struct gdc_device *gdc);
 
 /* Control, shared with the back end's processors */
 #define GDC_GLOBAL_ENABLE		0x0000

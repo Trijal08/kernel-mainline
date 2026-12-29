@@ -3660,17 +3660,51 @@ static int becore_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = becore_gdc_init(pdev);
+	ret = becore_gdc_init(pdev, &becore->gdc);
 	if (ret)
 		return ret;
 
 	return becore_debugfs_init(becore);
 }
 
+static int becore_suspend(struct device *dev)
+{
+	struct becore_device *becore = dev_get_drvdata(dev);
+	int ret;
+
+	/*
+	 * The producer has stopped already, so finish the frame in work and
+	 * free the slots it filled: it needs them when it starts again.
+	 */
+	flush_work(&becore->video_work);
+	becore_video_discard_ready(becore);
+	if (becore->gdc)
+		becore_gdc_suspend(becore->gdc);
+
+	ret = pm_runtime_force_suspend(dev);
+	if (ret && becore->gdc)
+		becore_gdc_resume(becore->gdc);
+
+	return ret;
+}
+
+static int becore_resume(struct device *dev)
+{
+	struct becore_device *becore = dev_get_drvdata(dev);
+	int ret;
+
+	ret = pm_runtime_force_resume(dev);
+	if (ret)
+		return ret;
+	if (becore->reset_failed)
+		return -EIO;
+
+	return becore->gdc ? becore_gdc_resume(becore->gdc) : 0;
+}
+
 static const struct dev_pm_ops becore_pm_ops = {
-	SET_RUNTIME_PM_OPS(becore_runtime_suspend, becore_runtime_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
-				pm_runtime_force_resume)
+	RUNTIME_PM_OPS(becore_runtime_suspend, becore_runtime_resume, NULL)
+	SYSTEM_SLEEP_PM_OPS(becore_suspend, becore_resume)
 };
 
 static const struct of_device_id becore_of_match[] = {

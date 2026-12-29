@@ -74,6 +74,8 @@ struct gdc_device {
 	phys_addr_t			mmio_phys;
 	struct clk			*clk;
 	u32				irq_status;
+	/* Streaming queues, under vfd_mutex */
+	unsigned int			users;
 };
 
 struct gdc_fmt {
@@ -901,6 +903,8 @@ static int gdc_power_on(struct gdc_device *gdc)
 	if (ret)
 		goto err_clk;
 
+	gdc->users++;
+
 	return 0;
 
 err_clk:
@@ -912,15 +916,32 @@ err_put:
 
 static void gdc_power_off(struct gdc_device *gdc)
 {
+	gdc->users--;
 	clk_disable_unprepare(gdc->clk);
 	pm_runtime_put(gdc->dev);
+}
+
+void becore_gdc_suspend(struct gdc_device *gdc)
+{
+	v4l2_m2m_suspend(gdc->m2m_dev);
+}
+
+int becore_gdc_resume(struct gdc_device *gdc)
+{
+	int ret = 0;
+
+	if (gdc->users)
+		ret = gdc_hw_init(gdc);
+	v4l2_m2m_resume(gdc->m2m_dev);
+
+	return ret;
 }
 
 /*
  * The back end is built in and never removed, so neither is this: what probe
  * sets up stays registered for as long as the system runs.
  */
-int becore_gdc_init(struct platform_device *pdev)
+int becore_gdc_init(struct platform_device *pdev, struct gdc_device **gdcp)
 {
 	struct device *dev = &pdev->dev;
 	struct gdc_device *gdc;
@@ -994,6 +1015,8 @@ int becore_gdc_init(struct platform_device *pdev)
 		dev_err(dev, "failed to register media device\n");
 		goto err_m2m_mc;
 	}
+
+	*gdcp = gdc;
 
 	return 0;
 
