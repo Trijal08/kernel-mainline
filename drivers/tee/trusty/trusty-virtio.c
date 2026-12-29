@@ -787,6 +787,14 @@ err_create_check_wq:
 	return ret;
 }
 
+static int trusty_virtio_unshare_descr(struct trusty_ctx *tctx)
+{
+	trusty_virtio_stop(tctx, tctx->shared_id, tctx->shared_sz);
+
+	return trusty_reclaim_memory(tctx->dev->parent, tctx->shared_id,
+				     &tctx->shared_sg, 1);
+}
+
 /* NOTE(mainline): platform_driver::remove now returns void. */
 static void trusty_virtio_remove(struct platform_device *pdev)
 {
@@ -806,12 +814,8 @@ static void trusty_virtio_remove(struct platform_device *pdev)
 	destroy_workqueue(tctx->kick_wq);
 	destroy_workqueue(tctx->check_wq);
 
-	/* notify remote that shared area goes away */
-	trusty_virtio_stop(tctx, tctx->shared_id, tctx->shared_sz);
-
 	/* free shared area */
-	ret = trusty_reclaim_memory(tctx->dev->parent, tctx->shared_id,
-				    &tctx->shared_sg, 1);
+	ret = trusty_virtio_unshare_descr(tctx);
 	if (WARN_ON(ret)) {
 		dev_err(tctx->dev, "trusty_revoke_memory failed: %d 0x%llx\n",
 			ret, tctx->shared_id);
@@ -827,6 +831,88 @@ static void trusty_virtio_remove(struct platform_device *pdev)
 	kfree(tctx);
 }
 
+static int trusty_virtio_pm_restore(struct device *dev)
+{
+	struct trusty_ctx *tctx = dev_get_drvdata(dev);
+	struct trusty_vdev *tvdev;
+	int descr_sz, ret;
+
+	memset(tctx->shared_va, 0, tctx->shared_sz);
+	ret = trusty_share_memory(dev->parent, &tctx->shared_id,
+				  &tctx->shared_sg, 1, PAGE_KERNEL);
+	if (ret)
+		return ret;
+
+	/* The devices point into the table, which Trusty fills in again */
+	descr_sz = trusty_load_device_descr(tctx, tctx->shared_id,
+					    tctx->shared_sz);
+	if (descr_sz < 0) {
+		ret = descr_sz;
+		goto err_unshare;
+	}
+
+	ret = trusty_call_notifier_register(dev->parent, &tctx->call_notifier);
+	if (ret)
+		goto err_unshare;
+
+	list_for_each_entry(tvdev, &tctx->vdev_list, node) {
+		ret = virtio_device_restore(&tvdev->vdev);
+		if (ret)
+			goto err_freeze;
+	}
+
+	ret = trusty_virtio_start(tctx, tctx->shared_id, descr_sz);
+	if (ret)
+		goto err_freeze;
+
+	return 0;
+
+err_freeze:
+	list_for_each_entry_continue_reverse(tvdev, &tctx->vdev_list, node)
+		virtio_device_freeze(&tvdev->vdev);
+	trusty_call_notifier_unregister(dev->parent, &tctx->call_notifier);
+	cancel_work_sync(&tctx->check_vqs);
+err_unshare:
+	trusty_virtio_unshare_descr(tctx);
+
+	return ret;
+}
+
+static int trusty_virtio_pm_freeze(struct device *dev)
+{
+	struct trusty_ctx *tctx = dev_get_drvdata(dev);
+	struct trusty_vdev *tvdev;
+	int ret = 0;
+	int err;
+
+	trusty_call_notifier_unregister(dev->parent, &tctx->call_notifier);
+	cancel_work_sync(&tctx->check_vqs);
+
+	list_for_each_entry(tvdev, &tctx->vdev_list, node) {
+		err = virtio_device_freeze(&tvdev->vdev);
+		if (err && !ret)
+			ret = err;
+	}
+	cancel_work_sync(&tctx->kick_vqs);
+
+	err = trusty_virtio_unshare_descr(tctx);
+	if (err)
+		return err;
+
+	/* Trusty still holds pages, so stay with this kernel */
+	if (ret)
+		trusty_virtio_pm_restore(dev);
+
+	return ret;
+}
+
+static const struct dev_pm_ops trusty_virtio_pm_ops = {
+	.freeze = pm_sleep_ptr(trusty_virtio_pm_freeze),
+	.thaw = pm_sleep_ptr(trusty_virtio_pm_restore),
+	.poweroff = pm_sleep_ptr(trusty_virtio_pm_freeze),
+	.restore = pm_sleep_ptr(trusty_virtio_pm_restore),
+};
+
 static const struct of_device_id trusty_of_match[] = {
 	{
 		.compatible = "android,trusty-virtio-v1",
@@ -841,6 +927,7 @@ static struct platform_driver trusty_virtio_driver = {
 	.remove = trusty_virtio_remove,
 	.driver = {
 		.name = "trusty-virtio",
+		.pm = pm_ptr(&trusty_virtio_pm_ops),
 		.of_match_table = trusty_of_match,
 	},
 };

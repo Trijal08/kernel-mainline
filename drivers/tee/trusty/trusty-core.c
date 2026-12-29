@@ -23,6 +23,7 @@
 #include <linux/of_platform.h>
 #include <linux/percpu.h>
 #include <linux/platform_device.h>
+#include <linux/pm.h>
 #include <linux/sched.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
@@ -727,11 +728,9 @@ err:
  * is available, learn our endpoint id, and map the tx/rx message buffers.  Only
  * needed once the API version reaches MEM_OBJ.
  */
-static int trusty_init_msg_buf(struct trusty_state *s, struct device *dev)
+static int trusty_map_msg_buf(struct trusty_state *s, struct device *dev)
 {
-	phys_addr_t tx_paddr, rx_paddr;
 	struct arm_smccc_1_2_regs res;
-	int ret;
 
 	if (s->api_version < TRUSTY_API_VERSION_MEM_OBJ)
 		return 0;
@@ -759,33 +758,53 @@ static int trusty_init_msg_buf(struct trusty_state *s, struct device *dev)
 	s->ffa_local_id = res.a2;
 	s->ffa_remote_id = 0x8000;	/* the secure OS endpoint */
 
+	res = trusty_smc8(SMC_FCZ_FFA_RXTX_MAP, virt_to_phys(s->ffa_tx),
+			  virt_to_phys(s->ffa_rx), PAGE_SIZE / FFA_PAGE_SIZE,
+			  0, 0, 0, 0);
+	if (res.a0 != SMC_FC_FFA_SUCCESS) {
+		dev_err(dev, "FFA_RXTX_MAP failed (0x%lx)\n", res.a0);
+		return -EIO;
+	}
+
+	return 0;
+}
+
+static int trusty_unmap_msg_buf(struct trusty_state *s, struct device *dev)
+{
+	struct arm_smccc_1_2_regs res;
+
+	if (s->api_version < TRUSTY_API_VERSION_MEM_OBJ)
+		return 0;
+
+	res = trusty_smc8(SMC_FC_FFA_RXTX_UNMAP, 0, 0, 0, 0, 0, 0, 0);
+	if (res.a0 != SMC_FC_FFA_SUCCESS) {
+		dev_err(dev, "FFA_RXTX_UNMAP failed (0x%lx)\n", res.a0);
+		return -EIO;
+	}
+
+	return 0;
+}
+
+static int trusty_init_msg_buf(struct trusty_state *s, struct device *dev)
+{
+	int ret;
+
+	if (s->api_version < TRUSTY_API_VERSION_MEM_OBJ)
+		return 0;
+
 	s->ffa_tx = kmalloc(PAGE_SIZE, GFP_KERNEL);
 	if (!s->ffa_tx)
 		return -ENOMEM;
-	tx_paddr = virt_to_phys(s->ffa_tx);
-	if (WARN_ON(tx_paddr & (PAGE_SIZE - 1))) {
-		ret = -EINVAL;
-		goto err_tx;
-	}
 
 	s->ffa_rx = kmalloc(PAGE_SIZE, GFP_KERNEL);
 	if (!s->ffa_rx) {
 		ret = -ENOMEM;
 		goto err_tx;
 	}
-	rx_paddr = virt_to_phys(s->ffa_rx);
-	if (WARN_ON(rx_paddr & (PAGE_SIZE - 1))) {
-		ret = -EINVAL;
-		goto err_rx;
-	}
 
-	res = trusty_smc8(SMC_FCZ_FFA_RXTX_MAP, tx_paddr, rx_paddr,
-			  PAGE_SIZE / FFA_PAGE_SIZE, 0, 0, 0, 0);
-	if (res.a0 != SMC_FC_FFA_SUCCESS) {
-		dev_err(dev, "FFA_RXTX_MAP failed (0x%lx)\n", res.a0);
-		ret = -EIO;
+	ret = trusty_map_msg_buf(s, dev);
+	if (ret)
 		goto err_rx;
-	}
 
 	return 0;
 
@@ -800,14 +819,10 @@ err_tx:
 
 static void trusty_free_msg_buf(struct trusty_state *s, struct device *dev)
 {
-	struct arm_smccc_1_2_regs res;
-
 	if (s->api_version < TRUSTY_API_VERSION_MEM_OBJ)
 		return;
 
-	res = trusty_smc8(SMC_FC_FFA_RXTX_UNMAP, 0, 0, 0, 0, 0, 0, 0);
-	if (res.a0 != SMC_FC_FFA_SUCCESS)
-		dev_err(dev, "FFA_RXTX_UNMAP failed (0x%lx)\n", res.a0);
+	trusty_unmap_msg_buf(s, dev);
 	kfree(s->ffa_rx);
 	kfree(s->ffa_tx);
 }
@@ -933,6 +948,34 @@ static void trusty_remove(struct platform_device *pdev)
 	kfree(s->version_str);
 }
 
+/*
+ * Trusty does not survive hibernation, and must not keep pages of the kernel
+ * that loads the image.
+ */
+static int trusty_freeze(struct device *dev)
+{
+	return trusty_unmap_msg_buf(dev_get_drvdata(dev), dev);
+}
+
+static int trusty_restore(struct device *dev)
+{
+	struct trusty_state *s = dev_get_drvdata(dev);
+	int ret;
+
+	ret = trusty_init_api_version(s, dev);
+	if (ret)
+		return ret;
+
+	return trusty_map_msg_buf(s, dev);
+}
+
+static const struct dev_pm_ops trusty_pm_ops = {
+	.freeze = pm_sleep_ptr(trusty_freeze),
+	.thaw = pm_sleep_ptr(trusty_restore),
+	.poweroff = pm_sleep_ptr(trusty_freeze),
+	.restore = pm_sleep_ptr(trusty_restore),
+};
+
 static const struct of_device_id trusty_of_match[] = {
 	{ .compatible = "android,trusty-smc-v1", },
 	{ }
@@ -944,6 +987,7 @@ static struct platform_driver trusty_driver = {
 	.remove = trusty_remove,
 	.driver = {
 		.name = "trusty",
+		.pm = pm_ptr(&trusty_pm_ops),
 		.of_match_table = trusty_of_match,
 	},
 };
