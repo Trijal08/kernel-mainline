@@ -37,6 +37,9 @@ static const unsigned int slg51002_ldo_base[SLG51002_NUM_LDOS] = {
 	0x2000, 0x2200, 0x2300, 0x2500, 0x2700, 0x2900, 0x3100, 0x3200,
 };
 
+/* The board's buck-boost and buck in front of the chip, off by default */
+static const char * const slg51002_inputs[] = { "vbb", "vbuck" };
+
 static int slg51002_test_mode(struct slg51002 *chip, bool on)
 {
 	static const u8 key[] = { 0x45, 0x53, 0x54, 0x4d };
@@ -164,7 +167,13 @@ static const struct regmap_config slg51002_regmap_config = {
 	.max_register = 0x800f,
 };
 
-static int slg51002_probe(struct i2c_client *client)
+static void slg51002_reset(void *cs)
+{
+	gpiod_set_value_cansleep(cs, 0);
+	usleep_range(10000, 11000);
+}
+
+static int slg51002_setup(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
 	struct regulator_config config = { .dev = dev };
@@ -183,6 +192,10 @@ static int slg51002_probe(struct i2c_client *client)
 	if (IS_ERR(cs))
 		return dev_err_probe(dev, PTR_ERR(cs), "no cs gpio\n");
 	usleep_range(10000, 11000);
+
+	ret = devm_add_action_or_reset(dev, slg51002_reset, cs);
+	if (ret)
+		return ret;
 
 	chip->regmap = devm_regmap_init_i2c(client, &slg51002_regmap_config);
 	if (IS_ERR(chip->regmap))
@@ -234,6 +247,44 @@ static int slg51002_probe(struct i2c_client *client)
 	}
 
 	return 0;
+}
+
+static int slg51002_probe(struct i2c_client *client)
+{
+	struct regulator *inputs[ARRAY_SIZE(slg51002_inputs)] = { };
+	struct device *dev = &client->dev;
+	int i, ret = 0;
+
+	/*
+	 * Boards that feed the outputs from switched rails need them up, in
+	 * this order, before the chip leaves reset. Later they are only on
+	 * with an output that names them as its supply: the chip keeps its
+	 * settings without them.
+	 */
+	for (i = 0; i < ARRAY_SIZE(inputs); i++) {
+		inputs[i] = devm_regulator_get_optional(dev, slg51002_inputs[i]);
+		if (IS_ERR(inputs[i])) {
+			ret = PTR_ERR(inputs[i]);
+			inputs[i] = NULL;
+			if (ret == -ENODEV)
+				continue;
+		} else {
+			ret = regulator_enable(inputs[i]);
+		}
+		if (ret) {
+			dev_err_probe(dev, ret, "cannot enable %s\n",
+				      slg51002_inputs[i]);
+			goto out;
+		}
+	}
+
+	ret = slg51002_setup(client);
+out:
+	while (i-- > 0)
+		if (inputs[i])
+			regulator_disable(inputs[i]);
+
+	return ret;
 }
 
 static const struct of_device_id slg51002_of_match[] = {
