@@ -53,6 +53,12 @@ properties:
     type: boolean
     description: quirk for performing burst transfer only
 
+  samsung,pl330-flushp-last:
+    type: boolean
+    description: The peripherals raise their next request as soon as they are
+      served and do not repeat it after a FLUSHP. Flush right after serving
+      them instead of before waiting for them.
+
   dma-coherent: true
 
   iommus:
