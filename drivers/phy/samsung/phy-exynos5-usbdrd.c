@@ -24,6 +24,8 @@
 #include <linux/regulator/consumer.h>
 #include <linux/soc/samsung/exynos-regs-pmu.h>
 #include <linux/usb/typec.h>
+#include <linux/usb/typec_altmode.h>
+#include <linux/usb/typec_dp.h>
 #include <linux/usb/typec_mux.h>
 
 /* Exynos USB PHY registers */
@@ -372,7 +374,10 @@
 #define GS301_TCA_SYSMODE_CFG			0x18
 #define TCA_SYSMODE_CFG_TYPEC_DISABLE		BIT(3)
 #define TCA_SYSMODE_CFG_TYPEC_CONN_MODE		GENMASK(1, 0)
+#define TCA_MUX_NC				0
 #define TCA_MUX_USB31				1
+#define TCA_MUX_DP				2
+#define TCA_MUX_USB31_DP			3
 
 #define GS301_CR_ACK_CYCLES			10
 #define GS301_SRAM_INIT_CYCLES			5000
@@ -558,6 +563,7 @@ struct exynos5_usbdrd_phy_drvdata {
 	const struct phy_ops *phy_ops;
 	int (*link_on)(struct exynos5_usbdrd_phy *phy_drd);
 	typec_switch_set_fn_t orien_sw_set;
+	typec_mux_set_fn_t mode_sw_set;
 	const char * const *clk_names;
 	int n_clks;
 	const char * const *core_clk_names;
@@ -588,7 +594,9 @@ struct exynos5_usbdrd_phy_drvdata {
  * @regulators: regulators for phy
  * @sw: TypeC orientation switch handle
  * @orientation: TypeC connector orientation - normal or flipped
+ * @mux: TypeC mode switch handle
  * @pipe3_on: whether the SuperSpeed PHY is initialized
+ * @tca_mux: functions which the Type-C assist block connects to the lanes
  */
 struct exynos5_usbdrd_phy {
 	struct device *dev;
@@ -613,7 +621,9 @@ struct exynos5_usbdrd_phy {
 
 	struct typec_switch_dev *sw;
 	enum typec_orientation orientation;
+	struct typec_mux_dev *mux;
 	bool pipe3_on;
+	u32 tca_mux;
 };
 
 static inline
@@ -1999,6 +2009,13 @@ static void exynos5_usbdrd_orien_switch_unregister(void *data)
 	typec_switch_unregister(phy_drd->sw);
 }
 
+static void exynos5_usbdrd_mode_switch_unregister(void *data)
+{
+	struct exynos5_usbdrd_phy *phy_drd = data;
+
+	typec_mux_unregister(phy_drd->mux);
+}
+
 static int exynos5_usbdrd_setup_notifiers(struct exynos5_usbdrd_phy *phy_drd)
 {
 	int ret;
@@ -2026,6 +2043,28 @@ static int exynos5_usbdrd_setup_notifiers(struct exynos5_usbdrd_phy *phy_drd)
 		if (ret)
 			return dev_err_probe(phy_drd->dev, ret,
 					     "Failed to register TypeC orientation devm action\n");
+	}
+
+	if (phy_drd->drv_data->mode_sw_set &&
+	    device_property_present(phy_drd->dev, "mode-switch")) {
+		struct typec_mux_desc mux_desc = { };
+
+		mux_desc.drvdata = phy_drd;
+		mux_desc.fwnode = dev_fwnode(phy_drd->dev);
+		mux_desc.set = phy_drd->drv_data->mode_sw_set;
+
+		phy_drd->mux = typec_mux_register(phy_drd->dev, &mux_desc);
+		if (IS_ERR(phy_drd->mux))
+			return dev_err_probe(phy_drd->dev,
+					     PTR_ERR(phy_drd->mux),
+					     "Failed to register TypeC mode switch\n");
+
+		ret = devm_add_action_or_reset(phy_drd->dev,
+					       exynos5_usbdrd_mode_switch_unregister,
+					       phy_drd);
+		if (ret)
+			return dev_err_probe(phy_drd->dev, ret,
+					     "Failed to register TypeC mode devm action\n");
 	}
 
 	return 0;
@@ -3391,7 +3430,7 @@ static int gs301_usbdrd_pipe3_init(struct exynos5_usbdrd_phy *phy_drd)
 	if (ret)
 		goto err_power_off;
 
-	gs301_usbdrd_combo_route(phy_drd, TCA_MUX_USB31);
+	gs301_usbdrd_combo_route(phy_drd, phy_drd->tca_mux);
 
 	phy_drd->pipe3_on = true;
 
@@ -3433,7 +3472,43 @@ static int gs301_usbdrd_orien_sw_set(struct typec_switch_dev *sw,
 	if (ret)
 		return ret;
 
-	gs301_usbdrd_combo_route(phy_drd, TCA_MUX_USB31);
+	gs301_usbdrd_combo_route(phy_drd, phy_drd->tca_mux);
+
+	return 0;
+}
+
+static int gs301_usbdrd_mode_sw_set(struct typec_mux_dev *mux,
+				    struct typec_mux_state *state)
+{
+	struct exynos5_usbdrd_phy *phy_drd = typec_mux_get_drvdata(mux);
+	u32 tca_mux;
+
+	if (state->mode == TYPEC_STATE_SAFE) {
+		tca_mux = TCA_MUX_NC;
+	} else if (state->mode == TYPEC_STATE_USB) {
+		tca_mux = TCA_MUX_USB31;
+	} else if (state->alt && state->alt->svid == USB_TYPEC_DP_SID) {
+		switch (state->mode) {
+		case TYPEC_DP_STATE_C:
+		case TYPEC_DP_STATE_E:
+			tca_mux = TCA_MUX_DP;
+			break;
+		case TYPEC_DP_STATE_D:
+			tca_mux = TCA_MUX_USB31_DP;
+			break;
+		default:
+			return -EOPNOTSUPP;
+		}
+	} else {
+		return 0;
+	}
+
+	guard(mutex)(&phy_drd->phy_mutex);
+
+	phy_drd->tca_mux = tca_mux;
+
+	if (phy_drd->pipe3_on)
+		gs301_usbdrd_combo_route(phy_drd, tca_mux);
 
 	return 0;
 }
@@ -3536,6 +3611,7 @@ static const struct exynos5_usbdrd_phy_drvdata gs301_usb31drd_phy = {
 	.phy_ops			= &gs301_usbdrd_phy_ops,
 	.link_on			= gs301_usbdrd_link_on,
 	.orien_sw_set			= gs301_usbdrd_orien_sw_set,
+	.mode_sw_set			= gs301_usbdrd_mode_sw_set,
 	.pmu_offset_usbdrd0_phy		= GS101_PHY_CTRL_USB20,
 	.pmu_offset_usbdrd0_phy_ss	= GS101_PHY_CTRL_USBDP,
 	.clk_names			= gs301_clk_names,
@@ -3695,6 +3771,8 @@ static int exynos5_usbdrd_phy_probe(struct platform_device *pdev)
 				      phy_drd->regulators);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to get regulators\n");
+
+	phy_drd->tca_mux = TCA_MUX_USB31;
 
 	ret = exynos5_usbdrd_setup_notifiers(phy_drd);
 	if (ret)
