@@ -17,6 +17,11 @@
 /* The hardware manager's AOC state commands (the vendor's enum gsa_aoc_cmd) */
 #define AOC_GET_STATE		0
 #define AOC_START		1
+#define AOC_SHUTDOWN		4
+
+/* The states they return (the vendor's enum gsa_aoc_state) */
+#define AOC_STATE_INACTIVE	0
+#define AOC_STATE_LOADED	1
 
 static void *aoc_trusty_attach(struct device *dev)
 {
@@ -33,9 +38,29 @@ static int aoc_trusty_start(void *priv)
 	return gsa_hwmgr_state(priv, AOC_START);
 }
 
+static int aoc_trusty_stop(void *priv)
+{
+	int state;
+
+	state = gsa_hwmgr_state(priv, AOC_GET_STATE);
+	if (state < 0 || state == AOC_STATE_INACTIVE)
+		return state;
+
+	if (state != AOC_STATE_LOADED) {
+		state = gsa_hwmgr_state(priv, AOC_SHUTDOWN);
+		if (state < 0)
+			return state;
+		if (state != AOC_STATE_LOADED)
+			return -EIO;
+	}
+
+	return gsa_hwmgr_unload(priv);
+}
+
 const struct aoc_boot_backend aoc_boot_trusty = {
 	.name		= "Trusty",
 	.attach		= aoc_trusty_attach,
 	.get_state	= aoc_trusty_get_state,
 	.start		= aoc_trusty_start,
+	.stop		= aoc_trusty_stop,
 };
