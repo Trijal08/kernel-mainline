@@ -3216,6 +3216,8 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 	kfree(bus);
 
 	brcmf_pcie_release_irq(devinfo);
+	/* the firmware may still run and write to the buffers */
+	pci_clear_master(pdev);
 	brcmf_pcie_release_scratchbuffers(devinfo);
 	brcmf_pcie_release_ringbuffers(devinfo);
 	if (devinfo->host_scb_buf) {
