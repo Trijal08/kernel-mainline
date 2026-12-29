@@ -627,6 +627,83 @@
 			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_SYSREG_HSI0_PCLK>;
 		};
 
+		usbdrd31_phy: phy@11100000 {
+			compatible = "google,gs401-usb31drd-phy",
+				     "google,gs301-usb31drd-phy";
+			reg = <0x11100000 0x0200>,
+			      <0x11130000 0x2800>,
+			      <0x11140000 0x0800>;
+			reg-names = "phy", "pma", "tca";
+			clocks = <&cmu_hsi0
+				  CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_CTRL_PCLK>,
+				 <&cmu_hsi0 CLK_MOUT_HSI0_USBDPDBG_USER>,
+				 <&cmu_hsi0
+				  CLK_GOUT_HSI0_USB32DRD_I_USBSUBCTL_APB_PCLK>,
+				 <&cmu_hsi0
+				  CLK_GOUT_HSI0_USB32DRD_I_USBDPPHY_TCA_APB_CLK>;
+			clock-names = "phy", "ref", "ctrl_pclk", "tca_pclk";
+			#phy-cells = <1>;
+			phys = <&usb_hsphy>;
+			phy-names = "hs";
+			samsung,pmu-syscon = <&pmu_system_controller>;
+
+			status = "disabled";
+		};
+
+		usb_hsphy: phy@11110000 {
+			compatible = "google,gs401-eusb2-phy";
+			reg = <0x11110000 0x0200>;
+			clocks = <&cmu_hsi0
+				  CLK_GOUT_HSI0_USB32DRD_I_EUSB_PHY_REFCLK_26>,
+				 <&cmu_hsi0
+				  CLK_GOUT_HSI0_USB32DRD_I_EUSB_APB_CLK>,
+				 <&cmu_hsi0
+				  CLK_GOUT_HSI0_USB32DRD_I_EUSB_CTRL_PCLK>;
+			clock-names = "ref", "bus", "ctrl";
+			#phy-cells = <0>;
+
+			status = "disabled";
+		};
+
+		usbdrd31: usb@11210000 {
+			compatible = "google,gs401-dwusb3",
+				     "google,gs101-dwusb3";
+			ranges = <0x0 0x11210000 0x10000>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			clocks = <&cmu_hsi0
+				  CLK_GOUT_HSI0_USB32DRD_I_USBLINK_ACLK>,
+				 <&cmu_hsi0
+				  CLK_GOUT_HSI0_USB32DRD_I_USB32DRD_SUSPEND_CLK_26>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_UASC_HSI0_LINK_ACLK>,
+				 <&cmu_hsi0 CLK_GOUT_HSI0_UASC_HSI0_LINK_PCLK>;
+			clock-names = "bus_early", "susp_clk", "link_aclk",
+				      "link_pclk";
+
+			status = "disabled";
+
+			usbdrd31_dwc3: usb@0 {
+				compatible = "snps,dwc3";
+				reg = <0x0 0x10000>;
+				clocks = <&cmu_hsi0
+					  CLK_GOUT_HSI0_USB32DRD_I_USB32DRD_REF_CLK_40>;
+				clock-names = "ref";
+				interrupts = <GIC_SPI 402 IRQ_TYPE_LEVEL_HIGH 0>;
+				phys = <&usbdrd31_phy 0>, <&usbdrd31_phy 1>;
+				phy-names = "usb2-phy", "usb3-phy";
+				snps,dis-u1-entry-quirk;
+				snps,dis-u2-entry-quirk;
+				snps,dis-u2-freeclk-exists-quirk;
+				snps,dis_u2_susphy_quirk;
+				snps,dis_u3_susphy_quirk;
+				snps,has-lpm-erratum;
+				snps,lpm-nyet-threshold = /bits/ 8 <0>;
+				snps,usb2-gadget-lpm-disable;
+
+				status = "disabled";
+			};
+		};
+
 		cmu_hsi2: clock-controller@13000000 {
 			compatible = "google,gs401-cmu-hsi2",
 				     "google,gs301-cmu-hsi2";
