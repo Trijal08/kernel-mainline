@@ -35,6 +35,7 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/regulator/consumer.h>
 #include <linux/pm_wakeirq.h>
 #include <linux/pm_wakeup.h>
 #include <linux/skbuff.h>
@@ -154,6 +155,9 @@ static const u8 aoc_bt_sleep_mode[] = {
 	0x00, 0x00, 0x00, 0x00,
 };
 
+/* The time the firmware of the Wi-Fi half needs to start */
+#define AOC_BT_WLAN_BOOT_MS	5000
+
 static bool lpm = true;
 module_param(lpm, bool, 0644);
 MODULE_PARM_DESC(lpm, "Let the controller sleep between transmissions (default on)");
@@ -199,6 +203,13 @@ struct aoc_bt {
 	struct gpio_desc *dev_wake;
 	struct gpio_desc *host_wake;
 	struct work_struct rx_work;
+
+	/* The Wi-Fi half of the chip, see aoc_bt_wlan_event() */
+	struct regulator *wlan;
+	struct notifier_block wlan_nb;
+	unsigned long wlan_on;		/* when it got its power */
+	struct mutex power_lock;
+	bool powered;
 
 	/* Low power mode: BT_DEV_WAKE follows our transmissions. */
 	struct mutex wake_lock;
@@ -707,6 +718,19 @@ static void aoc_bt_latch(struct aoc_bt *bt)
 
 static void aoc_bt_power(struct aoc_bt *bt, bool on)
 {
+	unsigned long ready;
+
+	mutex_lock(&bt->power_lock);
+	while (on) {
+		ready = bt->wlan_on + msecs_to_jiffies(AOC_BT_WLAN_BOOT_MS);
+		if (!bt->wlan_nb.notifier_call || time_after(jiffies, ready))
+			break;
+		mutex_unlock(&bt->power_lock);
+		msleep(100);
+		mutex_lock(&bt->power_lock);
+	}
+
+	bt->powered = on;
 	if (on) {
 		gpiod_set_value_cansleep(bt->reg_on, 0);
 		aoc_bt_latch(bt);
@@ -724,6 +748,42 @@ static void aoc_bt_power(struct aoc_bt *bt, bool on)
 		aoc_bt_latch(bt);
 	}
 	usleep_range(10000, 20000);
+	mutex_unlock(&bt->power_lock);
+}
+
+/*
+ * The chip only resets when both halves are without power, and the firmware of
+ * the Wi-Fi half does not start while Bluetooth is on. So go off together with
+ * Wi-Fi, and only come back when its firmware had the time to start.
+ */
+static int aoc_bt_wlan_event(struct notifier_block *nb, unsigned long event,
+			     void *data)
+{
+	struct aoc_bt *bt = container_of(nb, struct aoc_bt, wlan_nb);
+	bool lost;
+
+	if (event & REGULATOR_EVENT_ENABLE) {
+		mutex_lock(&bt->power_lock);
+		bt->wlan_on = jiffies;
+		mutex_unlock(&bt->power_lock);
+	}
+
+	if (event & REGULATOR_EVENT_PRE_DISABLE) {
+		mutex_lock(&bt->power_lock);
+		/* the power comes back later, so do not go on before that */
+		bt->wlan_on = jiffies;
+		lost = bt->powered;
+		bt->powered = false;
+		if (lost) {
+			gpiod_set_value_cansleep(bt->reg_on, 0);
+			aoc_bt_latch(bt);
+		}
+		mutex_unlock(&bt->power_lock);
+		if (lost)
+			hci_reset_dev(bt->hdev);
+	}
+
+	return NOTIFY_OK;
 }
 
 static int aoc_bt_open(struct hci_dev *hdev)
@@ -935,6 +995,7 @@ static int aoc_bt_probe(struct platform_device *pdev)
 	struct device_node *np;
 	struct aoc_bt *bt;
 	struct hci_dev *hdev;
+	struct regulator *wlan;
 	int ret;
 
 	bt = devm_kzalloc(dev, sizeof(*bt), GFP_KERNEL);
@@ -978,6 +1039,7 @@ static int aoc_bt_probe(struct platform_device *pdev)
 		goto err_put;
 	}
 
+	mutex_init(&bt->power_lock);
 	INIT_WORK(&bt->rx_work, aoc_bt_rx_work);
 	INIT_DELAYED_WORK(&bt->idle_work, aoc_bt_idle_work);
 	mutex_init(&bt->wake_lock);
@@ -1033,14 +1095,33 @@ static int aoc_bt_probe(struct platform_device *pdev)
 		dev_pm_set_wake_irq(dev, gpiod_to_irq(bt->host_wake));
 	}
 
+	/* Only to know about it, Wi-Fi is not switched from here */
+	wlan = devm_regulator_get_optional(dev, "wlan");
+	if (!IS_ERR(wlan)) {
+		bt->wlan_on = jiffies;
+		bt->wlan_nb.notifier_call = aoc_bt_wlan_event;
+		ret = regulator_register_notifier(wlan, &bt->wlan_nb);
+		if (ret) {
+			dev_err_probe(dev, ret, "cannot watch the Wi-Fi supply\n");
+			goto err_free;
+		}
+		bt->wlan = wlan;
+	} else if (PTR_ERR(wlan) != -ENODEV) {
+		ret = dev_err_probe(dev, PTR_ERR(wlan), "bad Wi-Fi supply\n");
+		goto err_free;
+	}
+
 	ret = hci_register_dev(hdev);
 	if (ret < 0) {
 		dev_err_probe(dev, ret, "cannot register hci device\n");
-		goto err_free;
+		goto err_notifier;
 	}
 
 	return 0;
 
+err_notifier:
+	if (bt->wlan)
+		regulator_unregister_notifier(bt->wlan, &bt->wlan_nb);
 err_free:
 	if (bt->host_wake) {
 		dev_pm_clear_wake_irq(dev);
@@ -1056,6 +1137,8 @@ static void aoc_bt_remove(struct platform_device *pdev)
 {
 	struct aoc_bt *bt = platform_get_drvdata(pdev);
 
+	if (bt->wlan)
+		regulator_unregister_notifier(bt->wlan, &bt->wlan_nb);
 	hci_unregister_dev(bt->hdev);	/* runs close(): drops the services */
 	if (bt->host_wake) {
 		dev_pm_clear_wake_irq(&pdev->dev);
