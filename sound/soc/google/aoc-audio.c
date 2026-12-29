@@ -21,6 +21,7 @@
  * Copyright 2026 Trijal Saha <trijalsaha2012@gmail.com>
  */
 
+#include <linux/capability.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/hrtimer.h>
@@ -1419,6 +1420,53 @@ static int aoc_card_late_probe(struct snd_soc_card *card)
 					 ARRAY_SIZE(aoc_route_vol_controls));
 }
 
+/*
+ * The speakers of the Pixel 8 are only safe behind the protection firmware of
+ * the amplifiers, and at most at the gain that it is tuned for. But whoever
+ * uses the desktop may write the controls of the sound card.
+ */
+#define AOC_AMP_GAIN_MAX	17	/* as set by the phone maker */
+#define AOC_AMP_SRC_DSP		1	/* of "ASP", "DSP" */
+
+static const char * const aoc_amp_gain_ctl[] = {
+	"Analog PCM Volume", "R Analog PCM Volume",
+};
+
+static const char * const aoc_amp_src_ctl[] = {
+	"PCM Source", "R PCM Source",
+};
+
+static int aoc_amp_src_put(struct snd_kcontrol *kc,
+			   struct snd_ctl_elem_value *uc)
+{
+	if (uc->value.enumerated.item[0] != AOC_AMP_SRC_DSP &&
+	    !capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	return snd_soc_dapm_put_enum_double(kc, uc);
+}
+
+/* The switches of the amplifiers do not exist before this */
+static void aoc_card_fixup_controls(struct snd_soc_card *card)
+{
+	struct snd_kcontrol *kctl;
+	int i;
+
+	/* Other phones have other speakers. */
+	if (!of_machine_is_compatible("google,shiba"))
+		return;
+
+	for (i = 0; i < ARRAY_SIZE(aoc_amp_gain_ctl); i++)
+		snd_soc_limit_volume(card, aoc_amp_gain_ctl[i],
+				     AOC_AMP_GAIN_MAX);
+
+	for (i = 0; i < ARRAY_SIZE(aoc_amp_src_ctl); i++) {
+		kctl = snd_soc_card_get_kcontrol(card, aoc_amp_src_ctl[i]);
+		if (kctl)
+			kctl->put = aoc_amp_src_put;
+	}
+}
+
 /* The mailbox interrupt of the AOC must not find a card that is gone. */
 static void aoc_audio_put_aoc(struct aoc_audio *aud)
 {
@@ -1554,6 +1602,7 @@ static int aoc_audio_probe(struct platform_device *pdev)
 	aud->card.controls = aoc_controls;
 	aud->card.num_controls = ARRAY_SIZE(aoc_controls);
 	aud->card.late_probe = aoc_card_late_probe;
+	aud->card.fixup_controls = aoc_card_fixup_controls;
 
 	ret = devm_snd_soc_register_card(dev, &aud->card);
 	if (ret) {
