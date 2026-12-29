@@ -664,6 +664,7 @@ struct exynos5_usbdrd_phy_drvdata {
  * @tca_sysmode: TCA driven in system-configuration mode (controller never acked)
  * @pipe3_on: the SuperSpeed half is powered, so its registers can be used
  * @dp_on: the DisplayPort driver uses its lanes and AUX
+ * @dp_lanes_stale: the PHY started again since DP last used it
  * @orientation: TypeC connector orientation - normal or flipped
  */
 struct exynos5_usbdrd_phy {
@@ -699,6 +700,8 @@ struct exynos5_usbdrd_phy {
 	bool pipe3_on;
 	/* the DisplayPort driver uses its lanes and AUX */
 	bool dp_on;
+	/* the PHY started again since DP last used it */
+	bool dp_lanes_stale;
 	enum typec_orientation orientation;
 };
 
@@ -3869,6 +3872,7 @@ static int gs301_usbdrd_pipe3_init(struct exynos5_usbdrd_phy *phy_drd)
 		return 0;
 
 	phy_drd->pipe3_on = true;
+	phy_drd->dp_lanes_stale = true;
 
 	/* 1. assert resets */
 	gs301_ss_lane0_reset(phy_drd, 1);
@@ -4345,6 +4349,20 @@ static int gs301_usbdrd_phy_dp_set_mode(struct phy *phy, enum phy_mode mode,
 	phy_drd->dp_on = mode == PHY_MODE_DP && phy_drd->pipe3_on;
 	if (!phy_drd->pipe3_on)
 		return mode == PHY_MODE_DP ? -EAGAIN : 0;
+
+	/*
+	 * After the PHY has started again, as after sleep, the display gets a
+	 * clock but never passes equalization. It works after a change of the
+	 * mux. That has to come right before DP starts, and takes USB3 away for
+	 * a few microseconds if it has two of the lanes.
+	 */
+	if (mode == PHY_MODE_DP && phy_drd->dp_lanes_stale) {
+		if (phy_drd->tca_mux >= GS301_TCA_MUX_DP) {
+			gs301_ss_tca_ctrl_sync(phy_drd, GS301_TCA_MUX_NC, 0);
+			gs301_ss_tca_ctrl_sync(phy_drd, phy_drd->tca_mux, 0);
+		}
+		phy_drd->dp_lanes_stale = false;
+	}
 
 	gs301_dp_update(phy_drd, GS301_USBDP_PHY_DP_AUX_CONFIG0,
 		       GS301_USBDP_PHY_DP_AUX_CONFIG0_PWDNB,
