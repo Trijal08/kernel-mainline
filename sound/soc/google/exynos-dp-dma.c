@@ -68,6 +68,14 @@ static int dp_dma_trigger(struct snd_pcm_substream *substream, int cmd,
 	}
 }
 
+static int dp_dma_startup(struct snd_pcm_substream *substream,
+			  struct snd_soc_dai *dai)
+{
+	/* a frame has to be whole words, and 16-bit samples go two to a word */
+	return snd_pcm_hw_constraint_step(substream->runtime, 0,
+					  SNDRV_PCM_HW_PARAM_CHANNELS, 2);
+}
+
 static int dp_dma_hw_params(struct snd_pcm_substream *substream,
 			    struct snd_pcm_hw_params *params,
 			    struct snd_soc_dai *dai)
@@ -90,6 +98,7 @@ static int dp_dma_dai_probe(struct snd_soc_dai *dai)
 
 static const struct snd_soc_dai_ops dp_dma_dai_ops = {
 	.probe = dp_dma_dai_probe,
+	.startup = dp_dma_startup,
 	.hw_params = dp_dma_hw_params,
 	.trigger = dp_dma_trigger,
 };
