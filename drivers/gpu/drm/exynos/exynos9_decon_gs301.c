@@ -673,8 +673,6 @@ static int gs301_decon_init(struct decon_context *ctx,
 		if (IS_ERR(ctx->gs301.dqe_cgc))
 			return PTR_ERR(ctx->gs301.dqe_cgc);
 
-		ctx->lut_size = GS301_LUT_SIZE;
-
 		/*
 		 * On the gs301 no frame gets out of DECON1 with its plain
 		 * ditherer on. Not known for the gs401, which has the same
@@ -682,6 +680,9 @@ static int gs301_decon_init(struct decon_context *ctx,
 		 */
 		ctx->gs301.dqe_on_path = !ctx->idx ||
 					of_machine_is_compatible("google,gs301");
+		/* no colour properties where they would do nothing */
+		if (ctx->gs301.dqe_on_path)
+			ctx->lut_size = GS301_LUT_SIZE;
 	}
 
 	return 0;
