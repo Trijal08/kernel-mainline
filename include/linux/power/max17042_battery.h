@@ -188,6 +188,7 @@ enum max77759_register {
 	MAX77759_VSys		= 0xB1,
 	MAX77759_TAlrtTh2	= 0xB2,
 	MAX77759_VByp		= 0xB3,
+	MAX77759_TCURVE		= 0xB9,
 	MAX77759_IIn		= 0xD0,
 };
 
