@@ -430,6 +430,11 @@ static int tbn_attach_aoc(struct device *dev)
 	if (!aoc_pdev)
 		return -EPROBE_DEFER;
 
+	if (!aoc_is_ready(&aoc_pdev->dev)) {
+		put_device(&aoc_pdev->dev);
+		return -EPROBE_DEFER;
+	}
+
 	svc = aoc_service_find(&aoc_pdev->dev, TBN_AOC_SERVICE);
 	put_device(&aoc_pdev->dev);
 	if (!svc) {

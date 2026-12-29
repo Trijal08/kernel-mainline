@@ -30,6 +30,7 @@
 
 #include <drm/drm_panel.h>
 
+#include <linux/soc/google/aoc.h>
 #include <linux/soc/google/usf.h>
 
 #define AGW_RETRY_MS		1000	/* fast phase cadence */
@@ -375,7 +376,7 @@ static struct device *agw_get_aoc(struct device *dev)
 	if (!aoc_pdev)
 		return ERR_PTR(-EPROBE_DEFER);
 
-	if (!platform_get_drvdata(aoc_pdev)) {
+	if (!aoc_is_ready(&aoc_pdev->dev)) {
 		put_device(&aoc_pdev->dev);
 		return ERR_PTR(-EPROBE_DEFER);
 	}

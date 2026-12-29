@@ -1453,7 +1453,7 @@ static int aoc_audio_probe(struct platform_device *pdev)
 	if (!aoc_pdev)
 		return -EPROBE_DEFER;
 	aud->aoc_dev = &aoc_pdev->dev;
-	if (!aud->aoc_dev->driver) {
+	if (!aoc_is_ready(aud->aoc_dev)) {
 		put_device(aud->aoc_dev);
 		return -EPROBE_DEFER;
 	}
