@@ -16,6 +16,7 @@
 #include <linux/delay.h>
 #include <linux/nfc.h>
 #include <linux/of.h>
+#include <net/nfc/nci_core.h>
 
 #include "st-nci.h"
 
@@ -52,6 +53,8 @@ struct st_nci_i2c_phy {
 	struct mutex power_lock;
 	bool irq_active;
 	bool clk_enabled;
+	/* The NFC device has to be up again after hibernation */
+	bool reopen;
 	bool raw_nci;
 
 	struct gpio_desc *gpiod_reset;
@@ -407,6 +410,50 @@ static void st_nci_i2c_remove(struct i2c_client *client)
 	ndlc_remove(phy->ndlc);
 }
 
+static int st_nci_i2c_freeze(struct device *dev)
+{
+	struct st_nci_i2c_phy *phy = dev_get_drvdata(dev);
+	struct nfc_dev *nfc_dev = phy->ndlc->ndev->nfc_dev;
+
+	guard(device)(&nfc_dev->dev);
+
+	phy->reopen = nfc_dev->dev_up;
+	if (phy->reopen)
+		nfc_dev->ops->dev_down(nfc_dev);
+
+	return 0;
+}
+
+static int st_nci_i2c_thaw(struct device *dev)
+{
+	struct st_nci_i2c_phy *phy = dev_get_drvdata(dev);
+	struct nfc_dev *nfc_dev = phy->ndlc->ndev->nfc_dev;
+	int ret;
+
+	if (!phy->reopen)
+		return 0;
+
+	scoped_guard(device, &nfc_dev->dev) {
+		ret = nfc_dev->ops->dev_up(nfc_dev);
+		nfc_dev->dev_up = !ret;
+	}
+
+	/* The controller has no targets and does not poll any more */
+	if (nfc_dev->active_target)
+		nfc_target_lost(nfc_dev, nfc_dev->active_target->idx);
+	if (nfc_dev->polling)
+		nfc_driver_failure(nfc_dev, -EIO);
+
+	return ret;
+}
+
+static const struct dev_pm_ops st_nci_i2c_pm_ops = {
+	.freeze = pm_sleep_ptr(st_nci_i2c_freeze),
+	.thaw = pm_sleep_ptr(st_nci_i2c_thaw),
+	.poweroff = pm_sleep_ptr(st_nci_i2c_freeze),
+	.restore = pm_sleep_ptr(st_nci_i2c_thaw),
+};
+
 static const struct i2c_device_id st_nci_i2c_id_table[] = {
 	{ .name = ST_NCI_DRIVER_NAME },
 	{ }
@@ -434,6 +481,7 @@ MODULE_DEVICE_TABLE(of, of_st_nci_i2c_match);
 
 static struct i2c_driver st_nci_i2c_driver = {
 	.driver = {
+		.pm = pm_ptr(&st_nci_i2c_pm_ops),
 		.name = ST_NCI_I2C_DRIVER_NAME,
 		.of_match_table = of_match_ptr(of_st_nci_i2c_match),
 		.acpi_match_table = ACPI_PTR(st_nci_i2c_acpi_match),
