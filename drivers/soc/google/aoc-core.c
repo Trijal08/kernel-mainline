@@ -1014,6 +1014,14 @@ u64 aoc_ts_to_boottime_ns(struct device *dev, u64 aoc_ts)
 }
 EXPORT_SYMBOL_GPL(aoc_ts_to_boottime_ns);
 
+bool aoc_is_ready(struct device *dev)
+{
+	guard(device)(dev);
+
+	return device_is_bound(dev);
+}
+EXPORT_SYMBOL_GPL(aoc_is_ready);
+
 struct aoc_service *aoc_service_find(struct device *dev, const char *name)
 {
 	struct aoc_data *aoc = platform_get_drvdata(to_platform_device(dev));

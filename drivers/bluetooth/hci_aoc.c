@@ -1012,6 +1012,10 @@ static int aoc_bt_probe(struct platform_device *pdev)
 	if (!aoc_pdev)
 		return dev_err_probe(dev, -EPROBE_DEFER, "AOC not ready\n");
 	bt->aoc_dev = &aoc_pdev->dev;
+	if (!aoc_is_ready(bt->aoc_dev)) {
+		ret = dev_err_probe(dev, -EPROBE_DEFER, "AOC not ready\n");
+		goto err_put;
+	}
 
 	bt->reg_on = devm_gpiod_get(dev, "shutdown", GPIOD_OUT_LOW);
 	if (IS_ERR(bt->reg_on)) {
