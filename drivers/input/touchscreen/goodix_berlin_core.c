@@ -360,6 +360,11 @@ static int goodix_berlin_parse_ic_info(struct goodix_berlin_core *cd,
 	ADVANCE_LE16_PARAMS(); /* stylus_freq_num */
 #undef ADVANCE_LE16_PARAMS
 
+	/* point_struct_len is the last one that is used */
+	if (offset + offsetofend(struct goodix_berlin_ic_info_misc,
+				 point_struct_len) > length)
+		goto invalid_offset;
+
 	misc = (struct goodix_berlin_ic_info_misc *)&data[offset];
 	cd->touch_data_addr = le32_to_cpu(misc->touch_data_addr);
 
