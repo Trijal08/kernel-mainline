@@ -507,6 +507,14 @@ static void gs301_reg_update_req_global(struct decon_context *ctx)
 	if (ctx->idx != 2)
 		mask |= ZD_SHD_REG_UP_REQ_CMP;
 
+	/*
+	 * In video mode no trigger holds the next frame back, so whatever is
+	 * requested on its own can get into a frame without the rest.
+	 */
+	if (ctx->config.mode.op_mode == DECON_VIDEO_MODE &&
+	    ctx->gs301.dqe_on_path)
+		mask |= ZD_SHD_REG_UP_REQ_DQE;
+
 	zd_main_write_mask(ctx, ZD_SHD_REG_UP_REQ, ~0, mask);
 }
 
@@ -887,6 +895,10 @@ static void gs301_decon_disable_window(struct decon_context *ctx, u32 win)
 
 static void gs301_decon_win_update_req(struct decon_context *ctx, u32 win)
 {
+	/* comes with everything else, see gs301_reg_update_req_global() */
+	if (ctx->config.mode.op_mode == DECON_VIDEO_MODE)
+		return;
+
 	zd_main_write_mask(ctx, ZD_SHD_REG_UP_REQ, ~0,
 			   ZD_SHD_REG_UP_REQ_WIN(win));
 }
@@ -1102,8 +1114,9 @@ static void gs301_decon_set_in_bpc(struct decon_context *ctx)
 		if (dither || ctx->color_on || ctx->histogram_on)
 			path |= ZD_ENHANCE_DQE_ON;
 		writel(dither ? ZQ_DITHER_EN : 0, ctx->gs301.dqe + ZQ_DISP_DITHER);
-		zd_main_write_mask(ctx, ZD_SHD_REG_UP_REQ, ~0,
-				   ZD_SHD_REG_UP_REQ_DQE);
+		if (cfg->mode.op_mode != DECON_VIDEO_MODE)
+			zd_main_write_mask(ctx, ZD_SHD_REG_UP_REQ, ~0,
+					   ZD_SHD_REG_UP_REQ_DQE);
 	}
 
 	zd_main_write_mask(ctx, ZD_DATA_PATH_CON_0, path,
