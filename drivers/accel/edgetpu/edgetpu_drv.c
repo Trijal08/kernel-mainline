@@ -371,9 +371,24 @@ static const struct of_device_id edgetpu_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, edgetpu_of_match);
 
+/* The GSA has forgotten the image, so the next start has to load it */
+static int edgetpu_restore(struct device *dev)
+{
+	struct edgetpu_dev *etdev = dev_get_drvdata(dev);
+
+	etdev->fw_loaded = false;
+
+	return pm_runtime_force_resume(dev);
+}
+
 static const struct dev_pm_ops edgetpu_pm_ops = {
 	RUNTIME_PM_OPS(edgetpu_runtime_suspend, edgetpu_runtime_resume, NULL)
-	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+	.suspend = pm_sleep_ptr(pm_runtime_force_suspend),
+	.resume = pm_sleep_ptr(pm_runtime_force_resume),
+	.freeze = pm_sleep_ptr(pm_runtime_force_suspend),
+	.thaw = pm_sleep_ptr(pm_runtime_force_resume),
+	.poweroff = pm_sleep_ptr(pm_runtime_force_suspend),
+	.restore = pm_sleep_ptr(edgetpu_restore),
 };
 
 static struct platform_driver edgetpu_driver = {

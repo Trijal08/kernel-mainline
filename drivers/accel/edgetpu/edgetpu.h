@@ -297,6 +297,7 @@ struct edgetpu_result {
  * @etdev: the TPU
  * @vm: its memory
  * @vcid: the firmware's virtual context
+ * @first_open: the firmware has not seen the client yet
  * @sched: its queue of commands; the firmware schedules between clients
  * @entity: what its jobs are pushed to
  * @fence_context: of its hardware fences
@@ -312,6 +313,7 @@ struct edgetpu_file {
 	struct edgetpu_dev *etdev;
 	struct gcip_vm vm;
 	u32 vcid;
+	bool first_open;
 	struct drm_gpu_scheduler sched;
 	struct drm_sched_entity entity;
 	u64 fence_context;
@@ -341,7 +343,7 @@ int edgetpu_kci_handshake(struct edgetpu_dev *etdev);
 void edgetpu_vii_setup(struct edgetpu_dev *etdev);
 irqreturn_t edgetpu_vii_irq(int irq, void *data);
 bool edgetpu_vii_rkci(struct edgetpu_dev *etdev, u16 code, u32 client_id);
-int edgetpu_client_activate(struct edgetpu_file *ef, bool first);
+int edgetpu_client_activate(struct edgetpu_file *ef);
 int edgetpu_client_open(struct edgetpu_file *ef);
 void edgetpu_client_close(struct edgetpu_file *ef);
 int edgetpu_ioctl_submit(struct drm_device *drm, void *data, struct drm_file *file);
