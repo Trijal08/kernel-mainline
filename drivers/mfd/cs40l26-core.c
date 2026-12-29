@@ -18,6 +18,7 @@
 #include <linux/mfd/cs40l26.h>
 #include <linux/mutex.h>
 #include <linux/pm_runtime.h>
+#include <linux/property.h>
 #include <linux/regulator/consumer.h>
 
 static const struct mfd_cell cs40l26_devs[] = {
@@ -217,6 +218,15 @@ static int cs40l26_dsp_stop_core(struct cs40l26 *cs40l26)
 			    CS40L26_CCM_CORE_KILL);
 }
 
+/* The chip forgets this in hibernation, so it is needed after each wake-up */
+static int cs40l26_limit_boost(struct cs40l26 *cs40l26)
+{
+	if (!cs40l26->bst_ipk)
+		return 0;
+
+	return regmap_write(cs40l26->regmap, CS40L26_BST_IPK_CTL, cs40l26->bst_ipk);
+}
+
 static int cs40l26_reset_dsp(struct cs40l26 *cs40l26)
 {
 	int ret;
@@ -257,7 +267,11 @@ static int cs40l26_reset_dsp(struct cs40l26 *cs40l26)
 	 * The patched firmware owns the mailbox from here on, so acknowledging
 	 * a command is what proves it came up.
 	 */
-	return cs40l26_dsp_write(cs40l26->dev, cs40l26->regmap, CS40L26_PREVENT_HIBER);
+	ret = cs40l26_dsp_write(cs40l26->dev, cs40l26->regmap, CS40L26_PREVENT_HIBER);
+	if (ret)
+		return ret;
+
+	return cs40l26_limit_boost(cs40l26);
 }
 
 static void cs40l26_dsp_power_down(void *data)
@@ -375,6 +389,22 @@ static int cs40l26_get_model(struct cs40l26 *cs40l26)
 	return 0;
 }
 
+static int cs40l26_get_boost_limit(struct cs40l26 *cs40l26)
+{
+	u32 ua;
+
+	if (device_property_read_u32(cs40l26->dev, "cirrus,bst-ipk-microamp", &ua))
+		return 0;
+
+	if (ua < CS40L26_BST_IPK_MIN_UA || ua > CS40L26_BST_IPK_MAX_UA)
+		return dev_err_probe(cs40l26->dev, -EINVAL,
+				     "Peak current of %u uA not possible\n", ua);
+
+	cs40l26->bst_ipk = ua / CS40L26_BST_IPK_STEP_UA - CS40L26_BST_IPK_OFFSET;
+
+	return 0;
+}
+
 static void cs40l26_recover_work(struct work_struct *work);
 
 static int cs40l26_pm_runtime_setup(struct device *dev)
@@ -402,6 +432,10 @@ int cs40l26_probe(struct cs40l26 *cs40l26)
 
 	ret = devm_work_autocancel(dev, &cs40l26->recover_work,
 				   cs40l26_recover_work);
+	if (ret)
+		return ret;
+
+	ret = cs40l26_get_boost_limit(cs40l26);
 	if (ret)
 		return ret;
 
@@ -576,13 +610,35 @@ static int cs40l26_runtime_resume(struct device *dev)
 		dev_err(dev, "DSP not leaving hibernation\n");
 		ret = -ETIMEDOUT;
 	}
+	if (!ret)
+		ret = cs40l26_limit_boost(cs40l26);
 	if (ret)
 		queue_work(system_long_wq, &cs40l26->recover_work);
 
 	return ret;
 }
 
+/*
+ * The chip can hibernate across a system sleep without a runtime suspend, and
+ * the next effect would then run without the limit.  Go through runtime PM, so
+ * that the limit is written again.
+ */
+static int cs40l26_system_suspend(struct device *dev)
+{
+	struct cs40l26 *cs40l26 = dev_get_drvdata(dev);
+
+	return cs40l26->bst_ipk ? pm_runtime_force_suspend(dev) : 0;
+}
+
+static int cs40l26_system_resume(struct device *dev)
+{
+	struct cs40l26 *cs40l26 = dev_get_drvdata(dev);
+
+	return cs40l26->bst_ipk ? pm_runtime_force_resume(dev) : 0;
+}
+
 EXPORT_GPL_DEV_PM_OPS(cs40l26_pm_ops) = {
+	SYSTEM_SLEEP_PM_OPS(cs40l26_system_suspend, cs40l26_system_resume)
 	RUNTIME_PM_OPS(cs40l26_runtime_suspend, cs40l26_runtime_resume, NULL)
 };
 

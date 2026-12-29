@@ -39,6 +39,13 @@
 #define CS40L26_PWRMGT_CTL		0x2900
 #define CS40L26_MEM_RDY			BIT(1)
 
+/* Peak current of the boost converter, in steps of 50 mA */
+#define CS40L26_BST_IPK_CTL		0x3808
+#define CS40L26_BST_IPK_MIN_UA		1600000
+#define CS40L26_BST_IPK_MAX_UA		4800000
+#define CS40L26_BST_IPK_STEP_UA		50000
+#define CS40L26_BST_IPK_OFFSET		16
+
 /* Interrupts */
 #define CS40L26_IRQ1_EINT_1		0x10010
 #define CS40L26_IRQ1_EINT_2		0x10014
@@ -159,6 +166,7 @@ struct cs40l26 {
 	struct cs_dsp_coeff_ctl *pm_state_locks;
 	/* Resets the part and reloads the firmware if it stops answering */
 	struct work_struct recover_work;
+	u32 bst_ipk;	/* register value, 0 to leave the chip alone */
 	u32 devid;
 	u32 revid;
 };
