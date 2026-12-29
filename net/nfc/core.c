@@ -9,6 +9,7 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__
 
+#include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -222,11 +223,14 @@ int nfc_start_poll(struct nfc_dev *dev, u32 im_protocols, u32 tm_protocols)
 		goto error;
 	}
 
+	/* first, so that nfc_lock_polling() waits if a card is found already */
+	WRITE_ONCE(dev->poll_count, dev->poll_count + 1);
+	WRITE_ONCE(dev->polling, true);
 	rc = dev->ops->start_poll(dev, im_protocols, tm_protocols);
-	if (!rc) {
-		dev->polling = true;
+	if (!rc)
 		dev->rf_mode = NFC_RF_NONE;
-	}
+	else
+		WRITE_ONCE(dev->polling, false);
 
 error:
 	device_unlock(&dev->dev);
@@ -256,8 +260,9 @@ int nfc_stop_poll(struct nfc_dev *dev)
 		goto error;
 	}
 
+	/* first, so that nfc_lock_polling() stops waiting for the lock */
+	WRITE_ONCE(dev->polling, false);
 	dev->ops->stop_poll(dev);
-	dev->polling = false;
 	dev->rf_mode = NFC_RF_NONE;
 
 error:
@@ -663,12 +668,34 @@ int nfc_tm_data_received(struct nfc_dev *dev, struct sk_buff *skb)
 }
 EXPORT_SYMBOL(nfc_tm_data_received);
 
+/*
+ * Take the device lock for something found while polling. The caller runs in
+ * the driver's receive path, and whoever holds the lock may be waiting for that
+ * very path: to stop polling, or in ->dev_down() to flush its workqueue. So do
+ * not sleep on the lock, and give up once polling is over, even if it was
+ * started again since.
+ */
+static bool nfc_lock_polling(struct nfc_dev *dev)
+{
+	unsigned int poll_count = READ_ONCE(dev->poll_count);
+
+	while (!device_trylock(&dev->dev)) {
+		if (!READ_ONCE(dev->polling) ||
+		    READ_ONCE(dev->poll_count) != poll_count)
+			return false;
+		usleep_range(1000, 2000);
+	}
+
+	return true;
+}
+
 int nfc_tm_activated(struct nfc_dev *dev, u32 protocol, u8 comm_mode,
 		     const u8 *gb, size_t gb_len)
 {
 	int rc;
 
-	device_lock(&dev->dev);
+	if (!nfc_lock_polling(dev))
+		return -EBUSY;
 
 	dev->polling = false;
 
@@ -774,7 +801,8 @@ int nfc_targets_found(struct nfc_dev *dev,
 	for (i = 0; i < n_targets; i++)
 		targets[i].idx = dev->target_next_idx++;
 
-	device_lock(&dev->dev);
+	if (!nfc_lock_polling(dev))
+		return 0;
 
 	if (dev->polling == false) {
 		device_unlock(&dev->dev);
