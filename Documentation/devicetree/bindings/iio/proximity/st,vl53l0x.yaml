@@ -29,6 +29,9 @@ properties:
 
   vdd-supply: true
 
+  vddio-supply:
+    description: Supply of the I2C and GPIO pins, if it is separate.
+
 required:
   - compatible
   - reg
@@ -42,6 +45,9 @@ allOf:
     then:
       required:
         - vdd-supply
+    else:
+      properties:
+        vddio-supply: false
 
 additionalProperties: false
 
