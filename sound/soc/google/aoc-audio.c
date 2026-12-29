@@ -104,6 +104,13 @@ struct aoc_audio_stream {
 	u32 ring;				/* AOC ring size in bytes */
 	struct device *dev;			/* for the debug lines below */
 	u8 source;				/* AOC entry point = PCM device */
+	/* What hw_params asked for, to set the AOC up again */
+	bool configured;
+	unsigned int channels;
+	unsigned int rate;
+	unsigned int width;
+	u32 buffer_bytes;
+	u32 period_bytes;
 	u32 base;				/* AOC byte position at start */
 	snd_pcm_uframes_t pushed;		/* frames handed to the ring */
 	spinlock_t ring_lock;			/* serialises ring fill: .ack vs tick */
@@ -799,6 +806,54 @@ static snd_pcm_uframes_t aoc_pcm_pointer(struct snd_soc_component *comp,
 	return bytes_to_frames(rt, pos % buf_bytes);
 }
 
+/* Describe a stream to the AOC, also again after the AOC has lost it */
+static int aoc_pcm_setup(struct aoc_audio *aud, struct aoc_audio_stream *s)
+{
+	int ret;
+
+	if (!s->playback) {
+		ret = aoc_audio_mic_setup(aud, s->source, s->channels, s->rate,
+					  s->width, s->buffer_bytes,
+					  s->period_bytes);
+		if (ret)
+			dev_err(s->dev, "mic setup failed: %d\n", ret);
+		return ret;
+	}
+
+	/* A stream describes its ring to the AOC before anything is bound to it. */
+	ret = aoc_audio_ep_setup(aud, s->source, s->channels,
+				 s->rate, s->width,
+				 s->buffer_bytes,
+				 s->period_bytes);
+	if (ret) {
+		dev_err(s->dev, "endpoint setup failed: %d\n", ret);
+		return ret;
+	}
+
+	/*
+	 * Route the source to the speaker here rather than at trigger: this is
+	 * what makes the AOC clock its TDM, and the amplifiers are powered up
+	 * before the trigger and will not complete their own power-up until
+	 * they can lock to that clock.
+	 */
+	ret = aoc_audio_bind(aud, s->source, AOC_SINK_SPEAKER, true);
+	if (ret) {
+		dev_err(s->dev, "speaker bind failed: %d\n", ret);
+		return ret;
+	}
+
+	/*
+	 * Lift the speaker off the AOC's quiet boot default to unity, matching
+	 * the stock HAL -- otherwise full-scale ALSA output is a fraction of the
+	 * loudness Android reaches.
+	 */
+	ret = aoc_audio_out_volume(aud, s->source, AOC_SINK_SPEAKER,
+				   AOC_SPEAKER_VOLUME_MAX);
+	if (ret)
+		dev_err(s->dev, "speaker volume set failed: %d\n", ret);
+	return ret;
+}
+
 /* Program the AOC endpoint before it is started, from the negotiated format. */
 static int aoc_pcm_hw_params(struct snd_soc_component *comp,
 			     struct snd_pcm_substream *substream,
@@ -811,15 +866,11 @@ static int aoc_pcm_hw_params(struct snd_soc_component *comp,
 	if (aoc_pcm_is_be(substream))
 		return 0;
 
-	if (!s->playback) {
-		ret = aoc_audio_mic_setup(aud, s->source, params_channels(params),
-					  params_rate(params), params_width(params),
-					  params_buffer_bytes(params),
-					  params_period_bytes(params));
-		if (ret)
-			dev_err(comp->dev, "mic setup failed: %d\n", ret);
-		return ret;
-	}
+	s->channels = params_channels(params);
+	s->rate = params_rate(params);
+	s->width = params_width(params);
+	s->buffer_bytes = params_buffer_bytes(params);
+	s->period_bytes = params_period_bytes(params);
 
 	/*
 	 * Beat on the period that was negotiated, not on an interval of this
@@ -838,37 +889,10 @@ static int aoc_pcm_hw_params(struct snd_soc_component *comp,
 					NSEC_PER_SEC, params_rate(params)),
 			   NSEC_PER_MSEC);
 
-	/* A stream describes its ring to the AOC before anything is bound to it. */
-	ret = aoc_audio_ep_setup(aud, s->source, params_channels(params),
-				 params_rate(params), params_width(params),
-				 params_buffer_bytes(params),
-				 params_period_bytes(params));
-	if (ret) {
-		dev_err(comp->dev, "endpoint setup failed: %d\n", ret);
-		return ret;
-	}
+	ret = aoc_pcm_setup(aud, s);
+	if (!ret)
+		s->configured = true;
 
-	/*
-	 * Route the source to the speaker here rather than at trigger: this is
-	 * what makes the AOC clock its TDM, and the amplifiers are powered up
-	 * before the trigger and will not complete their own power-up until
-	 * they can lock to that clock.
-	 */
-	ret = aoc_audio_bind(aud, s->source, AOC_SINK_SPEAKER, true);
-	if (ret) {
-		dev_err(comp->dev, "speaker bind failed: %d\n", ret);
-		return ret;
-	}
-
-	/*
-	 * Lift the speaker off the AOC's quiet boot default to unity, matching
-	 * the stock HAL -- otherwise full-scale ALSA output is a fraction of the
-	 * loudness Android reaches.
-	 */
-	ret = aoc_audio_out_volume(aud, s->source, AOC_SINK_SPEAKER,
-				   AOC_SPEAKER_VOLUME_MAX);
-	if (ret)
-		dev_err(comp->dev, "speaker volume set failed: %d\n", ret);
 	return ret;
 }
 
@@ -878,7 +902,11 @@ static int aoc_pcm_hw_free(struct snd_soc_component *comp,
 	struct aoc_audio *aud = substream_to_aud(substream);
 	struct aoc_audio_stream *s = substream->runtime->private_data;
 
-	if (aoc_pcm_is_be(substream) || !s->playback)
+	if (aoc_pcm_is_be(substream))
+		return 0;
+
+	s->configured = false;
+	if (!s->playback)
 		return 0;
 
 	return aoc_audio_bind(aud, s->source, AOC_SINK_SPEAKER, false);
@@ -1433,6 +1461,10 @@ static int aoc_audio_probe(struct platform_device *pdev)
 		put_device(aud->aoc_dev);
 		return -EPROBE_DEFER;
 	}
+	if (!device_link_add(dev, aud->aoc_dev, DL_FLAG_AUTOREMOVE_CONSUMER)) {
+		put_device(aud->aoc_dev);
+		return -EINVAL;
+	}
 	mutex_init(&aud->cmd_lock);
 	init_completion(&aud->cmd_done);
 	aud->mic_hw_gain_cb = AOC_MIC_HW_GAIN_CB;
@@ -1541,6 +1573,44 @@ static void aoc_audio_remove(struct platform_device *pdev)
 	aoc_audio_put_aoc(aud);
 }
 
+static int aoc_audio_restore(struct device *dev)
+{
+	struct snd_soc_card *card = dev_get_drvdata(dev);
+	struct aoc_audio *aud = container_of(card, struct aoc_audio, card);
+	struct snd_pcm_substream *substream;
+	struct snd_soc_pcm_runtime *rtd;
+	struct aoc_audio_stream *s;
+	int dir;
+
+	/* The firmware has started again, so it has neither of these */
+	aud->prot_loaded = false;
+
+	for_each_card_rtds(card, rtd) {
+		if (!rtd->pcm || rtd->dai_link->no_pcm)
+			continue;
+
+		for_each_pcm_streams(dir) {
+			substream = rtd->pcm->streams[dir].substream;
+			if (!substream || !substream->runtime)
+				continue;
+
+			s = substream->runtime->private_data;
+			if (s && s->configured)
+				aoc_pcm_setup(aud, s);
+		}
+	}
+
+	return snd_soc_resume(dev);
+}
+
+/* A deep sleep leaves the AOC and its streams running, hibernation does not */
+static const struct dev_pm_ops aoc_audio_pm_ops = {
+	.freeze = pm_sleep_ptr(snd_soc_suspend),
+	.thaw = pm_sleep_ptr(snd_soc_resume),
+	.poweroff = pm_sleep_ptr(snd_soc_poweroff),
+	.restore = pm_sleep_ptr(aoc_audio_restore),
+};
+
 static const struct of_device_id aoc_audio_of_match[] = {
 	{ .compatible = "google,aoc-sound" },
 	{}
@@ -1553,6 +1623,7 @@ static struct platform_driver aoc_audio_driver = {
 	.driver = {
 		.name = "aoc-audio",
 		.of_match_table = aoc_audio_of_match,
+		.pm = pm_ptr(&aoc_audio_pm_ops),
 	},
 };
 module_platform_driver(aoc_audio_driver);
