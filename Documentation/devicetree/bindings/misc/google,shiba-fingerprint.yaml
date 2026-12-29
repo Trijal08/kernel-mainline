@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/misc/google,shiba-fingerprint.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Fingerprint sensor of the Google Pixel 8
+
+maintainers:
+  - Arjun Talekar <arjun22talekar@gmail.com>
+
+description:
+  Optical sensor from Goodix below the display. Its SPI bus belongs to the
+  secure world, where a trusted application captures and matches the images.
+  This node describes only what is left to the operating system.
+
+properties:
+  compatible:
+    const: google,shiba-fingerprint
+
+  interrupts:
+    description: Raised by the sensor, only the trusted application knows why.
+    maxItems: 1
+
+  reset-gpios:
+    maxItems: 1
+
+  avdd-supply:
+    description: Analog supply of the sensor, 3.3 V.
+
+required:
+  - compatible
+  - reset-gpios
+  - avdd-supply
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    fingerprint {
+        compatible = "google,shiba-fingerprint";
+        interrupts-extended = <&gpa7 3 IRQ_TYPE_EDGE_RISING>;
+        reset-gpios = <&gpp1 0 GPIO_ACTIVE_LOW>;
+        avdd-supply = <&s_ldo15_reg>;
+    };
