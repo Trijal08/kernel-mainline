@@ -488,10 +488,10 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 	for (lt_retry_cnt = 0; lt_retry_cnt < LT_RETRY_CNT; lt_retry_cnt++) {
 		/*
 		 * hpd_state does not tell: the work for the unplug waits for
-		 * this one to end.
+		 * this one to end. So does the suspend.
 		 */
-		if (!READ_ONCE(dp->oob_plugged)) {
-			dp_log_err(dev, "unplugged during the training\n");
+		if (!READ_ONCE(dp->oob_plugged) || READ_ONCE(dp->suspended)) {
+			dp_log_err(dev, "the training was called off\n");
 			return -ENODEV;
 		}
 

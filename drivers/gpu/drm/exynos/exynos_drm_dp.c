@@ -3618,7 +3618,7 @@ static void exynos_drm_dp_hpd_plug_work(struct work_struct *work)
 		container_of(delay_work, struct exynos_dp_subdev, hpd_plug_work);
 	struct exynos_drm_dp *drm_dp = dev_get_drvdata(dp->dev);
 
-	if (!dp->oob_plugged)
+	if (!dp->oob_plugged || READ_ONCE(dp->suspended))
 		return;
 
 	exynos_drm_dp_hpd_changed(dp, HPD_PLUG);
@@ -3716,15 +3716,15 @@ static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 	int ret, secs;
 
 	/* An idle link is trained again when it is needed, not before. */
-	if (!dp->oob_plugged || dp->state != DP_STATE_ON ||
-	    dp->hpd_state != HPD_PLUG)
+	if (!dp->oob_plugged || READ_ONCE(dp->suspended) ||
+	    dp->state != DP_STATE_ON || dp->hpd_state != HPD_PLUG)
 		return;
 
 	/* After a failed training the stream has to start over in any case. */
 	if (failed || exynos_drm_dp_check_dpcd_status(dp)) {
 		dp_log_lt(dp, "signal lost, training again\n");
 		ret = exynos_drm_dp_link_training(dp);
-		/* It was called off, by an unplug that comes next. */
+		/* It was called off, by an unplug or a suspend that comes next. */
 		if (ret == -ENODEV)
 			return;
 
@@ -5123,6 +5123,10 @@ static void exynos_drm_dp_bridge_hpd_notify(struct drm_bridge *bridge,
 	}
 
 	subdev->oob_plugged = plugged;
+	/* exynos_drm_dp_resume() goes on from there. */
+	if (READ_ONCE(subdev->suspended))
+		return;
+
 	dp_reg_set_hpd_force(subdev->id, plugged);
 	dp_log_info(dp->dev, "HPD force now %#x\n",
 		    dp_link_read(subdev->id, SYSTEM_HPD_CONTROL));
@@ -5810,6 +5814,61 @@ exynos_drm_dp_remove(struct platform_device *pdev)
 
 }
 
+/*
+ * The power domain does not turn off while the link is up, and the SoC hangs
+ * after such a failure. The stream is off already, see exynos_drm_suspend(), so
+ * park the link like after an unplug.
+ */
+static int exynos_drm_dp_suspend(struct device *dev)
+{
+	struct exynos_drm_dp *dp = dev_get_drvdata(dev);
+	struct exynos_dp_subdev *subdev = dp->subdev;
+
+	if (!subdev)
+		return 0;
+
+	/* USB-C goes on reporting for a while, which must not start the link. */
+	WRITE_ONCE(subdev->suspended, true);
+	cancel_delayed_work_sync(&subdev->hpd_plug_work);
+	cancel_delayed_work_sync(&subdev->hpd_unplug_work);
+	cancel_delayed_work_sync(&subdev->hpd_irq_work);
+
+	exynos_drm_dp_stop(subdev);
+	subdev->training_state = false;
+	subdev->failed_trainings = 0;
+	subdev->lost_trainings = 0;
+	subdev->hpd_state = HPD_UNPLUG;
+
+	return 0;
+}
+
+static int exynos_drm_dp_resume(struct device *dev)
+{
+	struct exynos_drm_dp *dp = dev_get_drvdata(dev);
+	struct exynos_dp_subdev *subdev = dp->subdev;
+
+	if (!subdev)
+		return 0;
+
+	WRITE_ONCE(subdev->suspended, false);
+
+	/*
+	 * Train the link again, once the USB-C side has connected AUX. The
+	 * modeset that follows waits for this in exynos_drm_dp_enable().
+	 */
+	if (subdev->oob_plugged)
+		queue_delayed_work(subdev->dp_wq, &subdev->hpd_plug_work,
+				   msecs_to_jiffies(200));
+	else
+		/* It is gone, and the next one can be another display. */
+		WRITE_ONCE(subdev->good_lanes, 0);
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(exynos_drm_dp_pm_ops, exynos_drm_dp_suspend,
+				exynos_drm_dp_resume);
+
 static const struct dp_dev_data exynos910_dp = {
 	.version = V910,
 };
@@ -5826,6 +5885,7 @@ struct platform_driver dp_driver = {
 	.driver		= {
 		.name	= DEV_NAME,
 		.owner	= THIS_MODULE,
+		.pm	= pm_sleep_ptr(&exynos_drm_dp_pm_ops),
 		.of_match_table = exynos_drm_dp_match,
 	},
 };
