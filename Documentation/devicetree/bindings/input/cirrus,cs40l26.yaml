@@ -37,6 +37,15 @@ properties:
   vdd-p-supply:
     description: Power supply for the boost converter and always-on circuits.
 
+  cirrus,bst-ipk-microamp:
+    description:
+      Highest peak current that the boost converter may draw from its supply.
+      Without this property the setting of the chip is kept, which is 4.5 A
+      after a reset.
+    minimum: 1600000
+    maximum: 4800000
+    multipleOf: 50000
+
 required:
   - compatible
   - reg
@@ -59,5 +68,6 @@ examples:
         reg = <0x43>;
         interrupts-extended = <&gpio 3 IRQ_TYPE_LEVEL_LOW>;
         reset-gpios = <&gpio 11 GPIO_ACTIVE_LOW>;
+        cirrus,bst-ipk-microamp = <2500000>;
       };
     };
