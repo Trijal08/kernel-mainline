@@ -1268,14 +1268,11 @@ static void exynos_ufs_fit_aggr_timeout(struct exynos_ufs *ufs)
 	hci_writel(ufs, val & CNT_VAL_1US_MASK, HCI_1US_TO_CNT_VAL);
 }
 
-static int exynos_ufs_post_link(struct ufs_hba *hba)
+static void exynos_ufs_config_hci(struct exynos_ufs *ufs)
 {
-	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
-	struct phy *generic_phy = ufs->phy;
-	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
+	struct ufs_hba *hba = ufs->hba;
 	u32 val = ilog2(DATA_UNIT_SIZE);
 
-	exynos_ufs_establish_connt(ufs);
 	exynos_ufs_fit_aggr_timeout(ufs);
 
 	hci_writel(ufs, 0xa, HCI_DATA_REORDER);
@@ -1288,6 +1285,16 @@ static int exynos_ufs_post_link(struct ufs_hba *hba)
 	hci_writel(ufs, BIT(hba->nutrs) - 1, HCI_UTRL_NEXUS_TYPE);
 	hci_writel(ufs, BIT(hba->nutmrs) - 1, HCI_UTMRL_NEXUS_TYPE);
 	hci_writel(ufs, 0xf, HCI_AXIDMA_RWDATA_BURST_LEN);
+}
+
+static int exynos_ufs_post_link(struct ufs_hba *hba)
+{
+	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
+	struct phy *generic_phy = ufs->phy;
+	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
+
+	exynos_ufs_establish_connt(ufs);
+	exynos_ufs_config_hci(ufs);
 
 	if (ufs->opts & EXYNOS_UFS_OPT_SKIP_CONNECTION_ESTAB)
 		ufshcd_dme_set(hba,
