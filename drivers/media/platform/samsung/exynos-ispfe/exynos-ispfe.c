@@ -2474,6 +2474,7 @@ struct ispfe_device {
 	bool cam_rate_active;
 	bool memory_vote_active;
 	struct notifier_block genpd_nb;
+	bool pd_on;		/* the domain has power, as genpd last told us */
 	struct dentry *debugfs;
 	bool state_reported;
 	struct regmap *pmu;
@@ -3344,6 +3345,7 @@ static int ispfe_genpd_notify(struct notifier_block *nb, unsigned long action,
 
 	switch (action) {
 	case GENPD_NOTIFY_ON:
+		ispfe->pd_on = true;
 		ispfe_cmu_restore(ispfe);
 		ispfe_s2mpu_open(ispfe);
 		if (ispfe->phy_isolation_bypass) {
@@ -3354,10 +3356,16 @@ static int ispfe_genpd_notify(struct notifier_block *nb, unsigned long action,
 		}
 		break;
 	case GENPD_NOTIFY_PRE_OFF:
+		/* genpd also asks this after a power-on that failed in resume */
+		if (!ispfe->pd_on)
+			break;
 		ret = ispfe_phy_isolation(ispfe, false);
 		ispfe_predown_quiesce(ispfe);
 		if (ret)
 			return notifier_from_errno(ret);
+		break;
+	case GENPD_NOTIFY_OFF:
+		ispfe->pd_on = false;
 		break;
 	}
 
@@ -3376,6 +3384,7 @@ static int ispfe_runtime_resume(struct device *dev)
 {
 	struct ispfe_device *ispfe = dev_get_drvdata(dev);
 
+	ispfe->pd_on = true;
 	ispfe_cmu_restore(ispfe);
 	ispfe_s2mpu_open(ispfe);
 	if (ispfe->phy_isolation_bypass || ispfe->pdma_program_override)
