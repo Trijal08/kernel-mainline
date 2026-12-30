@@ -180,7 +180,7 @@ struct exynos_ufs_uic_attr {
 
 struct exynos_ufs_drv_data {
 	const struct ufs_hba_variant_ops *vops;
-	struct exynos_ufs_uic_attr *uic_attr;
+	const struct exynos_ufs_uic_attr *uic_attr;
 	unsigned int quirks;
 	unsigned int opts;
 	u32 iocc_mask;
@@ -237,6 +237,7 @@ struct exynos_ufs {
 	struct ufs_phy_time_cfg t_cfg;
 	ktime_t entry_hibern8_t;
 	const struct exynos_ufs_drv_data *drv_data;
+	struct exynos_ufs_uic_attr uic_attr;
 	struct regmap *sysreg;
 	u32 iocc_offset;
 	u32 iocc_mask;
