@@ -594,6 +594,9 @@ static int kepler_probe(struct spi_device *spi)
 	kp->gdev = gdev;
 	spi_set_drvdata(spi, kp);
 
+	/* An early resume would also resume the modem, before it can answer */
+	dev_pm_set_driver_flags(dev, DPM_FLAG_MAY_SKIP_RESUME);
+
 	ret = gnss_register_device(gdev);
 	if (ret)
 		goto err_put;
