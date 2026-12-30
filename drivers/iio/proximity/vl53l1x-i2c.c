@@ -617,6 +617,14 @@ static int vl53l1x_buffer_preenable(struct iio_dev *indio_dev)
 	return pm_runtime_resume_and_get(regmap_get_device(data->regmap));
 }
 
+static int vl53l1x_buffer_postenable(struct iio_dev *indio_dev)
+{
+	struct vl53l1x_data *data = iio_priv(indio_dev);
+
+	/* A sample nobody read keeps the line high, but only an edge counts */
+	return vl53l1x_clear_irq(data);
+}
+
 static int vl53l1x_buffer_postdisable(struct iio_dev *indio_dev)
 {
 	struct vl53l1x_data *data = iio_priv(indio_dev);
@@ -627,6 +635,7 @@ static int vl53l1x_buffer_postdisable(struct iio_dev *indio_dev)
 
 static const struct iio_buffer_setup_ops vl53l1x_buffer_ops = {
 	.preenable = vl53l1x_buffer_preenable,
+	.postenable = vl53l1x_buffer_postenable,
 	.postdisable = vl53l1x_buffer_postdisable,
 };
 
