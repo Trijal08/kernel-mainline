@@ -1717,7 +1717,8 @@ static int aoc_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	aoc->dev = dev;
 	aoc->soc = device_get_match_data(dev);
-	INIT_DELAYED_WORK(&aoc->log_work, aoc_log_work);
+	/* Nobody waits for the log, so do not wake an idle CPU for it */
+	INIT_DEFERRABLE_WORK(&aoc->log_work, aoc_log_work);
 	mutex_init(&aoc->control_lock);
 	platform_set_drvdata(pdev, aoc);
 
