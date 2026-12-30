@@ -400,7 +400,9 @@ static void tbn_aoc_reset_work(struct work_struct *work)
 
 	/* The answer to a consumer must not be taken for the answer to this */
 	mutex_lock(&tbn->dev_mask_mutex);
-	if (tbn->requested_dev_mask == 0)
+	if (tbn->registered_mask == 0)
+		dev_dbg(tbn->dev, "No consumer to tell the AOC about\n");
+	else if (tbn->requested_dev_mask == 0)
 		tbn_handshaking(tbn, TBN_OPERATION_AP_RELEASE_BUS);
 	else
 		tbn_handshaking(tbn, TBN_OPERATION_AP_REQUEST_BUS);
