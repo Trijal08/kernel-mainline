@@ -13,7 +13,7 @@ description: >
   The Tensor G3 and G4 Clock Management Units (CMUs) generate clocks for
   different hardware domains. Each CMU has its own device tree node.
   CMU_TOP derives clocks for other CMUs from a 24.576 MHz oscillator using
-  PLLs and dividers. CMU_APM and CMU_MISC also use the oscillator directly.
+  PLLs and dividers. The other CMUs also use the oscillator directly.
 
   Clock IDs are defined in dt-bindings/clock/google,gs301.h.
 
@@ -24,6 +24,8 @@ properties:
           - google,gs301-cmu-top
           - google,gs301-cmu-apm
           - google,gs301-cmu-misc
+          - google,gs301-cmu-peric0
+          - google,gs301-cmu-peric1
       - items:
           - const: google,gs401-cmu-top
           - const: google,gs301-cmu-top
@@ -33,6 +35,12 @@ properties:
       - items:
           - const: google,gs401-cmu-misc
           - const: google,gs301-cmu-misc
+      - items:
+          - const: google,gs401-cmu-peric0
+          - const: google,gs301-cmu-peric0
+      - items:
+          - const: google,gs401-cmu-peric1
+          - const: google,gs301-cmu-peric1
 
   reg:
     description: 64 KiB CMU register window.
@@ -98,6 +106,27 @@ allOf:
             - const: bus
             - const: sss
             - const: oscclk
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            enum:
+              - google,gs301-cmu-peric0
+              - google,gs301-cmu-peric1
+    then:
+      properties:
+        clocks:
+          items:
+            - description: External reference clock (24.576 MHz)
+            - description: Connectivity Peripheral bus clock (from CMU_TOP)
+            - description: Connectivity Peripheral IP clock (from CMU_TOP)
+
+        clock-names:
+          items:
+            - const: oscclk
+            - const: bus
+            - const: ip
 
   - if:
       properties:
