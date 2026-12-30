@@ -269,13 +269,15 @@ struct aoc_prot_op_mode {
 #define AOC_MIC_PDM_MAX				4
 
 /*
- * The mic boots muted: both gain stages sit at zero, so a recording is barely
- * above the noise floor.  These are the values the stock record paths use.
+ * Both gain stages boot at zero, which is 0 dB, so a recording is very quiet.
  */
 #define AOC_CMD_AUDIO_INPUT_SET_MIC_HP_GAIN_ID	254	/* high-power HW gain */
 #define AOC_CMD_AUDIO_INPUT_SET_PARAM_ID	233	/* generic input parameter */
 #define AOC_MIC_HW_GAIN_CB			200	/* mic preamp, centibels (20 dB) */
 #define AOC_MIC_REC_SOFT_GAIN_DB		22	/* record soft gain, dB */
+/* What the vendor mutes a call with, and the lowest gain of a recording */
+#define AOC_MIC_HW_MUTE_CB			(-700)
+#define AOC_MIC_SOFT_MUTE_DB			(-40)
 #define AOC_PARAM_BLOCK_MIC			136
 #define AOC_PARAM_COMP_REC_GAIN			30
 #define AOC_PARAM_KEY_DB			16
