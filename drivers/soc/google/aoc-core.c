@@ -1116,6 +1116,25 @@ u32 aoc_service_progress(struct aoc_service *svc, bool playback)
 }
 EXPORT_SYMBOL_GPL(aoc_service_progress);
 
+/* Drop what is left in the ring of a stopped stream. */
+void aoc_service_flush(struct aoc_service *svc, bool playback)
+{
+	u8 *r = svc_region(svc->hdr, playback ? AOC_DOWN : AOC_UP);
+
+	if (svc_type(svc->hdr) != SVC_TYPE_RING)
+		return;
+
+	/* Only the indices of our side may be written, so those catch up */
+	if (playback) {
+		ipc_w32(r + REG_TX, ipc_r32(r + REG_RX));
+		ipc_w32(r + REG_WP, ipc_r32(r + REG_RP));
+	} else {
+		ipc_w32(r + REG_RX, ipc_r32(r + REG_TX));
+		ipc_w32(r + REG_RP, ipc_r32(r + REG_WP));
+	}
+}
+EXPORT_SYMBOL_GPL(aoc_service_flush);
+
 /*
  * The size of this service's ring, in bytes: how much the far side can hold
  * at once, and so how far ahead of what it has rendered a consumer may have
