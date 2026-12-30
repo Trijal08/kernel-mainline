@@ -1833,6 +1833,10 @@ static int exynos_ufs_hce_enable_notify(struct ufs_hba *hba,
 		ret = exynos_ufs_host_reset(hba);
 		if (ret)
 			return ret;
+
+		if (ufs->opts & EXYNOS_UFS_OPT_EARLY_HCI_SETUP)
+			exynos_ufs_config_hci(ufs);
+
 		exynos_ufs_dev_hw_reset(hba);
 		break;
 	case POST_CHANGE:
