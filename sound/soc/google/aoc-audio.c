@@ -649,6 +649,7 @@ static int aoc_pcm_prepare(struct snd_soc_component *comp,
 			   struct snd_pcm_substream *substream)
 {
 	struct aoc_audio_stream *s = substream->runtime->private_data;
+	unsigned long flags;
 
 	if (aoc_pcm_is_be(substream))
 		return 0;
@@ -677,8 +678,12 @@ static int aoc_pcm_prepare(struct snd_soc_component *comp,
 	hrtimer_cancel(&s->tick);
 	cancel_work_sync(&s->period_work);
 
+	/* The rest of the last stream does not belong into this one */
+	spin_lock_irqsave(&s->ring_lock, flags);
+	aoc_service_flush(s->svc, s->playback);
 	s->base = aoc_service_progress(s->svc, s->playback);
 	s->pushed = 0;
+	spin_unlock_irqrestore(&s->ring_lock, flags);
 	dev_dbg(s->dev, "prepare: base %u buffer %lu period %lu\n",
 		s->base, substream->runtime->buffer_size,
 		substream->runtime->period_size);

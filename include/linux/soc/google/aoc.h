@@ -71,6 +71,12 @@ bool aoc_service_can_write(struct aoc_service *svc);
 u32 aoc_service_progress(struct aoc_service *svc, bool playback);
 
 /*
+ * Drop what is left in the service's ring.  Neither side may use the ring at
+ * that time, so the stream has to be stopped.
+ */
+void aoc_service_flush(struct aoc_service *svc, bool playback);
+
+/*
  * The size of the service's ring in bytes, or zero if it has none.  A reader
  * may have taken up to this much more than it has rendered.
  */
