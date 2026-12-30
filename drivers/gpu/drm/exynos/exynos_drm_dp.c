@@ -5659,10 +5659,6 @@ static int exynos_drm_dp_bind(struct device *dev,
 
 	dp->connector = connector;
 
-	ret = exynos_drm_dp_subdev_bind(dev, dp);
-	if (ret < 0)
-		goto err_encoder_init;
-
 	/*
 	 * DPOSC has to run before the first link register access, and pd_hsi0
 	 * has to be up before DPOSC: the CMU stalls on the DP_LINK Q-channel
@@ -5672,21 +5668,27 @@ static int exynos_drm_dp_bind(struct device *dev,
 	ret = clk_prepare_enable(dp->dposc);
 	if (ret < 0) {
 		dp_log_err(dp->dev, "cannot enable dposc, %d\n", ret);
-		goto err_clk;
+		goto err_encoder_init;
 	}
 	ret = clk_prepare_enable(dp->pclk);
 	if (ret < 0) {
 		dp_log_err(dp->dev, "cannot enable pclk, %d\n", ret);
 		clk_disable_unprepare(dp->dposc);
-		goto err_clk;
+		goto err_encoder_init;
 	}
+
+	usleep_range(10000, 10030);
+
+	ret = exynos_drm_dp_subdev_bind(dev, dp);
+	if (ret < 0)
+		goto err_clk;
+
 	if (clk_get_rate(dp->dposc) != 40000000)
 		dp_log_err(dp->dev, "dposc is %lu Hz, not 40 MHz\n",
 			   clk_get_rate(dp->dposc));
 	/* the OSC dividers are in MHz, so they follow whatever DPOSC runs at */
 	dp->subdev->osc_mhz = DIV_ROUND_CLOSEST(clk_get_rate(dp->dposc),
 						1000000);
-	usleep_range(10000, 10030);
 
 	ret = exynos_drm_dp_start(dp->subdev);
 	if (ret < 0)
@@ -5705,9 +5707,8 @@ static int exynos_drm_dp_bind(struct device *dev,
 	return 0;
 
 err_clk:
-	drm_dp_aux_unregister(&dp->subdev->aux);
-	kfree(dp->subdev->aux.name);
-	destroy_workqueue(dp->subdev->dp_wq);
+	clk_disable_unprepare(dp->pclk);
+	clk_disable_unprepare(dp->dposc);
 err_encoder_init:
 	/* It is freed along with this bind. */
 	dp->subdev = NULL;
