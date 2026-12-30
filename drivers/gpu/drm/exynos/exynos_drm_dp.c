@@ -5289,7 +5289,9 @@ static void exynos_drm_dp_audio_configure(struct exynos_drm_dp *dp)
 	dp_link_write_mask(id, SST1_AUDIO_BUFFER_CONTROL, (ch - 1) << 12,
 			   MASTER_AUDIO_CHANNEL_COUNT);
 	dp_link_write_mask(id, SST1_AUDIO_CHANNEL_1_2_STATUS_CTRL_0,
-			   3 << 28 | fs << 24 | ch << 20 | ch << 16,
+			   3 << 28 |
+			   (hparms->iec.status[3] & IEC958_AES3_CON_FS) << 24 |
+			   ch << 20 | ch << 16,
 			   CLK_ACCUR | FS_FREQ | CH_NUM | SOURCE_NUM);
 	dp_link_write_mask(id, SST1_AUDIO_CHANNEL_1_2_STATUS_CTRL_1,
 			   word_len << 1 | word_max, WORD_LENGTH | WORD_MAX);
