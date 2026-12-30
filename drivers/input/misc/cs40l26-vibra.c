@@ -263,6 +263,7 @@ static void cs40l26_play(struct cs40l26_vibra *vib)
 	struct ff_effect *effect = vib->playing;
 	struct cs40l26_effect *start_effect;
 	unsigned int ms;
+	__be32 val;
 
 	if (pm_runtime_resume_and_get(vib->dev) < 0)
 		return;
@@ -277,6 +278,14 @@ static void cs40l26_play(struct cs40l26_vibra *vib)
 	    cs40l26_buzz_set(vib, effect)) {
 		dev_err(vib->dev, "Failed to set up the buzz generator\n");
 		goto err_pm;
+	}
+
+	/* Some waveforms go on until they are stopped */
+	if (vib->core->timeout_ms) {
+		val = cpu_to_be32(effect->replay.length);
+		if (cs_dsp_coeff_lock_and_write_ctrl(vib->core->timeout_ms, 0,
+						     &val, sizeof(val)) < 0)
+			goto err_pm;
 	}
 
 	if (cs40l26_dsp_write(vib->dev, vib->regmap, start_effect->index))

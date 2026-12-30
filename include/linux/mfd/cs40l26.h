@@ -109,6 +109,10 @@
  */
 #define CS40L26_BUZZGEN_ALGO		0x4F202
 
+/* Waveform player: ends a waveform after this time, 0 for no limit */
+#define CS40L26_VIBEGEN_ALGO		0x400BD
+#define CS40L26_VIBEGEN_TIMEOUT_CTL	"TIMEOUT_MS"
+
 /* Power-management algorithm: the DSP's own view of its power state */
 #define CS40L26_PM_ALGO			0x1F206
 #define CS40L26_PM_CUR_STATE_CTL	"PM_CUR_STATE"
@@ -162,6 +166,7 @@ struct cs40l26 {
 	struct cs_dsp_coeff_ctl *buzz_freq;
 	struct cs_dsp_coeff_ctl *buzz_level;
 	struct cs_dsp_coeff_ctl *buzz_duration;
+	struct cs_dsp_coeff_ctl *timeout_ms;
 	struct cs_dsp_coeff_ctl *pm_cur_state;
 	struct cs_dsp_coeff_ctl *pm_state_locks;
 	/* Resets the part and reloads the firmware if it stops answering */
