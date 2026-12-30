@@ -21,6 +21,7 @@
  * Copyright 2026 Trijal Saha <trijalsaha2012@gmail.com>
  */
 
+#include <linux/bitfield.h>
 #include <linux/capability.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
@@ -1472,6 +1473,7 @@ static int aoc_card_late_probe(struct snd_soc_card *card)
  * uses the desktop may write the controls of the sound card.
  */
 #define AOC_AMP_GAIN_MAX	17	/* as set by the phone maker */
+#define AOC_AMP_GAIN_BARE	7	/* it uses this without, for the top one */
 #define AOC_AMP_SRC_DSP		1	/* of "ASP", "DSP" */
 
 static const char * const aoc_amp_gain_ctl[] = {
@@ -1482,14 +1484,50 @@ static const char * const aoc_amp_src_ctl[] = {
 	"PCM Source", "R PCM Source",
 };
 
+/* The phone maker never uses the bottom speaker without the protection */
+static unsigned int aoc_amp_bare_gain(struct snd_kcontrol *kc)
+{
+	return strstarts(kc->id.name, "R ") ? 0 : AOC_AMP_GAIN_BARE;
+}
+
 static int aoc_amp_src_put(struct snd_kcontrol *kc,
 			   struct snd_ctl_elem_value *uc)
 {
-	if (uc->value.enumerated.item[0] != AOC_AMP_SRC_DSP &&
-	    !capable(CAP_SYS_ADMIN))
-		return -EPERM;
+	struct snd_soc_component *comp = snd_soc_dapm_kcontrol_to_component(kc);
+	unsigned int gain;
+
+	if (uc->value.enumerated.item[0] != AOC_AMP_SRC_DSP) {
+		if (!capable(CAP_SYS_ADMIN))
+			return -EPERM;
+
+		gain = snd_soc_component_read(comp, CS35L41_AMP_GAIN_CTRL);
+		if (FIELD_GET(CS35L41_AMP_GAIN_PCM_MASK, gain) >
+		    aoc_amp_bare_gain(kc))
+			return -EPERM;
+	}
 
 	return snd_soc_dapm_put_enum_double(kc, uc);
+}
+
+/* The source is not the protection after a start, only once that is set up */
+static int aoc_amp_gain_put(struct snd_kcontrol *kc,
+			    struct snd_ctl_elem_value *uc)
+{
+	struct snd_soc_component *comp = snd_kcontrol_chip(kc);
+	unsigned int src;
+
+	if (uc->value.integer.value[0] > aoc_amp_bare_gain(kc)) {
+		/* Only the setup knows whether the firmware is calibrated */
+		if (!capable(CAP_SYS_ADMIN))
+			return -EPERM;
+
+		src = snd_soc_component_read(comp, CS35L41_DAC_PCM1_SRC);
+		if (FIELD_GET(CS35L41_ASP_SOURCE_MASK, src) !=
+		    CS35L41_INPUT_DSP_TX1)
+			return -EPERM;
+	}
+
+	return snd_soc_put_volsw(kc, uc);
 }
 
 /* The switches of the amplifiers do not exist before this */
@@ -1502,9 +1540,18 @@ static void aoc_card_fixup_controls(struct snd_soc_card *card)
 	if (!of_machine_is_compatible("google,shiba"))
 		return;
 
-	for (i = 0; i < ARRAY_SIZE(aoc_amp_gain_ctl); i++)
+	for (i = 0; i < ARRAY_SIZE(aoc_amp_gain_ctl); i++) {
 		snd_soc_limit_volume(card, aoc_amp_gain_ctl[i],
 				     AOC_AMP_GAIN_MAX);
+		kctl = snd_soc_card_get_kcontrol(card, aoc_amp_gain_ctl[i]);
+		if (kctl)
+			kctl->put = aoc_amp_gain_put;
+	}
+
+	/* It comes after the protection, so do not make it louder there */
+	for (i = 0; i < ARRAY_SIZE(aoc_amp_vol_ctl); i++)
+		snd_soc_limit_volume(card, aoc_amp_vol_ctl[i],
+				     AOC_AMP_VOL_SPEAKER_MAX);
 
 	for (i = 0; i < ARRAY_SIZE(aoc_amp_src_ctl); i++) {
 		kctl = snd_soc_card_get_kcontrol(card, aoc_amp_src_ctl[i]);
