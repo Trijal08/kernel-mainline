@@ -1112,6 +1112,13 @@ static int exynos_ufs_phy_init(struct exynos_ufs *ufs)
 
 	ufs->phy_initialized = true;
 	ret = exynos_ufs_phy_set_power(ufs, true);
+	if (!ret && (ufs->opts & EXYNOS_UFS_OPT_EXPLICIT_PHY_CAL)) {
+		ret = phy_calibrate(ufs->phy);
+		if (ret)
+			dev_err(ufs->hba->dev, "failed to calibrate PHY: %d\n",
+				ret);
+	}
+
 	if (ret)
 		exynos_ufs_phy_exit(ufs);
 
