@@ -12,7 +12,12 @@
 #define GS401_PIN_PULL_UP		3
 
 #define GS401_PIN_DRV_2_5_MA		0
+#define GS401_PIN_DRV_X3		2
+#define GS401_PIN_DRV_X4		3
 
+#define GS401_PIN_PDN_PREV		3
+
+#define GS401_PIN_FUNC_OUTPUT		1
 #define GS401_PIN_FUNC_2		2
 #define GS401_PIN_FUNC_EINT		0xf
 
