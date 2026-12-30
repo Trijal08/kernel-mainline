@@ -23,6 +23,7 @@ properties:
       - enum:
           - google,gs301-cmu-top
           - google,gs301-cmu-apm
+          - google,gs301-cmu-hsi2
           - google,gs301-cmu-misc
           - google,gs301-cmu-peric0
           - google,gs301-cmu-peric1
@@ -32,6 +33,9 @@ properties:
       - items:
           - const: google,gs401-cmu-apm
           - const: google,gs301-cmu-apm
+      - items:
+          - const: google,gs401-cmu-hsi2
+          - const: google,gs301-cmu-hsi2
       - items:
           - const: google,gs401-cmu-misc
           - const: google,gs301-cmu-misc
@@ -48,11 +52,11 @@ properties:
 
   clocks:
     minItems: 1
-    maxItems: 3
+    maxItems: 5
 
   clock-names:
     minItems: 1
-    maxItems: 3
+    maxItems: 5
 
   "#clock-cells":
     const: 1
@@ -87,6 +91,29 @@ allOf:
         clock-names:
           items:
             - const: oscclk
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: google,gs301-cmu-hsi2
+    then:
+      properties:
+        clocks:
+          items:
+            - description: External reference clock (24.576 MHz)
+            - description: High Speed Interface bus clock (from CMU_TOP)
+            - description: High Speed Interface PCIe clock (from CMU_TOP)
+            - description: High Speed Interface UFS clock (from CMU_TOP)
+            - description: High Speed Interface MMC clock (from CMU_TOP)
+
+        clock-names:
+          items:
+            - const: oscclk
+            - const: bus
+            - const: pcie
+            - const: ufs
+            - const: mmc
 
   - if:
       properties:
