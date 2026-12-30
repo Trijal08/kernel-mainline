@@ -424,6 +424,9 @@
 #define GS301_CR_TX_CAL				0x402d
 #define CR_TX_CAL_SKIP_RTUNE			BIT(13)
 
+/* How many of these DisplayPort shares with USB */
+#define GS301_NUM_USB_LEVELS			7
+
 /* Google GS301 Type-C assist block */
 #define GS301_TCA_GCFG				0x10
 #define TCA_GCFG_OP_MODE			GENMASK(1, 0)
@@ -664,6 +667,7 @@ struct exynos5_usbdrd_phy_drvdata {
  * @dp_reroute: whether the lanes must be routed again for DisplayPort
  * @pipe3_on: whether the SuperSpeed PHY is initialized
  * @tca_mux: functions which the Type-C assist block connects to the lanes
+ * @usb_levels: levels of the transmitters which DisplayPort changes
  */
 struct exynos5_usbdrd_phy {
 	struct device *dev;
@@ -693,6 +697,7 @@ struct exynos5_usbdrd_phy {
 	bool dp_reroute;
 	bool pipe3_on;
 	u32 tca_mux;
+	u16 usb_levels[GS301_NUM_USB_LEVELS];
 };
 
 static inline
@@ -3379,6 +3384,16 @@ static int gs301_usbdrd_combo_boot(struct exynos5_usbdrd_phy *phy_drd)
 	return gs301_usbdrd_wait_sram_init(phy_drd);
 }
 
+static const u16 gs301_usb_level_regs[GS301_NUM_USB_LEVELS] = {
+	GS301_CR_SUP_LVL_OVRD,
+	GS301_CR_TX_DP_CTRL,
+	GS301_CR_TX_BOOST,
+	GS301_CR_LANE(0, GS301_CR_TX_DP_BOOST),
+	GS301_CR_LANE(1, GS301_CR_TX_DP_BOOST),
+	GS301_CR_LANE(2, GS301_CR_TX_DP_BOOST),
+	GS301_CR_LANE(3, GS301_CR_TX_DP_BOOST),
+};
+
 static int gs301_usbdrd_combo_tune(struct exynos5_usbdrd_phy *phy_drd)
 {
 	int i, ret;
@@ -3441,6 +3456,50 @@ static int gs301_usbdrd_combo_tune_side(struct exynos5_usbdrd_phy *phy_drd)
 				      CR_TX_BOOST_RBOOST);
 }
 
+/* Remember what gs301_dp_set_voltages() writes over */
+static int gs301_usbdrd_combo_save_levels(struct exynos5_usbdrd_phy *phy_drd)
+{
+	int i, ret;
+
+	for (i = 0; i < GS301_NUM_USB_LEVELS; i++) {
+		ret = gs301_usbdrd_cr_read(phy_drd, gs301_usb_level_regs[i],
+					   &phy_drd->usb_levels[i]);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+/* DisplayPort has its own levels on what it shares with USB, so set USB's again */
+static int gs301_usbdrd_combo_after_dp(struct exynos5_usbdrd_phy *phy_drd)
+{
+	int i, ret;
+
+	for (i = 0; i < GS301_NUM_USB_LEVELS; i++) {
+		ret = gs301_usbdrd_cr_write(phy_drd, gs301_usb_level_regs[i],
+					    phy_drd->usb_levels[i]);
+		if (ret)
+			return ret;
+	}
+
+	gs301_usbdrd_rmw(phy_drd->reg_pma + GS301_USBDP_DP_CONFIG12,
+			 DP_CONFIG12_TX_MPLL_EN, 0);
+
+	ret = gs301_usbdrd_combo_tune(phy_drd);
+	if (ret)
+		return ret;
+
+	/* Only lane 0 was changed, and USB sends there on this side */
+	if (phy_drd->orientation == TYPEC_ORIENTATION_REVERSE)
+		return 0;
+
+	return gs301_usbdrd_cr_update(phy_drd,
+				      GS301_CR_LANE(0, GS301_CR_TX_BOOST), 0,
+				      CR_TX_BOOST_IBOOST_EN |
+				      CR_TX_BOOST_RBOOST);
+}
+
 static void gs301_usbdrd_combo_route(struct exynos5_usbdrd_phy *phy_drd,
 				     u32 mux)
 {
@@ -3483,6 +3542,10 @@ static int gs301_usbdrd_pipe3_init(struct exynos5_usbdrd_phy *phy_drd)
 	gs301_usbdrd_combo_power_on(phy_drd);
 
 	ret = gs301_usbdrd_combo_boot(phy_drd);
+	if (ret)
+		goto err_power_off;
+
+	ret = gs301_usbdrd_combo_save_levels(phy_drd);
 	if (ret)
 		goto err_power_off;
 
@@ -3941,7 +4004,8 @@ static int gs301_usbdrd_phy_set_mode(struct phy *phy, enum phy_mode mode,
 		gs301_usbdrd_rmw(phy_drd->reg_pma + GS301_USBDP_DP_AUX_CONFIG0,
 				 DP_AUX_CONFIG0_AUX_PWDNB, 0);
 		gs301_dp_disable_lanes(phy_drd);
-		return 0;
+
+		return gs301_usbdrd_combo_after_dp(phy_drd);
 	}
 
 	phy_set_bus_width(phy, gs301_dp_max_lanes(phy_drd));
