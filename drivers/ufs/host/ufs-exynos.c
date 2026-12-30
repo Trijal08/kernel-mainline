@@ -379,7 +379,7 @@ static int exynosauto_ufs_post_pwr_change(struct exynos_ufs *ufs,
 
 static int exynos7_ufs_pre_link(struct exynos_ufs *ufs)
 {
-	struct exynos_ufs_uic_attr *attr = ufs->drv_data->uic_attr;
+	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
 	u32 val = attr->pa_dbg_opt_suite1_val;
 	struct ufs_hba *hba = ufs->hba;
 	int i;
@@ -644,7 +644,7 @@ static void exynos_ufs_set_unipro_pclk_div(struct exynos_ufs *ufs)
 static void exynos_ufs_set_pwm_clk_div(struct exynos_ufs *ufs)
 {
 	struct ufs_hba *hba = ufs->hba;
-	struct exynos_ufs_uic_attr *attr = ufs->drv_data->uic_attr;
+	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
 
 	ufshcd_dme_set(hba,
 		UIC_ARG_MIB(CMN_PWM_CLK_CTRL), attr->cmn_pwm_clk_ctrl);
@@ -653,7 +653,7 @@ static void exynos_ufs_set_pwm_clk_div(struct exynos_ufs *ufs)
 static void exynos_ufs_calc_pwm_clk_div(struct exynos_ufs *ufs)
 {
 	struct ufs_hba *hba = ufs->hba;
-	struct exynos_ufs_uic_attr *attr = ufs->drv_data->uic_attr;
+	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
 	const unsigned int div = 30, mult = 20;
 	const unsigned long pwm_min = 3 * 1000 * 1000;
 	const unsigned long pwm_max = 9 * 1000 * 1000;
@@ -695,7 +695,7 @@ long exynos_ufs_calc_time_cntr(struct exynos_ufs *ufs, long period)
 
 static void exynos_ufs_specify_phy_time_attr(struct exynos_ufs *ufs)
 {
-	struct exynos_ufs_uic_attr *attr = ufs->drv_data->uic_attr;
+	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
 	struct ufs_phy_time_cfg *t_cfg = &ufs->t_cfg;
 
 	if (ufs->opts & EXYNOS_UFS_OPT_SKIP_CONFIG_PHY_ATTR)
@@ -740,7 +740,7 @@ static void exynos_ufs_config_phy_time_attr(struct exynos_ufs *ufs)
 
 	for_each_ufs_rx_lane(ufs, i) {
 		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_FILLER_ENABLE, i),
-				ufs->drv_data->uic_attr->rx_filler_enable);
+				ufs->uic_attr.rx_filler_enable);
 		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_LINERESET_VAL, i),
 				RX_LINERESET(t_cfg->rx_linereset));
 		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_BASE_NVAL_07_00, i),
@@ -776,7 +776,7 @@ static void exynos_ufs_config_phy_time_attr(struct exynos_ufs *ufs)
 				TX_OV_H8_ENTER_EN |
 				TX_OV_SLEEP_CNT(t_cfg->tx_sleep_cnt));
 		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(TX_MIN_ACTIVATETIME, i),
-				ufs->drv_data->uic_attr->tx_min_activatetime);
+				ufs->uic_attr.tx_min_activatetime);
 	}
 
 	exynos_ufs_disable_ov_tm(hba);
@@ -785,7 +785,7 @@ static void exynos_ufs_config_phy_time_attr(struct exynos_ufs *ufs)
 static void exynos_ufs_config_phy_cap_attr(struct exynos_ufs *ufs)
 {
 	struct ufs_hba *hba = ufs->hba;
-	struct exynos_ufs_uic_attr *attr = ufs->drv_data->uic_attr;
+	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
 	int i;
 
 	exynos_ufs_enable_ov_tm(hba);
@@ -1120,7 +1120,7 @@ static int exynos_ufs_phy_init(struct exynos_ufs *ufs)
 
 static void exynos_ufs_config_unipro(struct exynos_ufs *ufs)
 {
-	struct exynos_ufs_uic_attr *attr = ufs->drv_data->uic_attr;
+	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
 	struct ufs_hba *hba = ufs->hba;
 
 	if (attr->pa_dbg_clk_period_off)
@@ -1128,7 +1128,7 @@ static void exynos_ufs_config_unipro(struct exynos_ufs *ufs)
 			       DIV_ROUND_UP(NSEC_PER_SEC, ufs->mclk_rate));
 
 	ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXTRAILINGCLOCKS),
-			ufs->drv_data->uic_attr->tx_trailingclks);
+			ufs->uic_attr.tx_trailingclks);
 
 	if (attr->pa_dbg_opt_suite1_off)
 		ufshcd_dme_set(hba, UIC_ARG_MIB(attr->pa_dbg_opt_suite1_off),
@@ -1235,7 +1235,7 @@ static int exynos_ufs_post_link(struct ufs_hba *hba)
 {
 	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
 	struct phy *generic_phy = ufs->phy;
-	struct exynos_ufs_uic_attr *attr = ufs->drv_data->uic_attr;
+	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
 	u32 val = ilog2(DATA_UNIT_SIZE);
 
 	exynos_ufs_establish_connt(ufs);
@@ -1310,7 +1310,8 @@ static int exynos_ufs_parse_dt(struct device *dev, struct exynos_ufs *ufs)
 	ufs->drv_data = device_get_match_data(dev);
 
 	if (ufs->drv_data && ufs->drv_data->uic_attr) {
-		attr = ufs->drv_data->uic_attr;
+		ufs->uic_attr = *ufs->drv_data->uic_attr;
+		attr = &ufs->uic_attr;
 	} else {
 		dev_err(dev, "failed to get uic attributes\n");
 		ret = -EINVAL;
@@ -1706,7 +1707,7 @@ static void exynos_ufs_dev_hw_reset(struct ufs_hba *hba)
 static void exynos_ufs_pre_hibern8(struct ufs_hba *hba, enum uic_cmd_dme cmd)
 {
 	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
-	struct exynos_ufs_uic_attr *attr = ufs->drv_data->uic_attr;
+	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
 	static const union phy_notify phystate = {
 		.ufs_state = PHY_UFS_HIBERN8_EXIT
 	};
@@ -1979,7 +1980,7 @@ static int exynosauto_ufs_vh_init(struct ufs_hba *hba)
 
 static int fsd_ufs_pre_link(struct exynos_ufs *ufs)
 {
-	struct exynos_ufs_uic_attr *attr = ufs->drv_data->uic_attr;
+	struct exynos_ufs_uic_attr *attr = &ufs->uic_attr;
 	struct ufs_hba *hba = ufs->hba;
 	int i;
 
@@ -2222,7 +2223,7 @@ static void exynos_ufs_remove(struct platform_device *pdev)
 	ufshcd_pltfrm_remove(pdev);
 }
 
-static struct exynos_ufs_uic_attr exynos7_uic_attr = {
+static const struct exynos_ufs_uic_attr exynos7_uic_attr = {
 	.tx_trailingclks		= 0x10,
 	.tx_dif_p_nsec			= 3000000,	/* unit: ns */
 	.tx_dif_n_nsec			= 1000000,	/* unit: ns */
@@ -2298,7 +2299,7 @@ static const struct exynos_ufs_drv_data exynos_ufs_drvs = {
 	.post_pwr_change	= exynos7_ufs_post_pwr_change,
 };
 
-static struct exynos_ufs_uic_attr gs101_uic_attr = {
+static const struct exynos_ufs_uic_attr gs101_uic_attr = {
 	.tx_trailingclks		= 0xff,
 	.pa_dbg_opt_suite1_val		= 0x90913C1C,
 	.pa_dbg_opt_suite1_off		= PA_GS101_DBG_OPTION_SUITE1,
@@ -2306,7 +2307,7 @@ static struct exynos_ufs_uic_attr gs101_uic_attr = {
 	.pa_dbg_opt_suite2_off		= PA_GS101_DBG_OPTION_SUITE2,
 };
 
-static struct exynos_ufs_uic_attr fsd_uic_attr = {
+static const struct exynos_ufs_uic_attr fsd_uic_attr = {
 	.tx_trailingclks		= 0x10,
 	.tx_dif_p_nsec			= 3000000,	/* unit: ns */
 	.tx_dif_n_nsec			= 1000000,	/* unit: ns */
