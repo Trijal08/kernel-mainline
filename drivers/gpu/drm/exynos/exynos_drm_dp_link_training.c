@@ -553,23 +553,15 @@ static void exynos_dp_mst_configure(struct exynos_dp_subdev *dp, bool is_mst)
 
 static int exynos_dp_get_dpcd_receiver_capability(struct exynos_dp_subdev *dp)
 {
-	u8 extend_val[DP_RECEIVER_CAP_SIZE] = {0,};
 	struct device_node *np = dp->dev->of_node;
 	int ret = 0;
 
-	ret = drm_dp_dpcd_read(&dp->aux, DP_DPCD_REV, dp->dpcd, sizeof(dp->dpcd));
-
+	ret = drm_dp_read_dpcd_caps(&dp->aux, dp->dpcd);
 	if (ret < 0)
 		return ret;
 
 	if (dp->dp_debug.debug_lt == DEBUG_LT_DPCD_READ_FAIL)
 		return -EBUSY;
-
-	if (dp->dpcd[DP_TRAINING_AUX_RD_INTERVAL] & DP_EXTENDED_RECEIVER_CAP_FIELD_PRESENT) {
-		drm_dp_dpcd_read(&dp->aux, DP_DP13_DPCD_REV, extend_val, sizeof(extend_val));
-		if (extend_val[DP_DPCD_REV] > dp->dpcd[DP_DPCD_REV])
-			memcpy(dp->dpcd, extend_val, sizeof(extend_val));
-	}
 
 	/* clear first before read */
 	dp->dsc_dpcd[0] = 0;
