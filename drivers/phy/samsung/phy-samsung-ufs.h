@@ -124,6 +124,7 @@ struct samsung_ufs_phy_drvdata {
 	const char * const *clk_list;
 	int num_clks;
 	u32 cdr_lock_status_offset;
+	bool skip_cal_on_power_on;
 	/* SoC's specific operations */
 	int (*wait_for_cal)(struct phy *phy, u8 lane);
 	int (*wait_for_cdr)(struct phy *phy, u8 lane);
