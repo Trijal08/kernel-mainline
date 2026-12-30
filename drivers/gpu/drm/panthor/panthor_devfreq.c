@@ -223,7 +223,11 @@ int panthor_devfreq_init(struct panthor_device *ptdev)
 	 */
 	table = dev_pm_opp_get_opp_table(dev);
 	if (IS_ERR_OR_NULL(table)) {
-		ret = devm_pm_opp_set_regulators(dev, reg_names);
+		/* Firmware that sets several clocks also sets the voltage */
+		if (ptdev->soc_data && ptdev->soc_data->opp_clk_names)
+			ret = 0;
+		else
+			ret = devm_pm_opp_set_regulators(dev, reg_names);
 		if (ret && ret != -ENODEV) {
 			if (ret != -EPROBE_DEFER)
 				DRM_DEV_ERROR(dev, "Couldn't set OPP regulators\n");
