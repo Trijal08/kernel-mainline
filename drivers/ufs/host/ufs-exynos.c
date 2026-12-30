@@ -69,6 +69,7 @@
 				 UNIPRO_PCLK_STOP)
 /* HCI_MISC is also known as HCI_FORCE_HCS */
 #define HCI_MISC		0xB4
+#define MPHY_APBCLK_CTRL_EN	BIT(10)
 #define REFCLK_CTRL_EN		BIT(7)
 #define UNIPRO_PCLK_CTRL_EN	BIT(6)
 #define UNIPRO_MCLK_CTRL_EN	BIT(5)
@@ -211,6 +212,31 @@ static inline void exynos_ufs_gate_clks(struct exynos_ufs *ufs)
 static inline void exynos_ufs_ungate_clks(struct exynos_ufs *ufs)
 {
 	exynos_ufs_ctrl_clkstop(ufs, false);
+}
+
+static void exynos_ufs_force_phy_clks(struct exynos_ufs *ufs)
+{
+	u32 val;
+
+	if (!(ufs->opts & EXYNOS_UFS_OPT_MPHY_APBCLK_CTRL))
+		return;
+
+	val = hci_readl(ufs, HCI_MISC);
+	val &= ~(MPHY_APBCLK_CTRL_EN | UNIPRO_MCLK_CTRL_EN);
+	hci_writel(ufs, val, HCI_MISC);
+}
+
+static void exynos_ufs_release_phy_clks(struct exynos_ufs *ufs)
+{
+	u32 val;
+
+	if (!(ufs->opts & EXYNOS_UFS_OPT_MPHY_APBCLK_CTRL))
+		return;
+
+	val = hci_readl(ufs, HCI_MISC);
+	val |= MPHY_APBCLK_CTRL_EN | REFCLK_CTRL_EN | UNIPRO_PCLK_CTRL_EN;
+	val &= ~HCI_CORECLK_CTRL_EN;
+	hci_writel(ufs, val, HCI_MISC);
 }
 
 static int exynos_ufs_shareability(struct exynos_ufs *ufs)
@@ -1200,6 +1226,7 @@ static int exynos_ufs_pre_link(struct ufs_hba *hba)
 	exynos_ufs_set_unipro_pclk_div(ufs);
 
 	exynos_ufs_setup_clocks(hba, true, POST_CHANGE);
+	exynos_ufs_force_phy_clks(ufs);
 
 	/* unipro */
 	exynos_ufs_config_unipro(ufs);
@@ -1207,20 +1234,23 @@ static int exynos_ufs_pre_link(struct ufs_hba *hba)
 	if (ufs->drv_data->pre_link) {
 		ret = ufs->drv_data->pre_link(ufs);
 		if (ret)
-			return ret;
+			goto release_clks;
 	}
 
 	/* m-phy */
 	ret = exynos_ufs_phy_init(ufs);
 	if (ret)
-		return ret;
+		goto release_clks;
 
 	if (!(ufs->opts & EXYNOS_UFS_OPT_SKIP_CONFIG_PHY_ATTR)) {
 		exynos_ufs_config_phy_time_attr(ufs);
 		exynos_ufs_config_phy_cap_attr(ufs);
 	}
 
-	return 0;
+release_clks:
+	exynos_ufs_release_phy_clks(ufs);
+
+	return ret;
 }
 
 static void exynos_ufs_fit_aggr_timeout(struct exynos_ufs *ufs)
@@ -1723,6 +1753,7 @@ static void exynos_ufs_pre_hibern8(struct ufs_hba *hba, enum uic_cmd_dme cmd)
 		if (ufs->opts & EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL)
 			exynos_ufs_disable_auto_ctrl_hcc(ufs);
 		exynos_ufs_ungate_clks(ufs);
+		exynos_ufs_force_phy_clks(ufs);
 
 		phy_notify_state(ufs->phy, phystate);
 
@@ -1757,12 +1788,16 @@ static void exynos_ufs_post_hibern8(struct ufs_hba *hba, enum uic_cmd_dme cmd)
 	};
 
 	if (cmd == UIC_CMD_DME_HIBER_ENTER) {
+		exynos_ufs_force_phy_clks(ufs);
 		phy_notify_state(ufs->phy, phystate);
+		exynos_ufs_release_phy_clks(ufs);
 
 		ufs->entry_hibern8_t = ktime_get();
 		exynos_ufs_gate_clks(ufs);
 		if (ufs->opts & EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL)
 			exynos_ufs_enable_auto_ctrl_hcc(ufs);
+	} else if (cmd == UIC_CMD_DME_HIBER_EXIT) {
+		exynos_ufs_release_phy_clks(ufs);
 	}
 }
 
