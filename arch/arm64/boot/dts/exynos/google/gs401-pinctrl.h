@@ -13,6 +13,7 @@
 
 #define GS401_PIN_DRV_2_5_MA		0
 
+#define GS401_PIN_FUNC_2		2
 #define GS401_PIN_FUNC_EINT		0xf
 
 #endif /* __DTS_ARM64_SAMSUNG_EXYNOS_GOOGLE_PINCTRL_GS401_H__ */
