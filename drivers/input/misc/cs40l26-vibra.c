@@ -69,6 +69,11 @@ struct cs40l26_vibra {
 	struct input_dev *input;
 	struct workqueue_struct *vib_wq;
 	struct list_head effect_head;
+
+	/* What is playing, only used from the ordered workqueue */
+	struct delayed_work repeat_work;
+	struct ff_effect *playing;
+	int repeats;
 };
 
 struct cs40l26_work {
@@ -252,36 +257,66 @@ static int cs40l26_add(struct input_dev *dev, struct ff_effect *effect,
 	return work_data.error;
 }
 
-static void cs40l26_start_worker(struct work_struct *work)
+/* Play the current effect once, and again when it is over if that is wanted */
+static void cs40l26_play(struct cs40l26_vibra *vib)
 {
-	struct cs40l26_work *work_data = container_of(work, struct cs40l26_work, work);
-	struct cs40l26_vibra *vib = work_data->vib;
+	struct ff_effect *effect = vib->playing;
 	struct cs40l26_effect *start_effect;
+	unsigned int ms;
 
 	if (pm_runtime_resume_and_get(vib->dev) < 0)
-		goto err_free;
+		return;
 
-	start_effect = cs40l26_find_effect(work_data->effect->id, &vib->effect_head);
+	start_effect = cs40l26_find_effect(effect->id, &vib->effect_head);
 	if (!start_effect) {
 		dev_err(vib->dev, "Effect to play not found\n");
 		goto err_pm;
 	}
 
-	if (work_data->effect->u.periodic.waveform == FF_SINE &&
-	    cs40l26_buzz_set(vib, work_data->effect)) {
+	if (effect->u.periodic.waveform == FF_SINE &&
+	    cs40l26_buzz_set(vib, effect)) {
 		dev_err(vib->dev, "Failed to set up the buzz generator\n");
 		goto err_pm;
 	}
 
-	while (--work_data->count >= 0) {
-		cs40l26_dsp_write(vib->dev, vib->regmap, start_effect->index);
-		usleep_range(work_data->effect->replay.length,
-			     work_data->effect->replay.length + 100);
+	if (cs40l26_dsp_write(vib->dev, vib->regmap, start_effect->index))
+		goto err_pm;
+
+	if (--vib->repeats > 0) {
+		ms = effect->replay.length ?: CS40L26_BUZZGEN_MS_DFL;
+		ms += effect->replay.delay;
+		queue_delayed_work(vib->vib_wq, &vib->repeat_work,
+				   msecs_to_jiffies(ms));
 	}
 
 err_pm:
 	pm_runtime_put_autosuspend(vib->dev);
-err_free:
+}
+
+static void cs40l26_repeat_worker(struct work_struct *work)
+{
+	struct cs40l26_vibra *vib = container_of(to_delayed_work(work),
+						 struct cs40l26_vibra, repeat_work);
+
+	if (vib->repeats > 0)
+		cs40l26_play(vib);
+}
+
+static void cs40l26_stop_repeat(struct cs40l26_vibra *vib)
+{
+	vib->repeats = 0;
+	cancel_delayed_work(&vib->repeat_work);
+}
+
+static void cs40l26_start_worker(struct work_struct *work)
+{
+	struct cs40l26_work *work_data = container_of(work, struct cs40l26_work, work);
+	struct cs40l26_vibra *vib = work_data->vib;
+
+	cs40l26_stop_repeat(vib);
+	vib->playing = work_data->effect;
+	vib->repeats = work_data->count;
+	cs40l26_play(vib);
 	kfree(work_data);
 }
 
@@ -289,6 +324,13 @@ static void cs40l26_stop_worker(struct work_struct *work)
 {
 	struct cs40l26_work *work_data = container_of(work, struct cs40l26_work, work);
 	struct cs40l26_vibra *vib = work_data->vib;
+
+	/* The device plays one effect, and this may be about another one */
+	if (vib->playing != work_data->effect)
+		goto err_free;
+
+	cs40l26_stop_repeat(vib);
+	vib->playing = NULL;
 
 	if (pm_runtime_resume_and_get(vib->dev) < 0)
 		goto err_free;
@@ -310,13 +352,12 @@ static int cs40l26_playback(struct input_dev *dev, int effect_id, int val)
 		return -ENOMEM;
 
 	work_data->vib = vib;
+	work_data->effect = &dev->ff->effects[effect_id];
 
 	if (val > 0) {
-		work_data->effect = &dev->ff->effects[effect_id];
 		work_data->count = val;
 		INIT_WORK(&work_data->work, cs40l26_start_worker);
 	} else {
-		/* Stop the amplifier as the device drives only one effect */
 		INIT_WORK(&work_data->work, cs40l26_stop_worker);
 	}
 
@@ -330,6 +371,9 @@ static void cs40l26_erase_worker(struct work_struct *work)
 	struct cs40l26_work *work_data = container_of(work, struct cs40l26_work, work);
 	struct cs40l26_vibra *vib = work_data->vib;
 	struct cs40l26_effect *erase_effect;
+
+	if (vib->playing == work_data->effect)
+		cs40l26_stop_repeat(vib);
 
 	erase_effect = cs40l26_find_effect(work_data->effect->id, &vib->effect_head);
 	if (!erase_effect) {
@@ -361,8 +405,11 @@ static int cs40l26_erase(struct input_dev *dev, int effect_id)
 
 static void cs40l26_remove_wq(void *data)
 {
-	flush_workqueue(data);
-	destroy_workqueue(data);
+	struct cs40l26_vibra *vib = data;
+
+	flush_workqueue(vib->vib_wq);
+	cancel_delayed_work_sync(&vib->repeat_work);
+	destroy_workqueue(vib->vib_wq);
 }
 
 static int cs40l26_vibra_probe(struct platform_device *pdev)
@@ -420,12 +467,13 @@ static int cs40l26_vibra_probe(struct platform_device *pdev)
 	vib->input->ff->erase = cs40l26_erase;
 
 	INIT_LIST_HEAD(&vib->effect_head);
+	INIT_DELAYED_WORK(&vib->repeat_work, cs40l26_repeat_worker);
 
-	vib->vib_wq = alloc_ordered_workqueue("vib_wq", WQ_HIGHPRI);
+	vib->vib_wq = alloc_ordered_workqueue("vib_wq", WQ_HIGHPRI | WQ_FREEZABLE);
 	if (!vib->vib_wq)
 		return -ENOMEM;
 
-	error = devm_add_action_or_reset(vib->dev, cs40l26_remove_wq, vib->vib_wq);
+	error = devm_add_action_or_reset(vib->dev, cs40l26_remove_wq, vib);
 	if (error)
 		return error;
 
