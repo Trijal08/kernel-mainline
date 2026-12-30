@@ -237,6 +237,18 @@ free_clk_save:
 	return ret;
 }
 
+static void __init
+exynos_arm64_cmu_unprepare_pm(struct exynos_arm64_cmu_data *data)
+{
+	int i;
+
+	for (i = 0; i < data->nr_pclks; i++)
+		clk_put(data->pclks[i]);
+
+	kfree(data->clk_sysreg_save);
+	kfree(data->clk_save);
+}
+
 /**
  * exynos_arm64_register_cmu - Register specified Exynos CMU domain
  * @dev:	Device object; may be NULL if this function is not being
@@ -314,8 +326,10 @@ int __init exynos_arm64_register_cmu_pm(struct platform_device *pdev,
 		exynos_arm64_init_clocks(np, cmu);
 
 	reg_base = devm_platform_ioremap_resource(pdev, 0);
-	if (IS_ERR(reg_base))
-		return PTR_ERR(reg_base);
+	if (IS_ERR(reg_base)) {
+		ret = PTR_ERR(reg_base);
+		goto err_put_clks;
+	}
 
 	data->ctx = samsung_clk_init(dev, reg_base, cmu->nr_clk_ids);
 
@@ -336,6 +350,13 @@ int __init exynos_arm64_register_cmu_pm(struct platform_device *pdev,
 	pm_runtime_put_sync(dev);
 
 	return 0;
+
+err_put_clks:
+	clk_disable_unprepare(data->clk);
+	clk_put(data->clk);
+	exynos_arm64_cmu_unprepare_pm(data);
+
+	return ret;
 }
 
 int exynos_arm64_cmu_suspend(struct device *dev)
