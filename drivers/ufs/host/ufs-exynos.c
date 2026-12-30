@@ -1058,38 +1058,62 @@ static void exynos_ufs_specify_nexus_t_tm_req(struct ufs_hba *hba,
 	}
 }
 
+static int exynos_ufs_phy_set_power(struct exynos_ufs *ufs, bool on)
+{
+	int ret;
+
+	lockdep_assert_held(&ufs->phy_lock);
+
+	if (!ufs->phy_initialized || ufs->phy_powered == on)
+		return 0;
+
+	ret = on ? phy_power_on(ufs->phy) : phy_power_off(ufs->phy);
+	if (!ret)
+		ufs->phy_powered = on;
+	return ret;
+}
+
+static int exynos_ufs_phy_exit(struct exynos_ufs *ufs)
+{
+	int ret;
+
+	ret = exynos_ufs_phy_set_power(ufs, false);
+	if (ret || !ufs->phy_initialized)
+		return ret;
+
+	ret = phy_exit(ufs->phy);
+	if (!ret)
+		ufs->phy_initialized = false;
+	else
+		dev_err(ufs->hba->dev, "failed to exit PHY: %d\n", ret);
+	return ret;
+}
+
 static int exynos_ufs_phy_init(struct exynos_ufs *ufs)
 {
-	struct ufs_hba *hba = ufs->hba;
-	struct phy *generic_phy = ufs->phy;
 	int ret;
 
 	ret = exynos_ufs_get_available_lanes(ufs);
 	if (ret)
 		return ret;
 
-	phy_set_bus_width(generic_phy, ufs->avail_ln_rx);
+	guard(mutex)(&ufs->phy_lock);
+	ret = exynos_ufs_phy_exit(ufs);
+	if (ret)
+		return ret;
 
-	if (generic_phy->power_count) {
-		phy_power_off(generic_phy);
-		phy_exit(generic_phy);
-	}
-
-	ret = phy_init(generic_phy);
+	phy_set_bus_width(ufs->phy, ufs->avail_ln_rx);
+	ret = phy_init(ufs->phy);
 	if (ret) {
-		dev_err(hba->dev, "%s: phy init failed, ret = %d\n",
+		dev_err(ufs->hba->dev, "%s: phy init failed, ret = %d\n",
 			__func__, ret);
 		return ret;
 	}
 
-	ret = phy_power_on(generic_phy);
+	ufs->phy_initialized = true;
+	ret = exynos_ufs_phy_set_power(ufs, true);
 	if (ret)
-		goto out_exit_phy;
-
-	return 0;
-
-out_exit_phy:
-	phy_exit(generic_phy);
+		exynos_ufs_phy_exit(ufs);
 
 	return ret;
 }
@@ -1603,6 +1627,7 @@ static int exynos_ufs_init(struct ufs_hba *hba)
 		goto out;
 	}
 
+	mutex_init(&ufs->phy_lock);
 	exynos_ufs_priv_init(hba, ufs);
 
 	exynos_ufs_fmp_init(hba, ufs);
@@ -1634,8 +1659,8 @@ static void exynos_ufs_exit(struct ufs_hba *hba)
 {
 	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
 
-	phy_power_off(ufs->phy);
-	phy_exit(ufs->phy);
+	guard(mutex)(&ufs->phy_lock);
+	exynos_ufs_phy_exit(ufs);
 }
 
 static int exynos_ufs_host_reset(struct ufs_hba *hba)
@@ -1850,8 +1875,10 @@ static int exynos_ufs_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 	if (ufs->drv_data->suspend)
 		ufs->drv_data->suspend(ufs);
 
-	if (!ufshcd_is_link_active(hba))
-		phy_power_off(ufs->phy);
+	if (!ufshcd_is_link_active(hba)) {
+		guard(mutex)(&ufs->phy_lock);
+		exynos_ufs_phy_set_power(ufs, false);
+	}
 
 	return 0;
 }
@@ -1860,8 +1887,10 @@ static int exynos_ufs_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 {
 	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
 
-	if (!ufshcd_is_link_active(hba))
-		phy_power_on(ufs->phy);
+	if (!ufshcd_is_link_active(hba)) {
+		guard(mutex)(&ufs->phy_lock);
+		exynos_ufs_phy_set_power(ufs, true);
+	}
 
 	exynos_ufs_config_smu(ufs);
 	exynos_ufs_fmp_resume(hba);

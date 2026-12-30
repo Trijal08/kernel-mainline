@@ -9,6 +9,8 @@
 #ifndef _UFS_EXYNOS_H_
 #define _UFS_EXYNOS_H_
 
+#include <linux/mutex.h>
+
 /*
  * Component registers
  */
@@ -213,6 +215,10 @@ struct ufs_phy_time_cfg {
 struct exynos_ufs {
 	struct ufs_hba *hba;
 	struct phy *phy;
+	/* Serialize this host's PHY references across reset and PM. */
+	struct mutex phy_lock;
+	bool phy_initialized;
+	bool phy_powered;
 	void __iomem *reg_hci;
 	void __iomem *reg_unipro;
 	void __iomem *reg_ufsp;
