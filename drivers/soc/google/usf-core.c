@@ -115,7 +115,7 @@ static int usf_write_env(struct usf_session *s, const u8 *env, size_t len)
 	u8 *copy;
 	int ret = 0;
 
-	if (len <= AOCC_MAX_MSG_SIZE)
+	if (len <= AOCC_MAX_PAYLOAD)
 		return aocc_kernel_write(s->wake, env, len);
 
 	/*
