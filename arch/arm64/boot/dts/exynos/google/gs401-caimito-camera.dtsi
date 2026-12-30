@@ -56,6 +56,13 @@
 		compatible = "dlg,slg51002";
 		reg = <0x75>;
 		dlg,cs-gpios = <&s2mpg15_gpio 0 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&cam_pp3200_bb>;
+		vin1_2-supply = <&cam_pp3200_bb>;
+		vin3-supply = <&cam_pp3200_bb>;
+		vin4-supply = <&cam_pp3200_bb>;
+		vin5-supply = <&cam_pp3200_bb>;
+		vin6-supply = <&cam_pp1350>;
+		vin7-supply = <&cam_pp1350>;
 
 		regulators {
 			slg51002_ldo1: ldo1 {
@@ -63,47 +70,40 @@
 				/* rear S5KGNK: stock programs 2.25V; chip reset default 2.85V breaks C-PHY TX */
 				regulator-min-microvolt = <2250000>;
 				regulator-max-microvolt = <2250000>;
-				vin1_2-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_ldo2: ldo2 {
 				regulator-name = "cam_ldo2";
 				/* rear ultrawide analog */
 				regulator-min-microvolt = <2850000>;
 				regulator-max-microvolt = <2850000>;
-				vin1_2-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_ldo3: ldo3 {
 				regulator-name = "cam_ldo3";
 				/* rear tele analog */
 				regulator-min-microvolt = <2850000>;
 				regulator-max-microvolt = <2850000>;
-				vin3-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_ldo4: ldo4 {
 				regulator-name = "cam_ldo4";
 				regulator-min-microvolt = <2950000>;
 				regulator-max-microvolt = <2950000>;
-				vin4-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_ldo5: ldo5 {
 				regulator-name = "cam_ldo5";
 				regulator-min-microvolt = <2900000>;
 				regulator-max-microvolt = <2900000>;
-				vin5-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_ldo6: ldo6 {
 				regulator-name = "cam_ldo6";
 				/* rear ultrawide core */
 				regulator-min-microvolt = <1150000>;
 				regulator-max-microvolt = <1150000>;
-				vin6-supply = <&cam_pp1350>;
 			};
 			slg51002_ldo7: ldo7 {
 				regulator-name = "cam_ldo7";
 				/* rear tele core */
 				regulator-min-microvolt = <1150000>;
 				regulator-max-microvolt = <1150000>;
-				vin7-supply = <&cam_pp1350>;
 			};
 			slg51002_ldo8: ldo8 {
 				regulator-name = "cam_ldo8";
@@ -111,17 +111,14 @@
 			slg51002_gpio1: gpio1 {
 				regulator-name = "cam_gpio1";
 				/* front camera core and analog */
-				vin-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_gpio2: gpio2 {
 				regulator-name = "cam_gpio2";
 				/* front lens motor */
-				vin-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_gpio3: gpio3 {
 				regulator-name = "cam_gpio3";
 				/* rear tele lens motor */
-				vin-supply = <&cam_pp3200_bb>;
 			};
 			slg51002_gpio4: gpio4 {
 				regulator-name = "cam_gpio4";
