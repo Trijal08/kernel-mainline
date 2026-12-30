@@ -688,6 +688,8 @@ static int goodix_berlin_suspend(struct device *dev)
 	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
 
 	disable_irq(cd->irq);
+	/* The controller forgets the fingers, so nobody would lift them */
+	goodix_berlin_report_state(cd, 0);
 	goodix_berlin_power_off(cd);
 
 	return 0;
