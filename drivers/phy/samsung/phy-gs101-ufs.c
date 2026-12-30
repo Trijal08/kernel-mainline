@@ -11,7 +11,6 @@
 #define TENSOR_GS101_PHY_CTRL		0x3ec8
 #define TENSOR_GS101_PHY_CTRL_MASK	0x1
 #define TENSOR_GS101_PHY_CTRL_EN	BIT(0)
-#define PHY_GS101_LANE_OFFSET		0x200
 #define TRSV_REG338			0x338
 #define LN0_MON_RX_CAL_DONE		BIT(3)
 #define TRSV_REG339			0x339
@@ -19,12 +18,6 @@
 #define TRSV_REG222			0x222
 #define LN0_OVRD_RX_CDR_EN		BIT(4)
 #define LN0_RX_CDR_EN			BIT(3)
-
-#define PHY_PMA_TRSV_ADDR(reg, lane)	(PHY_APB_ADDR((reg) + \
-					((lane) * PHY_GS101_LANE_OFFSET)))
-
-#define PHY_TRSV_REG_CFG_GS101(o, v, d) \
-	PHY_TRSV_REG_CFG_OFFSET(o, v, d, PHY_GS101_LANE_OFFSET)
 
 /* Calibration for phy initialization */
 static const struct samsung_ufs_phy_cfg tensor_gs101_pre_init_cfg[] = {
