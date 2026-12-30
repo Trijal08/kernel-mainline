@@ -228,9 +228,7 @@ struct aoc_bt {
 	u32 ring_size;
 	u32 fw_hdr_len;			/* AocTxHdr size the AOC reported */
 	u8 fw_hdr_ver;
-	u32 tx_write;			/* our offset into the data_tx ring */
-	u32 tx_acked;			/* the AOC's, advanced by CREDIT */
-	bool tx_full;			/* write caught the ack: ring is full */
+	atomic_t tx_owed;		/* bytes sent that CREDIT did not return */
 	u32 rx_done;			/* bytes consumed, owed back as credit */
 	u32 rx_ack_at;			/* return credit at ring_size / 4 */
 	u32 seq;
@@ -391,9 +389,7 @@ static void aoc_bt_ctl_msg(struct aoc_bt *bt, const u8 *msg, int len)
 			bt->fw_hdr_len = 0;
 			break;
 		}
-		bt->tx_write = 0;
-		bt->tx_acked = 0;
-		bt->tx_full = false;
+		atomic_set(&bt->tx_owed, 0);
 		bt->rx_done = 0;
 		bt->rx_ack_at = bt->ring_size / 4;
 		bt->seq = 0;		/* the AOC restarts its count too */
@@ -408,10 +404,10 @@ static void aoc_bt_ctl_msg(struct aoc_bt *bt, const u8 *msg, int len)
 	case AOC_BT_CTL_CREDIT:
 		/* A byte delta against our write pointer, not an absolute. */
 		if (len >= 5 && bt->ring_size) {
-			bt->tx_acked = (bt->tx_acked +
-					get_unaligned_le32(msg + 1)) %
-				       bt->ring_size;
-			bt->tx_full = false;
+			u32 credit = get_unaligned_le32(msg + 1);
+
+			credit = min_t(u32, credit, atomic_read(&bt->tx_owed));
+			atomic_sub(credit, &bt->tx_owed);
 		}
 		break;
 
@@ -531,13 +527,9 @@ static int aoc_bt_tx(struct aoc_bt *bt, u8 type, const u8 *pre, size_t pre_len,
 	if (slot > bt->ring_size)
 		return -EMSGSIZE;
 
-	/* Wait for the AOC to ack enough of the ring.  Equal pointers mean
-	 * empty, not full -- tx_full tells those apart, as it does in the HAL.
-	 */
+	/* Wait for the AOC to ack enough of the ring. */
 	for (;;) {
-		avail = bt->tx_full ? 0 :
-			bt->ring_size - (bt->tx_write + bt->ring_size -
-					 bt->tx_acked) % bt->ring_size;
+		avail = bt->ring_size - atomic_read(&bt->tx_owed);
 		if (avail >= slot)
 			break;
 		if (++tries > AOC_BT_TX_RETRIES)
@@ -555,14 +547,13 @@ static int aoc_bt_tx(struct aoc_bt *bt, u8 type, const u8 *pre, size_t pre_len,
 	memcpy(msg + AOC_BT_AP_HDR_LEN, pre, pre_len);
 	memcpy(msg + AOC_BT_AP_HDR_LEN + pre_len, data, len);
 
+	/* The credit can come before the write returns, so count it first */
+	atomic_add(slot, &bt->tx_owed);
 	ret = aoc_bt_write_all(bt, bt->tx, msg, slot);
 	kfree(msg);
 	if (ret)
-		return ret;
-	bt->tx_write = (bt->tx_write + slot) % bt->ring_size;
-	if (bt->tx_write == bt->tx_acked)
-		bt->tx_full = true;
-	return 0;
+		atomic_sub(slot, &bt->tx_owed);
+	return ret;
 }
 
 /* A request to the AOC's BT HAL server; returns its pw::Status or -errno. */
