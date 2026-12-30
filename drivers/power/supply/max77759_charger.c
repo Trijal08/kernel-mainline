@@ -108,6 +108,7 @@ struct max77759_charger {
 	bool temp_missing;
 	bool needs_temp; /* the battery has temperature limits */
 	bool asleep; /* nobody checks the temperature */
+	bool changed_asleep; /* to be told after the sleep */
 	u32 timer_restarts; /* with this cable */
 };
 
@@ -587,7 +588,15 @@ static irqreturn_t irq_handler(int irq, void *data)
 {
 	struct max77759_charger *chg = data;
 
-	power_supply_changed(chg->psy);
+	/*
+	 * The lower limits for the sleep change the state of the charger too.
+	 * Telling that now would end the sleep before it starts.
+	 */
+	guard(mutex)(&chg->temp_lock);
+	if (chg->asleep)
+		chg->changed_asleep = true;
+	else
+		power_supply_changed(chg->psy);
 
 	return IRQ_HANDLED;
 }
@@ -1152,6 +1161,10 @@ static void set_asleep(struct max77759_charger *chg, bool asleep)
 {
 	guard(mutex)(&chg->temp_lock);
 	chg->asleep = asleep;
+	if (!asleep && chg->changed_asleep) {
+		chg->changed_asleep = false;
+		power_supply_changed(chg->psy);
+	}
 }
 
 /*
