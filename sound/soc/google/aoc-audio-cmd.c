@@ -537,7 +537,8 @@ int aoc_audio_mic_gain(struct aoc_audio *aud)
 	struct cmd_audio_input_hw_gain hw = { };
 	struct cmd_audio_input_set_param soft = { };
 	char rsp[AOC_CMD_RSP_MAX];
-	int ret;
+	bool muted = aud->mic_muted;
+	int ret, err;
 
 	if (!aud->ctrl_in)
 		return 0;
@@ -545,21 +546,24 @@ int aoc_audio_mic_gain(struct aoc_audio *aud)
 	hw.hdr.type = AOC_CMD_TYPE_CMD;
 	hw.hdr.len = cpu_to_le16(sizeof(hw));
 	hw.hdr.id = cpu_to_le16(AOC_CMD_AUDIO_INPUT_SET_MIC_HP_GAIN_ID);
-	hw.gain_cb = cpu_to_le32(aud->mic_muted ? 0 : aud->mic_hw_gain_cb);
+	hw.gain_cb = cpu_to_le32(muted ? AOC_MIC_HW_MUTE_CB :
+				 aud->mic_hw_gain_cb);
 	ret = aoc_audio_cmd_on(aud, aud->ctrl_in, &hw, sizeof(hw), rsp,
 			       sizeof(rsp));
-	if (ret)
-		return ret;
 
+	/* The bottom of the volume is silence too, but only for a recording */
+	muted = muted || !aud->mic_soft_gain_db;
 	soft.hdr.type = AOC_CMD_TYPE_CMD;
 	soft.hdr.len = cpu_to_le16(sizeof(soft));
 	soft.hdr.id = cpu_to_le16(AOC_CMD_AUDIO_INPUT_SET_PARAM_ID);
 	soft.block = AOC_PARAM_BLOCK_MIC;
 	soft.component = AOC_PARAM_COMP_REC_GAIN;
 	soft.key = cpu_to_le32(AOC_PARAM_KEY_DB);
-	soft.val = cpu_to_le32(aud->mic_muted ? 0 : aud->mic_soft_gain_db);
-	return aoc_audio_cmd_on(aud, aud->ctrl_in, &soft, sizeof(soft), rsp,
-				sizeof(rsp));
+	soft.val = cpu_to_le32(muted ? AOC_MIC_SOFT_MUTE_DB :
+			       aud->mic_soft_gain_db);
+	err = aoc_audio_cmd_on(aud, aud->ctrl_in, &soft, sizeof(soft), rsp,
+			       sizeof(rsp));
+	return ret ?: err;
 }
 
 /* Configure the mics' format and the capture ring geometry (bytes). */

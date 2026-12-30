@@ -218,7 +218,7 @@ static int aoc_mic_gain_put(struct snd_kcontrol *kc,
  * boolean control on the capture side, so there is nothing for UCM's
  * CaptureSwitch to name and nothing a mute applied in userspace can reach:
  * on this part the microphone path is only silenced by taking its gains to
- * zero, which is real silence rather than 0 dB.
+ * their lowest values.
  *
  * Named "Mic Capture Switch" so alsa-lib's simple mixer presents element
  * "Mic" carrying a capture switch; UCM binds to it as CaptureSwitch "Mic",
@@ -242,12 +242,17 @@ static int aoc_mic_switch_put(struct snd_kcontrol *kc,
 	struct snd_soc_card *card = snd_kcontrol_chip(kc);
 	struct aoc_audio *aud = container_of(card, struct aoc_audio, card);
 	bool muted = !uc->value.integer.value[0];
+	int ret;
 
 	if (muted == aud->mic_muted)
 		return 0;
 
 	aud->mic_muted = muted;
-	aoc_audio_mic_gain(aud);	/* a no-op until the AOC is up */
+	ret = aoc_audio_mic_gain(aud);	/* a no-op until the AOC is up */
+	if (ret) {
+		aud->mic_muted = !muted;
+		return ret;
+	}
 
 	/*
 	 * The gains above are the record chain. A call does not travel it: the
@@ -1109,6 +1114,13 @@ static int aoc_voice_hw_params(struct snd_pcm_substream *substream,
 	if (ret)
 		goto err_post;
 
+	/* These set the gain that recordings have too */
+	if (aud->mic_muted) {
+		ret = aoc_audio_mic_gain(aud);
+		if (ret)
+			goto err_post;
+	}
+
 	/*
 	 * And last, the modem's flow, now that the sink it feeds is bound.
 	 *
@@ -1173,6 +1185,11 @@ static int aoc_voice_hw_free(struct snd_pcm_substream *substream,
 
 	aoc_voice_replay_teardown(aud);
 	aoc_audio_dsp_mode(aud, AOC_DSP_MODE_AMBIENT);
+
+	/* The call had its own */
+	err = aoc_audio_mic_gain(aud);
+	if (err && !ret)
+		ret = err;
 	return ret;
 }
 
