@@ -157,8 +157,8 @@ static const u8 aoc_bt_sleep_mode[] = {
 	0x00, 0x00, 0x00, 0x00,
 };
 
-/* The time the firmware of the Wi-Fi half needs to start */
-#define AOC_BT_WLAN_BOOT_MS	5000
+/* The firmware of the Wi-Fi half runs 6.9 to 7.5 s after it got its power */
+#define AOC_BT_WLAN_BOOT_MS	8000
 
 static bool lpm = true;
 module_param(lpm, bool, 0644);
