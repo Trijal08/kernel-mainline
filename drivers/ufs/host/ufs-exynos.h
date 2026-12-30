@@ -82,6 +82,8 @@
 #define TX_LINE_RESET_TIME	3200
 
 #define VND_CMN_BANK_SEL	0x200
+#define VND_CMN_REF_CLK		0x202
+#define VND_CMN_REF_CLK_38_4_MHZ	0x22
 #define VND_RX_CLK_PRD		0x12
 #define VND_RX_CLK_PRD_EN	0x11
 #define VND_RX_LINERESET_VALUE0	0x1D
@@ -196,6 +198,7 @@ struct exynos_ufs_drv_data {
 	int (*pre_hce_enable)(struct exynos_ufs *ufs);
 	int (*post_hce_enable)(struct exynos_ufs *ufs);
 	int (*suspend)(struct exynos_ufs *ufs);
+	int (*resume)(struct exynos_ufs *ufs);
 };
 
 struct ufs_phy_time_cfg {
@@ -257,6 +260,7 @@ struct exynos_ufs {
 #define EXYNOS_UFS_OPT_MPHY_APBCLK_CTRL		BIT(9)
 #define EXYNOS_UFS_OPT_EARLY_HCI_SETUP		BIT(10)
 #define EXYNOS_UFS_OPT_TIMER_TICK_USES_MCLK	BIT(11)
+#define EXYNOS_UFS_OPT_NEEDS_SYSREG		BIT(12)
 };
 
 #define for_each_ufs_rx_lane(ufs, i) \
