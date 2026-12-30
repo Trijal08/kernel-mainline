@@ -1184,6 +1184,7 @@ static int exynos_ufs_setup_clocks(struct ufs_hba *hba, bool on,
 static int exynos_ufs_pre_link(struct ufs_hba *hba)
 {
 	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
+	int ret;
 
 	/* hci */
 	exynos_ufs_config_intr(ufs, DFES_DEF_L2_ERRS, UNIPRO_L2);
@@ -1196,11 +1197,17 @@ static int exynos_ufs_pre_link(struct ufs_hba *hba)
 	/* unipro */
 	exynos_ufs_config_unipro(ufs);
 
-	if (ufs->drv_data->pre_link)
-		ufs->drv_data->pre_link(ufs);
+	if (ufs->drv_data->pre_link) {
+		ret = ufs->drv_data->pre_link(ufs);
+		if (ret)
+			return ret;
+	}
 
 	/* m-phy */
-	exynos_ufs_phy_init(ufs);
+	ret = exynos_ufs_phy_init(ufs);
+	if (ret)
+		return ret;
+
 	if (!(ufs->opts & EXYNOS_UFS_OPT_SKIP_CONFIG_PHY_ATTR)) {
 		exynos_ufs_config_phy_time_attr(ufs);
 		exynos_ufs_config_phy_cap_attr(ufs);
@@ -1868,28 +1875,37 @@ static int exynos_ufs_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 	enum ufs_notify_change_status status)
 {
 	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
+	int ret;
 
 	if (status == PRE_CHANGE)
 		return 0;
 
-	if (ufs->drv_data->suspend)
-		ufs->drv_data->suspend(ufs);
-
-	if (!ufshcd_is_link_active(hba)) {
-		guard(mutex)(&ufs->phy_lock);
-		exynos_ufs_phy_set_power(ufs, false);
+	if (ufs->drv_data->suspend) {
+		ret = ufs->drv_data->suspend(ufs);
+		if (ret)
+			return ret;
 	}
 
-	return 0;
+	if (ufshcd_is_link_active(hba))
+		return 0;
+
+	guard(mutex)(&ufs->phy_lock);
+
+	return exynos_ufs_phy_set_power(ufs, false);
 }
 
 static int exynos_ufs_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 {
 	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
+	int ret;
 
 	if (!ufshcd_is_link_active(hba)) {
 		guard(mutex)(&ufs->phy_lock);
-		exynos_ufs_phy_set_power(ufs, true);
+		ret = exynos_ufs_phy_set_power(ufs, true);
+		if (ret) {
+			dev_err(hba->dev, "failed to power on PHY: %d\n", ret);
+			return ret;
+		}
 	}
 
 	exynos_ufs_config_smu(ufs);
