@@ -2144,52 +2144,97 @@ static inline u32 get_mclk_period_unipro_18(struct exynos_ufs *ufs)
 	return (16 * 1000 * 1000000UL / ufs->mclk_rate);
 }
 
-static int gs101_ufs_pre_link(struct exynos_ufs *ufs)
+struct google_ufs_attr {
+	u32 attr;
+	u32 val;
+};
+
+static int google_ufs_set_attrs(struct ufs_hba *hba,
+				const struct google_ufs_attr *attrs, int num,
+				int lane)
 {
-	struct ufs_hba *hba = ufs->hba;
-	int i;
-	u32 tx_line_reset_period, rx_line_reset_period;
+	int i, ret;
 
-	rx_line_reset_period = (RX_LINE_RESET_TIME * ufs->mclk_rate)
-				/ NSEC_PER_MSEC;
-	tx_line_reset_period = (TX_LINE_RESET_TIME * ufs->mclk_rate)
-				/ NSEC_PER_MSEC;
+	for (i = 0; i < num; i++) {
+		ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(attrs[i].attr, lane),
+				     attrs[i].val);
+		if (ret)
+			return ret;
+	}
 
-	unipro_writel(ufs, get_mclk_period_unipro_18(ufs), COMP_CLK_PERIOD);
+	return 0;
+}
 
-	ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x40);
+static int google_ufs_config_lanes(struct exynos_ufs *ufs, u32 rx_2f)
+{
+	u32 rx_period = RX_LINE_RESET_TIME * ufs->mclk_rate / NSEC_PER_MSEC;
+	u32 tx_period = TX_LINE_RESET_TIME * ufs->mclk_rate / NSEC_PER_MSEC;
+	u32 clk_period = DIV_ROUND_UP(NSEC_PER_SEC, ufs->mclk_rate);
+	const struct google_ufs_attr rx_attrs[] = {
+		{ VND_RX_CLK_PRD, clk_period },
+		{ VND_RX_CLK_PRD_EN, 0x0 },
+		{ VND_RX_LINERESET_VALUE2, (rx_period >> 16) & 0xff },
+		{ VND_RX_LINERESET_VALUE1, (rx_period >> 8) & 0xff },
+		{ VND_RX_LINERESET_VALUE0, rx_period & 0xff },
+		{ 0x2f, rx_2f },
+		{ 0x84, 0x1 },
+		{ 0x25, 0xf6 },
+	};
+	const struct google_ufs_attr tx_attrs[] = {
+		{ VND_TX_CLK_PRD, clk_period },
+		{ VND_TX_CLK_PRD_EN, 0x2 },
+		{ VND_TX_LINERESET_PVALUE2, (tx_period >> 16) & 0xff },
+		{ VND_TX_LINERESET_PVALUE1, (tx_period >> 8) & 0xff },
+		{ VND_TX_LINERESET_PVALUE0, tx_period & 0xff },
+		{ 0x04, 0x1 },
+		{ 0x7f, 0x0 },
+	};
+	int i, ret;
 
 	for_each_ufs_rx_lane(ufs, i) {
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_CLK_PRD, i),
-			       DIV_ROUND_UP(NSEC_PER_SEC, ufs->mclk_rate));
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_CLK_PRD_EN, i), 0x0);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE2, i),
-			       (rx_line_reset_period >> 16) & 0xFF);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE1, i),
-			       (rx_line_reset_period >> 8) & 0xFF);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE0, i),
-			       (rx_line_reset_period) & 0xFF);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x2f, i), 0x69);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x84, i), 0x1);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x25, i), 0xf6);
+		ret = google_ufs_set_attrs(ufs->hba, rx_attrs,
+					   ARRAY_SIZE(rx_attrs), i);
+		if (ret)
+			return ret;
 	}
 
 	for_each_ufs_tx_lane(ufs, i) {
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_CLK_PRD, i),
-			       DIV_ROUND_UP(NSEC_PER_SEC, ufs->mclk_rate));
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_CLK_PRD_EN, i),
-			       0x02);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE2, i),
-			       (tx_line_reset_period >> 16) & 0xFF);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE1, i),
-			       (tx_line_reset_period >> 8) & 0xFF);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE0, i),
-			       (tx_line_reset_period) & 0xFF);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x04, i), 1);
-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x7F, i), 0);
+		ret = google_ufs_set_attrs(ufs->hba, tx_attrs,
+					   ARRAY_SIZE(tx_attrs), i);
+		if (ret)
+			return ret;
 	}
 
-	ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x0);
+	return 0;
+}
+
+static int google_ufs_config_pcs(struct exynos_ufs *ufs, u32 rx_2f)
+{
+	struct ufs_hba *hba = ufs->hba;
+	int close_ret;
+	int ret;
+
+	unipro_writel(ufs, get_mclk_period_unipro_18(ufs), COMP_CLK_PERIOD);
+
+	ret = ufshcd_dme_set(hba, UIC_ARG_MIB(VND_CMN_BANK_SEL), 0x40);
+	if (ret)
+		return ret;
+
+	ret = google_ufs_config_lanes(ufs, rx_2f);
+	close_ret = ufshcd_dme_set(hba, UIC_ARG_MIB(VND_CMN_BANK_SEL), 0x0);
+
+	return ret ?: close_ret;
+}
+
+static int gs101_ufs_pre_link(struct exynos_ufs *ufs)
+{
+	struct ufs_hba *hba = ufs->hba;
+	int ret;
+
+	ret = google_ufs_config_pcs(ufs, 0x69);
+	if (ret)
+		return ret;
+
 	ufshcd_dme_set(hba, UIC_ARG_MIB(PA_LOCAL_TX_LCC_ENABLE), 0x0);
 	ufshcd_dme_set(hba, UIC_ARG_MIB(N_DEVICEID), 0x0);
 	ufshcd_dme_set(hba, UIC_ARG_MIB(N_DEVICEID_VALID), 0x1);
