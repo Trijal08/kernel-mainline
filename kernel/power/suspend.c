@@ -18,6 +18,7 @@
 #include <linux/cpuidle.h>
 #include <linux/gfp.h>
 #include <linux/io.h>
+#include <linux/irq_work.h>
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/mm.h>
@@ -413,6 +414,34 @@ void __weak arch_suspend_enable_irqs(void)
 	local_irq_enable();
 }
 
+#ifdef CONFIG_IRQ_WORK
+static void suspend_irq_work_fn(struct irq_work *work)
+{
+}
+
+/*
+ * The interrupt of an irq_work can still be on its way when interrupts are
+ * disabled, for example that of a call_rcu() from the last CPU that went down.
+ * It would stay pending, and some firmware does not enter the sleep then.
+ *
+ * Queue one more irq_work and wait for it. This is the only CPU online, and its
+ * interrupt handler runs the whole list before it returns.
+ */
+static void suspend_flush_irq_work(void)
+{
+	static struct irq_work work = IRQ_WORK_INIT_HARD(suspend_irq_work_fn);
+
+	/* Without an interrupt of its own it cannot end the sleep */
+	if (!arch_irq_work_has_interrupt())
+		return;
+
+	irq_work_queue(&work);
+	irq_work_sync(&work);
+}
+#else
+static inline void suspend_flush_irq_work(void) { }
+#endif
+
 /**
  * suspend_enter - Make the system enter the given sleep state.
  * @state: System sleep state to enter.
@@ -458,6 +487,7 @@ static int suspend_enter(suspend_state_t state, bool *wakeup)
 	if (error || suspend_test(TEST_CPUS))
 		goto Enable_cpus;
 
+	suspend_flush_irq_work();
 	arch_suspend_disable_irqs();
 	BUG_ON(!irqs_disabled());
 
