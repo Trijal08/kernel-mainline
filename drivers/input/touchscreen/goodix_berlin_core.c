@@ -181,6 +181,7 @@ struct goodix_berlin_core {
 	struct touchscreen_properties props;
 	struct goodix_berlin_fw_version fw_version;
 	struct input_dev *input_dev;
+	bool powered;
 	int irq;
 
 	/* Runtime parameters extracted from IC_INFO buffer  */
@@ -291,6 +292,7 @@ static int goodix_berlin_power_on(struct goodix_berlin_core *cd)
 
 	/* Vendor waits 100ms for Firmware to fully boot */
 	msleep(GOODIX_BERLIN_NORMAL_RESET_DELAY_MS);
+	cd->powered = true;
 
 	return 0;
 
@@ -304,6 +306,10 @@ err_vddio_disable:
 
 static void goodix_berlin_power_off(struct goodix_berlin_core *cd)
 {
+	if (!cd->powered)
+		return;
+
+	cd->powered = false;
 	gpiod_set_value_cansleep(cd->reset_gpio, 1);
 	regulator_disable(cd->avdd);
 	regulator_disable(cd->vddio);
@@ -686,6 +692,10 @@ static int goodix_berlin_input_dev_config(struct goodix_berlin_core *cd,
 static int goodix_berlin_suspend(struct device *dev)
 {
 	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
+
+	/* The last resume failed, so all is off already */
+	if (!cd->powered)
+		return 0;
 
 	disable_irq(cd->irq);
 	/* The controller forgets the fingers, so nobody would lift them */
