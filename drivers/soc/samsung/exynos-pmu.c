@@ -23,6 +23,10 @@
 #include <linux/syscore_ops.h>
 #include <linux/tick.h>
 
+#ifdef CONFIG_ARM64
+#include <asm/sysreg.h>
+#endif
+
 #include <linux/soc/samsung/exynos-regs-pmu.h>
 #include <linux/soc/samsung/exynos-pmu.h>
 
@@ -1083,7 +1087,16 @@ static void gs401_report_sleep_abort(void)
 	char buf[160];
 	int len = 0, i, bit;
 
-	/* ISPENDR0 is SGIs and PPIs, which always look pending around here. */
+	/*
+	 * The SGIs and PPIs are not in the distributor. This finds one of them
+	 * if it is the next interrupt that the CPU would take.
+	 */
+#ifdef CONFIG_ARM64
+	i = read_sysreg_s(SYS_ICC_HPPIR1_EL1) & 0xffffff;
+	if (i < 32)
+		len += scnprintf(buf + len, sizeof(buf) - len, " %d", i);
+#endif
+
 	for (i = 1; gs401_gicd && i < GS401_GIC_NR_PEND_REGS &&
 	     len < sizeof(buf) - 8; i++) {
 		unsigned long pend = readl(gs401_gicd + GS401_GICD_ISPENDR(i));
