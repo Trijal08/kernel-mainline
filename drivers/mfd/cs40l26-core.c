@@ -133,6 +133,8 @@ static int cs40l26_dsp_post_run(struct cs_dsp *dsp)
 					     WMFW_ADSP2_XM, CS40L26_BUZZGEN_ALGO);
 	cs40l26->buzz_duration = cs_dsp_get_ctl(dsp, CS40L26_BUZZGEN_DURATION_CTL,
 						WMFW_ADSP2_XM, CS40L26_BUZZGEN_ALGO);
+	cs40l26->timeout_ms = cs_dsp_get_ctl(dsp, CS40L26_VIBEGEN_TIMEOUT_CTL,
+					     WMFW_ADSP2_XM, CS40L26_VIBEGEN_ALGO);
 	cs40l26->pm_cur_state = cs_dsp_get_ctl(dsp, CS40L26_PM_CUR_STATE_CTL,
 					       WMFW_ADSP2_XM, CS40L26_PM_ALGO);
 	cs40l26->pm_state_locks = cs_dsp_get_ctl(dsp, CS40L26_PM_STATE_LOCKS_CTL,
