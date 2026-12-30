@@ -12,9 +12,14 @@
 #include "gs401.dtsi"
 
 / {
+	aliases {
+		serial0 = &serial_0;
+	};
+
 	chosen {
 		/* Required by the bootloader. */
 		bootargs = "";
+		stdout-path = &serial_0;
 
 		framebuffer0: framebuffer-0 {
 			compatible = "simple-framebuffer";
@@ -111,6 +116,16 @@
 		samsung,pin-pud = <GS401_PIN_PULL_NONE>;
 		samsung,pin-drv = <GS401_PIN_DRV_2_5_MA>;
 	};
+};
+
+&serial_0 {
+	status = "okay";
+};
+
+&usi_uart {
+	samsung,clkreq-on; /* the receiver needs a running clock */
+
+	status = "okay";
 };
 
 &watchdog_cl0 {
