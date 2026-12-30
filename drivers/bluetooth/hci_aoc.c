@@ -212,6 +212,7 @@ struct aoc_bt {
 	unsigned long wlan_on;		/* when it got its power */
 	struct mutex power_lock;
 	bool powered;
+	bool cycled;			/* since the driver was loaded */
 
 	/* Low power mode: BT_DEV_WAKE follows our transmissions. */
 	struct mutex wake_lock;
@@ -968,6 +969,14 @@ static int aoc_bt_setup_once(struct hci_dev *hdev)
 	return 0;
 }
 
+static int aoc_bt_power_cycle(struct hci_dev *hdev)
+{
+	aoc_bt_close(hdev);
+	msleep(1000);
+
+	return aoc_bt_open(hdev);
+}
+
 /*
  * Right after the AOC boots its BT side completes the handshake and
  * PowerControl but does not yet relay HCI, so the first command times out.
@@ -975,7 +984,15 @@ static int aoc_bt_setup_once(struct hci_dev *hdev)
  */
 static int aoc_bt_setup(struct hci_dev *hdev)
 {
+	struct aoc_bt *bt = hci_get_drvdata(hdev);
 	int tries, ret;
+
+	if (!bt->cycled) {
+		ret = aoc_bt_power_cycle(hdev);
+		if (ret)
+			return ret;
+		bt->cycled = true;
+	}
 
 	for (tries = 1; ; tries++) {
 		ret = aoc_bt_setup_once(hdev);
@@ -986,9 +1003,7 @@ static int aoc_bt_setup(struct hci_dev *hdev)
 		if (hci_dev_test_flag(hdev, HCI_UNREGISTER))
 			return -ENODEV;
 		bt_dev_warn(hdev, "controller silent, power cycling (%d)", tries);
-		aoc_bt_close(hdev);
-		msleep(1000);
-		ret = aoc_bt_open(hdev);
+		ret = aoc_bt_power_cycle(hdev);
 		if (ret)
 			return ret;
 	}
