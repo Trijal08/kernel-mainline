@@ -5063,9 +5063,15 @@ s32 brcmf_vif_set_mgmt_ie(struct brcmf_cfg80211_vif *vif, s32 pktflag,
 							   vndrie_info->ie_ptr,
 							   vndrie_info->ie_len,
 							   "del");
-			curr_ie_buf += del_add_ie_buf_len;
-			total_ie_buf_len += del_add_ie_buf_len;
+
+			/* The firmware forgets them when it goes down */
+			err = brcmf_fil_bsscfg_data_set(ifp, "vndr_ie",
+							iovar_ie_buf,
+							del_add_ie_buf_len);
+			if (err)
+				brcmf_dbg(INFO, "vndr ie del error: %d\n", err);
 		}
+		err = 0;
 	}
 
 	*mgmt_ie_len = 0;
@@ -5111,8 +5117,10 @@ s32 brcmf_vif_set_mgmt_ie(struct brcmf_cfg80211_vif *vif, s32 pktflag,
 	if (total_ie_buf_len) {
 		err  = brcmf_fil_bsscfg_data_set(ifp, "vndr_ie", iovar_ie_buf,
 						 total_ie_buf_len);
-		if (err)
+		if (err) {
 			bphy_err(drvr, "vndr ie set error : %d\n", err);
+			*mgmt_ie_len = 0;
+		}
 	}
 
 exit:
