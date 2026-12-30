@@ -4818,9 +4818,15 @@ static int s5kgnk_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 	if (!ret)
 		ret = cci_write(gnk->regmap, S5KGNK_REG_MODE_SELECT,
 				S5KGNK_MODE_STREAM | s5kgnk_orientation(gnk), NULL);
-	if (ret)
+	if (ret) {
 		pm_runtime_put_autosuspend(sd->dev);
-	return ret;
+		return ret;
+	}
+
+	/* the flips change the Bayer order */
+	__v4l2_ctrl_grab(gnk->hflip, true);
+	__v4l2_ctrl_grab(gnk->vflip, true);
+	return 0;
 }
 
 static int s5kgnk_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
@@ -4832,6 +4838,8 @@ static int s5kgnk_disable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_sta
 
 	ret = cci_read(gnk->regmap, S5KGNK_REG_FRAME_COUNT, &count, NULL);
 	cci_write(gnk->regmap, S5KGNK_REG_MODE_SELECT, s5kgnk_orientation(gnk), NULL);
+	__v4l2_ctrl_grab(gnk->hflip, false);
+	__v4l2_ctrl_grab(gnk->vflip, false);
 
 	/*
 	 * Stopped before its first frame, the sensor sends unusable ones from
