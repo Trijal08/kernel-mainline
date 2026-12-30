@@ -21,6 +21,7 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/pm_runtime.h>
+#include <linux/suspend.h>
 
 #include "exynos-pm-domains.h"
 
@@ -50,6 +51,8 @@ struct exynos_pm_domain {
 	/* One slot per step of seq->save; only the save steps are used */
 	u32 *saved;
 	bool have_saved;
+	/* The last switch did not finish: the block may be without power */
+	bool stuck;
 };
 
 #define EXYNOS_PD_SMC_CMD		0x82000410
@@ -244,6 +247,19 @@ static int exynos_pd_run_sequence(struct exynos_pm_domain *pd, const char *what,
 	return 0;
 }
 
+/* Only the PMU, which is always there */
+static const struct exynos_pd_step exynos_pd_recover[] = {
+	PD_WRITE(PMU, 0x0, BIT(0), 0),
+	PD_WAIT(PMU, 0x4, BIT(0), 0),
+};
+
+/* Take the request back; a block that still went off comes up again */
+static const struct exynos_pd_step exynos_pd_cancel_off[] = {
+	PD_WRITE(PMU, 0x0, BIT(0), BIT(0)),
+	PD_DELAY_US(5000),
+	PD_WAIT(PMU, 0x4, BIT(0), BIT(0)),
+};
+
 /*
  * The vendor's order: save the CMU state, let the secure world save its
  * part, then take the domain down; bring it up, let the secure world
@@ -263,7 +279,8 @@ static int exynos_pd_sequence_power_on(struct exynos_pm_domain *pd)
 
 	ret = exynos_pd_run_sequence(pd, "restore", seq->save, seq->nr_save,
 				     EXYNOS_PD_PASS_RESTORE);
-	pd->have_saved = false;
+	if (!ret)
+		pd->have_saved = false;
 
 	return ret;
 }
@@ -285,17 +302,70 @@ static int exynos_pd_sequence_power_off(struct exynos_pm_domain *pd)
 		return 0;
 
 	/*
-	 * An off step that fails leaves the domain wherever the sequence got
-	 * to, and genpd keeps a domain whose power-off failed as on without
-	 * ever running the on callback for it again.  Try to make that true
-	 * by bringing it back up; the vendor kernel reboots at this point, so
-	 * there is no better recovery to copy.
+	 * The PMU got the request but did not report the end.  STATUS still
+	 * reads as on, which is also what it reads while the domain goes down
+	 * late, so nothing tells whether the block can be accessed, and an
+	 * access without power brings the whole system down.  An error would
+	 * make genpd tell the drivers that the domain is on.  Leave the request
+	 * standing, say that it is off, and sort it out at the next power-on.
 	 */
-	pr_err("Power domain %s: power-off failed, bringing it back up\n",
+	if (ret == -ETIMEDOUT) {
+		pr_err("Power domain %s: not off yet, leaving it alone\n",
+		       pd->pd.name);
+		pd->stuck = true;
+		return 0;
+	}
+
+	/*
+	 * The request did not reach the PMU, so the domain still has power.
+	 * Put back what the steps before it changed.
+	 */
+	pr_err("Power domain %s: power-off failed, keeping it on\n",
 	       pd->pd.name);
 	if (exynos_pd_sequence_power_on(pd))
-		pr_err("Power domain %s: could not bring it back up\n",
+		pr_err("Power domain %s: could not restore it\n",
 		       pd->pd.name);
+
+	return ret;
+}
+
+static int exynos_pd_sequence_power(struct exynos_pm_domain *pd, bool power_on)
+{
+	int ret;
+
+	/*
+	 * genpd ignores a power-on that fails during a system resume, and
+	 * then asks to turn off a domain that is not on.
+	 */
+	if (!power_on)
+		return pd->stuck ? 0 : exynos_pd_sequence_power_off(pd);
+
+	/* Only a domain that was seen off is known to come up properly */
+	if (pd->stuck) {
+		ret = exynos_pd_run_sequence(pd, "recover", exynos_pd_recover,
+					     ARRAY_SIZE(exynos_pd_recover),
+					     EXYNOS_PD_PASS_RUN);
+
+		/*
+		 * A system resume ignores an error, and the drivers that were
+		 * in use before use the block again.  If the sleep was called
+		 * off, a block that refused to go off still has power, so do
+		 * not leave the request standing under them.
+		 */
+		if (ret == -ETIMEDOUT && pm_sleep_transition_in_progress()) {
+			pr_warn("Power domain %s: does not go off, keeping it on\n",
+				pd->pd.name);
+			ret = exynos_pd_run_sequence(pd, "cancel",
+						     exynos_pd_cancel_off,
+						     ARRAY_SIZE(exynos_pd_cancel_off),
+						     EXYNOS_PD_PASS_RUN);
+		}
+		if (ret)
+			return ret;
+	}
+
+	ret = exynos_pd_sequence_power_on(pd);
+	pd->stuck = ret != 0;
 
 	return ret;
 }
@@ -312,8 +382,7 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
 	base = pd->base;
 
 	if (pd->seq)
-		return power_on ? exynos_pd_sequence_power_on(pd) :
-				  exynos_pd_sequence_power_off(pd);
+		return exynos_pd_sequence_power(pd, power_on);
 
 	if (!power_on)
 		exynos_pd_secure_control(pd, false);
