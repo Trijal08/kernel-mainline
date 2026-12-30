@@ -3928,10 +3928,11 @@ brcmf_cfg80211_escan_handler(struct brcmf_if *ifp,
 	if (status == BRCMF_E_STATUS_ABORT)
 		goto exit;
 
+	/* The firmware can still send results of a scan that was aborted */
 	if (!test_bit(BRCMF_SCAN_STATUS_BUSY, &cfg->scan_status)) {
-		bphy_err(drvr, "scan not ready, bsscfgidx=%d\n",
-			 ifp->bsscfgidx);
-		return -EPERM;
+		brcmf_dbg(SCAN, "scan not ready, bsscfgidx=%d\n",
+			  ifp->bsscfgidx);
+		goto exit;
 	}
 
 	if (status == BRCMF_E_STATUS_PARTIAL) {
