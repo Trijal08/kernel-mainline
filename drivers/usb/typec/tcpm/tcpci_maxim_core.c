@@ -248,8 +248,10 @@ static int get_vbus_regulator_handle(struct max_tcpci_chip *chip)
 		chip->vbus_reg = devm_regulator_get_exclusive(chip->dev,
 							      "vbus");
 		if (IS_ERR_OR_NULL(chip->vbus_reg)) {
-			dev_err(chip->dev,
-				"Failed to get vbus regulator handle\n");
+			/* The charger may probe later, the next user tries again */
+			if (PTR_ERR(chip->vbus_reg) != -EPROBE_DEFER)
+				dev_err(chip->dev,
+					"Failed to get vbus regulator handle\n");
 			return -ENODEV;
 		}
 	}
