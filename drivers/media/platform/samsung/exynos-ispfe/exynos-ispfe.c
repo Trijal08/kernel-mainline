@@ -8701,7 +8701,8 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	 * encode does not redirect its burst at all -- so what this holds is
 	 * only ever read on a path where the driver states the table.
 	 */
-	ispfe_rgb_filter_box(ispfe->rgb_filter);
+	if (!ispfe->stream_suspended)
+		ispfe_rgb_filter_box(ispfe->rgb_filter);
 	if (ispfe->lsc_input >= 0) {
 		const u8 *table = ispfe_lsc_default(ispfe, ispfe->prog);
 
@@ -8712,7 +8713,8 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 		 */
 		if (!table)
 			return -EINVAL;
-		memcpy(ispfe->shading, table, ISPFE_LSC_LUT_BYTES);
+		if (!ispfe->stream_suspended)
+			memcpy(ispfe->shading, table, ISPFE_LSC_LUT_BYTES);
 	}
 	if (ispfe->prog->raw_output && ispfe->prog->fixed_resources) {
 		source.loch = ispfe->prog->required_loch;
@@ -8827,13 +8829,18 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 
 	ispfe->active = source;
 	ispfe->active_fc_axi_max_ost = fc_axi_max_ost;
-	ispfe->active_lmp_wbg = lmp_wbg;
 	/*
+	 * A stream that goes on after a sleep keeps what userspace has set, as
+	 * nobody there knows that it was started again.
+	 *
 	 * Every captured program meters through the same thresholds, so unlike
 	 * the white balance there is no per-recipe profile to select -- what a
 	 * stream starts at is the vendor's, and a parameters buffer moves it.
 	 */
-	ispfe->active_lmp_metering = ispfe_lmp_metering_captured;
+	if (!ispfe->stream_suspended) {
+		ispfe->active_lmp_wbg = lmp_wbg;
+		ispfe->active_lmp_metering = ispfe_lmp_metering_captured;
+	}
 	ispfe->active_backend_recipe = ispfe->prog->backend_recipe;
 	/*
 	 * A recipe that was captured with the LMP main-Bayer side output keeps
