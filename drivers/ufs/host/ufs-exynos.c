@@ -270,6 +270,17 @@ static int gs101_ufs_drv_init(struct exynos_ufs *ufs)
 	return exynos_ufs_shareability(ufs);
 }
 
+static int gs301_ufs_drv_init(struct exynos_ufs *ufs)
+{
+	struct ufs_hba *hba = ufs->hba;
+
+	hba->spm_lvl = UFS_PM_LVL_5;
+	hba->rpm_lvl = UFS_PM_LVL_5;
+	hba->pm_lvl_min = UFS_PM_LVL_5;
+
+	return gs101_ufs_drv_init(ufs);
+}
+
 static int exynosauto_ufs_drv_init(struct exynos_ufs *ufs)
 {
 	return exynos_ufs_shareability(ufs);
@@ -1368,9 +1379,12 @@ static int exynos_ufs_parse_dt(struct device *dev, struct exynos_ufs *ufs)
 	}
 
 	ufs->sysreg = syscon_regmap_lookup_by_phandle(np, "samsung,sysreg");
-	if (IS_ERR(ufs->sysreg))
+	if (IS_ERR(ufs->sysreg)) {
+		if (ufs->drv_data->opts & EXYNOS_UFS_OPT_NEEDS_SYSREG)
+			return PTR_ERR(ufs->sysreg);
+
 		ufs->sysreg = NULL;
-	else {
+	} else {
 		if (of_property_read_u32_index(np, "samsung,sysreg", 1,
 					       &ufs->iocc_offset)) {
 			dev_warn(dev, "can't get an offset from sysreg. Set to default value\n");
@@ -1673,7 +1687,7 @@ static int exynos_ufs_init(struct ufs_hba *hba)
 
 	ret = exynos_ufs_parse_dt(dev, ufs);
 	if (ret) {
-		dev_err(dev, "failed to get dt info.\n");
+		dev_err_probe(dev, ret, "failed to get dt info.\n");
 		goto out;
 	}
 
@@ -1930,6 +1944,14 @@ static int gs101_ufs_suspend(struct exynos_ufs *ufs)
 	return 0;
 }
 
+static int gs301_ufs_suspend(struct exynos_ufs *ufs)
+{
+	if (ufshcd_is_link_active(ufs->hba))
+		return -EBUSY;
+
+	return gs101_ufs_suspend(ufs);
+}
+
 static int exynos_ufs_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 	enum ufs_notify_change_status status)
 {
@@ -1969,6 +1991,10 @@ static int exynos_ufs_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 
 	exynos_ufs_config_smu(ufs);
 	exynos_ufs_fmp_resume(hba);
+
+	if (ufs->drv_data->resume)
+		return ufs->drv_data->resume(ufs);
+
 	return 0;
 }
 
@@ -2208,7 +2234,7 @@ static int google_ufs_config_lanes(struct exynos_ufs *ufs, u32 rx_2f)
 	return 0;
 }
 
-static int google_ufs_config_pcs(struct exynos_ufs *ufs, u32 rx_2f)
+static int google_ufs_config_pcs(struct exynos_ufs *ufs, u32 ref_clk, u32 rx_2f)
 {
 	struct ufs_hba *hba = ufs->hba;
 	int close_ret;
@@ -2220,7 +2246,12 @@ static int google_ufs_config_pcs(struct exynos_ufs *ufs, u32 rx_2f)
 	if (ret)
 		return ret;
 
-	ret = google_ufs_config_lanes(ufs, rx_2f);
+	if (ref_clk)
+		ret = ufshcd_dme_set(hba, UIC_ARG_MIB(VND_CMN_REF_CLK),
+				     ref_clk);
+	if (!ret)
+		ret = google_ufs_config_lanes(ufs, rx_2f);
+
 	close_ret = ufshcd_dme_set(hba, UIC_ARG_MIB(VND_CMN_BANK_SEL), 0x0);
 
 	return ret ?: close_ret;
@@ -2231,7 +2262,7 @@ static int gs101_ufs_pre_link(struct exynos_ufs *ufs)
 	struct ufs_hba *hba = ufs->hba;
 	int ret;
 
-	ret = google_ufs_config_pcs(ufs, 0x69);
+	ret = google_ufs_config_pcs(ufs, 0, 0x69);
 	if (ret)
 		return ret;
 
@@ -2243,6 +2274,35 @@ static int gs101_ufs_pre_link(struct exynos_ufs *ufs)
 	ufshcd_dme_set(hba, UIC_ARG_MIB(0xA006), 0x8000);
 
 	return 0;
+}
+
+static int gs301_ufs_pre_link(struct exynos_ufs *ufs)
+{
+	/* The device IDs are only writable while the connection is idle */
+	static const struct google_ufs_attr connection_attrs[] = {
+		{ T_CONNECTIONSTATE, CPORT_IDLE },
+		{ N_DEVICEID, 0x0 },
+		{ N_DEVICEID_VALID, 0x1 },
+		{ T_PEERDEVICEID, 0x1 },
+		{ T_CONNECTIONSTATE, CPORT_CONNECTED },
+	};
+	struct ufs_hba *hba = ufs->hba;
+	int ret;
+
+	ret = exynos_ufs_get_available_lanes(ufs);
+	if (ret)
+		return ret;
+
+	ret = google_ufs_config_pcs(ufs, VND_CMN_REF_CLK_38_4_MHZ, 0x79);
+	if (ret)
+		return ret;
+
+	ret = ufshcd_disable_host_tx_lcc(hba);
+	if (ret)
+		return ret;
+
+	return google_ufs_set_attrs(hba, connection_attrs,
+				    ARRAY_SIZE(connection_attrs), 0);
 }
 
 static int gs101_ufs_post_link(struct exynos_ufs *ufs)
@@ -2488,9 +2548,33 @@ static const struct exynos_ufs_drv_data exynosautov920_ufs_drvs = {
 	.pre_pwr_change         = exynosautov920_ufs_pre_pwr_change,
 };
 
+static const struct exynos_ufs_drv_data gs301_ufs_drvs = {
+	.uic_attr		= &gs101_uic_attr,
+	.quirks			= UFSHCD_QUIRK_BROKEN_AUTO_HIBERN8 |
+				  UFSHCI_QUIRK_SKIP_MANUAL_WB_FLUSH_CTRL |
+				  UFSHCD_QUIRK_SKIP_DEF_UNIPRO_TIMEOUT_SETTING,
+	.opts			= EXYNOS_UFS_OPT_SKIP_CONFIG_PHY_ATTR |
+				  EXYNOS_UFS_OPT_UFSPR_SECURE |
+				  EXYNOS_UFS_OPT_TIMER_TICK_SELECT |
+				  EXYNOS_UFS_OPT_EXPLICIT_PHY_CAL |
+				  EXYNOS_UFS_OPT_MPHY_APBCLK_CTRL |
+				  EXYNOS_UFS_OPT_EARLY_HCI_SETUP |
+				  EXYNOS_UFS_OPT_TIMER_TICK_USES_MCLK |
+				  EXYNOS_UFS_OPT_NEEDS_SYSREG,
+	.iocc_mask		= UFS_GS101_SHARABLE,
+	.drv_init		= gs301_ufs_drv_init,
+	.pre_link		= gs301_ufs_pre_link,
+	.post_link		= gs101_ufs_post_link,
+	.pre_pwr_change		= gs101_ufs_pre_pwr_change,
+	.suspend		= gs301_ufs_suspend,
+	.resume			= exynos_ufs_shareability,
+};
+
 static const struct of_device_id exynos_ufs_of_match[] = {
 	{ .compatible = "google,gs101-ufs",
 	  .data	      = &gs101_ufs_drvs },
+	{ .compatible = "google,gs301-ufs",
+	  .data	      = &gs301_ufs_drvs },
 	{ .compatible = "samsung,exynos7-ufs",
 	  .data	      = &exynos_ufs_drvs },
 	{ .compatible = "samsung,exynosautov9-ufs",
