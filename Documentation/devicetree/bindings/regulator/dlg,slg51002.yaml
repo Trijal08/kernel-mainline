@@ -24,6 +24,9 @@ properties:
     description: Chip select, takes the chip out of reset.
     maxItems: 1
 
+  vin-supply:
+    description: Input of the switched outputs.
+
   vbb-supply:
     description:
       Switched buck-boost in front of the chip, on before vbuck and before the
@@ -42,18 +45,14 @@ properties:
         $ref: regulator.yaml#
         unevaluatedProperties: false
 
-        patternProperties:
-          "^vin(1_2|[3-8])-supply$":
-            description: Input of the LDO.
-
       "^gpio[1-4]$":
         type: object
         $ref: regulator.yaml#
         unevaluatedProperties: false
 
-        properties:
-          vin-supply:
-            description: Input of the output.
+patternProperties:
+  "^vin(1_2|[3-8])-supply$":
+    description: Input of the LDOs with this number.
 
 required:
   - compatible
@@ -77,12 +76,12 @@ examples:
             dlg,cs-gpios = <&gpio 0 GPIO_ACTIVE_HIGH>;
             vbb-supply = <&cam_bb>;
             vbuck-supply = <&cam_buck>;
+            vin1_2-supply = <&cam_buck>;
 
             regulators {
                 ldo1 {
                     regulator-min-microvolt = <2250000>;
                     regulator-max-microvolt = <2250000>;
-                    vin1_2-supply = <&cam_buck>;
                 };
             };
         };
