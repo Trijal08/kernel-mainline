@@ -116,16 +116,14 @@ static int cs40l26_effect_index_set(struct cs40l26_work *work_data,
 
 /*
  * FF_RUMBLE asks for a buzz of a given strength for a given time, which is
- * what the firmware's buzz generator produces.  Program it and hand back its
- * waveform index, so playing it is no different from playing a wavetable
- * entry.
+ * what the firmware's buzz generator produces.  All effects share it, so
+ * program it right before each playback.
  */
-static int cs40l26_buzz_set(struct cs40l26_work *work_data,
-			    struct cs40l26_effect *effect)
+static int cs40l26_buzz_set(struct cs40l26_vibra *vib, struct ff_effect *effect)
 {
-	struct ff_periodic_effect *periodic = &work_data->effect->u.periodic;
-	struct cs40l26 *core = work_data->vib->core;
-	u16 length = work_data->effect->replay.length;
+	struct ff_periodic_effect *periodic = &effect->u.periodic;
+	struct cs40l26 *core = vib->core;
+	u16 length = effect->replay.length;
 	unsigned int period;
 	__be32 val;
 	int ret;
@@ -160,12 +158,8 @@ static int cs40l26_buzz_set(struct cs40l26_work *work_data,
 
 	val = cpu_to_be32(DIV_ROUND_UP(length, CS40L26_BUZZGEN_MS_PER_UNIT));
 	ret = cs_dsp_coeff_lock_and_write_ctrl(core->buzz_duration, 0, &val, sizeof(val));
-	if (ret < 0)
-		return ret;
 
-	effect->index = CS40L26_BUZZGEN_INDEX;
-
-	return 0;
+	return ret < 0 ? ret : 0;
 }
 
 static void cs40l26_add_worker(struct work_struct *work)
@@ -174,19 +168,15 @@ static void cs40l26_add_worker(struct work_struct *work)
 	struct cs40l26_vibra *vib = work_data->vib;
 	struct cs40l26_effect *effect;
 	bool is_new = false;
-	int error;
-
-	error = pm_runtime_resume_and_get(vib->dev);
-	if (error)
-		goto err_exit;
+	int error = 0;
 
 	/* Update the effect if already uploaded, otherwise create a new one */
 	effect = cs40l26_find_effect(work_data->effect->id, &vib->effect_head);
 	if (!effect) {
 		effect = kzalloc_obj(*effect);
 		if (!effect) {
-			error = -ENOMEM;
-			goto err_pm;
+			work_data->error = -ENOMEM;
+			return;
 		}
 
 		effect->id = work_data->effect->id;
@@ -194,7 +184,7 @@ static void cs40l26_add_worker(struct work_struct *work)
 	}
 
 	if (work_data->effect->u.periodic.waveform == FF_SINE)
-		error = cs40l26_buzz_set(work_data, effect);
+		effect->index = CS40L26_BUZZGEN_INDEX;
 	else
 		error = cs40l26_effect_index_set(work_data, effect);
 
@@ -204,9 +194,7 @@ static void cs40l26_add_worker(struct work_struct *work)
 		else
 			list_add(&effect->list, &vib->effect_head);
 	}
-err_pm:
-	pm_runtime_put_autosuspend(vib->dev);
-err_exit:
+
 	work_data->error = error;
 }
 
@@ -274,16 +262,24 @@ static void cs40l26_start_worker(struct work_struct *work)
 		goto err_free;
 
 	start_effect = cs40l26_find_effect(work_data->effect->id, &vib->effect_head);
-	if (start_effect) {
-		while (--work_data->count >= 0) {
-			cs40l26_dsp_write(vib->dev, vib->regmap, start_effect->index);
-			usleep_range(work_data->effect->replay.length,
-				     work_data->effect->replay.length + 100);
-		}
-	} else {
+	if (!start_effect) {
 		dev_err(vib->dev, "Effect to play not found\n");
+		goto err_pm;
 	}
 
+	if (work_data->effect->u.periodic.waveform == FF_SINE &&
+	    cs40l26_buzz_set(vib, work_data->effect)) {
+		dev_err(vib->dev, "Failed to set up the buzz generator\n");
+		goto err_pm;
+	}
+
+	while (--work_data->count >= 0) {
+		cs40l26_dsp_write(vib->dev, vib->regmap, start_effect->index);
+		usleep_range(work_data->effect->replay.length,
+			     work_data->effect->replay.length + 100);
+	}
+
+err_pm:
 	pm_runtime_put_autosuspend(vib->dev);
 err_free:
 	kfree(work_data);
