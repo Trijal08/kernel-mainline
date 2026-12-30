@@ -66,6 +66,7 @@
 #include "exynos-ispfe-pdma-program-caimito-uw.h"
 #include "exynos-ispfe-pdma-program-caimito-tele.h"
 #include "exynos-ispfe-pdma-program-shiba-uw.h"
+#include "exynos-ispfe-pdma-program-shiba-uw-fhd.h"
 
 /*
  * CSIS is licensed Samsung IP that mainline already drives as
@@ -1677,8 +1678,8 @@ struct ispfe_pdma_program {
 	bool backend_raw;
 	u32 pedestal;
 	/*
-	 * The mosaic it was captured for, or 0 for a program that is the only
-	 * one at its size.  It tells apart two cameras at the same size, whose
+	 * The mosaic it was captured for, or 0 for a program that fits any.
+	 * It tells apart two cameras at the same size, whose
 	 * programs carry a tuning each; the mosaic the line memory is told is
 	 * the one the sensor sends, whichever program runs.
 	 */
@@ -1954,6 +1955,28 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.required_fcctx = 3,
 		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
 	},
+	/*
+	 * The same camera binned.  The main camera has a program of this size
+	 * too, which comes first and needs its phase-detect stream.
+	 */
+	{
+		.cmds = ispfe_pdma_shiba_uw_fhd_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_shiba_uw_fhd_recipe),
+		.relocs = ispfe_pdma_shiba_uw_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_shiba_uw_relocs),
+		.inputs = ispfe_pdma_shiba_uw_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_shiba_uw_inputs),
+		.width = 2016, .height = 1136, .stride = 4032,
+		.recipe_bytes = ISPFE_PDMA_SHIBA_UW_FHD_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_SHIBA_UW_FHD_BLOCKS_BYTES,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},
 	{
 		.cmds = ispfe_pdma_mainbe_recipe,
 		.num_cmds = ARRAY_SIZE(ispfe_pdma_mainbe_recipe),
@@ -1996,6 +2019,7 @@ static_assert(ISPFE_PDMA_CAIMITO_REAR_FHD_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_TELE_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_SHIBA_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+static_assert(ISPFE_PDMA_SHIBA_UW_FHD_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 
 /* Whether a program is one of those that feed the back end */
 static bool ispfe_program_is_backend(const struct ispfe_pdma_program *prog)
@@ -2020,9 +2044,13 @@ static int ispfe_mosaic(u32 code)
 	}
 }
 
-/* The recipe for a geometry and mosaic, or NULL if none was captured for it. */
+/*
+ * The recipe for a geometry and mosaic, or NULL if none was captured for it.
+ * One that runs phase detection is not for a camera that sends no such stream:
+ * the logical channel it arms would wait for data that never comes.
+ */
 static const struct ispfe_pdma_program *ispfe_program_for(u32 width, u32 height,
-						  u32 code, bool backend)
+						  u32 code, bool backend, bool pd)
 {
 	unsigned int i;
 
@@ -2031,6 +2059,8 @@ static const struct ispfe_pdma_program *ispfe_program_for(u32 width, u32 height,
 		    ispfe_pdma_programs[i].height == height &&
 		    (!ispfe_pdma_programs[i].code ||
 		     ispfe_pdma_programs[i].code == code) &&
+		    (pd || (!ispfe_pdma_programs[i].pd_output &&
+			    !ispfe_pdma_programs[i].pd_stats)) &&
 		    ispfe_program_is_backend(&ispfe_pdma_programs[i]) == backend)
 			return &ispfe_pdma_programs[i];
 
@@ -8656,7 +8686,7 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	}
 
 	ispfe->prog = ispfe_program_for(source.width, source.height, code,
-					backend_recipe);
+					backend_recipe, ispfe_pd_channel(&source) >= 0);
 	if (!ispfe->prog) {
 		dev_err(ispfe->dev,
 			"no PDMA recipe captured for %ux%u\n",
@@ -8773,19 +8803,6 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	/* A raw program has nowhere to write but the slots of a queue */
 	if (ispfe->prog->backend_raw && ispfe->owner != ISPFE_OWNER_BACKEND)
 		return -EOPNOTSUPP;
-	/*
-	 * A recipe carrying the phase-detect write path needs a camera that
-	 * sends one, because the logical channel it arms is pointed at a
-	 * demultiplexer slot by number.  Refused here rather than at the first
-	 * frame: a channel aimed at a slot the link does not describe receives
-	 * nothing, and says so only by staying silent.
-	 */
-	if ((ispfe->prog->pd_output || ispfe->prog->pd_stats) &&
-	    ispfe_pd_channel(&source) < 0) {
-		dev_err(ispfe->dev,
-			"PDMA recipe expects a phase-detect stream this camera does not send\n");
-		return -EINVAL;
-	}
 	/* The raw phase-detect destination is sized for ISPFE_PD_HEIGHT rows. */
 	if (ispfe->prog->pd_output &&
 	    ispfe_channel_rows(&source.channels[ispfe_pd_channel(&source)],
@@ -10578,7 +10595,7 @@ static void ispfe_fill_pix(const struct v4l2_mbus_framefmt *fmt,
 	 * -- 4224 for 2104 pixels, not 4208 -- so reporting width * 2 would
 	 * under-size every buffer by sixteen bytes a line.
 	 */
-	prog = ispfe_program_for(pix->width, pix->height, fmt->code, false);
+	prog = ispfe_program_for(pix->width, pix->height, fmt->code, false, true);
 	pix->bytesperline = prog ? prog->stride :
 			    pix->width * ISPFE_BYTES_PER_PIXEL;
 	pix->sizeimage = pix->bytesperline * pix->height;
