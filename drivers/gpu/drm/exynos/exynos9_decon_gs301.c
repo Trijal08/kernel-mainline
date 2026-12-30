@@ -822,7 +822,7 @@ static int gs301_decon_enable(struct decon_context *ctx)
 	return 0;
 }
 
-static int gs301_decon_disable(struct decon_context *ctx)
+static int gs301_decon_stop(struct decon_context *ctx)
 {
 	const struct decon_mode *mode = &ctx->config.mode;
 	/* one frame at 60fps + 20% margin, in us */
@@ -853,6 +853,18 @@ static int gs301_decon_disable(struct decon_context *ctx)
 	gs301_reg_clear_int_all(ctx);
 	/* a frame cut off mid-way leaves lines in the OUTFIFO; the next start would emit them first */
 	gs301_reg_reset(ctx);
+
+	return ret;
+}
+
+static int gs301_decon_disable(struct decon_context *ctx)
+{
+	int ret = gs301_decon_stop(ctx);
+
+	/* Both displays share it, so the PLL would stay on for the other one */
+	if (ctx->config.out_type & DECON_OUT_DP)
+		zd_main_write_mask(ctx, ZD_CLOCK_CON(ctx->idx), 0,
+				   ZD_CLOCK_CON_QACTIVE_PLL_ON);
 
 	return ret;
 }
