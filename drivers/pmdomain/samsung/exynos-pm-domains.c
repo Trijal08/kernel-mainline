@@ -13,6 +13,7 @@
 #include <linux/bits.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
+#include <linux/ktime.h>
 #include <linux/err.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
@@ -71,8 +72,12 @@ struct exynos_pm_domain {
 #define EXYNOS_PMU_ALIVE_ATOMIC_LIMIT	0x4000
 #define EXYNOS_PMU_SET_BITS_ALIAS	0xc000
 
-/* The vendor sequences poll a status for up to 5 ms */
-#define EXYNOS_PD_SEQ_TIMEOUT_US	5000
+/*
+ * The vendor polls a status 5000 times, 1 us apart plus the time of the read,
+ * and reboots after that.  Wait longer, but report what takes more than 5 ms.
+ */
+#define EXYNOS_PD_SEQ_SLOW_US		5000
+#define EXYNOS_PD_SEQ_TIMEOUT_US	100000
 
 static const char * const exynos_pd_window_names[EXYNOS_PD_NR_WINDOWS] = {
 	[EXYNOS_PD_PMU] = "pmu",
@@ -167,15 +172,22 @@ static int exynos_pd_step_wait(struct exynos_pm_domain *pd,
 			       const struct exynos_pd_step *step)
 {
 	void __iomem *addr = exynos_pd_step_addr(pd, step);
+	ktime_t start = ktime_get();
+	s64 waited;
 	u32 val;
 	int ret;
 
 	ret = readl_poll_timeout(addr, val, (val & step->mask) == step->value,
 				 10, EXYNOS_PD_SEQ_TIMEOUT_US);
+	waited = ktime_us_delta(ktime_get(), start);
 	if (ret)
 		pr_err("Power domain %s: %s +%#x reads %#x, waited for %#x under %#x\n",
 		       pd->pd.name, exynos_pd_window_names[step->window],
 		       step->offset, val, step->value, step->mask);
+	else if (waited > EXYNOS_PD_SEQ_SLOW_US)
+		pr_warn("Power domain %s: %s +%#x took %lld us to read %#x\n",
+			pd->pd.name, exynos_pd_window_names[step->window],
+			step->offset, waited, val);
 
 	return ret;
 }
