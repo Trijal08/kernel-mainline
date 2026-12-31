@@ -655,6 +655,7 @@ static int shoreline_probe(struct mipi_dsi_device *dsi)
 		.type = BACKLIGHT_RAW,
 		.brightness = SHORELINE_BRIGHTNESS_DEFAULT,
 		.max_brightness = SHORELINE_BRIGHTNESS_MAX,
+		.scale = BACKLIGHT_SCALE_NON_LINEAR,
 	};
 	struct device *dev = &dsi->dev;
 	struct shoreline_refresh *refresh;
