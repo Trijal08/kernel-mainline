@@ -83,6 +83,7 @@ properties:
 
 required:
   - compatible
+  - reg
   - reg-names
 
 unevaluatedProperties: false

@@ -84,6 +84,9 @@ patternProperties:
           cell 4: interrupt flags indicating level-sense information,
                   as defined in dt-bindings/interrupt-controller/irq.h
 
+    required:
+      - reg
+
 required:
   - compatible
   - reg-names

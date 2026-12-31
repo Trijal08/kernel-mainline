@@ -22,7 +22,7 @@ description: |
 
 properties:
   $nodename:
-    pattern: "^spmi@.*"
+    pattern: "^spmi(@.*|-[0-9]+)?$"
 
   "#address-cells":
     const: 2
@@ -50,8 +50,7 @@ patternProperties:
     required:
       - reg
 
-required:
-  - reg
+    additionalProperties: true
 
 additionalProperties: true
 
