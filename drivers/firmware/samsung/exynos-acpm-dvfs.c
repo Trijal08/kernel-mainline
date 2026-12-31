@@ -49,7 +49,8 @@ int acpm_dvfs_set_rate(struct acpm_handle *handle,
 		return ret;
 
 	acpm_dvfs_init_set_rate_cmd(cmd, clk_id, rate);
-	acpm_set_xfer(&xfer, cmd, ARRAY_SIZE(cmd), acpm_chan_id, false);
+	acpm_set_xfer(&xfer, cmd, ARRAY_SIZE(cmd), acpm_chan_id,
+		      acpm_dvfs_needs_reply(handle, clk_id));
 
 	return acpm_do_xfer(handle, &xfer);
 }

@@ -23,6 +23,7 @@ int acpm_do_xfer(struct acpm_handle *handle,
 		 const struct acpm_xfer *xfer);
 int acpm_dvfs_async_set(struct acpm_handle *handle, unsigned int domain,
 			u32 khz);
+bool acpm_dvfs_needs_reply(struct acpm_handle *handle, unsigned int domain);
 int acpm_dvfs_async_get(struct acpm_handle *handle, unsigned int domain,
 			u32 *khz);
 

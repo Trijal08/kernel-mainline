@@ -724,6 +724,24 @@ int acpm_dvfs_async_set(struct acpm_handle *handle, unsigned int domain,
 }
 
 /**
+ * acpm_dvfs_needs_reply() - whether to wait until a rate has been applied.
+ * @handle:	pointer to the acpm handle.
+ * @domain:	DVFS domain identifier.
+ *
+ * The domains without asynchronous requests can lose power at runtime, which
+ * must not happen while the firmware still changes their rate.
+ *
+ * Return: true if a request for @domain has to wait for the reply.
+ */
+bool acpm_dvfs_needs_reply(struct acpm_handle *handle, unsigned int domain)
+{
+	struct acpm_info *acpm = handle_to_acpm_info(handle);
+	u32 ndomains = acpm->async_dvfs.ndomains;
+
+	return ndomains && domain >= ndomains;
+}
+
+/**
  * acpm_dvfs_async_get() - read back the rate the firmware has applied.
  * @handle:	pointer to the acpm handle.
  * @domain:	DVFS domain identifier.
