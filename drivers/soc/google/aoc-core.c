@@ -147,9 +147,11 @@
 /**
  * struct aoc_soc_data - differences between the SoCs
  * @non_wake: mailbox channels of services that must not wake the AP.
+ * @notify_sleep: whether to tell the AOC when the system sleeps.
  */
 struct aoc_soc_data {
 	u32 non_wake;
+	bool notify_sleep;
 };
 
 struct aoc_data {
@@ -672,9 +674,10 @@ static bool aoc_check_alive(struct aoc_data *aoc)
  * write/read round-trip that returns the core's build hash and link time.  Used
  * as an end-to-end self-test of the IPC path.
  */
-#define AOC_DATA_TYPE_CMD	0
-#define CMD_SYS_VERSION_GET_ID	6
-#define AOC_VERSION_STR_MAX	64
+#define AOC_DATA_TYPE_CMD		0
+#define AOC_DATA_TYPE_CMD_NO_ACK	4
+#define CMD_SYS_VERSION_GET_ID		6
+#define AOC_VERSION_STR_MAX		64
 struct aoc_container_hdr {
 	u8 type;
 	u8 cntr;
@@ -1979,7 +1982,51 @@ static int aoc_restore(struct device *dev)
 	return aoc_thaw(dev);
 }
 
+#define CMD_AP_STATE_TRANSITION_ID	213
+enum {
+	AOC_AP_ENTER_SLEEP,
+	AOC_AP_EXIT_SLEEP,
+};
+struct cmd_ap_state_transition {
+	struct aoc_cmd_hdr hdr;
+	u8 transition;
+} __packed;
+
+static void aoc_notify_ap_state(struct device *dev, u8 transition)
+{
+	struct cmd_ap_state_transition cmd = { };
+	struct aoc_data *aoc = dev_get_drvdata(dev);
+	int ret;
+
+	if (!aoc->soc->notify_sleep)
+		return;
+
+	cmd.hdr.parent.type = AOC_DATA_TYPE_CMD_NO_ACK;
+	cmd.hdr.parent.len = cpu_to_le16(sizeof(cmd));
+	cmd.hdr.id = cpu_to_le16(CMD_AP_STATE_TRANSITION_ID);
+	cmd.transition = transition;
+
+	ret = aoc_control_xfer(aoc, &cmd, sizeof(cmd), NULL, 0);
+	if (ret < 0)
+		dev_warn(dev, "cannot report the sleep state: %d\n", ret);
+}
+
+/* The AOC keeps the memory powered until it knows that the AP sleeps */
+static int aoc_prepare(struct device *dev)
+{
+	aoc_notify_ap_state(dev, AOC_AP_ENTER_SLEEP);
+
+	return 0;
+}
+
+static void aoc_complete(struct device *dev)
+{
+	aoc_notify_ap_state(dev, AOC_AP_EXIT_SLEEP);
+}
+
 static const struct dev_pm_ops aoc_pm_ops = {
+	.prepare = pm_sleep_ptr(aoc_prepare),
+	.complete = pm_sleep_ptr(aoc_complete),
 	.suspend = pm_sleep_ptr(aoc_suspend),
 	.resume = pm_sleep_ptr(aoc_resume),
 	.freeze = pm_sleep_ptr(aoc_freeze),
@@ -1992,8 +2039,14 @@ static const struct aoc_soc_data gs301_aoc_data = {
 	.non_wake = GENMASK(15, 12),
 };
 
+static const struct aoc_soc_data gs401_aoc_data = {
+	.non_wake = GENMASK(15, 12),
+	.notify_sleep = true,
+};
+
 static const struct of_device_id aoc_of_match[] = {
 	{ .compatible = "google,gs301-aoc", .data = &gs301_aoc_data },
+	{ .compatible = "google,gs401-aoc", .data = &gs401_aoc_data },
 	{}
 };
 MODULE_DEVICE_TABLE(of, aoc_of_match);
