@@ -405,8 +405,7 @@ void panthor_devfreq_suspend(struct panthor_device *ptdev)
 {
 	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
 	struct device *dev = ptdev->base.dev;
-	unsigned long irqflags, freq = 0;
-	struct dev_pm_opp *opp;
+	unsigned long irqflags;
 	int err;
 
 	if (!pdevfreq->devfreq)
@@ -414,24 +413,18 @@ void panthor_devfreq_suspend(struct panthor_device *ptdev)
 
 	drm_WARN_ON(&ptdev->base, devfreq_suspend_device(pdevfreq->devfreq));
 
-	/*
-	 * An OPP can also vote for a voltage and for memory bandwidth, which
-	 * an idle GPU does not need. Go to the lowest OPP, and leave it to
-	 * panthor_devfreq_resume() to restore the current one.
-	 */
-	opp = dev_pm_opp_find_freq_ceil_indexed(dev, &freq, 0);
-	if (IS_ERR(opp))
-		return;
-
 	spin_lock_irqsave(&pdevfreq->lock, irqflags);
 	if (!pdevfreq->pending_freq)
 		pdevfreq->pending_freq = pdevfreq->devfreq->previous_freq;
 	spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
 
-	err = panthor_devfreq_apply(ptdev, opp, freq);
-	dev_pm_opp_put(opp);
+	/*
+	 * Drop the votes of the OPP, but leave the clock rate alone: firmware
+	 * may still be applying a new one when the power domain goes off.
+	 */
+	err = dev_pm_opp_set_opp(dev, NULL);
 	if (err)
-		drm_warn(&ptdev->base, "Couldn't apply the lowest OPP (%d)\n", err);
+		drm_warn(&ptdev->base, "Couldn't drop the OPP votes (%d)\n", err);
 }
 
 void panthor_devfreq_record_busy(struct panthor_device *ptdev)
