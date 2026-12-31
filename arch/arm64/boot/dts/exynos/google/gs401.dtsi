@@ -1112,9 +1112,7 @@
 
 		/*
 		 * Trip temperatures are downstream's, with the same 115 C hot
-		 * trip as the CPU zones.  The sensor reads
-		 * live at all times because pd_g3d is samsung,always-on, so
-		 * there is no collapsed-domain reading to guard against.
+		 * trip as the CPU zones.
 		 *
 		 * sustainable-power is the measured full-tilt figure, matching
 		 * the top of the OPP table's own measured power (glmark2 pinned
@@ -1357,15 +1355,6 @@
 			 <0x40000000 0x0 0x40000000 0x01000000>,
 			 /* PCIe CH1 (HSI2, WiFi) outbound MEM window + config */
 			 <0x60000000 0x0 0x60000000 0x01000000>;
-		/*
-		 * The bootloader hands the GPU over fully powered.  The secure
-		 * power-OFF handshake for the G3D domains (the CMU sequence the
-		 * downstream pmucal runs around the transition) is not replicated
-		 * in exynos-pm-domains yet, so an off->on cycle driven by genpd or
-		 * panthor's runtime PM wedges the secure transition and resets the
-		 * SoC.  Mark both always-on to adopt the live state until the
-		 * off-sequence is implemented.
-		 */
 		pd_g3d: power-domain@15461a80 {
 			compatible = "google,gs401-pd";
 			reg = <0x15461a80 0x20>,
@@ -1373,7 +1362,6 @@
 			      <0x1ee20000 0x1000>;
 			reg-names = "pmu", "cmu", "sysreg";
 			samsung,secure-pd-id = <0x1ee10204>;
-			samsung,always-on;
 			#power-domain-cells = <0>;
 			label = "G3D";
 		};
@@ -1383,7 +1371,6 @@
 			      <0x1ee00000 0x10000>;
 			reg-names = "pmu", "cmu";
 			power-domains = <&pd_g3d>;
-			samsung,always-on;
 			#power-domain-cells = <0>;
 			label = "G3D_CORES";
 		};
