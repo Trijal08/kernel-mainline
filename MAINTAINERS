@@ -25323,6 +25323,16 @@ F:	Documentation/devicetree/bindings/mailbox/google,gs101-mbox.yaml
 F:	drivers/mailbox/exynos-mailbox.c
 F:	include/linux/mailbox/exynos-message.h
 
+SAMSUNG EXYNOS MODEM 5300/5400 DRIVER
+M:	Luka Gejak <luka.gejak@linux.dev>
+R:	Trijal Saha <trijalsaha2012@gmail.com>
+L:	netdev@vger.kernel.org
+L:	linux-samsung-soc@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/net/wwan/samsung,s5xxx-modem.yaml
+F:	Documentation/networking/device_drivers/wwan/s5xxx.rst
+F:	drivers/net/wwan/s5xxx/
+
 SAMSUNG EXYNOS MODEM POWER SEQUENCING DRIVER
 M:	Luka Gejak <luka.gejak@linux.dev>
 M:	Trijal Saha <trijalsaha2012@gmail.com>
