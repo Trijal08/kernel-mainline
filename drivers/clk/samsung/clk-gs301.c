@@ -40,7 +40,6 @@
 #define HSI0_DPGTC		"gs301_hsi0_dpgtc"
 #define HSI0_USB32DRD		"gs301_hsi0_usb32drd"
 #define HSI0_USBDPDBG		"gs301_hsi0_usbdpdbg"
-#define HSI0_DPOSC		"gs301_hsi0_dposc"
 #define HSI0_PERI		"gs301_hsi0_peri"
 #define HSI2_OSCCLK		"gs301_hsi2_oscclk"
 #define HSI2_BUS		"gs301_hsi2_bus"
@@ -2426,7 +2425,8 @@ PNAME(mout_hsi0_tcxo_user_p)		= { HSI0_OSCCLK, "tcxo_hsi1_hsi0" };
 PNAME(mout_hsi0_usb20_user_p)		= { HSI0_OSCCLK, "usb20phy_phy_clock" };
 PNAME(mout_hsi0_usb32drd_user_p)	= { HSI0_OSCCLK, HSI0_USB32DRD };
 PNAME(mout_hsi0_usbdpdbg_user_p)	= { HSI0_OSCCLK, HSI0_USBDPDBG };
-PNAME(mout_hsi0_dposc_user_p)		= { HSI0_OSCCLK, HSI0_DPOSC };
+/* The device tree selects this one, which only works with the clock itself */
+PNAME(mout_hsi0_dposc_user_p)		= { HSI0_OSCCLK, "dout_cmu_hsi0_dposc" };
 PNAME(mout_hsi0_peri_user_p)		= { HSI0_OSCCLK, HSI0_PERI };
 PNAME(mout_hsi0_noc_p)			= { "mout_hsi0_noc_user",
 					    "mout_hsi0_alt_user" };
@@ -2834,7 +2834,6 @@ static const struct gs301_cmu_input hsi0_inputs[] __initconst = {
 	{ HSI0_DPGTC, "dpgtc" },
 	{ HSI0_USB32DRD, "usb32drd" },
 	{ HSI0_USBDPDBG, "usbdpdbg" },
-	{ HSI0_DPOSC, "dposc" },
 	{ HSI0_PERI, "peri" },
 };
 
