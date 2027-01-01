@@ -114,6 +114,47 @@
 
 &max77759_pmic {
 	monitored-battery = <&battery>;
+	#cooling-cells = <2>;
+};
+
+/*
+ * A dirty or wet plug can make the USB connector hot. The vendor's thermal service
+ * turns the port off from 46 C on, but only if the connector is also warmer than
+ * the rest of the phone. A zone cannot compare sensors, so charge less from there
+ * on. With the power allocator it ends if the connector stays above 50 C, and may
+ * only go on below 46 C.
+ */
+&{/thermal-zones/usb-pwr-thermal} {
+	polling-delay = <5000>;
+	polling-delay-passive = <1000>;
+	/* A third of what the battery takes, so that it still gets all at 46 C */
+	sustainable-power = <3300>;
+
+	trips {
+		usb_pwr_warm: warm {
+			temperature = <46000>;
+			hysteresis = <2000>;
+			type = "passive";
+		};
+
+		usb_pwr_hot: hot {
+			temperature = <50000>;
+			hysteresis = <2000>;
+			type = "passive";
+		};
+	};
+
+	cooling-maps {
+		map0 {
+			trip = <&usb_pwr_warm>;
+			cooling-device = <&max77759_pmic THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+
+		map1 {
+			trip = <&usb_pwr_hot>;
+			cooling-device = <&max77759_pmic THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
 };
 
 &aoc_sound {

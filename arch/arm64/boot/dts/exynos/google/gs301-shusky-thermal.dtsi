@@ -4,8 +4,9 @@
  *
  * The S2MPG15's meter block drives eight NTC channels, and which thermistor
  * sits on which channel is a property of the board. Only the skin zone
- * throttles, the vendor's device tree has no policy for the others. They are
- * only there to be read, so the kernel does not poll them.
+ * throttles here, the vendor's device tree has no policy for the others. They
+ * are only there to be read, so the kernel does not poll them, unless the file
+ * of a board adds trips.
  *
  * Copyright 2026 Trijal Saha - <trijalsaha2012@gmail.com>
  */
