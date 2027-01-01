@@ -677,9 +677,10 @@ config CHARGER_MAX77759_KUNIT_TEST
 	depends on KUNIT=y || KUNIT=CHARGER_MAX77759
 	default KUNIT_ALL_TESTS
 	help
-	  Test the limits from the battery node and of the temperature. The
-	  tests run at boot, or when the module is loaded, and do not touch
-	  the hardware.
+	  Test the limits from the battery node and of the temperature, the
+	  choice between the USB and the wireless input, and the steps of the
+	  current limit of the wireless one. The tests run at boot, or when the
+	  module is loaded, and do not touch the hardware.
 
 	  If unsure, say N.
 

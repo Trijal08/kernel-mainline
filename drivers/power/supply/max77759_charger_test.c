@@ -1,7 +1,63 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* KUnit tests of the limits, included by max77759_charger.c */
+/* KUnit tests of the inputs and the limits, included by max77759_charger.c */
 
 #include <kunit/test.h>
+
+#define TEST_VALID	MAX77759_CHGR_CHGIN_DTLS_VBUS_VALID
+
+static void max77759_test_use_wireless(struct kunit *test)
+{
+	KUNIT_EXPECT_TRUE(test, use_wireless(false, false, 700000, TEST_VALID));
+	KUNIT_EXPECT_TRUE(test, use_wireless(false, false, 125000, TEST_VALID));
+	/* The output of the receiver can come up later */
+	KUNIT_EXPECT_TRUE(test, use_wireless(false, false, 700000,
+					     MAX77759_CHGR_CHGIN_DTLS_VBUS_UNDERVOLTAGE));
+
+	/* No pad, or one that offers next to nothing */
+	KUNIT_EXPECT_FALSE(test, use_wireless(false, false, 0, TEST_VALID));
+	KUNIT_EXPECT_FALSE(test, use_wireless(false, false, 124999, TEST_VALID));
+	KUNIT_EXPECT_FALSE(test, use_wireless(false, false, -ENODEV, TEST_VALID));
+
+	KUNIT_EXPECT_FALSE(test, use_wireless(false, false, 700000,
+					      MAX77759_CHGR_CHGIN_DTLS_VBUS_OVERVOLTAGE));
+}
+
+static void max77759_test_wcin_lost(struct kunit *test)
+{
+	KUNIT_EXPECT_TRUE(test, wcin_lost(true, MAX77759_CHGR_CHGIN_DTLS_VBUS_UNDERVOLTAGE));
+	/* Not on yet after the start, or still there */
+	KUNIT_EXPECT_FALSE(test, wcin_lost(false, MAX77759_CHGR_CHGIN_DTLS_VBUS_UNDERVOLTAGE));
+	KUNIT_EXPECT_FALSE(test, wcin_lost(true, TEST_VALID));
+}
+
+static void max77759_test_usb_wins(struct kunit *test)
+{
+	KUNIT_EXPECT_FALSE(test, use_wireless(true, false, 700000, TEST_VALID));
+	KUNIT_EXPECT_FALSE(test, use_wireless(false, true, 700000, TEST_VALID));
+	KUNIT_EXPECT_FALSE(test, use_wireless(true, true, 700000, TEST_VALID));
+}
+
+static void max77759_test_wcin_limit(struct kunit *test)
+{
+	static const struct {
+		unsigned int ua, sel;
+	} tests[] = {
+		{ 0, 0x3 },
+		{ 125000, 0x3 },
+		{ 156249, 0x3 },
+		{ 156250, 0x4 },
+		{ 500000, 0xf },	/* the default of the chip */
+		{ 700000, 0x15 },	/* 687.5 mA, never more than asked for */
+		{ 3000000, 0x3f },
+	};
+	unsigned int sel;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(tests); i++) {
+		linear_range_get_selector_within(&wcin_ilim_range, tests[i].ua, &sel);
+		KUNIT_EXPECT_EQ(test, sel, tests[i].sel);
+	}
+}
 
 static void max77759_test_battery_limits(struct kunit *test)
 {
@@ -68,6 +124,10 @@ static void max77759_test_temp_outside(struct kunit *test)
 }
 
 static struct kunit_case max77759_charger_test_cases[] = {
+	KUNIT_CASE(max77759_test_use_wireless),
+	KUNIT_CASE(max77759_test_wcin_lost),
+	KUNIT_CASE(max77759_test_usb_wins),
+	KUNIT_CASE(max77759_test_wcin_limit),
 	KUNIT_CASE(max77759_test_battery_limits),
 	KUNIT_CASE(max77759_test_float_voltage),
 	KUNIT_CASE(max77759_test_temp_outside),
