@@ -5350,6 +5350,7 @@ M:	Arjun Talekar <arjun22talekar@gmail.com>
 S:	Maintained
 F:	Documentation/devicetree/bindings/gnss/brcm,bcm47765.yaml
 F:	drivers/gnss/bcm-spi.c
+F:	tools/gnss/bcm-version.py
 
 BROADCOM BCM47XX MIPS ARCHITECTURE
 M:	Hauke Mehrtens <hauke@hauke-m.de>

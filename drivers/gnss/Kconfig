@@ -28,6 +28,8 @@ config GNSS_BCM_SPI
 	  does not give a position on its own. That needs a program which loads
 	  the firmware into the receiver and computes the position from its
 	  measurements, and the only known ones are proprietary.
+	  tools/gnss/bcm-version.py shows without them whether the receiver
+	  answers.
 
 	  To compile this driver as a module, choose M here: the module will
 	  be called gnss-bcm-spi.
