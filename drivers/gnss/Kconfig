@@ -16,6 +16,24 @@ if GNSS
 config GNSS_SERIAL
 	tristate
 
+config GNSS_BCM_SPI
+	tristate "Broadcom BCM47765 GNSS receiver support"
+	depends on SPI
+	depends on GPIOLIB || COMPILE_TEST
+	help
+	  Say Y here if you have a Broadcom BCM47765 GNSS receiver which uses
+	  SPI, for example in the Google Pixel 8 and Pixel 8 Pro.
+
+	  This driver only carries data between the receiver and user space. It
+	  does not give a position on its own. That needs a program which loads
+	  the firmware into the receiver and computes the position from its
+	  measurements, and the only known ones are proprietary.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called gnss-bcm-spi.
+
+	  If unsure, say N.
+
 config GNSS_MTK_SERIAL
 	tristate "Mediatek GNSS receiver support"
 	depends on SERIAL_DEV_BUS

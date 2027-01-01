@@ -5349,6 +5349,7 @@ BROADCOM BCM47765 GNSS DRIVER
 M:	Arjun Talekar <arjun22talekar@gmail.com>
 S:	Maintained
 F:	Documentation/devicetree/bindings/gnss/brcm,bcm47765.yaml
+F:	drivers/gnss/bcm-spi.c
 
 BROADCOM BCM47XX MIPS ARCHITECTURE
 M:	Hauke Mehrtens <hauke@hauke-m.de>
