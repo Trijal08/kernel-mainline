@@ -28,6 +28,7 @@
 #define AV1_REF_SCALE_SHIFT		14
 #define AV1_MAX_TILES			128
 #define AV1_MFMV_STACK_SIZE		3
+#define AV1_MAX_FRAME_DISTANCE		31
 
 /* Memory is taken by the 64x64 block, whatever size the superblocks have */
 #define BIGWAVE_SB_DIM			64
@@ -876,6 +877,10 @@ static bool bigwave_add_mfmv(struct bigwave_av1_ctx *hw, int ref,
 
 	if (f->intra || f->mi_cols != hw->cur->mi_cols || f->mi_rows != hw->cur->mi_rows)
 		return false;
+
+	/* Too far away to be used. The hardware does not check this, and it still counts */
+	if (abs(bigwave_dist(hw, f->order_hint, hw->cur->order_hint)) > AV1_MAX_FRAME_DISTANCE)
+		return true;
 
 	bigwave_set(regs, bw_mfmv_enable(*num), 1);
 	bigwave_set(regs, bw_mfmv_ref(*num), ref);
