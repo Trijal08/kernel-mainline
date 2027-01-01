@@ -57,6 +57,7 @@
 #include <linux/iopoll.h> /* readx_poll_timeout_atomic */
 
 #define MAX_LANE				4
+#define DP_STREAM_START_RETRIES			3
 
 #define SYSTEM_DEVICE_VERSION			(0x0000)
 #define DEVICE_VERSION				(0xFFFFFFFF << 0)
@@ -3618,6 +3619,7 @@ static void exynos_drm_dp_hpd_changed(struct exynos_dp_subdev *dp, int state)
 		dp->training_state = false;
 		/* so the next plug runs start() again rather than skipping it */
 		dp->state = DP_STATE_OFF;
+		WRITE_ONCE(dp->stream_start_failures, 0);
 
 		if (dp->detect)
 			dp->detect(dev);
@@ -3717,9 +3719,13 @@ static void exynos_drm_dp_hpd_plug_work(struct work_struct *work)
 	 * and a modeset that came too early found no link to start one on, or
 	 * none that is fast enough.
 	 */
-	if (dp->hpd_state == HPD_PLUG && dp->state == DP_STATE_LINKED &&
-	    exynos_drm_dp_restart_stream(drm_dp, DP_STATE_LINKED))
-		exynos_drm_dp_link_bad(drm_dp);
+	if (dp->hpd_state == HPD_PLUG && dp->state == DP_STATE_LINKED) {
+		int ret = exynos_drm_dp_restart_stream(drm_dp, DP_STATE_LINKED);
+
+		if (ret || (dp->state == DP_STATE_LINKED &&
+			    READ_ONCE(dp->stream_start_failures) >= DP_STREAM_START_RETRIES))
+			exynos_drm_dp_link_bad(drm_dp);
+	}
 }
 
 static void exynos_drm_dp_hpd_unplug_work(struct work_struct *work)
@@ -4961,7 +4967,8 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 	struct exynos_dp_subdev *subdev = dp->subdev;
 	struct device *dev = dp->dev;
 	dp_sst_idx_t sst_idx;
-	int i;
+	const struct exynos_drm_crtc_state *state;
+	int i, ret;
 
 	dp_log_kms(dev, "exynos_drm_dp_enable\n");
 
@@ -5006,11 +5013,19 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 		return;
 	}
 
-	if (exynos_drm_dp_stream_enable(subdev, sst_idx)) {
-		mutex_unlock(&subdev->pwlock);
-		return;
+	state = to_exynos_crtc_state(encoder->crtc->state);
+	if (state->dp_dsc.slice_count &&
+	    (state->dp_link_rate != READ_ONCE(subdev->good_rate) ||
+	     state->dp_lane_count != READ_ONCE(subdev->good_lanes))) {
+		ret = -ENOLINK;
+		goto start_failed;
 	}
 
+	ret = exynos_drm_dp_stream_enable(subdev, sst_idx);
+	if (ret)
+		goto start_failed;
+
+	WRITE_ONCE(subdev->stream_start_failures, 0);
 	subdev->state = DP_STATE_ON;
 
 	exynos_drm_dp_audio_stream_on(dp);
@@ -5027,6 +5042,17 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 		mod_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, 0);
 	else
 		queue_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, HZ);
+	return;
+
+start_failed:
+	dp_log_err(dev, "stream start failed: %d\n", ret);
+	if (subdev->stream_start_failures < DP_STREAM_START_RETRIES)
+		subdev->stream_start_failures++;
+	mutex_unlock(&subdev->pwlock);
+	if (READ_ONCE(subdev->oob_plugged) &&
+	    READ_ONCE(subdev->stream_start_failures) < DP_STREAM_START_RETRIES)
+		mod_delayed_work(subdev->dp_wq, &subdev->hpd_plug_work,
+				 msecs_to_jiffies(200));
 }
 
 static void exynos_drm_dp_disable(struct drm_encoder *encoder)

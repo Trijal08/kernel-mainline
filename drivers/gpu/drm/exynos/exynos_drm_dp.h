@@ -744,6 +744,7 @@ struct exynos_dp_subdev {
 	u8 dsc_branch_dpcd[DP_DSC_BRANCH_CAP_SIZE];
 	u8 fec_capable;
 	bool fec_enabled;
+	u8 stream_start_failures;
 	bool vsc_colorimetry;
 	bool force_dsc_dis;		/* dsc disable forcibly */
 	bool mst_dsc_en;		/* dsc enable w/ mst_hub over DP-SST */
