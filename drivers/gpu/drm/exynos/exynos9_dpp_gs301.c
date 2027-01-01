@@ -229,9 +229,13 @@ static const struct gs301_dpp_format gs301_dpp_formats[] = {
 	{ DRM_FORMAT_RGB565, 8, ZP_IO_FORMAT_ARGB8888, ZP_SRAMC_FORMAT_RGB16, 8 },
 	{ DRM_FORMAT_BGR565, 9, ZP_IO_FORMAT_ARGB8888, ZP_SRAMC_FORMAT_RGB16, 8 },
 	{ DRM_FORMAT_ARGB2101010, 16, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
+	{ DRM_FORMAT_XRGB2101010, 16, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
 	{ DRM_FORMAT_ABGR2101010, 17, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
+	{ DRM_FORMAT_XBGR2101010, 17, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
 	{ DRM_FORMAT_RGBA1010102, 18, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
+	{ DRM_FORMAT_RGBX1010102, 18, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
 	{ DRM_FORMAT_BGRA1010102, 19, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
+	{ DRM_FORMAT_BGRX1010102, 19, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
 	/* the DMA makes 10-bit codes of these, clipped to what they can hold */
 	{ DRM_FORMAT_ARGB16161616F, 32, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
 	{ DRM_FORMAT_ABGR16161616F, 33, ZP_IO_FORMAT_ARGB8101010, ZP_SRAMC_FORMAT_RGB32, 10 },
@@ -244,6 +248,8 @@ static const struct gs301_dpp_format gs301_dpp_formats[] = {
 
 /* The video channels take all of these, the graphics ones stop at the RGB. */
 static const u32 gs301_dpp_fourccs[] = {
+	DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010,
+	DRM_FORMAT_RGBX1010102, DRM_FORMAT_BGRX1010102,
 	DRM_FORMAT_ARGB8888,	DRM_FORMAT_ABGR8888,	DRM_FORMAT_RGBA8888,
 	DRM_FORMAT_BGRA8888,	DRM_FORMAT_XRGB8888,	DRM_FORMAT_XBGR8888,
 	DRM_FORMAT_RGBX8888,	DRM_FORMAT_BGRX8888,	DRM_FORMAT_RGB565,
@@ -254,7 +260,8 @@ static const u32 gs301_dpp_fourccs[] = {
 	DRM_FORMAT_NV61,	DRM_FORMAT_P010,
 };
 
-#define ZP_NUM_RGB_FOURCCS	16
+#define ZP_NUM_OPAQUE_RGB10_FOURCCS	4
+#define ZP_NUM_RGB_FOURCCS		16
 
 /* The decoder does not undo the colour transform, so no AFBC_FORMAT_MOD_YTR. */
 static const u64 gs301_dpp_modifiers[] = {
@@ -310,7 +317,9 @@ static bool gs301_dpp_format_mod_supported(struct exynos_drm_plane *plane,
 	case DRM_FORMAT_XRGB8888:
 	case DRM_FORMAT_XBGR8888:
 	case DRM_FORMAT_ARGB2101010:
+	case DRM_FORMAT_XRGB2101010:
 	case DRM_FORMAT_ABGR2101010:
+	case DRM_FORMAT_XBGR2101010:
 		return true;
 	default:
 		return false;
@@ -608,14 +617,21 @@ static void gs301_dpp_init_plane(struct exynos_dpp_context *dpp,
 	config->atomic_check = gs301_dpp_atomic_check;
 	config->format_mod_supported = gs301_dpp_format_mod_supported;
 	config->init_color = gs301_dpp_init_color;
-	config->pixel_formats = gs301_dpp_fourccs;
+	config->pixel_formats = gs301_dpp_fourccs + ZP_NUM_OPAQUE_RGB10_FOURCCS;
 	config->num_pixel_formats = ZP_NUM_RGB_FOURCCS;
+	if (dpp->type == 4 && config->type == DRM_PLANE_TYPE_PRIMARY &&
+	    of_machine_is_compatible("google,tokay")) {
+		config->pixel_formats = gs301_dpp_fourccs;
+		config->num_pixel_formats += ZP_NUM_OPAQUE_RGB10_FOURCCS;
+	}
+
 	config->modifiers = gs301_dpp_modifiers;
 	config->rotations = DRM_MODE_ROTATE_0 | DRM_MODE_ROTATE_180 |
 			    DRM_MODE_REFLECT_X | DRM_MODE_REFLECT_Y;
 
 	if (BIT(dpp->type) & ZP_VIDEO_CHANNELS) {
-		config->num_pixel_formats = ARRAY_SIZE(gs301_dpp_fourccs);
+		config->num_pixel_formats = ARRAY_SIZE(gs301_dpp_fourccs) -
+					    ZP_NUM_OPAQUE_RGB10_FOURCCS;
 		config->rotations |= DRM_MODE_ROTATE_90 | DRM_MODE_ROTATE_270;
 		config->color_encodings = BIT(DRM_COLOR_YCBCR_BT601) |
 					  BIT(DRM_COLOR_YCBCR_BT709) |
