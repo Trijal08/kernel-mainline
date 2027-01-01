@@ -1168,3 +1168,20 @@
 	timeout-sec = <30>;
 	status = "okay";
 };
+
+/* External SST uses DECON2 on all GS401 Pixel boards. */
+&decon2 {
+	status = "okay";
+};
+
+&dp {
+	status = "okay";
+};
+
+&dpu_dma {
+	status = "okay";
+};
+
+&dpp_l4 {
+	status = "okay";
+};
