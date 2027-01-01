@@ -30,4 +30,13 @@ properties:
         enum: [0, 1, 2, 3]
         default: 0
 
+      samsung,spi-chip-select-mode:
+        description: |
+          Who drives the chip select of a controller that can do it by itself.
+          Valid values:
+           - 0: The driver. It stays asserted for the whole transfer.
+           - 2: The controller. It can be deasserted within a long transfer.
+        $ref: /schemas/types.yaml#/definitions/uint32
+        enum: [0, 2]
+
 additionalProperties: true
