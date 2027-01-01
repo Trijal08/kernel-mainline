@@ -122,6 +122,7 @@ struct samsung_fixed_factor_clock {
  * @id: platform specific id of the clock
  * @name: name of this mux clock
  * @parent_names: array of pointer to parent clock names
+ * @parent_data: optional firmware parent descriptions
  * @num_parents: number of parents listed in @parent_names
  * @flags: optional flags for basic clock
  * @offset: offset of the register for configuring the mux
@@ -133,6 +134,7 @@ struct samsung_mux_clock {
 	unsigned int		id;
 	const char		*name;
 	const char		*const *parent_names;
+	const struct clk_parent_data *parent_data;
 	u8			num_parents;
 	unsigned long		flags;
 	unsigned long		offset;
