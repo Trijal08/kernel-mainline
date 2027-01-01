@@ -515,7 +515,9 @@ static int bigwave_queue_init(void *priv, struct vb2_queue *src_vq, struct vb2_q
 	dst_vq->drv_priv = ctx;
 	dst_vq->ops = &bigwave_queue_ops;
 	dst_vq->mem_ops = &vb2_dma_contig_memops;
-	dst_vq->dma_attrs = DMA_ATTR_NO_KERNEL_MAPPING;
+	/* Decoded frames are read back as references */
+	dst_vq->bidirectional = 1;
+	dst_vq->allow_cache_hints = 1;
 	dst_vq->buf_struct_size = sizeof(struct v4l2_m2m_buffer);
 	dst_vq->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
 	dst_vq->lock = &bw->vdev_lock;
