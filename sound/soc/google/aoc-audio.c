@@ -1558,6 +1558,11 @@ static void aoc_card_fixup_controls(struct snd_soc_card *card)
 	struct snd_kcontrol *kctl;
 	int i;
 
+	/* It comes after the protection, so do not make it louder there */
+	for (i = 0; i < ARRAY_SIZE(aoc_amp_vol_ctl); i++)
+		snd_soc_limit_volume(card, aoc_amp_vol_ctl[i],
+				     AOC_AMP_VOL_SPEAKER_MAX);
+
 	/* Other phones have other speakers. */
 	if (!of_machine_is_compatible("google,shiba"))
 		return;
@@ -1569,11 +1574,6 @@ static void aoc_card_fixup_controls(struct snd_soc_card *card)
 		if (kctl)
 			kctl->put = aoc_amp_gain_put;
 	}
-
-	/* It comes after the protection, so do not make it louder there */
-	for (i = 0; i < ARRAY_SIZE(aoc_amp_vol_ctl); i++)
-		snd_soc_limit_volume(card, aoc_amp_vol_ctl[i],
-				     AOC_AMP_VOL_SPEAKER_MAX);
 
 	for (i = 0; i < ARRAY_SIZE(aoc_amp_src_ctl); i++) {
 		kctl = snd_soc_card_get_kcontrol(card, aoc_amp_src_ctl[i]);
