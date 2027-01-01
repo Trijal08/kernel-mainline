@@ -921,20 +921,27 @@ static void decon_set_mode(struct exynos_drm_crtc *crtc)
 	struct decon_mode *mode = &(ctx->config.mode);
 	enum decon_out_type out_type = DECON_OUT_DSI0;
 	struct drm_encoder *encoder;
+	bool dsi = false, writeback = false;
 
 	/*
-	 * Derive the output interface from the attached encoder. DisplayPort
-	 * presents as a TMDS encoder; everything else (the exynos DSIM) drives
-	 * a MIPI-DSI panel, which is the default.
-	 * TODO: read the port number to distinguish DSI0/DSI1 and DP SSTs.
+	 * DisplayPort presents as a TMDS encoder. Writeback can run
+	 * alongside DSI or as the only output on this CRTC.
 	 */
 	drm_for_each_encoder_mask(encoder, crtc->base.dev,
 				  crtc->base.state->encoder_mask) {
 		if (encoder->encoder_type == DRM_MODE_ENCODER_TMDS)
 			out_type = DECON_OUT_DP0_SST1;
+		else if (encoder->encoder_type == DRM_MODE_ENCODER_DSI)
+			dsi = true;
+		else if (encoder->encoder_type == DRM_MODE_ENCODER_VIRTUAL)
+			writeback = true;
 	}
 
-	if (out_type & DECON_OUT_DP)
+	if (out_type == DECON_OUT_DSI0 && !dsi && writeback &&
+	    ctx->cal_ops->set_writeback)
+		out_type = DECON_OUT_WB;
+
+	if (out_type & (DECON_OUT_DP | DECON_OUT_WB))
 		mode->op_mode = DECON_VIDEO_MODE;
 	else
 		mode->op_mode = crtc->i80_mode ? DECON_MIPI_COMMAND_MODE :
