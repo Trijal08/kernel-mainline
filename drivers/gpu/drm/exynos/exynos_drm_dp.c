@@ -18,6 +18,7 @@
 
 #include <drm/drm_atomic_helper.h>	/* drm_atomic_helperxxx */
 
+#include <drm/display/drm_hdmi_helper.h>
 #include <drm/drm_edid.h>
 #include <linux/hdmi.h>
 #include <drm/display/drm_dp_helper.h>
@@ -5030,6 +5031,24 @@ static bool exynos_drm_dp_restoring(struct exynos_drm_dp *dp)
 	return READ_ONCE(private->restoring);
 }
 
+static bool exynos_dp_hdmi_mode_fits(struct exynos_dp_subdev *dp,
+				    const struct drm_display_info *info,
+				    const struct drm_display_mode *mode,
+				    unsigned int bpc)
+{
+	int limit = min_not_zero(info->max_tmds_clock,
+				 READ_ONCE(dp->sst_max_tmds_clock));
+	u64 clock;
+
+	if (!drm_dp_is_branch(dp->dpcd) || !info->is_hdmi)
+		return true;
+
+	/* Compression on the DP link does not change downstream TMDS. */
+	clock = drm_hdmi_compute_mode_clock(mode, bpc, DRM_OUTPUT_COLOR_FORMAT_RGB444);
+
+	return clock && (!limit || clock <= (u64)limit * 1000);
+}
+
 static enum drm_mode_status
 exynos_drm_dp_bridge_mode_valid(struct drm_bridge *bridge,
 				const struct drm_display_info *info,
@@ -5048,6 +5067,9 @@ exynos_drm_dp_bridge_mode_valid(struct drm_bridge *bridge,
 	if (exynos_dp_use_uncompressed_policy() &&
 	    !READ_ONCE(dp->training_state) && !READ_ONCE(dp->good_lanes))
 		return MODE_BAD;
+
+	if (!exynos_dp_hdmi_mode_fits(dp, info, mode, EXYNOS_DP_OUTPUT_BPC))
+		return MODE_CLOCK_HIGH;
 
 	if (!exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
 		return MODE_CLOCK_HIGH;
@@ -5092,12 +5114,17 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 	    !exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
 		return -EINVAL;
 
+	if (!exynos_dp_hdmi_mode_fits(dp, &conn_state->connector->display_info,
+				    mode, EXYNOS_DP_OUTPUT_BPC))
+		return -EINVAL;
+
 	/* The degamma stage only works at 8 bits, see decon_atomic_check(). */
 	conn_state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
 	if (conn_state->max_requested_bpc >= 10 && !crtc_state->degamma_lut &&
 	    conn_state->connector->display_info.bpc >= 10 &&
 	    READ_ONCE(dp->good_lanes) && !exynos_dp_mst_cap(dp) &&
-	    exynos_drm_dp_mode_fits(dp, mode, 10))
+	    exynos_drm_dp_mode_fits(dp, mode, 10) &&
+	    exynos_dp_hdmi_mode_fits(dp, &conn_state->connector->display_info, mode, 10))
 		conn_state->max_bpc = 10;
 
 	return 0;

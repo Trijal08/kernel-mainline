@@ -741,6 +741,7 @@ struct exynos_dp_subdev {
 	bool force_dsc_dis;		/* dsc disable forcibly */
 	bool mst_dsc_en;		/* dsc enable w/ mst_hub over DP-SST */
 	u8 downstream_ports[DP_RECEIVER_CAP_SIZE];
+	int sst_max_tmds_clock; /* kHz, zero if unreported */
 	struct list_head mst_list;
 
 	u32 id;

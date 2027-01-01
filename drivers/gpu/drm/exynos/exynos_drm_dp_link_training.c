@@ -583,6 +583,27 @@ static int exynos_dp_get_dpcd_receiver_capability(struct exynos_dp_subdev *dp)
 	return ret;
 }
 
+static void exynos_dp_read_sst_tmds_limit(struct exynos_dp_subdev *dp)
+{
+	u8 ports[DP_MAX_DOWNSTREAM_PORTS];
+	int clock = 0;
+	int ret;
+
+	/* Use a reported limit, rather than a default for legacy adapters. */
+	if (!drm_dp_is_branch(dp->dpcd) ||
+	    !(dp->dpcd[DP_DOWNSTREAMPORT_PRESENT] & DP_DETAILED_CAP_INFO_AVAILABLE))
+		return;
+
+	ret = drm_dp_read_downstream_info(&dp->aux, dp->dpcd, ports);
+	if (!ret && drm_dp_downstream_is_type(dp->dpcd, ports, DP_DS_PORT_TYPE_HDMI) &&
+	    !drm_dp_get_pcon_max_frl_bw(dp->dpcd, ports))
+		clock = drm_dp_downstream_max_tmds_clock(dp->dpcd, ports, NULL);
+
+	WRITE_ONCE(dp->sst_max_tmds_clock, clock);
+	dp_log_kms(dp->dev, "SST adapter TMDS limit: %d kHz (AUX result %d)\n",
+		   clock, ret);
+}
+
 /**
  * @cnotice
  * @prdcode
@@ -607,6 +628,7 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 		return 0;
 	}
 
+	WRITE_ONCE(dp->sst_max_tmds_clock, 0);
 	dp_log_lt(dp, "exynos_drm_dp_link_training\n");
 	dp_reg_set_plug_interrupt(dp->id, 0);
 
@@ -651,6 +673,8 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 				dp->downstream_ports,
 				sizeof(dp->downstream_ports));
 		dp_reg_set_mst_en(dp->id, 1);
+	} else if (exynos_dp_use_uncompressed_policy()) {
+		exynos_dp_read_sst_tmds_limit(dp);
 	}
 
 	if (dp->hpd_state == HPD_CHECK)
