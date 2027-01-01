@@ -111,3 +111,42 @@
 
 	status = "okay";
 };
+
+/* Laser autofocus, next to the cameras */
+&spi_22 {
+	num-cs = <1>;
+
+	laser_af: proximity@0 {
+		compatible = "st,vl53l8cx";
+		reg = <0>;
+		spi-max-frequency = <3000000>;
+		spi-cpol;
+		spi-cpha;
+		pinctrl-0 = <&laser_af_irq>;
+		pinctrl-1 = <&laser_af_irq_off>;
+		pinctrl-names = "default", "sleep";
+		interrupt-parent = <&gpn3>;
+		interrupts = <0 IRQ_TYPE_EDGE_FALLING>;
+		avdd-supply = <&s_ldo26_reg>;
+
+		controller-data {
+			samsung,spi-feedback-delay = <0>;
+			samsung,spi-chip-select-mode = <0>;
+		};
+	};
+};
+
+&pinctrl_gpio_custom_alive {
+	laser_af_irq: laser-af-irq-pins {
+		samsung,pins = "gpn3-0";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+
+	laser_af_irq_off: laser-af-irq-off-pins {
+		samsung,pins = "gpn3-0";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-val = <0>;
+	};
+};

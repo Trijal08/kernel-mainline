@@ -218,6 +218,18 @@
 	clock-frequency = <400000>;
 	status = "okay";
 
+	/* Laser autofocus, next to the cameras */
+	laser_af: proximity@29 {
+		compatible = "st,vl53l1x";
+		reg = <0x29>;
+		pinctrl-0 = <&laser_af_irq>;
+		pinctrl-names = "default";
+		interrupt-parent = <&gpn3>;
+		interrupts = <0 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&gpn2 0 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&s_ldo26_reg>;
+	};
+
 	speaker_amp_l: amplifier@48 {
 		compatible = "ti,tas2572";
 		reg = <0x48>;
@@ -359,5 +371,13 @@
 				remote-endpoint = <&panel0_in>;
 			};
 		};
+	};
+};
+
+&pinctrl_gpio_custom_alive {
+	laser_af_irq: laser-af-irq-pins {
+		samsung,pins = "gpn3-0";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_UP>;
 	};
 };

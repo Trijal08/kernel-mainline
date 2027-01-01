@@ -391,6 +391,13 @@
 			s_ldo22_reg: ldo22s {
 				regulator-name = "L22S_UDFPS";
 			};
+
+			s_ldo26_reg: ldo26s {
+				/* laser autofocus */
+				regulator-name = "L26S_LDAF";
+				regulator-min-microvolt = <3300000>;
+				regulator-max-microvolt = <3300000>;
+			};
 		};
 
 		/*
