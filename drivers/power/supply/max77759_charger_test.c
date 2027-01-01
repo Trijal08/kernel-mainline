@@ -123,6 +123,46 @@ static void max77759_test_temp_outside(struct kunit *test)
 	KUNIT_EXPECT_FALSE(test, temp_outside(900, INT_MIN, INT_MAX, true));
 }
 
+static void max77759_test_cooling(struct kunit *test)
+{
+	u32 state, power;
+
+	KUNIT_EXPECT_EQ(test, cooled(2266770, 0), 2266770);
+	KUNIT_EXPECT_EQ(test, cooled(2266770, 5), 1133385);
+	KUNIT_EXPECT_EQ(test, cooled(2266770, COOLING_MAX_STATE), 0);
+
+	KUNIT_EXPECT_EQ(test, cooling_power_to_state(9743, 20000), 0);
+	KUNIT_EXPECT_EQ(test, cooling_power_to_state(9743, 9743), 0);
+	KUNIT_EXPECT_EQ(test, cooling_power_to_state(9743, 9742), 1);
+	KUNIT_EXPECT_EQ(test, cooling_power_to_state(9743, 0), COOLING_MAX_STATE);
+
+	/* Never more than was granted, and no state lower than needed */
+	for (power = 0; power <= 9743; power += 7) {
+		state = cooling_power_to_state(9743, power);
+		KUNIT_EXPECT_LE(test, cooled(9743, state), power);
+		if (state)
+			KUNIT_EXPECT_GE(test, cooled(9743, state - 1), power);
+	}
+
+	/* The battery node has no current */
+	KUNIT_EXPECT_EQ(test, cooling_power_to_state(0, 0), 0);
+}
+
+static void max77759_test_cooled_input(struct kunit *test)
+{
+	struct max77759_charger *chg = kunit_kzalloc(test, sizeof(*chg), GFP_KERNEL);
+
+	KUNIT_ASSERT_NOT_NULL(test, chg);
+	chg->input_limit_ua = 1500000;
+
+	chg->cooling_state = COOLING_MAX_STATE - 1;
+	KUNIT_EXPECT_EQ(test, lowest_input_limit(chg, 3000000), 1500000);
+	KUNIT_EXPECT_EQ(test, lowest_input_limit(chg, 500000), 500000);
+
+	chg->cooling_state = COOLING_MAX_STATE;
+	KUNIT_EXPECT_EQ(test, lowest_input_limit(chg, 3000000), 0);
+}
+
 static struct kunit_case max77759_charger_test_cases[] = {
 	KUNIT_CASE(max77759_test_use_wireless),
 	KUNIT_CASE(max77759_test_wcin_lost),
@@ -131,6 +171,8 @@ static struct kunit_case max77759_charger_test_cases[] = {
 	KUNIT_CASE(max77759_test_battery_limits),
 	KUNIT_CASE(max77759_test_float_voltage),
 	KUNIT_CASE(max77759_test_temp_outside),
+	KUNIT_CASE(max77759_test_cooling),
+	KUNIT_CASE(max77759_test_cooled_input),
 	{ }
 };
 

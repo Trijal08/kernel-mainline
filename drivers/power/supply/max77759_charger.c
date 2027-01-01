@@ -22,6 +22,7 @@
 #include <linux/regmap.h>
 #include <linux/regulator/driver.h>
 #include <linux/string_choices.h>
+#include <linux/thermal.h>
 #include <linux/workqueue.h>
 
 /* Default values for Fast Charge Current & Float Voltage */
@@ -40,6 +41,9 @@
 
 /* On a pad during a sleep, when nobody checks the receiver either */
 #define WCIN_SLEEP_UA				250000
+
+/* For the thermal framework. In the last state the battery is not charged at all */
+#define COOLING_MAX_STATE			10
 
 #define MAX_TIMER_RESTARTS			3
 
@@ -112,6 +116,7 @@ struct max77759_charger {
 	u32 limit_ua; /* from userspace, can only lower cc_ua */
 	int input_ua; /* what USB-C or the receiver allows, 0 without them */
 	int input_limit_ua; /* from userspace, can only lower input_ua */
+	u32 cooling_state; /* lowers cc_ua, and the last one also input_ua */
 	u32 fv_mv;
 	bool online;
 	bool usb_online; /* the wireless input has to wait */
@@ -527,6 +532,21 @@ static int max77759_charger_get_property(struct power_supply *psy,
 	return ret < 0 ? ret : 0;
 }
 
+/* What is left of the charge current or of the power in a cooling state */
+static u32 cooled(u32 max, u32 state)
+{
+	return mult_frac(max, COOLING_MAX_STATE - state, COOLING_MAX_STATE);
+}
+
+/* In the last state only the lowest step is left, and the battery gives the rest */
+static int lowest_input_limit(struct max77759_charger *chg, int input_ua)
+{
+	if (READ_ONCE(chg->cooling_state) == COOLING_MAX_STATE)
+		return 0;
+
+	return min(input_ua, chg->input_limit_ua);
+}
+
 /* A negative one keeps what was there before */
 static int update_input_limit(struct max77759_charger *chg, int input_ua, int limit_ua)
 {
@@ -539,7 +559,7 @@ static int update_input_limit(struct max77759_charger *chg, int input_ua, int li
 	if (!chg->input_ua)
 		return 0;
 
-	return set_input_current_limit(chg, min(chg->input_ua, chg->input_limit_ua));
+	return set_input_current_limit(chg, lowest_input_limit(chg, chg->input_ua));
 }
 
 /*
@@ -738,7 +758,7 @@ static int start_wireless(struct max77759_charger *chg, int input_ua)
 {
 	int ret;
 
-	ret = set_wcin_current_limit(chg, min(input_ua, chg->input_limit_ua));
+	ret = set_wcin_current_limit(chg, lowest_input_limit(chg, input_ua));
 	if (ret)
 		return ret;
 
@@ -1169,12 +1189,13 @@ static int update_temp_limits(struct max77759_charger *chg)
 	struct power_supply *battery = NULL;
 	union power_supply_propval temp;
 	int cold, warm, ret = -ENODEV;
-	u32 cc_ua, fv_mv;
+	u32 cc_ua, fv_mv, cooling;
 	bool stop;
 
 	guard(mutex)(&chg->temp_lock);
 
-	cc_ua = min(chg->cc_ua, READ_ONCE(chg->limit_ua));
+	cooling = READ_ONCE(chg->cooling_state);
+	cc_ua = min(cooled(chg->cc_ua, cooling), READ_ONCE(chg->limit_ua));
 	fv_mv = chg->fv_mv;
 
 	power_supply_for_each_psy(&battery, find_battery);
@@ -1215,7 +1236,8 @@ static int update_temp_limits(struct max77759_charger *chg)
 			fv_mv = min(fv_mv, CHG_FV_WARM_MV);
 		}
 	}
-	stop = cc_ua < chgcc_limit_ranges[0].min ||
+	/* The thermal framework does not look during a sleep, so do not go on if it is hot */
+	stop = cc_ua < chgcc_limit_ranges[0].min || (chg->asleep && cooling) ||
 	       (chg->needs_temp && (chg->temp_missing || chg->temp_stop));
 
 	/* First, so that an error below cannot keep it charging */
@@ -1281,7 +1303,7 @@ static void temp_work_item(struct work_struct *work)
 		container_of(work, struct max77759_charger, temp_work.work);
 	int ret;
 
-	ret = update_temp_limits(chg);
+	ret = update_temp_limits(chg) ?: update_input_limit(chg, -1, -1);
 	if (ret)
 		dev_err_ratelimited(chg->dev,
 				    "Failed to set the charge limits: %d\n", ret);
@@ -1289,6 +1311,102 @@ static void temp_work_item(struct work_struct *work)
 	if (READ_ONCE(chg->online) && (ret || READ_ONCE(chg->needs_temp)))
 		schedule_delayed_work(&chg->temp_work,
 				      msecs_to_jiffies(TEMP_WORK_MS));
+}
+
+/* What the battery takes at most, in mW */
+static u32 cooling_max_power(struct max77759_charger *chg)
+{
+	return chg->cc_ua / 1000 * chg->fv_mv / 1000;
+}
+
+/* The first state that does not take more than this */
+static u32 cooling_power_to_state(u32 max_power, u32 power)
+{
+	if (power >= max_power)
+		return 0;
+
+	return DIV_ROUND_UP((max_power - power) * COOLING_MAX_STATE, max_power);
+}
+
+static int cooling_get_max_state(struct thermal_cooling_device *cdev, unsigned long *state)
+{
+	*state = COOLING_MAX_STATE;
+	return 0;
+}
+
+static int cooling_get_cur_state(struct thermal_cooling_device *cdev, unsigned long *state)
+{
+	struct max77759_charger *chg = cdev->devdata;
+
+	*state = READ_ONCE(chg->cooling_state);
+	return 0;
+}
+
+static int cooling_set_cur_state(struct thermal_cooling_device *cdev, unsigned long state)
+{
+	struct max77759_charger *chg = cdev->devdata;
+
+	if (state > COOLING_MAX_STATE)
+		return -EINVAL;
+	if (state == READ_ONCE(chg->cooling_state))
+		return 0;
+
+	WRITE_ONCE(chg->cooling_state, state);
+	/* Without an input it counts from the next one on */
+	if (READ_ONCE(chg->online))
+		mod_delayed_work(system_percpu_wq, &chg->temp_work, 0);
+
+	return 0;
+}
+
+/*
+ * Always what it could take. For a request of nothing, like in the last state or
+ * without a cable, the power allocator would allow everything again at once.
+ */
+static int cooling_get_requested_power(struct thermal_cooling_device *cdev, u32 *power)
+{
+	*power = cooling_max_power(cdev->devdata);
+	return 0;
+}
+
+static int cooling_state2power(struct thermal_cooling_device *cdev, unsigned long state,
+			       u32 *power)
+{
+	if (state > COOLING_MAX_STATE)
+		return -EINVAL;
+
+	*power = cooled(cooling_max_power(cdev->devdata), state);
+	return 0;
+}
+
+static int cooling_power2state(struct thermal_cooling_device *cdev, u32 power,
+			       unsigned long *state)
+{
+	*state = cooling_power_to_state(cooling_max_power(cdev->devdata), power);
+	return 0;
+}
+
+static const struct thermal_cooling_device_ops cooling_ops = {
+	.get_max_state = cooling_get_max_state,
+	.get_cur_state = cooling_get_cur_state,
+	.set_cur_state = cooling_set_cur_state,
+	.get_requested_power = cooling_get_requested_power,
+	.state2power = cooling_state2power,
+	.power2state = cooling_power2state,
+};
+
+/* Only for boards with a thermal zone that is cooled by less charging */
+static int init_cooling(struct max77759_charger *chg)
+{
+	struct thermal_cooling_device *cdev;
+
+	if (!IS_ENABLED(CONFIG_THERMAL_OF) ||
+	    !device_property_present(chg->dev, "#cooling-cells"))
+		return 0;
+
+	cdev = devm_thermal_of_cooling_device_register(chg->dev, 0, "max77759-charger",
+						       chg, &cooling_ops);
+	return PTR_ERR_OR_ZERO(cdev);
 }
 
 static void psy_work_item(struct work_struct *work)
@@ -1597,6 +1715,10 @@ static int max77759_charger_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	ret = init_cooling(chg);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to register the cooling device\n");
+
 	if (chg->receiver) {
 		init_wcin_irq(chg);
 		/* The receiver may be there already */
@@ -1626,7 +1748,7 @@ static int lower_wcin_for_sleep(struct max77759_charger *chg)
 
 	chg->wcin_slept = true;
 	chg->input_ua = min(chg->input_ua, WCIN_SLEEP_UA);
-	return set_wcin_current_limit(chg, min(chg->input_ua, chg->input_limit_ua));
+	return set_wcin_current_limit(chg, lowest_input_limit(chg, chg->input_ua));
 }
 
 /*
@@ -1644,7 +1766,8 @@ static int max77759_charger_suspend(struct device *dev)
 	set_asleep(chg, true);
 	cancel_delayed_work_sync(&chg->temp_work);
 
-	ret = update_temp_limits(chg) ?: lower_wcin_for_sleep(chg);
+	ret = update_temp_limits(chg) ?: update_input_limit(chg, -1, -1) ?:
+	      lower_wcin_for_sleep(chg);
 	/* This stops the suspend and resume is not called, so keep checking */
 	if (ret) {
 		set_asleep(chg, false);
