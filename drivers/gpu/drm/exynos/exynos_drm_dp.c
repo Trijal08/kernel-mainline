@@ -4,6 +4,7 @@
  *
  * Copyright (C) 2018 Samsung Electronics Co.Ltd
  */
+#include <linux/unaligned.h>
 #include <linux/component.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
@@ -2871,6 +2872,60 @@ static void dp_reg_send_avi_infoframe(u32 id, u32 sst_id, const u8 *data,
 			   AVI_INFO_SEND);
 }
 
+static void dp_reg_set_hdr_infoframe(u32 id, u32 sst_id, const u8 *payload)
+{
+	u32 offset = 0x1000 * sst_id;
+
+	if (payload) {
+		u8 data[32] = { 1, HDMI_DRM_INFOFRAME_SIZE };
+
+		/* The HDR SDP data starts with the CTA version and length. */
+		memcpy(data + 2, payload, HDMI_DRM_INFOFRAME_SIZE);
+		dp_link_write_mask(id, SST1_INFOFRAME_SDP_VERSION_CONTROL + offset,
+				   0, INFOFRAME_SDP_VERSION_SEL | INFOFRAME_SDP_HB3_SEL);
+		dp_reg_set_infoframe_data(id, SST1_HDR_PACKET_DATA_SET_0 + offset,
+					  data, sizeof(data));
+		dp_link_write_mask(id, SST1_INFOFRAME_UPDATE_CONTROL + offset,
+				   ~0, HDR_INFO_UPDATE);
+	}
+
+	dp_link_write_mask(id, SST1_INFOFRAME_SEND_CONTROL + offset,
+			   payload ? ~0 : 0, HDR_INFO_SEND);
+}
+
+static void dp_reg_set_bt2020_vsc(u32 id, const struct exynos_dp_video_info *vi)
+{
+	const struct drm_dp_vsc_sdp vsc = {
+		.sdp_type = DP_SDP_VSC,
+		.revision = 0x5,
+		.length = 0x13,
+		.pixelformat = DP_PIXELFORMAT_RGB,
+		.colorimetry = DP_COLORIMETRY_BT2020_RGB,
+		.bpc = vi->bpc,
+		.dynamic_range = vi->dyn_range == CEA_RANGE ?
+				 DP_DYNAMIC_RANGE_CTA : DP_DYNAMIC_RANGE_VESA,
+		.content_type = DP_CONTENT_TYPE_NOT_DEFINED,
+	};
+	const u32 offset = 0x1000 * vi->sst_id;
+	const u32 ctrl = SST1_VSC_SDP_CONTROL_1 + offset;
+	struct dp_sdp sdp;
+	const u8 *data = (const u8 *)&sdp;
+	unsigned int i;
+	u32 value;
+
+	dp_link_write_mask(id, ctrl, 0, VSC_SDP_FRAME_SEND_ENABLE);
+	if (drm_dp_vsc_sdp_pack(&vsc, &sdp) < 0)
+		return;
+
+	for (i = 0; i < sizeof(sdp); i += sizeof(u32))
+		dp_link_write(id, SST1_VSC_SDP_DATA_PAYLOAD_FIFO + offset,
+			      get_unaligned_le32(data + i));
+
+	value = FIELD_PREP(VSC_TOTAL_BYTES_IN_SDP, sizeof(sdp)) | VSC_SDP_UPDATE;
+	dp_link_write_mask(id, ctrl, value, VSC_TOTAL_BYTES_IN_SDP | VSC_SDP_UPDATE);
+	dp_link_write_mask(id, ctrl, ~0, VSC_SDP_FRAME_SEND_ENABLE);
+}
+
 static void dp_reg_send_spd_infoframe(u32 id, u32 sst_id)
 {
 	u32 offset = 0x1000 * sst_id;
@@ -3482,6 +3537,21 @@ static int exynos_drm_dp_start(struct exynos_dp_subdev *dp);
 static void exynos_drm_dp_audio_stream_on(struct exynos_drm_dp *dp);
 static void exynos_drm_dp_audio_stream_off(struct exynos_drm_dp *dp);
 static void exynos_drm_dp_stop(struct exynos_dp_subdev *dp);
+static void exynos_dp_pack_hdr(struct exynos_dp_video_info *vi,
+			       const struct drm_connector_state *state)
+{
+	struct hdmi_drm_infoframe frame;
+	u8 buf[HDMI_INFOFRAME_SIZE(DRM)];
+
+	if (drm_hdmi_infoframe_set_hdr_metadata(&frame, state) ||
+	    hdmi_drm_infoframe_pack(&frame, buf, sizeof(buf)) < 0)
+		return;
+
+	/* Keep the CTA payload for the Exynos HDR SDP registers. */
+	memcpy(vi->hdr_data, buf + HDMI_INFOFRAME_HEADER_SIZE, sizeof(vi->hdr_data));
+	vi->hdr_enabled = true;
+}
+
 static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 		const struct drm_display_mode *mode,
 		const struct drm_display_mode *adjusted_mode);
@@ -4420,6 +4490,12 @@ int exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_id
 	if (vi->avi_len)
 		dp_reg_send_avi_infoframe(dp->id, vi->sst_id, vi->avi_data,
 					  vi->avi_len);
+	if (of_machine_is_compatible("google,tokay")) {
+		if (vi->native_vsc)
+			dp_reg_set_bt2020_vsc(dp->id, vi);
+		dp_reg_set_hdr_infoframe(dp->id, vi->sst_id,
+					 vi->hdr_enabled ? vi->hdr_data : NULL);
+	}
 	dp_reg_send_spd_infoframe(dp->id, vi->sst_id);
 
 	dp_reg_start(dp->id, vi->sst_id);
@@ -4456,6 +4532,12 @@ void exynos_drm_dp_stream_disable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_
 	vi = &dp->vi[sst_idx - 1];
 
 	exynos_drm_dp_mst_pre_disable(dp, sst_idx);
+
+	if (vi->native_vsc)
+		dp_link_write_mask(dp->id, SST1_VSC_SDP_CONTROL_1 + 0x1000 * vi->sst_id,
+				   0, VSC_SDP_FRAME_SEND_ENABLE);
+	if (vi->hdr_enabled)
+		dp_reg_set_hdr_infoframe(dp->id, vi->sst_id, NULL);
 
 	dp_reg_stop(dp->id, vi->sst_id);
 	exynos_drm_dp_dsc_unset(dp, vi);
@@ -4515,6 +4597,9 @@ void exynos_drm_dp_videomode_set(struct exynos_dp_subdev *dp,
 	cur_vi->hsync_pol = vi->hsync_pol;
 	cur_vi->vsync_pol = vi->vsync_pol;
 	memcpy(&cur_vi->vm, &vi->vm, sizeof(struct videomode));
+	cur_vi->hdr_enabled = vi->hdr_enabled;
+	cur_vi->native_vsc = vi->native_vsc;
+	memcpy(cur_vi->hdr_data, vi->hdr_data, sizeof(cur_vi->hdr_data));
 	cur_vi->avi_len = vi->avi_len;
 	memcpy(cur_vi->avi_data, vi->avi_data, sizeof(vi->avi_data));
 
@@ -5019,6 +5104,8 @@ void exynos_drm_dp_to_videoinfo(struct drm_encoder *encoder,
 				frame.picture_aspect = HDMI_PICTURE_ASPECT_4_3;
 		}
 
+		if (of_machine_is_compatible("google,tokay") && dp->connector->state)
+			drm_hdmi_avi_infoframe_colorimetry(&frame, dp->connector->state);
 		ret = hdmi_avi_infoframe_pack(&frame, buf, sizeof(buf));
 		if (ret < 0) {
 			dp_log_err(dev, "failed to pack AVI infoframe: %d\n",
@@ -5076,6 +5163,15 @@ static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 	exynos_drm_dp_to_videoinfo(encoder, adjusted_mode, &vi);
 	if (exynos_dp_use_uncompressed_policy() && dp->connector && dp->connector->state)
 		vi.bpc = dp->connector->state->max_bpc ?: EXYNOS_DP_OUTPUT_BPC;
+
+	if (of_machine_is_compatible("google,tokay") && dp->connector &&
+	    dp->connector->state) {
+		if (dp->connector->state->hdr_output_metadata)
+			exynos_dp_pack_hdr(&vi, dp->connector->state);
+		vi.native_vsc = dp->connector->state->colorspace ==
+			       DRM_MODE_COLORIMETRY_BT2020_RGB &&
+			       !drm_dp_is_branch(subdev->dpcd);
+	}
 
 	if (exynos_dp_use_uncompressed_policy() && encoder->crtc) {
 		const struct drm_dsc_config *cfg =
@@ -5422,6 +5518,34 @@ static void exynos_drm_dp_bridge_mode_set(struct drm_bridge *bridge,
 	exynos_drm_dp_mode_set(bridge->encoder, mode, adjusted_mode);
 }
 
+static bool exynos_dp_hdr_supported(struct exynos_dp_subdev *dp,
+				    const struct drm_connector_state *state,
+				    const struct drm_display_mode *mode)
+{
+	const struct drm_display_info *info = &state->connector->display_info;
+	const struct drm_property_blob *blob = state->hdr_output_metadata;
+	const struct hdr_output_metadata *metadata = blob->data;
+
+	if (blob->length != sizeof(*metadata) ||
+	    metadata->metadata_type != HDMI_STATIC_METADATA_TYPE1 ||
+	    metadata->hdmi_metadata_type1.metadata_type != HDMI_STATIC_METADATA_TYPE1 ||
+	    metadata->hdmi_metadata_type1.eotf != HDMI_EOTF_SMPTE_ST2084)
+		return false;
+
+	if (state->colorspace != DRM_MODE_COLORIMETRY_BT2020_RGB ||
+	    state->max_requested_bpc < 10 ||
+	    !(info->hdr_sink_metadata.hdmi_type1.eotf & BIT(HDMI_EOTF_SMPTE_ST2084)) ||
+	    !READ_ONCE(dp->training_state) || exynos_dp_mst_cap(dp))
+		return false;
+
+	if (!drm_dp_is_branch(dp->dpcd))
+		return info->bpc >= 10 && READ_ONCE(dp->vsc_colorimetry);
+
+	return info->is_hdmi &&
+	       (info->edid_hdmi_rgb444_dc_modes & DRM_EDID_HDMI_DC_30) &&
+	       exynos_dp_hdmi_mode_fits(dp, info, mode, 10);
+}
+
 static int
 exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 				  struct drm_bridge_state *bridge_state,
@@ -5437,11 +5561,20 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 	const struct drm_dsc_config *old_cfg;
 	struct drm_connector_state *old_state;
 	struct drm_dsc_config checked = {};
+	bool tokay = of_machine_is_compatible("google,tokay");
+	bool hdr = tokay && conn_state->hdr_output_metadata;
 	bool allow_10bpc, dsc_route;
 	unsigned int bpc = EXYNOS_DP_OUTPUT_BPC;
 
 	if (!exynos_dp_use_uncompressed_policy())
 		return 0;
+
+	old_state = drm_atomic_get_old_connector_state(conn_state->state,
+						       conn_state->connector);
+	if (tokay && old_state &&
+	    (!drm_connector_atomic_hdr_metadata_equal(old_state, conn_state) ||
+	     old_state->colorspace != conn_state->colorspace))
+		crtc_state->mode_changed = true;
 
 	if (exynos_drm_dp_restoring(bridge_to_dp(bridge)) ||
 	    (!crtc_state->mode_changed && !crtc_state->connectors_changed)) {
@@ -5457,11 +5590,21 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 	if (!exynos_dp_hdmi_mode_fits(dp, info, mode, bpc))
 		return -EINVAL;
 
+	if (hdr) {
+		if (crtc_state->degamma_lut || !exynos_dp_hdr_supported(dp, conn_state, mode))
+			return -EINVAL;
+	} else if (tokay && conn_state->colorspace != DRM_MODE_COLORIMETRY_DEFAULT &&
+		   (conn_state->colorspace != DRM_MODE_COLORIMETRY_BT2020_RGB ||
+		    (!drm_dp_is_branch(dp->dpcd) && !READ_ONCE(dp->vsc_colorimetry)) ||
+		    (drm_dp_is_branch(dp->dpcd) && !info->is_hdmi))) {
+		return -EINVAL;
+	}
+
 	dsc_route = exynos_dp_tokay_dsc_route(crtc_state->crtc, mode);
-	allow_10bpc = !crtc_state->degamma_lut && (conn_state->max_requested_bpc >= 10 &&
+	allow_10bpc = hdr || (!crtc_state->degamma_lut && (conn_state->max_requested_bpc >= 10 &&
 			     info->bpc >= 10 && READ_ONCE(dp->training_state) &&
 			     !exynos_dp_mst_cap(dp) &&
-			     exynos_dp_hdmi_mode_fits(dp, info, mode, 10));
+			     exynos_dp_hdmi_mode_fits(dp, info, mode, 10)));
 
 	if (allow_10bpc && exynos_drm_dp_mode_fits(dp, mode, 10)) {
 		bpc = 10;
@@ -5470,6 +5613,9 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 					    exynos_dp_decon_max_clk(crtc_state->crtc), &checked)) {
 		bpc = 10;
 	} else {
+		if (hdr)
+			return -EINVAL;
+
 		memset(&checked, 0, sizeof(checked));
 		if (!exynos_drm_dp_mode_fits(dp, mode, bpc) &&
 		    (!dsc_route || exynos_dp_tokay_dsc_config(dp, mode, bpc,
@@ -6049,6 +6195,15 @@ static int exynos_drm_dp_bind(struct device *dev,
 	if (IS_ERR(connector)) {
 		ret = PTR_ERR(connector);
 		goto err_encoder_init;
+	}
+
+	if (of_machine_is_compatible("google,tokay")) {
+		ret = drm_mode_create_dp_colorspace_property(connector,
+					BIT(DRM_MODE_COLORIMETRY_BT2020_RGB));
+		if (ret)
+			goto err_encoder_init;
+		drm_connector_attach_colorspace_property(connector);
+		drm_connector_attach_hdr_output_metadata_property(connector);
 	}
 
 	ret = drm_connector_attach_encoder(connector, dp->encoder);

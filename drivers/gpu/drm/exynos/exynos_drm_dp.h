@@ -705,6 +705,9 @@ struct exynos_dp_video_info {
 	/* AVI InfoFrame data bytes, packed at mode set, sent at stream enable */
 	u8 avi_data[MAX_INFOFRAME_LENGTH];
 	u8 avi_len;
+	bool hdr_enabled;
+	bool native_vsc;
+	u8 hdr_data[HDMI_DRM_INFOFRAME_SIZE];
 
 	/* DSC */
 	struct {
@@ -741,6 +744,7 @@ struct exynos_dp_subdev {
 	u8 dsc_branch_dpcd[DP_DSC_BRANCH_CAP_SIZE];
 	u8 fec_capable;
 	bool fec_enabled;
+	bool vsc_colorimetry;
 	bool force_dsc_dis;		/* dsc disable forcibly */
 	bool mst_dsc_en;		/* dsc enable w/ mst_hub over DP-SST */
 	u8 downstream_ports[DP_RECEIVER_CAP_SIZE];

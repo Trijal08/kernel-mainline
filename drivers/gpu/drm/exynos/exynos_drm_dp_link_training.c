@@ -597,6 +597,8 @@ static int exynos_dp_get_dpcd_receiver_capability(struct exynos_dp_subdev *dp)
 	if (dp->dp_debug.debug_lt == DEBUG_LT_DPCD_READ_FAIL)
 		return -EBUSY;
 
+	WRITE_ONCE(dp->vsc_colorimetry,
+		   drm_dp_vsc_sdp_supported(&dp->aux, dp->dpcd));
 	/* clear first before read */
 	memset(dp->dsc_dpcd, 0, sizeof(dp->dsc_dpcd));
 	memset(dp->dsc_branch_dpcd, 0, sizeof(dp->dsc_branch_dpcd));
