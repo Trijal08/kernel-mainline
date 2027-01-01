@@ -94,13 +94,23 @@
 
 &battery {
 	charge-full-design-microamp-hours = <4485000>;
-	constant-charge-voltage-max-microvolt = <4480000>;
+	/*
+	 * The cell takes up to 5.38 A and 4.48 V, but only in steps that depend on
+	 * its temperature and voltage. At 4.30 V one limit is enough. The phone
+	 * gets too warm for more current than this.
+	 */
+	constant-charge-current-max-microamp = <2266770>;
+	constant-charge-voltage-max-microvolt = <4300000>;
 	operating-range-celsius = <0 55>;
 	alert-celsius = <20 46>;
 };
 
 &fuel_gauge {
 	maxim,thermistor-conversion = /bits/ 16 <0xed51 0x1eba 0x0014>;
+};
+
+&max77759_pmic {
+	monitored-battery = <&battery>;
 };
 
 &aoc_sound {
