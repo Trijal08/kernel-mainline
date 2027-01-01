@@ -1222,10 +1222,10 @@
 			no-map;
 		};
 
-		// gsa_reserved_log: gsa@905ff000 {
-		// 	reg = <0x0 0x905ff000 0x1000>;
-		// 	no-map;
-		// };
+		gsa_reserved_log: gsa-log@905ff000 {
+			reg = <0x0 0x905ff000 0x1000>;
+			no-map;
+		};
 
 		/* The GXP DSP's: secure data, its cores' images, its MCU's carveout */
 		gxp_scratchpad_reserved: gxp_scratchpad@91300000 {
@@ -1281,6 +1281,18 @@
 
 		aoc_reserve: aoc@94000000 {
 			reg = <0x0 0x94000000 0x03000000>;
+			no-map;
+		};
+
+		/* The secure world's log */
+		seclog_reserved: seclog@c3000000 {
+			reg = <0x0 0xc3000000 0x00080000>;
+			no-map;
+		};
+
+		/* Firmware records each CPU's power state here on every idle */
+		dss_header_reserved: dss-header@d8100000 {
+			reg = <0x0 0xd8100000 0x00010000>;
 			no-map;
 		};
 
