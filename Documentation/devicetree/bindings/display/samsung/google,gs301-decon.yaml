@@ -13,7 +13,7 @@ description:
   DECON (Display and Enhancement Controller) is the display controller on the
   Google Tensor "gs301"/"gs401" (G3/G4) SoCs. It reads a framebuffer, blends
   the enabled windows, optionally DSC-compresses the result and drives it to a
-  MIPI-DSI (DSIM) output. It is programmed through the same Exynos9 core as
+  MIPI-DSI (DSIM) or DisplayPort output. It is programmed through the same Exynos9 core as
   Exynos Auto v9 but has a re-laid-out register map (four SFR blocks).
 
 properties:
@@ -66,6 +66,19 @@ properties:
       - const: aclk
       - const: dvfs
 
+  decon,id:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [0, 1, 2]
+    description: Hardware controller instance.
+
+  dpps:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    minItems: 1
+    maxItems: 16
+    items:
+      maxItems: 1
+    description: Fetch channels reserved for this controller.
+
   operating-points-v2: true
 
   power-domains:
@@ -84,7 +97,7 @@ properties:
     properties:
       port@0:
         $ref: /schemas/graph.yaml#/properties/port
-        description: Output to the DSIM (MIPI-DSI) encoder.
+        description: Output to the DSIM (MIPI-DSI) or DisplayPort encoder.
 
     required:
       - port@0
