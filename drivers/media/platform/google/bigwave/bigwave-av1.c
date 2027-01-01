@@ -945,7 +945,9 @@ static void bigwave_av1_set_references(struct bigwave_ctx *ctx)
 	for (i = 0; i < V4L2_AV1_REFS_PER_FRAME; i++) {
 		const struct bigwave_av1_frame *ref = hw->refs[i];
 		dma_addr_t index = ref->rec.dma + ref->index_offset;
+		/* Half the range of order hints apart, both of these are negative */
 		int dist = bigwave_dist(hw, cur->order_hint, ref->order_hint);
+		int ahead = bigwave_dist(hw, ref->order_hint, cur->order_hint);
 
 		bigwave_set_addr(regs, BW_ADDR_REF(i), ref->rec.dma);
 		bigwave_set_addr(regs, BW_ADDR_REF_INDEX_Y(i), index);
@@ -961,8 +963,8 @@ static void bigwave_av1_set_references(struct bigwave_ctx *ctx)
 		resized |= ref->width != cur->width || ref->height != cur->height;
 
 		bigwave_set(regs, bw_ref_dist(i), dist);
-		bigwave_set(regs, bw_ref_dist_neg(i), -dist);
-		bigwave_set(regs, bw_ref_sign_bias(i), dist < 0);
+		bigwave_set(regs, bw_ref_dist_neg(i), ahead);
+		bigwave_set(regs, bw_ref_sign_bias(i), ahead > 0);
 
 		if (ref->compressed)
 			bigwave_set(table, bwt_ref_compressed(i), BIGWAVE_REF_COMPRESSED);
