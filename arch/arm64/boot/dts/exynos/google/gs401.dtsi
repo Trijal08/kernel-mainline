@@ -232,6 +232,7 @@
 			opp-hz = /bits/ 64 <820000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <568750>;
+			opp-microwatt = <37000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -239,6 +240,7 @@
 			opp-hz = /bits/ 64 <955000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <593750>;
+			opp-microwatt = <39000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -246,6 +248,7 @@
 			opp-hz = /bits/ 64 <1098000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <612500>;
+			opp-microwatt = <42000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -253,6 +256,7 @@
 			opp-hz = /bits/ 64 <1197000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <625000>;
+			opp-microwatt = <43000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -260,6 +264,7 @@
 			opp-hz = /bits/ 64 <1328000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <650000>;
+			opp-microwatt = <58000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -267,6 +272,7 @@
 			opp-hz = /bits/ 64 <1425000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <668750>;
+			opp-microwatt = <69000>;
 			clock-latency-ns = <500000>;
 			opp-suspend;
 		};
@@ -275,6 +281,7 @@
 			opp-hz = /bits/ 64 <1548000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <693750>;
+			opp-microwatt = <83000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -282,6 +289,7 @@
 			opp-hz = /bits/ 64 <1696000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <718750>;
+			opp-microwatt = <102000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -289,6 +297,7 @@
 			opp-hz = /bits/ 64 <1849000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <768750>;
+			opp-microwatt = <133000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -296,6 +305,7 @@
 			opp-hz = /bits/ 64 <1950000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <818750>;
+			opp-microwatt = <163000>;
 			clock-latency-ns = <500000>;
 		};
 	};
@@ -308,6 +318,7 @@
 			opp-hz = /bits/ 64 <357000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <525000>;
+			opp-microwatt = <54000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -315,6 +326,7 @@
 			opp-hz = /bits/ 64 <578000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <556250>;
+			opp-microwatt = <90000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -322,6 +334,7 @@
 			opp-hz = /bits/ 64 <648000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <562500>;
+			opp-microwatt = <103000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -329,6 +342,7 @@
 			opp-hz = /bits/ 64 <787000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <581250>;
+			opp-microwatt = <131000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -336,6 +350,7 @@
 			opp-hz = /bits/ 64 <910000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <587500>;
+			opp-microwatt = <154000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -343,6 +358,7 @@
 			opp-hz = /bits/ 64 <1065000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <612500>;
+			opp-microwatt = <195000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -350,6 +366,7 @@
 			opp-hz = /bits/ 64 <1221000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <637500>;
+			opp-microwatt = <241000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -357,6 +374,7 @@
 			opp-hz = /bits/ 64 <1328000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <650000>;
+			opp-microwatt = <273000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -364,6 +382,7 @@
 			opp-hz = /bits/ 64 <1418000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <668750>;
+			opp-microwatt = <309000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -371,6 +390,7 @@
 			opp-hz = /bits/ 64 <1549000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <700000>;
+			opp-microwatt = <370000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -378,6 +398,7 @@
 			opp-hz = /bits/ 64 <1795000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_970>, <&bci_opp_951>;
 			opp-microvolt = <756250>;
+			opp-microwatt = <510000>;
 			clock-latency-ns = <500000>;
 			opp-suspend;
 		};
@@ -386,6 +407,7 @@
 			opp-hz = /bits/ 64 <1945000000>;
 			required-opps = <&mif_opp_676>, <&dsu_opp_970>, <&bci_opp_951>;
 			opp-microvolt = <775000>;
+			opp-microwatt = <634000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -393,6 +415,7 @@
 			opp-hz = /bits/ 64 <2130000000>;
 			required-opps = <&mif_opp_845>, <&dsu_opp_1098>, <&bci_opp_1050>;
 			opp-microvolt = <825000>;
+			opp-microwatt = <795000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -400,6 +423,7 @@
 			opp-hz = /bits/ 64 <2245000000>;
 			required-opps = <&mif_opp_845>, <&dsu_opp_1098>, <&bci_opp_1050>;
 			opp-microvolt = <850000>;
+			opp-microwatt = <909000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -407,6 +431,7 @@
 			opp-hz = /bits/ 64 <2367000000>;
 			required-opps = <&mif_opp_845>, <&dsu_opp_1098>, <&bci_opp_1050>;
 			opp-microvolt = <887500>;
+			opp-microwatt = <1072000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -414,6 +439,7 @@
 			opp-hz = /bits/ 64 <2450000000>;
 			required-opps = <&mif_opp_845>, <&dsu_opp_1098>, <&bci_opp_1050>;
 			opp-microvolt = <912500>;
+			opp-microwatt = <1189000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -421,6 +447,7 @@
 			opp-hz = /bits/ 64 <2600000000>;
 			required-opps = <&mif_opp_1014>, <&dsu_opp_1098>, <&bci_opp_1050>;
 			opp-microvolt = <968750>;
+			opp-microwatt = <1311000>;
 			clock-latency-ns = <500000>;
 		};
 	};
@@ -433,6 +460,7 @@
 			opp-hz = /bits/ 64 <700000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <537500>;
+			opp-microwatt = <266000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -440,6 +468,7 @@
 			opp-hz = /bits/ 64 <1164000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <581250>;
+			opp-microwatt = <496000>;
 			clock-latency-ns = <500000>;
 			opp-suspend;
 		};
@@ -448,6 +477,7 @@
 			opp-hz = /bits/ 64 <1396000000>;
 			required-opps = <&mif_opp_421>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <618750>;
+			opp-microwatt = <670000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -455,6 +485,7 @@
 			opp-hz = /bits/ 64 <1557000000>;
 			required-opps = <&mif_opp_546>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <643750>;
+			opp-microwatt = <807000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -462,6 +493,7 @@
 			opp-hz = /bits/ 64 <1745000000>;
 			required-opps = <&mif_opp_546>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <675000>;
+			opp-microwatt = <1020000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -469,6 +501,7 @@
 			opp-hz = /bits/ 64 <1885000000>;
 			required-opps = <&mif_opp_546>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <700000>;
+			opp-microwatt = <1181000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -476,6 +509,7 @@
 			opp-hz = /bits/ 64 <1999000000>;
 			required-opps = <&mif_opp_546>, <&dsu_opp_610>, <&bci_opp_575>;
 			opp-microvolt = <718750>;
+			opp-microwatt = <1317000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -483,6 +517,7 @@
 			opp-hz = /bits/ 64 <2147000000>;
 			required-opps = <&mif_opp_845>, <&dsu_opp_970>, <&bci_opp_951>;
 			opp-microvolt = <768750>;
+			opp-microwatt = <1579000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -490,6 +525,7 @@
 			opp-hz = /bits/ 64 <2294000000>;
 			required-opps = <&mif_opp_845>, <&dsu_opp_970>, <&bci_opp_951>;
 			opp-microvolt = <800000>;
+			opp-microwatt = <1874000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -497,6 +533,7 @@
 			opp-hz = /bits/ 64 <2363000000>;
 			required-opps = <&mif_opp_845>, <&dsu_opp_1098>, <&bci_opp_1050>;
 			opp-microvolt = <818750>;
+			opp-microwatt = <2027000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -504,6 +541,7 @@
 			opp-hz = /bits/ 64 <2499000000>;
 			required-opps = <&mif_opp_845>, <&dsu_opp_1098>, <&bci_opp_1050>;
 			opp-microvolt = <856250>;
+			opp-microwatt = <2380000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -511,6 +549,7 @@
 			opp-hz = /bits/ 64 <2687000000>;
 			required-opps = <&mif_opp_845>, <&dsu_opp_1098>, <&bci_opp_1050>;
 			opp-microvolt = <912500>;
+			opp-microwatt = <3092000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -518,6 +557,7 @@
 			opp-hz = /bits/ 64 <2802000000>;
 			required-opps = <&mif_opp_845>, <&dsu_opp_1444>, <&bci_opp_1401>;
 			opp-microvolt = <950000>;
+			opp-microwatt = <3503000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -525,6 +565,7 @@
 			opp-hz = /bits/ 64 <2914000000>;
 			required-opps = <&mif_opp_1352>, <&dsu_opp_1444>, <&bci_opp_1401>;
 			opp-microvolt = <1000000>;
+			opp-microwatt = <4008000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -532,6 +573,7 @@
 			opp-hz = /bits/ 64 <2943000000>;
 			required-opps = <&mif_opp_1352>, <&dsu_opp_1444>, <&bci_opp_1401>;
 			opp-microvolt = <1012500>;
+			opp-microwatt = <4150000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -539,6 +581,7 @@
 			opp-hz = /bits/ 64 <2970000000>;
 			required-opps = <&mif_opp_1352>, <&dsu_opp_1444>, <&bci_opp_1401>;
 			opp-microvolt = <1018750>;
+			opp-microwatt = <4287000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -546,6 +589,7 @@
 			opp-hz = /bits/ 64 <3015000000>;
 			required-opps = <&mif_opp_1352>, <&dsu_opp_1444>, <&bci_opp_1401>;
 			opp-microvolt = <1025000>;
+			opp-microwatt = <4525000>;
 			clock-latency-ns = <500000>;
 		};
 
@@ -553,6 +597,7 @@
 			opp-hz = /bits/ 64 <3105000000>;
 			required-opps = <&mif_opp_1352>, <&dsu_opp_1444>, <&bci_opp_1401>;
 			opp-microvolt = <1068750>;
+			opp-microwatt = <5041000>;
 			clock-latency-ns = <500000>;
 		};
 	};
