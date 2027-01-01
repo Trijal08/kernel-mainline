@@ -33,9 +33,9 @@
 #define TEMP_WORK_MS				10000
 #define TEMP_HYST_DC				20	/* 2 degrees Celsius */
 
-/* How far from the ends of the operating range a sleep has to start to charge */
-#define SLEEP_COLD_DC				100
-#define SLEEP_WARM_DC				130
+/* So many degrees inside the operating range a sleep has to start to charge */
+#define SLEEP_COLD				10
+#define SLEEP_WARM				13
 
 #define MAX_TIMER_RESTARTS			3
 
@@ -105,6 +105,7 @@ struct max77759_charger {
 	u32 fv_mv;
 	bool online;
 	bool temp_stop;
+	bool temp_slow; /* outside of the alert range */
 	bool temp_missing;
 	bool needs_temp; /* the battery has temperature limits */
 	bool asleep; /* nobody checks the temperature */
@@ -802,6 +803,18 @@ static bool timer_needs_restart(struct max77759_charger *chg)
 }
 
 /*
+ * The limits are in degrees Celsius, but temp is in tenths. Once outside, it has
+ * to come back a bit further. 64 bits, as a limit that is not set is INT_MIN or
+ * INT_MAX.
+ */
+static bool temp_outside(int temp, int min, int max, bool was_outside)
+{
+	int hyst = was_outside ? TEMP_HYST_DC : 0;
+
+	return temp < min * 10LL + hyst || temp >= max * 10LL - hyst;
+}
+
+/*
  * The charger does not know the temperature of the battery, but its fuel gauge
  * does. Charge slower outside of the alert range, to a lower voltage if it is
  * warm, and not at all outside of the operating range or if the temperature is
@@ -814,8 +827,7 @@ static int update_temp_limits(struct max77759_charger *chg)
 	const struct power_supply_battery_info *info;
 	struct power_supply *battery = NULL;
 	union power_supply_propval temp;
-	int hyst, ret = -ENODEV;
-	s64 temp_min, temp_max;
+	int cold, warm, ret = -ENODEV;
 	u32 cc_ua, fv_mv;
 	bool stop;
 
@@ -831,20 +843,17 @@ static int update_temp_limits(struct max77759_charger *chg)
 		ret = power_supply_get_property(battery, POWER_SUPPLY_PROP_TEMP,
 						&temp);
 		if (!ret) {
-			/* 64 bits, as a limit that is not set is INT_MIN or INT_MAX */
-			hyst = chg->temp_stop ? TEMP_HYST_DC : 0;
-			temp_min = info->temp_min * 10LL + hyst;
-			temp_max = info->temp_max * 10LL - hyst;
-			if (chg->asleep) {
-				temp_min += SLEEP_COLD_DC;
-				temp_max -= SLEEP_WARM_DC;
-			}
-			chg->temp_stop = temp.intval < temp_min || temp.intval >= temp_max;
-			if (temp.intval >= info->temp_alert_max * 10LL)
-				fv_mv = min(fv_mv, CHG_FV_WARM_MV);
-			if (temp.intval < info->temp_alert_min * 10LL ||
-			    temp.intval >= info->temp_alert_max * 10LL)
+			cold = chg->asleep ? SLEEP_COLD : 0;
+			warm = chg->asleep ? SLEEP_WARM : 0;
+			chg->temp_stop = temp_outside(temp.intval, info->temp_min + cold,
+						      info->temp_max - warm, chg->temp_stop);
+			chg->temp_slow = temp_outside(temp.intval, info->temp_alert_min,
+						      info->temp_alert_max, chg->temp_slow);
+			if (chg->temp_slow) {
 				cc_ua = min(cc_ua, CHG_CC_SLOW_UA);
+				if (temp.intval >= info->temp_alert_max * 10LL - TEMP_HYST_DC)
+					fv_mv = min(fv_mv, CHG_FV_WARM_MV);
+			}
 		}
 		put_device(&battery->dev);
 	}
@@ -1240,6 +1249,10 @@ static struct platform_driver max77759_charger_driver = {
 	.id_table = max77759_charger_id,
 };
 module_platform_driver(max77759_charger_driver);
+
+#if IS_ENABLED(CONFIG_CHARGER_MAX77759_KUNIT_TEST)
+#include "max77759_charger_test.c"
+#endif
 
 MODULE_AUTHOR("Amit Sunil Dhamne <amitsd@google.com>");
 MODULE_DESCRIPTION("Maxim MAX77759 charger driver");
