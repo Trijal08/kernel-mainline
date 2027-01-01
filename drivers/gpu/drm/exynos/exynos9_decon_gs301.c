@@ -828,6 +828,10 @@ static int gs301_decon_enable(struct decon_context *ctx)
 		gs301_reg_dqe_init(ctx, cfg->image_width, cfg->image_height);
 	gs301_reg_init_trigger(ctx, &cfg->mode);
 	gs301_reg_clear_int_all(ctx);
+	/* DECON2's normal flush deliberately omits the compression latch. */
+	if (ctx->idx == 2 && dsc)
+		zd_main_write_mask(ctx, ZD_SHD_REG_UP_REQ, ~0,
+				   ZD_SHD_REG_UP_REQ_CMP);
 
 	/*
 	 * Video mode (the DP) runs from the first flush instead, which comes
