@@ -90,7 +90,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL0>;
 			enable-method = "psci";
 			cpu-idle-states = <&hayes_cpu_sleep>;
-			capacity-dmips-mhz = <449>;
+			capacity-dmips-mhz = <304>;
 			dynamic-power-coefficient = <176>;
 			operating-points-v2 = <&cpucl0_opp_table>;
 			// clock-frequency = <2000000000>;
@@ -103,7 +103,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL0>;
 			enable-method = "psci";
 			cpu-idle-states = <&hayes_cpu_sleep>;
-			capacity-dmips-mhz = <449>;
+			capacity-dmips-mhz = <304>;
 			dynamic-power-coefficient = <176>;
 			operating-points-v2 = <&cpucl0_opp_table>;
 			// clock-frequency = <2000000000>;
@@ -116,7 +116,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL0>;
 			enable-method = "psci";
 			cpu-idle-states = <&hayes_cpu_sleep>;
-			capacity-dmips-mhz = <449>;
+			capacity-dmips-mhz = <304>;
 			dynamic-power-coefficient = <176>;
 			operating-points-v2 = <&cpucl0_opp_table>;
 			// clock-frequency = <2000000000>;
@@ -129,7 +129,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL0>;
 			enable-method = "psci";
 			cpu-idle-states = <&hayes_cpu_sleep>;
-			capacity-dmips-mhz = <449>;
+			capacity-dmips-mhz = <304>;
 			dynamic-power-coefficient = <176>;
 			operating-points-v2 = <&cpucl0_opp_table>;
 			// clock-frequency = <2000000000>;
@@ -143,7 +143,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL1>;
 			enable-method = "psci";
 			cpu-idle-states = <&hunter_cpu_sleep>;
-			capacity-dmips-mhz = <850>;
+			capacity-dmips-mhz = <885>;
 			dynamic-power-coefficient = <325>;
 			operating-points-v2 = <&cpucl1_opp_table>;
 			// clock-frequency = <3000000000>;
@@ -156,7 +156,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL1>;
 			enable-method = "psci";
 			cpu-idle-states = <&hunter_cpu_sleep>;
-			capacity-dmips-mhz = <850>;
+			capacity-dmips-mhz = <885>;
 			dynamic-power-coefficient = <325>;
 			operating-points-v2 = <&cpucl1_opp_table>;
 			// clock-frequency = <3000000000>;
@@ -169,7 +169,7 @@
 			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CPUCL1>;
 			enable-method = "psci";
 			cpu-idle-states = <&hunter_cpu_sleep>;
-			capacity-dmips-mhz = <850>;
+			capacity-dmips-mhz = <885>;
 			dynamic-power-coefficient = <325>;
 			operating-points-v2 = <&cpucl1_opp_table>;
 			// clock-frequency = <3000000000>;
