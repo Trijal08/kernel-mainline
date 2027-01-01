@@ -15,7 +15,11 @@ description:
 
 properties:
   compatible:
-    const: google,gs301-aoc
+    oneOf:
+      - const: google,gs301-aoc
+      - items:
+          - const: google,gs401-aoc
+          - const: google,gs301-aoc
 
   reg:
     items:
