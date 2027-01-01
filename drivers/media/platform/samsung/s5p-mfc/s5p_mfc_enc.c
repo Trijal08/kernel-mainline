@@ -1257,8 +1257,8 @@ static int s5p_mfc_ctx_ready(struct s5p_mfc_ctx *ctx)
 		return 1;
 	/* context is ready to encode a frame */
 	if ((ctx->state == MFCINST_RUNNING ||
-		ctx->state == MFCINST_HEAD_PRODUCED) &&
-		ctx->src_queue_cnt >= 1 && ctx->dst_queue_cnt >= 1)
+	     (ctx->state == MFCINST_HEAD_PRODUCED && ctx->bank1.virt)) &&
+	    ctx->src_queue_cnt >= 1 && ctx->dst_queue_cnt >= 1)
 		return 1;
 	/* context is ready to encode remaining frames */
 	if (ctx->state == MFCINST_FINISHING &&
@@ -3112,9 +3112,16 @@ static int s5p_mfc_start_streaming_inner(struct vb2_queue *q, unsigned int count
 			    s5p_mfc_ctx_ready(ctx)) {
 				set_work_bit_irqsave(ctx);
 				s5p_mfc_hw_call(dev->mfc_ops, try_run, dev);
-				s5p_mfc_wait_for_done_ctx(ctx,
-							S5P_MFC_R2H_CMD_SEQ_DONE_RET,
-							0);
+				if (s5p_mfc_wait_for_done_ctx(ctx,
+							      S5P_MFC_R2H_CMD_SEQ_DONE_RET,
+							      0))
+					return -EIO;
+			}
+			/* A restarted sequence keeps the buffers it had. */
+			if (ctx->state == MFCINST_HEAD_PRODUCED && !ctx->bank1.virt) {
+				ret = s5p_mfc_hw_call(dev->mfc_ops, alloc_codec_buffers, ctx);
+				if (ret)
+					return ret;
 			}
 			/*
 			 * Count the OUTPUT buffers allocated: imported ones are
