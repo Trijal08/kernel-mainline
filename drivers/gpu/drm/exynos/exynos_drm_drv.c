@@ -326,8 +326,8 @@ static int exynos_drm_init_dp_bpc(struct drm_device *drm)
 		if (ret)
 			break;
 
-		/* A ceiling of 8 prevents a fresh userspace HDR request on Tokay. */
-		if (!of_machine_is_compatible("google,tokay"))
+		/* A ceiling of 8 prevents a fresh userspace HDR request on GS401. */
+		if (!of_machine_is_compatible("google,gs401"))
 			connector->state->max_requested_bpc = EXYNOS_DP_OUTPUT_BPC;
 		connector->state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
 	}

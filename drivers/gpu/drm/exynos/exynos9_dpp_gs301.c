@@ -620,7 +620,7 @@ static void gs301_dpp_init_plane(struct exynos_dpp_context *dpp,
 	config->pixel_formats = gs301_dpp_fourccs + ZP_NUM_OPAQUE_RGB10_FOURCCS;
 	config->num_pixel_formats = ZP_NUM_RGB_FOURCCS;
 	if (dpp->type == 4 && config->type == DRM_PLANE_TYPE_PRIMARY &&
-	    of_machine_is_compatible("google,tokay")) {
+	    of_machine_is_compatible("google,gs401")) {
 		config->pixel_formats = gs301_dpp_fourccs;
 		config->num_pixel_formats += ZP_NUM_OPAQUE_RGB10_FOURCCS;
 	}

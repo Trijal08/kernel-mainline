@@ -4525,7 +4525,7 @@ int exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_id
 	if (vi->avi_len)
 		dp_reg_send_avi_infoframe(dp->id, vi->sst_id, vi->avi_data,
 					  vi->avi_len);
-	if (of_machine_is_compatible("google,tokay")) {
+	if (of_machine_is_compatible("google,gs401")) {
 		if (vi->native_vsc)
 			dp_reg_set_bt2020_vsc(dp->id, vi);
 		dp_reg_set_hdr_infoframe(dp->id, vi->sst_id,
@@ -5155,7 +5155,7 @@ void exynos_drm_dp_to_videoinfo(struct drm_encoder *encoder,
 				frame.picture_aspect = HDMI_PICTURE_ASPECT_4_3;
 		}
 
-		if (of_machine_is_compatible("google,tokay") && dp->connector->state)
+		if (of_machine_is_compatible("google,gs401") && dp->connector->state)
 			drm_hdmi_avi_infoframe_colorimetry(&frame, dp->connector->state);
 		ret = hdmi_avi_infoframe_pack(&frame, buf, sizeof(buf));
 		if (ret < 0) {
@@ -5215,7 +5215,7 @@ static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 	if (exynos_dp_uses_atomic_stream_config() && dp->connector && dp->connector->state)
 		vi.bpc = dp->connector->state->max_bpc ?: EXYNOS_DP_OUTPUT_BPC;
 
-	if (of_machine_is_compatible("google,tokay") && dp->connector &&
+	if (of_machine_is_compatible("google,gs401") && dp->connector &&
 	    dp->connector->state) {
 		if (dp->connector->state->hdr_output_metadata)
 			exynos_dp_pack_hdr(&vi, dp->connector->state);
@@ -5392,12 +5392,12 @@ static u32 exynos_dp_decon_max_clk(struct drm_crtc *crtc)
 	return ctx->max_clk;
 }
 
-static bool exynos_dp_tokay_dsc_route(struct drm_crtc *crtc,
+static bool exynos_dp_gs401_dsc_route(struct drm_crtc *crtc,
 				    const struct drm_display_mode *mode)
 {
 	struct decon_context *ctx;
 
-	if (!of_machine_is_compatible("google,tokay") ||
+	if (!of_machine_is_compatible("google,gs401") ||
 	    exynos_dp_gs301_decon_id(crtc) != 2)
 		return false;
 
@@ -5405,7 +5405,7 @@ static bool exynos_dp_tokay_dsc_route(struct drm_crtc *crtc,
 	return ctx->max_clk && decon_dp_dsc_clk(mode, 2) <= ctx->max_clk;
 }
 
-static int exynos_dp_tokay_dsc_profile(struct exynos_dp_subdev *dp,
+static int exynos_dp_gs401_dsc_profile(struct exynos_dp_subdev *dp,
 				     const struct drm_display_mode *mode,
 				     unsigned int bpc, unsigned int max_clk,
 				     u8 slices, u16 bpp, struct drm_dsc_config *cfg)
@@ -5487,7 +5487,7 @@ static int exynos_dp_tokay_dsc_profile(struct exynos_dp_subdev *dp,
 	return drm_dsc_compute_rc_parameters(cfg);
 }
 
-static int exynos_dp_tokay_dsc_config(struct exynos_dp_subdev *dp,
+static int exynos_dp_gs401_dsc_config(struct exynos_dp_subdev *dp,
 				     const struct drm_display_mode *mode,
 				     unsigned int bpc, unsigned int max_clk,
 				     struct drm_dsc_config *cfg)
@@ -5500,7 +5500,7 @@ static int exynos_dp_tokay_dsc_config(struct exynos_dp_subdev *dp,
 	/* Keep the validated 8-bpp profile and allow 10-bpc input at 8-10 bpp. */
 	for (bpp = bpc; bpp >= 8; bpp--) {
 		for (i = 0; i < ARRAY_SIZE(slice_counts); i++) {
-			if (!exynos_dp_tokay_dsc_profile(dp, mode, bpc, max_clk,
+			if (!exynos_dp_gs401_dsc_profile(dp, mode, bpc, max_clk,
 						       slice_counts[i], bpp << 4, &candidate)) {
 				*cfg = candidate;
 				return 0;
@@ -5541,14 +5541,14 @@ exynos_drm_dp_bridge_mode_valid(struct drm_bridge *bridge,
 
 		drm_for_each_crtc(crtc, encoder->dev) {
 			if (!(encoder->possible_crtcs & drm_crtc_mask(crtc)) ||
-			    !exynos_dp_tokay_dsc_route(crtc, mode))
+			    !exynos_dp_gs401_dsc_route(crtc, mode))
 				continue;
 
-			if (!exynos_dp_tokay_dsc_config(dp, mode, EXYNOS_DP_OUTPUT_BPC,
+			if (!exynos_dp_gs401_dsc_config(dp, mode, EXYNOS_DP_OUTPUT_BPC,
 					exynos_dp_decon_max_clk(crtc), &cfg) ||
 			    (info->bpc >= 10 &&
 			     exynos_dp_hdmi_mode_fits(dp, info, mode, 10) &&
-			     !exynos_dp_tokay_dsc_config(dp, mode, 10,
+			     !exynos_dp_gs401_dsc_config(dp, mode, 10,
 					exynos_dp_decon_max_clk(crtc), &cfg)))
 				return MODE_OK;
 		}
@@ -5612,8 +5612,8 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 	const struct drm_dsc_config *old_cfg;
 	struct drm_connector_state *old_state;
 	struct drm_dsc_config checked = {};
-	bool tokay = of_machine_is_compatible("google,tokay");
-	bool hdr = tokay && conn_state->hdr_output_metadata;
+	bool gs401 = of_machine_is_compatible("google,gs401");
+	bool hdr = gs401 && conn_state->hdr_output_metadata;
 	bool allow_10bpc, dsc_route;
 	unsigned int bpc = EXYNOS_DP_OUTPUT_BPC;
 
@@ -5622,7 +5622,7 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 
 	old_state = drm_atomic_get_old_connector_state(conn_state->state,
 						       conn_state->connector);
-	if (tokay && old_state &&
+	if (gs401 && old_state &&
 	    (!drm_connector_atomic_hdr_metadata_equal(old_state, conn_state) ||
 	     old_state->colorspace != conn_state->colorspace))
 		crtc_state->mode_changed = true;
@@ -5644,14 +5644,14 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 	if (hdr) {
 		if (crtc_state->degamma_lut || !exynos_dp_hdr_supported(dp, conn_state, mode))
 			return -EINVAL;
-	} else if (tokay && conn_state->colorspace != DRM_MODE_COLORIMETRY_DEFAULT &&
+	} else if (gs401 && conn_state->colorspace != DRM_MODE_COLORIMETRY_DEFAULT &&
 		   (conn_state->colorspace != DRM_MODE_COLORIMETRY_BT2020_RGB ||
 		    (!drm_dp_is_branch(dp->dpcd) && !READ_ONCE(dp->vsc_colorimetry)) ||
 		    (drm_dp_is_branch(dp->dpcd) && !info->is_hdmi))) {
 		return -EINVAL;
 	}
 
-	dsc_route = exynos_dp_tokay_dsc_route(crtc_state->crtc, mode);
+	dsc_route = exynos_dp_gs401_dsc_route(crtc_state->crtc, mode);
 	allow_10bpc = hdr || (!crtc_state->degamma_lut && (conn_state->max_requested_bpc >= 10 &&
 			     info->bpc >= 10 && READ_ONCE(dp->training_state) &&
 			     !exynos_dp_mst_cap(dp) &&
@@ -5660,7 +5660,7 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 	if (allow_10bpc && exynos_drm_dp_mode_fits(dp, mode, 10)) {
 		bpc = 10;
 	} else if (allow_10bpc && dsc_route &&
-		   !exynos_dp_tokay_dsc_config(dp, mode, 10,
+		   !exynos_dp_gs401_dsc_config(dp, mode, 10,
 					    exynos_dp_decon_max_clk(crtc_state->crtc), &checked)) {
 		bpc = 10;
 	} else {
@@ -5669,7 +5669,7 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 
 		memset(&checked, 0, sizeof(checked));
 		if (!exynos_drm_dp_mode_fits(dp, mode, bpc) &&
-		    (!dsc_route || exynos_dp_tokay_dsc_config(dp, mode, bpc,
+		    (!dsc_route || exynos_dp_gs401_dsc_config(dp, mode, bpc,
 				exynos_dp_decon_max_clk(crtc_state->crtc), &checked)))
 			return -EINVAL;
 	}
@@ -6248,7 +6248,7 @@ static int exynos_drm_dp_bind(struct device *dev,
 		goto err_encoder_init;
 	}
 
-	if (of_machine_is_compatible("google,tokay")) {
+	if (of_machine_is_compatible("google,gs401")) {
 		ret = drm_mode_create_dp_colorspace_property(connector,
 					BIT(DRM_MODE_COLORIMETRY_BT2020_RGB));
 		if (ret)
