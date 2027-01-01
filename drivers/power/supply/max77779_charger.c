@@ -32,12 +32,12 @@
 #define CHG_CC_DEFAULT_UA			2266770
 #define CHG_FV_DEFAULT_UV			4300000
 /*
- * Rp-default source, and no get_current_limit on this TCPC, so tcpm reports
- * CURRENT_MAX = 0. 500 mA drains this board while plugged in until it resets;
- * fall back to the Rp-1.5A level instead. input_current_limit stays writeable
- * at runtime if a weak source ever browns out under it.
+ * A source that only advertises the default USB current gives 0 or 500 mA,
+ * which drains this board while plugged in until it resets. Use the Rp-1.5A
+ * level at least. input_current_limit stays writeable at runtime if a weak
+ * source ever browns out under it.
  */
-#define CHG_ILIM_FALLBACK_UA			1500000
+#define CHG_ILIM_MIN_UA				1500000
 
 /*
  * How often to re-evaluate the charge tier while charging. The battery moves
@@ -871,8 +871,7 @@ static void psy_work_item(struct work_struct *work)
 	}
 
 	if (online.intval) {
-		int ilim_ua = current_limit.intval > 0 ? current_limit.intval
-						      : CHG_ILIM_FALLBACK_UA;
+		int ilim_ua = max(current_limit.intval, CHG_ILIM_MIN_UA);
 
 		ret = set_input_current_limit(chg, ilim_ua);
 		if (ret) {
