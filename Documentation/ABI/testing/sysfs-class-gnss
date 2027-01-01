@@ -12,6 +12,7 @@ Description:
 			"UBX"		UBX
 			"MTK"		MediaTek PMTK
 			"KEPLER"	Samsung KEPLER protocol
+			"BCM"		Broadcom BCM477x binary
 			========	=======================
 
 		Note that also non-"NMEA" type receivers typically support a
