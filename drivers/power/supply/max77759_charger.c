@@ -310,15 +310,9 @@ static int get_fast_charge_current(struct max77759_charger *chg)
 static int set_fast_charge_current_limit(struct max77759_charger *chg,
 					 u32 cc_max_ua)
 {
-	const struct linear_range *last =
-		&chgcc_limit_ranges[ARRAY_SIZE(chgcc_limit_ranges) - 1];
 	bool found;
 	u32 regval;
 	int ret;
-
-	/* This is an error code more likely than a current */
-	if (cc_max_ua > linear_range_get_max_value(last))
-		return -EINVAL;
 
 	ret = linear_range_get_selector_low_array(chgcc_limit_ranges,
 						  ARRAY_SIZE(chgcc_limit_ranges),
@@ -347,16 +341,24 @@ static int get_float_voltage(struct max77759_charger *chg)
 	return ret ? ret : val;
 }
 
+/* Also the next lower step. found is false between two ranges, which is fine. */
+static int float_voltage_selector(u32 fv_mv, u32 *sel)
+{
+	bool found;
+
+	return linear_range_get_selector_low_array(chg_cv_prm_ranges,
+						   ARRAY_SIZE(chg_cv_prm_ranges),
+						   fv_mv, sel, &found);
+}
+
 static int set_float_voltage_limit(struct max77759_charger *chg, u32 fv_mv)
 {
 	u32 regval;
-	bool found;
+	int ret;
 
-	linear_range_get_selector_high_array(chg_cv_prm_ranges,
-					     ARRAY_SIZE(chg_cv_prm_ranges),
-					     fv_mv, &regval, &found);
-	if (!found)
-		return -EINVAL;
+	ret = float_voltage_selector(fv_mv, &regval);
+	if (ret)
+		return ret;
 
 	return regmap_update_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_04,
 				  MAX77759_CHGR_REG_CHG_CNFG_04_CHG_CV_PRM,
@@ -651,6 +653,14 @@ static int max77759_init_irqhandler(struct max77759_charger *chg)
 	return 0;
 }
 
+/* From the battery node if it is there, but not more than the chip can do */
+static u32 battery_limit(int limit, const struct linear_range *ranges, int num,
+			 u32 default_limit)
+{
+	return limit > 0 ? umin(limit, linear_range_get_max_value(&ranges[num - 1])) :
+			   default_limit;
+}
+
 static int max77759_charger_init(struct max77759_charger *chg)
 {
 	struct power_supply_battery_info *info;
@@ -670,14 +680,21 @@ static int max77759_charger_init(struct max77759_charger *chg)
 		fv = CHG_FV_DEFAULT_MV;
 		fast_chg_curr = CHG_CC_DEFAULT_UA;
 	} else {
-		fv = info->constant_charge_voltage_max_uv / 1000;
-		fast_chg_curr = info->constant_charge_current_max_ua;
+		fv = battery_limit(info->constant_charge_voltage_max_uv / 1000,
+				   chg_cv_prm_ranges, ARRAY_SIZE(chg_cv_prm_ranges),
+				   CHG_FV_DEFAULT_MV);
+		fast_chg_curr = battery_limit(info->constant_charge_current_max_ua,
+					      chgcc_limit_ranges,
+					      ARRAY_SIZE(chgcc_limit_ranges),
+					      CHG_CC_DEFAULT_UA);
 	}
 
 	WRITE_ONCE(chg->cc_ua, fast_chg_curr);
 	chg->fv_mv = fv;
 
-	ret = set_fast_charge_current_limit(chg, fast_chg_curr);
+	/* A battery that takes less than the first step is not charged later on */
+	ret = set_fast_charge_current_limit(chg, umax(fast_chg_curr,
+						      chgcc_limit_ranges[0].min));
 	if (ret)
 		return ret;
 
