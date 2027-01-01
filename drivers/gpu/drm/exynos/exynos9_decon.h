@@ -180,6 +180,7 @@ struct decon_context {
 	u32 win_stale;
 	struct videomode v_mode;
 	struct decon_config config;
+	struct drm_dsc_config dp_dsc;
 
 	struct clk *aclk;
 
@@ -295,6 +296,7 @@ static inline struct decon_win *plane_to_decon_win(struct drm_plane *plane)
 	return container_of(to_exynos_plane(plane), struct decon_win, plane);
 }
 
+u32 decon_dp_dsc_clk(const struct drm_display_mode *mode, unsigned int encoders);
 int decon_bw_init(struct decon_context *ctx);
 bool decon_clk_check(struct decon_context *ctx,
 		     const struct drm_plane_state *state,

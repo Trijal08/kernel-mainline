@@ -124,6 +124,14 @@ bool decon_clk_check(struct decon_context *ctx,
 }
 
 /* The most that is read at any line of the panel, and the clock for it. */
+u32 decon_dp_dsc_clk(const struct drm_display_mode *mode, unsigned int encoders)
+{
+	u64 pixels = (u64)mode->hdisplay * mode->vdisplay * drm_mode_vrefresh(mode);
+
+	return DIV_ROUND_UP(max_t(u32, mode->clock,
+				  DIV_ROUND_UP_ULL(pixels * 11, 10000)), encoders);
+}
+
 static void decon_bw_calc(struct decon_context *ctx, struct decon_bw *bw)
 {
 	const struct drm_crtc_state *crtc_state = ctx->crtc->base.state;
@@ -151,6 +159,10 @@ static void decon_bw_calc(struct decon_context *ctx, struct decon_bw *bw)
 		bw->total = max(bw->total, port[0] + port[1]);
 		bw->peak = max3(bw->peak, port[0], port[1]);
 	}
+
+	if (ctx->dp_dsc.slice_count && (ctx->config.out_type & DECON_OUT_DP))
+		bw->clk = max(bw->clk, decon_dp_dsc_clk(mode,
+						min_t(u8, 2, ctx->dp_dsc.slice_count)));
 
 	/* a capture is as large as the panel, in four bytes a pixel */
 	if (ctx->wb_requested)

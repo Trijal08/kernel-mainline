@@ -33,7 +33,7 @@
 /* Default color depth for external DisplayPort RGB. */
 #define EXYNOS_DP_OUTPUT_BPC	8
 
-static inline bool exynos_dp_use_uncompressed_policy(void)
+static inline bool exynos_dp_uses_atomic_stream_config(void)
 {
 	return of_machine_is_compatible("google,gs301") ||
 	       of_machine_is_compatible("google,gs401");
@@ -629,6 +629,7 @@ void dp_reg_set_mst_always_sent_act(u32 id, u32 en);
 int dp_reg_get_link_clock(u32 id);
 bool dp_reg_get_sst_pstate(u32 id);
 void dp_reg_set_dsc_fec(u32 id, u32 en);
+void dp_reg_set_fec_function(u32 id, bool enable);
 
 /* log messages */
 #define dp_msg(func, dev, fmt, ...)	\
@@ -704,6 +705,9 @@ struct exynos_dp_video_info {
 	/* AVI InfoFrame data bytes, packed at mode set, sent at stream enable */
 	u8 avi_data[MAX_INFOFRAME_LENGTH];
 	u8 avi_len;
+	bool hdr_enabled;
+	bool native_vsc;
+	u8 hdr_data[HDMI_DRM_INFOFRAME_SIZE];
 
 	/* DSC */
 	struct {
@@ -737,10 +741,15 @@ struct exynos_dp_subdev {
 	void (*mst_irq)(struct device *);
 	u8 dpcd[DP_RECEIVER_CAP_SIZE];
 	u8 dsc_dpcd[DP_DSC_RECEIVER_CAP_SIZE];
+	u8 dsc_branch_dpcd[DP_DSC_BRANCH_CAP_SIZE];
 	u8 fec_capable;
+	bool fec_enabled;
+	u8 stream_start_failures;
+	bool vsc_colorimetry;
 	bool force_dsc_dis;		/* dsc disable forcibly */
 	bool mst_dsc_en;		/* dsc enable w/ mst_hub over DP-SST */
 	u8 downstream_ports[DP_RECEIVER_CAP_SIZE];
+	int sst_max_tmds_clock; /* kHz, zero if unreported */
 	struct list_head mst_list;
 
 	u32 id;
@@ -755,6 +764,7 @@ struct exynos_dp_subdev {
 	struct delayed_work hpd_plug_work;
 	struct delayed_work hpd_unplug_work;
 	struct delayed_work hpd_irq_work;
+	struct delayed_work fec_check_work;
 
 	struct dp_regs regs;
 
@@ -891,13 +901,14 @@ struct exynos_drm_dp {
 
 #if IS_ENABLED(CONFIG_DRM_EXYNOS9_DP)
 int exynos_drm_dp_dump_sfr(struct exynos_dp_subdev *subdev);
-void exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_idx);
+int exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_idx);
 void exynos_drm_dp_stream_disable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_idx);
 bool exynos_drm_dp_is_hpd_connected(struct exynos_dp_subdev *dp);
 void exynos_drm_dp_videomode_set(struct exynos_dp_subdev *dp,
 		struct exynos_dp_video_info *vi, dp_sst_idx_t sst_idx);
 void exynos_drm_dp_hpd_en(struct exynos_dp_subdev *dp);
 int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp);
+int exynos_drm_dp_retrain_for_fec(struct exynos_dp_subdev *dp);
 void exynos_drm_dp_set_normal_data(struct exynos_dp_subdev *dp);
 void exynos_drm_dp_dpcd_status_dump(struct exynos_dp_subdev *dp);
 
@@ -918,8 +929,9 @@ static inline int exynos_drm_dp_dump_sfr(struct exynos_dp_subdev *subdev)
 {
 	return 0;
 }
-static inline void exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_idx)
+static inline int exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_idx)
 {
+	return -ENODEV;
 }
 static inline void exynos_drm_dp_stream_disable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_idx)
 {

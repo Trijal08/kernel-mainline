@@ -235,10 +235,6 @@
 	status = "okay";
 };
 
-&decon1 {
-	status = "okay";
-};
-
 &dp {
 	status = "okay";
 };
@@ -321,26 +317,6 @@
 
 &dpp_l13 {
 	status = "okay";
-};
-
-/*
- * DECON1 drives the DisplayPort here and takes channel 6 for it, so
- * DECON0 gives that one up and keeps the other thirteen.
- */
-&decon0 {
-	dpps = <&dpp_l1>,
-	       <&dpp_l0>,
-	       <&dpp_l2>,
-	       <&dpp_l4>,
-	       <&dpp_l7>,
-	       <&dpp_l9>,
-	       <&dpp_l11>,
-	       <&dpp_l13>,
-	       <&dpp_l3>,
-	       <&dpp_l5>,
-	       <&dpp_l8>,
-	       <&dpp_l10>,
-	       <&dpp_l12>;
 };
 
 &dsim0 {

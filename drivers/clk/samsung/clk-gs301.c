@@ -2425,8 +2425,10 @@ PNAME(mout_hsi0_tcxo_user_p)		= { HSI0_OSCCLK, "tcxo_hsi1_hsi0" };
 PNAME(mout_hsi0_usb20_user_p)		= { HSI0_OSCCLK, "usb20phy_phy_clock" };
 PNAME(mout_hsi0_usb32drd_user_p)	= { HSI0_OSCCLK, HSI0_USB32DRD };
 PNAME(mout_hsi0_usbdpdbg_user_p)	= { HSI0_OSCCLK, HSI0_USBDPDBG };
-/* The device tree selects this one, which only works with the clock itself */
-PNAME(mout_hsi0_dposc_user_p)		= { HSI0_OSCCLK, "dout_cmu_hsi0_dposc" };
+static const struct clk_parent_data mout_hsi0_dposc_user_p[] = {
+	{ .fw_name = "oscclk" },
+	{ .fw_name = "dposc" },
+};
 PNAME(mout_hsi0_peri_user_p)		= { HSI0_OSCCLK, HSI0_PERI };
 PNAME(mout_hsi0_noc_p)			= { "mout_hsi0_noc_user",
 					    "mout_hsi0_alt_user" };
@@ -2480,8 +2482,16 @@ static const struct samsung_mux_clock hsi0_mux_clks[] __initconst = {
 	MUX(CLK_MOUT_HSI0_USBDPDBG_USER, "mout_hsi0_usbdpdbg_user",
 	    mout_hsi0_usbdpdbg_user_p, PLL_CON0_MUX_CLKCMU_HSI0_USPDPDBG_USER,
 	    4, 1),
-	MUX(CLK_MOUT_HSI0_DPOSC_USER, "mout_hsi0_dposc_user",
-	    mout_hsi0_dposc_user_p, PLL_CON0_MUX_CLKCMU_HSI0_DPOSC_USER, 4, 1),
+	{
+		.id = CLK_MOUT_HSI0_DPOSC_USER,
+		.name = "mout_hsi0_dposc_user",
+		.parent_data = mout_hsi0_dposc_user_p,
+		.num_parents = ARRAY_SIZE(mout_hsi0_dposc_user_p),
+		.flags = CLK_SET_RATE_NO_REPARENT,
+		.offset = PLL_CON0_MUX_CLKCMU_HSI0_DPOSC_USER,
+		.shift = 4,
+		.width = 1,
+	},
 	MUX(CLK_MOUT_HSI0_PERI_USER, "mout_hsi0_peri_user",
 	    mout_hsi0_peri_user_p, PLL_CON0_MUX_CLKCMU_HSI0_PERI_USER, 4, 1),
 	MUX(CLK_MOUT_HSI0_NOC, "mout_hsi0_noc", mout_hsi0_noc_p,

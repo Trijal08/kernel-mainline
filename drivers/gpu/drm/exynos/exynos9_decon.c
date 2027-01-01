@@ -261,9 +261,13 @@ static bool decon_format_needs_10bpc(u32 format)
 	case DRM_FORMAT_ARGB16161616F:
 	case DRM_FORMAT_ABGR16161616F:
 	case DRM_FORMAT_ARGB2101010:
+	case DRM_FORMAT_XRGB2101010:
 	case DRM_FORMAT_ABGR2101010:
+	case DRM_FORMAT_XBGR2101010:
 	case DRM_FORMAT_RGBA1010102:
+	case DRM_FORMAT_RGBX1010102:
 	case DRM_FORMAT_BGRA1010102:
+	case DRM_FORMAT_BGRX1010102:
 	case DRM_FORMAT_P010:
 		return true;
 	default:
@@ -374,7 +378,7 @@ static unsigned int decon_connector_bpc(struct decon_context *ctx,
 		if (!conn_state || conn_state->crtc != &ctx->crtc->base)
 			continue;
 		if (connector->connector_type == DRM_MODE_CONNECTOR_DisplayPort &&
-		    exynos_dp_use_uncompressed_policy())
+		    exynos_dp_uses_atomic_stream_config())
 			bpc = conn_state->max_bpc ?: EXYNOS_DP_OUTPUT_BPC;
 		else if (connector->display_info.bpc)
 			bpc = connector->display_info.bpc;
@@ -921,20 +925,27 @@ static void decon_set_mode(struct exynos_drm_crtc *crtc)
 	struct decon_mode *mode = &(ctx->config.mode);
 	enum decon_out_type out_type = DECON_OUT_DSI0;
 	struct drm_encoder *encoder;
+	bool dsi = false, writeback = false;
 
 	/*
-	 * Derive the output interface from the attached encoder. DisplayPort
-	 * presents as a TMDS encoder; everything else (the exynos DSIM) drives
-	 * a MIPI-DSI panel, which is the default.
-	 * TODO: read the port number to distinguish DSI0/DSI1 and DP SSTs.
+	 * DisplayPort presents as a TMDS encoder. Writeback can run
+	 * alongside DSI or as the only output on this CRTC.
 	 */
 	drm_for_each_encoder_mask(encoder, crtc->base.dev,
 				  crtc->base.state->encoder_mask) {
 		if (encoder->encoder_type == DRM_MODE_ENCODER_TMDS)
 			out_type = DECON_OUT_DP0_SST1;
+		else if (encoder->encoder_type == DRM_MODE_ENCODER_DSI)
+			dsi = true;
+		else if (encoder->encoder_type == DRM_MODE_ENCODER_VIRTUAL)
+			writeback = true;
 	}
 
-	if (out_type & DECON_OUT_DP)
+	if (out_type == DECON_OUT_DSI0 && !dsi && writeback &&
+	    ctx->cal_ops->set_writeback)
+		out_type = DECON_OUT_WB;
+
+	if (out_type & (DECON_OUT_DP | DECON_OUT_WB))
 		mode->op_mode = DECON_VIDEO_MODE;
 	else
 		mode->op_mode = crtc->i80_mode ? DECON_MIPI_COMMAND_MODE :
@@ -994,8 +1005,10 @@ static void decon_enable(struct exynos_drm_crtc *crtc)
 
 	decon_set_mode(crtc);
 	if ((ctx->config.out_type & DECON_OUT_DP) &&
-	    exynos_dp_use_uncompressed_policy())
-		ctx->config.dsc = NULL;
+	    exynos_dp_uses_atomic_stream_config()) {
+		ctx->dp_dsc = to_exynos_crtc_state(crtc->base.state)->dp_dsc;
+		ctx->config.dsc = ctx->dp_dsc.slice_count ? &ctx->dp_dsc : NULL;
+	}
 	ctx->config.out_bpc = decon_connector_bpc(ctx, NULL);
 
 	ctx->cal_ops->enable(ctx);
@@ -1465,6 +1478,9 @@ static int decon_probe(struct platform_device *pdev)
 	 * device tree to answer for.
 	 */
 	ctx->first_win = ctx->idx ? MAX_WIN_PER_DECON - ctx->win_cnt : 0;
+	if (ctx->idx == 2 &&
+	    of_device_is_compatible(dev->of_node, "google,gs301-decon"))
+		ctx->first_win = MAX_WIN_PER_DECON - 2;
 	if (ctx->first_win + ctx->win_cnt > MAX_WIN_PER_DECON)
 		return dev_err_probe(dev, -EINVAL,
 				     "windows %u..%u are outside the bank\n",

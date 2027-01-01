@@ -9,6 +9,7 @@
 
 #include <linux/component.h>
 #include <linux/dma-mapping.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/uaccess.h>
@@ -307,7 +308,7 @@ static int exynos_drm_init_dp_bpc(struct drm_device *drm)
 	struct drm_connector *connector;
 	int ret = 0;
 
-	if (!exynos_dp_use_uncompressed_policy())
+	if (!exynos_dp_uses_atomic_stream_config())
 		return 0;
 
 	drm_connector_list_iter_begin(drm, &iter);
@@ -325,7 +326,9 @@ static int exynos_drm_init_dp_bpc(struct drm_device *drm)
 		if (ret)
 			break;
 
-		connector->state->max_requested_bpc = EXYNOS_DP_OUTPUT_BPC;
+		/* A ceiling of 8 prevents a fresh userspace HDR request on GS401. */
+		if (!of_machine_is_compatible("google,gs401"))
+			connector->state->max_requested_bpc = EXYNOS_DP_OUTPUT_BPC;
 		connector->state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
 	}
 	drm_connector_list_iter_end(&iter);

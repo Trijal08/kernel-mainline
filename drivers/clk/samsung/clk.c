@@ -194,10 +194,16 @@ void __init samsung_clk_register_mux(struct samsung_clk_provider *ctx,
 	unsigned int idx;
 
 	for (idx = 0; idx < nr_clk; idx++, list++) {
-		clk_hw = clk_hw_register_mux(ctx->dev, list->name,
-			list->parent_names, list->num_parents, list->flags,
-			ctx->reg_base + list->offset,
-			list->shift, list->width, list->mux_flags, &ctx->lock);
+		if (list->parent_data)
+			clk_hw = clk_hw_register_mux_parent_data(ctx->dev, list->name,
+				list->parent_data, list->num_parents, list->flags,
+				ctx->reg_base + list->offset, list->shift,
+				list->width, list->mux_flags, &ctx->lock);
+		else
+			clk_hw = clk_hw_register_mux(ctx->dev, list->name,
+				list->parent_names, list->num_parents, list->flags,
+				ctx->reg_base + list->offset, list->shift,
+				list->width, list->mux_flags, &ctx->lock);
 		if (IS_ERR(clk_hw)) {
 			pr_err("%s: failed to register clock %s\n", __func__,
 				list->name);

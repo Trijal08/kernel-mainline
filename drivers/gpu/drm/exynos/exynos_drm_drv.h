@@ -195,6 +195,16 @@ struct exynos_drm_clk {
  * @ctx: A pointer to the crtc's implementation specific context
  * @pipe_clk: A pointer to the crtc's pipeline clock.
  */
+struct exynos_drm_crtc_state {
+	struct drm_crtc_state base;
+	struct drm_dsc_config dp_dsc;
+	u8 dp_link_rate;
+	u8 dp_lane_count;
+};
+
+#define to_exynos_crtc_state(state) \
+	container_of(state, struct exynos_drm_crtc_state, base)
+
 struct exynos_drm_crtc {
 	struct drm_crtc			base;
 	enum exynos_drm_output_type	type;

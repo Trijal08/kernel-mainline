@@ -4490,17 +4490,6 @@
 			 */
 			assigned-clocks = <&cmu_hsi0 CLK_MOUT_HSI0_DPOSC_USER>;
 			assigned-clock-parents = <&cmu_top CLK_DOUT_CMU_HSI0_DPOSC>;
-			/*
-			 * Deliberately NOT reparented onto the CMU_TOP DPOSC
-			 * divider, though that is the 40 MHz the link wants.
-			 * clk-gs301 puts mout_cmu_hsi0_usb31drd on TOP 0x1090
-			 * and gout_cmu_hsi1_bus on 0x20b8, which the vendor
-			 * CMU tables say are DPOSC's own mux and gate -- so
-			 * walking up that chain reprograms the register a live
-			 * USB or PCIe clock believes is its own, and the SoC
-			 * resets. Fix those offsets before reparenting.
-			 * Until then DPOSC runs from oscclk at 24.576 MHz.
-			 */
 			power-domains = <&pd_hsi0>;
 
 			/* the hdmi-codec the bridge registers, for simple-audio-card */
@@ -4529,7 +4518,7 @@
 
 					dp_in: endpoint@1 {
 						reg = <1>;	/* SST1 */
-						remote-endpoint = <&decon1_out>;
+						remote-endpoint = <&decon2_out>;
 					};
 				};
 			};
@@ -5384,8 +5373,6 @@
 			dpps = <&dpp_l1>,
 			       <&dpp_l0>,
 			       <&dpp_l2>,
-			       <&dpp_l4>,
-			       <&dpp_l6>,
 			       <&dpp_l7>,
 			       <&dpp_l9>,
 			       <&dpp_l11>,
@@ -5416,13 +5403,7 @@
 			};
 		};
 
-		/*
-		 * The DP pipe. caiman puts DP on DECON1 rather than the SoC
-		 * default of DECON2 (vendor zuma-caimito-display.dtsi enables
-		 * drmdecon1 with connector = <0x10> and disables drmdecon2).
-		 * Only "main" and "wincon" differ from decon0; the window and
-		 * sub blocks are shared between the two.
-		 */
+		/* DECON1 remains disabled; external DP uses DECON2. */
 		decon1: decon@19471000 {
 			compatible = "google,gs301-decon";
 			reg = <0x19471000 0x6000>,	/* main   */
@@ -5454,6 +5435,42 @@
 				port@0 {
 					reg = <0>;
 					decon1_out: endpoint {
+					};
+				};
+			};
+		};
+
+		decon2: decon@19472000 {
+			compatible = "google,gs301-decon";
+			reg = <0x19472000 0x4000>,
+			      <0x19480000 0xe000>,
+			      <0x19490000 0x10000>,
+			      <0x194c0000 0xe000>;
+			reg-names = "main", "win", "sub", "wincon";
+			interrupts = <GIC_SPI 250 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 251 IRQ_TYPE_LEVEL_HIGH 0>,
+				     <GIC_SPI 249 IRQ_TYPE_LEVEL_HIGH 0>;
+			interrupt-names = "frame_done", "frame_start", "extra";
+			clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>,
+				 <&acpm_ipc GS101_CLK_ACPM_DVFS_DISP>;
+			clock-names = "aclk", "dvfs";
+			power-domains = <&pd_dpuf0>;
+			interconnects = <&bts GS401_BTS_MASTER_DISP
+					 &bts GS401_BTS_SLAVE_MIF>;
+			interconnect-names = "memory";
+			operating-points-v2 = <&disp_opp_table>;
+			decon,id = <2>;
+			dpps = <&dpp_l4>;
+			status = "disabled";
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					decon2_out: endpoint {
 						remote-endpoint = <&dp_in>;
 					};
 				};

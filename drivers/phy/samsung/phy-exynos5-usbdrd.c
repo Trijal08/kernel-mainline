@@ -3783,9 +3783,9 @@ static int gs301_dp_update_lanes(struct exynos5_usbdrd_phy *phy_drd,
 	if (ret)
 		return ret;
 
-	return readl_poll_timeout(cfg, reg,
-				  (FIELD_GET(DP_CONFIG12_TX_ACK, reg) & mask) ==
-				  mask, 10, GS301_DP_ACK_TIMEOUT_US);
+	/* Vendor CAL waits for ACK to deassert after the request clears. */
+	return readl_poll_timeout(cfg, reg, !(reg & DP_CONFIG12_TX_ACK),
+				 10, GS301_DP_ACK_TIMEOUT_US);
 }
 
 static int gs301_dp_set_rate(struct exynos5_usbdrd_phy *phy_drd,

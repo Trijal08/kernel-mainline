@@ -4,6 +4,7 @@
  *
  * Copyright (C) 2018 Samsung Electronics Co.Ltd
  */
+#include <linux/unaligned.h>
 #include <linux/component.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
@@ -18,6 +19,7 @@
 
 #include <drm/drm_atomic_helper.h>	/* drm_atomic_helperxxx */
 
+#include <drm/display/drm_hdmi_helper.h>
 #include <drm/drm_edid.h>
 #include <linux/hdmi.h>
 #include <drm/display/drm_dp_helper.h>
@@ -36,6 +38,7 @@
 #include <sound/hdmi-codec.h>
 #include <sound/pcm.h>
 
+#include "exynos9_decon.h"
 #include "exynos_drm_crtc.h"
 #include "exynos_drm_dp.h"
 
@@ -54,6 +57,7 @@
 #include <linux/iopoll.h> /* readx_poll_timeout_atomic */
 
 #define MAX_LANE				4
+#define DP_STREAM_START_RETRIES			3
 
 #define SYSTEM_DEVICE_VERSION			(0x0000)
 #define DEVICE_VERSION				(0xFFFFFFFF << 0)
@@ -2256,7 +2260,11 @@ static void dp_reg_set_dsc_pps(u32 id, u32 sst_id, u8 *pps, u32 en)
 	u32 pps_val;
 	int i;
 
-	/* DSC pps */
+	/* Stop sending the PPS before clearing its payload. */
+	if (!en)
+		dp_link_write_mask(id, SST_REG(SST1_PPS_SDP_CONTROL), 0,
+				   PPS_SDP_FRAME_SEND_ENABLE);
+
 	for (i = 0; i < MAX_PPS_NUM; i += SZ_4) {
 		/* Clear PPS */
 		if (!en) {
@@ -2280,6 +2288,15 @@ static void dp_reg_set_dsc_pps(u32 id, u32 sst_id, u8 *pps, u32 en)
 		dp_reg_set_dsc_pps_sdp_control(id, sst_id);
 }
 
+void dp_reg_set_fec_function(u32 id, bool enable)
+{
+	u32 val = enable ? ~0 : 0;
+
+	dp_link_write_mask(id, PCS_DEBUG_CONTROL, ~val, FEC_DECODE_DIS_4TH_SEL);
+	dp_link_write_mask(id, PCS_DEBUG_CONTROL, val, FEC_DECODE_EN_4TH_SEL);
+	dp_link_write_mask(id, PCS_CONTROL, val, FEC_FUNC_EN);
+}
+
 static void dp_reg_set_dsc_en(u32 id, u32 sst_id, u32 slice_cnt, u32 en)
 {
 	u32 val = 0;
@@ -2297,14 +2314,10 @@ static void dp_reg_set_dsc_en(u32 id, u32 sst_id, u32 slice_cnt, u32 en)
 	dp_link_write(id, SST_REG(SST1_VIDEO_DSC_STREAM_CONTROL_0), val);
 	cal_log_debug(id, "SST%u DSC_STREAM_CONTROL_0: %#x\n", sst_id + 1, val);
 
-	/* If FEC is not ready then ignore it */
-	if (!dp_link_read_mask(id, PCS_CONTROL, FEC_READY))
-		return;
-
-	val = en ? ~0 : 0;
-	dp_link_write_mask(id, PCS_DEBUG_CONTROL, ~val, FEC_DECODE_DIS_4TH_SEL);
-	dp_link_write_mask(id, PCS_DEBUG_CONTROL, val, FEC_DECODE_EN_4TH_SEL);
-	dp_link_write_mask(id, PCS_CONTROL, val, FEC_FUNC_EN);
+	/* Zuma Pro SST manages FEC for the compressed stream. */
+	if (!exynos_dp_uses_atomic_stream_config() &&
+	    dp_link_read_mask(id, PCS_CONTROL, FEC_READY))
+		dp_reg_set_fec_function(id, en);
 }
 
 static void dp_reg_set_dsc_stream(u32 id, u32 sst_id, struct dp_dsc dsc, u32 en)
@@ -2860,6 +2873,60 @@ static void dp_reg_send_avi_infoframe(u32 id, u32 sst_id, const u8 *data,
 			   AVI_INFO_SEND);
 }
 
+static void dp_reg_set_hdr_infoframe(u32 id, u32 sst_id, const u8 *payload)
+{
+	u32 offset = 0x1000 * sst_id;
+
+	if (payload) {
+		u8 data[32] = { 1, HDMI_DRM_INFOFRAME_SIZE };
+
+		/* The HDR SDP data starts with the CTA version and length. */
+		memcpy(data + 2, payload, HDMI_DRM_INFOFRAME_SIZE);
+		dp_link_write_mask(id, SST1_INFOFRAME_SDP_VERSION_CONTROL + offset,
+				   0, INFOFRAME_SDP_VERSION_SEL | INFOFRAME_SDP_HB3_SEL);
+		dp_reg_set_infoframe_data(id, SST1_HDR_PACKET_DATA_SET_0 + offset,
+					  data, sizeof(data));
+		dp_link_write_mask(id, SST1_INFOFRAME_UPDATE_CONTROL + offset,
+				   ~0, HDR_INFO_UPDATE);
+	}
+
+	dp_link_write_mask(id, SST1_INFOFRAME_SEND_CONTROL + offset,
+			   payload ? ~0 : 0, HDR_INFO_SEND);
+}
+
+static void dp_reg_set_bt2020_vsc(u32 id, const struct exynos_dp_video_info *vi)
+{
+	const struct drm_dp_vsc_sdp vsc = {
+		.sdp_type = DP_SDP_VSC,
+		.revision = 0x5,
+		.length = 0x13,
+		.pixelformat = DP_PIXELFORMAT_RGB,
+		.colorimetry = DP_COLORIMETRY_BT2020_RGB,
+		.bpc = vi->bpc,
+		.dynamic_range = vi->dyn_range == CEA_RANGE ?
+				 DP_DYNAMIC_RANGE_CTA : DP_DYNAMIC_RANGE_VESA,
+		.content_type = DP_CONTENT_TYPE_NOT_DEFINED,
+	};
+	const u32 offset = 0x1000 * vi->sst_id;
+	const u32 ctrl = SST1_VSC_SDP_CONTROL_1 + offset;
+	struct dp_sdp sdp;
+	const u8 *data = (const u8 *)&sdp;
+	unsigned int i;
+	u32 value;
+
+	dp_link_write_mask(id, ctrl, 0, VSC_SDP_FRAME_SEND_ENABLE);
+	if (drm_dp_vsc_sdp_pack(&vsc, &sdp) < 0)
+		return;
+
+	for (i = 0; i < sizeof(sdp); i += sizeof(u32))
+		dp_link_write(id, SST1_VSC_SDP_DATA_PAYLOAD_FIFO + offset,
+			      get_unaligned_le32(data + i));
+
+	value = FIELD_PREP(VSC_TOTAL_BYTES_IN_SDP, sizeof(sdp)) | VSC_SDP_UPDATE;
+	dp_link_write_mask(id, ctrl, value, VSC_TOTAL_BYTES_IN_SDP | VSC_SDP_UPDATE);
+	dp_link_write_mask(id, ctrl, ~0, VSC_SDP_FRAME_SEND_ENABLE);
+}
+
 static void dp_reg_send_spd_infoframe(u32 id, u32 sst_id)
 {
 	u32 offset = 0x1000 * sst_id;
@@ -3180,7 +3247,7 @@ static void dp_reg_wait_vsync_interrupt_status(u32 id, u32 sst_id)
 		cal_log_err(id, "%s is timeout.\n", __func__);
 }
 
-void dp_reg_stop(u32 id, u32 sst_id)
+static void dp_reg_stop_stream(u32 id, u32 sst_id, bool wait_vsync)
 {
 	u32 offset = 0x1000 * sst_id;
 	struct dp_video_info dp_vi;
@@ -3196,7 +3263,8 @@ void dp_reg_stop(u32 id, u32 sst_id)
 				      0);
 	dp_link_write_mask(id, SST1_VIDEO_ENABLE + offset, 0, VIDEO_EN);
 	dp_reg_get_int_and_clear(id, DP_IRQ_REG_SST1_SET0 + sst_id);
-	dp_reg_wait_vsync_interrupt_status(id, sst_id);
+	if (wait_vsync)
+		dp_reg_wait_vsync_interrupt_status(id, sst_id);
 	dp_link_write_mask(id, SST1_VIDEO_MASTER_TIMING_GEN + offset, 0,
 			   VIDEO_MASTER_TIME_GEN);
 	dp_link_write_mask(id, SST1_VIDEO_ENABLE + offset, 0, VIDEO_EN);
@@ -3208,6 +3276,11 @@ void dp_reg_stop(u32 id, u32 sst_id)
 	dp_reg_clear_mapi_fifo(id, sst_id);
 	dp_reg_get_int_and_clear(id, DP_IRQ_REG_SST1_SET0 + sst_id);
 	dp_reg_set_sst_stream_enable(id, sst_id, 0);
+}
+
+void dp_reg_stop(u32 id, u32 sst_id)
+{
+	dp_reg_stop_stream(id, sst_id, true);
 }
 
 void dp_reg_set_mst_en(u32 id, u32 en)
@@ -3471,6 +3544,21 @@ static int exynos_drm_dp_start(struct exynos_dp_subdev *dp);
 static void exynos_drm_dp_audio_stream_on(struct exynos_drm_dp *dp);
 static void exynos_drm_dp_audio_stream_off(struct exynos_drm_dp *dp);
 static void exynos_drm_dp_stop(struct exynos_dp_subdev *dp);
+static void exynos_dp_pack_hdr(struct exynos_dp_video_info *vi,
+			       const struct drm_connector_state *state)
+{
+	struct hdmi_drm_infoframe frame;
+	u8 buf[HDMI_INFOFRAME_SIZE(DRM)];
+
+	if (drm_hdmi_infoframe_set_hdr_metadata(&frame, state) ||
+	    hdmi_drm_infoframe_pack(&frame, buf, sizeof(buf)) < 0)
+		return;
+
+	/* Keep the CTA payload for the Exynos HDR SDP registers. */
+	memcpy(vi->hdr_data, buf + HDMI_INFOFRAME_HEADER_SIZE, sizeof(vi->hdr_data));
+	vi->hdr_enabled = true;
+}
+
 static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 		const struct drm_display_mode *mode,
 		const struct drm_display_mode *adjusted_mode);
@@ -3531,6 +3619,7 @@ static void exynos_drm_dp_hpd_changed(struct exynos_dp_subdev *dp, int state)
 		dp->training_state = false;
 		/* so the next plug runs start() again rather than skipping it */
 		dp->state = DP_STATE_OFF;
+		WRITE_ONCE(dp->stream_start_failures, 0);
 
 		if (dp->detect)
 			dp->detect(dev);
@@ -3610,6 +3699,7 @@ void exynos_drm_dp_hpd_en(struct exynos_dp_subdev *dp)
 static int exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
 					enum dp_state state);
 static void exynos_drm_dp_link_bad(struct exynos_drm_dp *drm_dp);
+static void exynos_dp_quiesce_sst(struct exynos_dp_subdev *dp);
 
 static void exynos_drm_dp_hpd_plug_work(struct work_struct *work)
 {
@@ -3629,9 +3719,13 @@ static void exynos_drm_dp_hpd_plug_work(struct work_struct *work)
 	 * and a modeset that came too early found no link to start one on, or
 	 * none that is fast enough.
 	 */
-	if (dp->hpd_state == HPD_PLUG && dp->state == DP_STATE_LINKED &&
-	    exynos_drm_dp_restart_stream(drm_dp, DP_STATE_LINKED))
-		exynos_drm_dp_link_bad(drm_dp);
+	if (dp->hpd_state == HPD_PLUG && dp->state == DP_STATE_LINKED) {
+		int ret = exynos_drm_dp_restart_stream(drm_dp, DP_STATE_LINKED);
+
+		if (ret || (dp->state == DP_STATE_LINKED &&
+			    READ_ONCE(dp->stream_start_failures) >= DP_STREAM_START_RETRIES))
+			exynos_drm_dp_link_bad(drm_dp);
+	}
 }
 
 static void exynos_drm_dp_hpd_unplug_work(struct work_struct *work)
@@ -3707,6 +3801,65 @@ static void exynos_drm_dp_link_bad(struct exynos_drm_dp *drm_dp)
  * worked, so that a link that comes and goes is not followed at once, and less
  * often each time.
  */
+static void exynos_dp_fec_check_work(struct work_struct *work)
+{
+	struct exynos_dp_subdev *dp =
+		container_of(to_delayed_work(work), struct exynos_dp_subdev, fec_check_work);
+	u8 status = 0, fec, dsc;
+	int ret;
+
+	mutex_lock(&dp->pwlock);
+	/* A replacement stream may have queued its own check during a modeset. */
+	if (dp->state != DP_STATE_ON || !READ_ONCE(dp->oob_plugged) ||
+	    !dp->fec_enabled || delayed_work_pending(&dp->fec_check_work))
+		goto unlock;
+
+	ret = drm_dp_dpcd_read_byte(&dp->aux, DP_FEC_STATUS, &status);
+	dp_log_info(dp->dev, "DP DSC FEC sink status: %#04x (AUX %d)\n", status, ret);
+	if (ret || (status & DP_FEC_DECODE_EN_DETECTED) || !is_dsc_en(dp->id, 0))
+		goto unlock;
+
+	ret = drm_dp_dpcd_read_byte(&dp->aux, DP_FEC_CONFIGURATION, &fec);
+	if (ret || !(fec & DP_FEC_READY))
+		goto unlock;
+
+	ret = drm_dp_dpcd_read_byte(&dp->aux, DP_DSC_ENABLE, &dsc);
+	if (ret || !(dsc & DP_DECOMPRESSION_EN) || !READ_ONCE(dp->oob_plugged))
+		goto unlock;
+
+	/* Give the armed decoder one more FEC enable sequence with video off. */
+	dp_log_info(dp->dev, "DP DSC FEC retry: re-arming the stream\n");
+	dp_link_write_mask(dp->id, SST1_VIDEO_ENABLE, 0, VIDEO_EN);
+	dp_reg_set_fec_function(dp->id, false);
+	dp_link_write_mask(dp->id, SST1_PPS_SDP_CONTROL, 0, PPS_SDP_FRAME_SEND_ENABLE);
+	ret = drm_dp_dpcd_write_byte(&dp->aux, DP_DSC_ENABLE, dsc & ~DP_DECOMPRESSION_EN);
+	if (ret)
+		dp_log_errl(dp->dev, "DP DSC FEC retry: decoder disable failed: %d\n", ret);
+
+	usleep_range(1000, 2000);
+	if (!READ_ONCE(dp->oob_plugged))
+		goto unlock;
+
+	dp_reg_set_fec_function(dp->id, true);
+	ret = drm_dp_dpcd_write_byte(&dp->aux, DP_DSC_ENABLE, dsc);
+	if (ret)
+		dp_log_errl(dp->dev, "DP DSC FEC retry: decoder re-enable failed: %d\n", ret);
+
+	dp_reg_set_dsc_pps_sdp_control(dp->id, 0);
+	dp_link_write_mask(dp->id, SST1_VIDEO_ENABLE, 1, VIDEO_EN);
+
+	msleep(20);
+	if (READ_ONCE(dp->oob_plugged)) {
+		status = 0;
+		ret = drm_dp_dpcd_read_byte(&dp->aux, DP_FEC_STATUS, &status);
+		dp_log_info(dp->dev, "DP DSC FEC retry: sink status %#04x (AUX %d)\n",
+			    status, ret);
+	}
+
+unlock:
+	mutex_unlock(&dp->pwlock);
+}
+
 static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 {
 	struct exynos_dp_subdev *dp =
@@ -3724,7 +3877,15 @@ static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 	/* After a failed training the stream has to start over in any case. */
 	if (failed || exynos_drm_dp_check_dpcd_status(dp)) {
 		dp_log_lt(dp, "signal lost, training again\n");
+		mutex_lock(&dp->pwlock);
+		if (!dp->oob_plugged || READ_ONCE(dp->suspended) ||
+		    dp->state != DP_STATE_ON) {
+			mutex_unlock(&dp->pwlock);
+			return;
+		}
+		exynos_dp_quiesce_sst(dp);
 		ret = exynos_drm_dp_link_training(dp);
+		mutex_unlock(&dp->pwlock);
 		/* It was called off, by an unplug or a suspend that comes next. */
 		if (ret == -ENODEV)
 			return;
@@ -4129,6 +4290,7 @@ static int exynos_drm_dp_subdev_probe(u32 id, struct device *dev,
 	INIT_DELAYED_WORK(&dp->hpd_plug_work, exynos_drm_dp_hpd_plug_work);
 	INIT_DELAYED_WORK(&dp->hpd_unplug_work, exynos_drm_dp_hpd_unplug_work);
 	INIT_DELAYED_WORK(&dp->hpd_irq_work, exynos_drm_dp_hpd_irq_work);
+	INIT_DELAYED_WORK(&dp->fec_check_work, exynos_dp_fec_check_work);
 	INIT_LIST_HEAD(&dp->mst_list);
 	mutex_init(&dp->lock);
 	mutex_init(&dp->pwlock);
@@ -4220,40 +4382,91 @@ static void exynos_drm_dp_dt_to_dp_video_info(struct exynos_dp_video_info *vi,
 }
 
 /* DSC */
-static void exynos_drm_dp_dsc_set(struct exynos_dp_subdev *dp,
+static int exynos_drm_dp_dsc_set(struct exynos_dp_subdev *dp,
 		struct exynos_dp_video_info *vi,
 		struct dp_video_info *dp_vi)
 {
-	/* DSC */
-	if (!drm_dp_sink_supports_dsc(dp->dsc_dpcd)) {
-		dp_vi->dsc.enable = false;
-		return;
-	}
+	dp_vi->dsc.enable = false;
+	if (!drm_dp_sink_supports_dsc(dp->dsc_dpcd))
+		return vi->dsc.enable && exynos_dp_uses_atomic_stream_config() ?
+			-ENOLINK : 0;
 
 	dp_vi->dsc.enable = vi->dsc.enable;
 	if (vi->dsc.enable) {
+		int ret;
+
 		dp_vi->dsc.slice_count = vi->dsc.slice_count;
 		dp_vi->dsc.chunk_size = vi->dsc.chunk_size;
 		memcpy(dp_vi->dsc.pps, &vi->dsc.pps, sizeof(dp_vi->dsc.pps));
-		drm_dp_dpcd_writeb(&dp->aux, DP_DSC_ENABLE,
-				DP_DECOMPRESSION_EN);
+		ret = drm_dp_dpcd_writeb(&dp->aux, DP_DSC_ENABLE, DP_DECOMPRESSION_EN);
+		if (exynos_dp_uses_atomic_stream_config() && ret != 1)
+			return ret < 0 ? ret : -EIO;
 	}
+	return 0;
 }
 
 static void exynos_drm_dp_dsc_unset(struct exynos_dp_subdev *dp,
 		struct exynos_dp_video_info *vi)
 {
+	bool was_enabled = vi->dsc.enable;
+
 	vi->dsc.enable = false;
-	/* consider DSC mode switching without HPD unplug */
+	if (exynos_dp_uses_atomic_stream_config() && !exynos_dp_mst_cap(dp)) {
+		if (was_enabled && READ_ONCE(dp->oob_plugged))
+			drm_dp_dpcd_write_byte(&dp->aux, DP_DSC_ENABLE, 0);
+		return;
+	}
 	if (drm_dp_sink_supports_dsc(dp->dsc_dpcd))
 		drm_dp_dpcd_writeb(&dp->aux, DP_DSC_ENABLE, 0);
 }
 
-void exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_idx)
+static int exynos_dp_prepare_stream_fec(struct exynos_dp_subdev *dp)
+{
+	int ret;
+
+	ret = drm_dp_dpcd_write_byte(&dp->aux, DP_FEC_STATUS,
+				     DP_FEC_DECODE_EN_DETECTED | DP_FEC_DECODE_DIS_DETECTED);
+	if (ret)
+		return ret;
+
+	return drm_dp_dpcd_write_byte(&dp->aux, DP_FEC_CONFIGURATION, DP_FEC_READY);
+}
+
+static void exynos_dp_stop_stream_fec(struct exynos_dp_subdev *dp, bool connected)
+{
+	if (!READ_ONCE(dp->fec_enabled))
+		return;
+
+	cancel_delayed_work(&dp->fec_check_work);
+	dp_reg_set_fec_function(dp->id, false);
+	dp_reg_set_dsc_fec(dp->id, false);
+	if (connected)
+		drm_dp_dpcd_write_byte(&dp->aux, DP_FEC_CONFIGURATION, 0);
+	WRITE_ONCE(dp->fec_enabled, false);
+	dp_log_info(dp->dev, "DP DSC FEC disabled\n");
+}
+
+static void exynos_dp_quiesce_sst(struct exynos_dp_subdev *dp)
+{
+	if (dp->state != DP_STATE_ON || !exynos_dp_uses_atomic_stream_config() ||
+	    exynos_dp_mst_cap(dp))
+		return;
+
+	/* No AUX or vblank wait: the sink may already be unreachable. */
+	dp_reg_stop_stream(dp->id, 0, false);
+	dp_reg_set_hdr_infoframe(dp->id, 0, NULL);
+	dp_link_write_mask(dp->id, SST1_VSC_SDP_CONTROL_1,
+			   0, VSC_SDP_FRAME_SEND_ENABLE);
+	exynos_dp_stop_stream_fec(dp, false);
+}
+
+int exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_idx)
 {
 	struct device *dev = dp->dev;
 	struct exynos_dp_video_info *vi;
 	struct dp_video_info dp_video_info;
+	bool use_fec;
+	int ret;
 
 	if (!dp->hpd_state)
 		dp_log_err(dev, "HPD is low(%d)\n", dp->hpd_state);
@@ -4261,7 +4474,7 @@ void exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_i
 	/* Set default sst_idx */
 	if (sst_idx == DP_SST_UNKNOWN) {
 		dp_log_err(dp->dev, "sst idx is unknown\n");
-		return;
+		return -EINVAL;
 	}
 
 	vi = &dp->vi[sst_idx - 1];
@@ -4271,7 +4484,38 @@ void exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_i
 	dp_log_info(dev, "SST%d cur_video = %dx%d-%dHz(%dbpc) in displayport_enable!!!\n",
 			vi->sst_id + 1, vi->vm.hactive, vi->vm.vactive, vi->vrefresh, vi->bpc);
 
-	exynos_drm_dp_dsc_set(dp, vi, &dp_video_info);
+	use_fec = exynos_dp_uses_atomic_stream_config() && vi->dsc.enable;
+	if (use_fec && (!READ_ONCE(dp->oob_plugged) ||
+			!drm_dp_sink_supports_fec(dp->fec_capable)))
+		return -ENOLINK;
+	ret = exynos_drm_dp_dsc_set(dp, vi, &dp_video_info);
+	if (ret) {
+		dp_log_errl(dev, "Sink rejected DSC decompression enable: %d\n", ret);
+		goto err_fec;
+	}
+
+	if (use_fec) {
+		ret = exynos_dp_prepare_stream_fec(dp);
+		if (ret) {
+			dp_log_errl(dev, "DP DSC FEC preparation failed: %d\n", ret);
+			goto err_fec;
+		}
+
+		ret = exynos_drm_dp_retrain_for_fec(dp);
+		if (ret) {
+			dp_log_errl(dev, "DP DSC FEC retrain failed: %d\n", ret);
+			goto err_fec;
+		}
+
+		dp_log_info(dev, "DP DSC FEC retrain complete\n");
+		/* Allow at least 1000 link symbols after training. */
+		udelay(7);
+		dp_reg_set_fec_function(dp->id, true);
+		WRITE_ONCE(dp->fec_enabled, true);
+		dp_log_info(dev, "DP DSC FEC enabled after training\n");
+
+
+	}
 
 	if (dp->bist_use)
 		dp_reg_set_bist_video_config(dp->id, dp_video_info, dp->bist_type);
@@ -4281,11 +4525,30 @@ void exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_i
 	if (vi->avi_len)
 		dp_reg_send_avi_infoframe(dp->id, vi->sst_id, vi->avi_data,
 					  vi->avi_len);
+	if (of_machine_is_compatible("google,gs401")) {
+		if (vi->native_vsc)
+			dp_reg_set_bt2020_vsc(dp->id, vi);
+		dp_reg_set_hdr_infoframe(dp->id, vi->sst_id,
+					 vi->hdr_enabled ? vi->hdr_data : NULL);
+	}
 	dp_reg_send_spd_infoframe(dp->id, vi->sst_id);
 
 	dp_reg_start(dp->id, vi->sst_id);
 
 	exynos_drm_dp_set_normal_data(dp);
+	if (use_fec)
+		mod_delayed_work(dp->dp_wq, &dp->fec_check_work, msecs_to_jiffies(32));
+
+	return 0;
+
+err_fec:
+	dp_reg_set_fec_function(dp->id, false);
+	dp_reg_set_dsc_fec(dp->id, false);
+	if (READ_ONCE(dp->oob_plugged)) {
+		drm_dp_dpcd_write_byte(&dp->aux, DP_DSC_ENABLE, 0);
+		drm_dp_dpcd_write_byte(&dp->aux, DP_FEC_CONFIGURATION, 0);
+	}
+	return ret;
 }
 
 void exynos_drm_dp_stream_disable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_idx)
@@ -4305,8 +4568,15 @@ void exynos_drm_dp_stream_disable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_
 
 	exynos_drm_dp_mst_pre_disable(dp, sst_idx);
 
+	if (vi->native_vsc)
+		dp_link_write_mask(dp->id, SST1_VSC_SDP_CONTROL_1 + 0x1000 * vi->sst_id,
+				   0, VSC_SDP_FRAME_SEND_ENABLE);
+	if (vi->hdr_enabled)
+		dp_reg_set_hdr_infoframe(dp->id, vi->sst_id, NULL);
+
 	dp_reg_stop(dp->id, vi->sst_id);
 	exynos_drm_dp_dsc_unset(dp, vi);
+	exynos_dp_stop_stream_fec(dp, READ_ONCE(dp->oob_plugged));
 
 	dp_log_info(dev, "-, state: %d, SST%d\n", dp->state, sst_idx);
 }
@@ -4362,6 +4632,9 @@ void exynos_drm_dp_videomode_set(struct exynos_dp_subdev *dp,
 	cur_vi->hsync_pol = vi->hsync_pol;
 	cur_vi->vsync_pol = vi->vsync_pol;
 	memcpy(&cur_vi->vm, &vi->vm, sizeof(struct videomode));
+	cur_vi->hdr_enabled = vi->hdr_enabled;
+	cur_vi->native_vsc = vi->native_vsc;
+	memcpy(cur_vi->hdr_data, vi->hdr_data, sizeof(cur_vi->hdr_data));
 	cur_vi->avi_len = vi->avi_len;
 	memcpy(cur_vi->avi_data, vi->avi_data, sizeof(vi->avi_data));
 
@@ -4453,6 +4726,9 @@ static void exynos_drm_dp_stop(struct exynos_dp_subdev *dp)
 	exynos_drm_dp_audio_stream_off(dev_get_drvdata(dev));
 
 	disable_irq(dp->irq);
+	cancel_delayed_work(&dp->fec_check_work);
+	exynos_dp_quiesce_sst(dp);
+
 
 	dp_reg_set_snps_tx_data_en(dp->id, 0);
 	dp_reg_set_snps_tx_clk(dp->id, 0);
@@ -4520,7 +4796,7 @@ static bool exynos_drm_dp_supports_dsc(struct exynos_drm_dp *dp)
 	struct exynos_dp_subdev *subdev = dp->subdev;
 
 	/* This version returns true regardless of FEC capability */
-	return !exynos_dp_use_uncompressed_policy() &&
+	return !exynos_dp_uses_atomic_stream_config() &&
 	       drm_dp_sink_supports_dsc(subdev->dsc_dpcd);
 }
 
@@ -4691,7 +4967,8 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 	struct exynos_dp_subdev *subdev = dp->subdev;
 	struct device *dev = dp->dev;
 	dp_sst_idx_t sst_idx;
-	int i;
+	const struct exynos_drm_crtc_state *state;
+	int i, ret;
 
 	dp_log_kms(dev, "exynos_drm_dp_enable\n");
 
@@ -4726,8 +5003,9 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 	 * another mode. A training from here would make it miss an unplug.
 	 */
 	if (!subdev->training_state ||
-	    !exynos_drm_dp_mode_fits(subdev, &dp->cur_mode,
-				     subdev->vi[sst_idx - 1].bpc)) {
+	    (!subdev->vi[sst_idx - 1].dsc.enable &&
+	     !exynos_drm_dp_mode_fits(subdev, &dp->cur_mode,
+				      subdev->vi[sst_idx - 1].bpc))) {
 		dp_log_info(dev, "no link to start this stream on yet\n");
 		mutex_unlock(&subdev->pwlock);
 		if (subdev->oob_plugged)
@@ -4735,8 +5013,19 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 		return;
 	}
 
-	exynos_drm_dp_stream_enable(subdev, sst_idx);
+	state = to_exynos_crtc_state(encoder->crtc->state);
+	if (state->dp_dsc.slice_count &&
+	    (state->dp_link_rate != READ_ONCE(subdev->good_rate) ||
+	     state->dp_lane_count != READ_ONCE(subdev->good_lanes))) {
+		ret = -ENOLINK;
+		goto start_failed;
+	}
 
+	ret = exynos_drm_dp_stream_enable(subdev, sst_idx);
+	if (ret)
+		goto start_failed;
+
+	WRITE_ONCE(subdev->stream_start_failures, 0);
 	subdev->state = DP_STATE_ON;
 
 	exynos_drm_dp_audio_stream_on(dp);
@@ -4753,6 +5042,17 @@ static void exynos_drm_dp_enable(struct drm_encoder *encoder)
 		mod_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, 0);
 	else
 		queue_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, HZ);
+	return;
+
+start_failed:
+	dp_log_err(dev, "stream start failed: %d\n", ret);
+	if (subdev->stream_start_failures < DP_STREAM_START_RETRIES)
+		subdev->stream_start_failures++;
+	mutex_unlock(&subdev->pwlock);
+	if (READ_ONCE(subdev->oob_plugged) &&
+	    READ_ONCE(subdev->stream_start_failures) < DP_STREAM_START_RETRIES)
+		mod_delayed_work(subdev->dp_wq, &subdev->hpd_plug_work,
+				 msecs_to_jiffies(200));
 }
 
 static void exynos_drm_dp_disable(struct drm_encoder *encoder)
@@ -4794,7 +5094,7 @@ static bool exynos_drm_dp_mode_fits(struct exynos_dp_subdev *dp,
 {
 	int lanes, rate, payload, overhead;
 
-	if (!exynos_dp_use_uncompressed_policy())
+	if (!exynos_dp_uses_atomic_stream_config())
 		return true;
 
 	if (exynos_dp_mst_cap(dp))
@@ -4855,6 +5155,8 @@ void exynos_drm_dp_to_videoinfo(struct drm_encoder *encoder,
 				frame.picture_aspect = HDMI_PICTURE_ASPECT_4_3;
 		}
 
+		if (of_machine_is_compatible("google,gs401") && dp->connector->state)
+			drm_hdmi_avi_infoframe_colorimetry(&frame, dp->connector->state);
 		ret = hdmi_avi_infoframe_pack(&frame, buf, sizeof(buf));
 		if (ret < 0) {
 			dp_log_err(dev, "failed to pack AVI infoframe: %d\n",
@@ -4886,10 +5188,10 @@ void exynos_drm_dp_to_videoinfo(struct drm_encoder *encoder,
 	else
 		vi->vsync_pol = true;
 
-	if (!dp_info->bpc && !exynos_dp_use_uncompressed_policy())
+	if (!dp_info->bpc && !exynos_dp_uses_atomic_stream_config())
 		dp_info->bpc = DEFAULT_BPC;
 
-	vi->bpc = exynos_dp_use_uncompressed_policy() ?
+	vi->bpc = exynos_dp_uses_atomic_stream_config() ?
 		  EXYNOS_DP_OUTPUT_BPC : dp_info->bpc;
 
 	dp_log_kms(dev, "%s, vrefresh(%d) pclock(%d khz) \
@@ -4910,10 +5212,31 @@ static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 
 	sst_idx = exynos_drm_dp_get_sst_idx(encoder);
 	exynos_drm_dp_to_videoinfo(encoder, adjusted_mode, &vi);
-	if (exynos_dp_use_uncompressed_policy() && dp->connector && dp->connector->state)
+	if (exynos_dp_uses_atomic_stream_config() && dp->connector && dp->connector->state)
 		vi.bpc = dp->connector->state->max_bpc ?: EXYNOS_DP_OUTPUT_BPC;
 
-	vi.dsc.enable = exynos_drm_dp_dsc_enable(encoder, &vi, sst_idx);
+	if (of_machine_is_compatible("google,gs401") && dp->connector &&
+	    dp->connector->state) {
+		if (dp->connector->state->hdr_output_metadata)
+			exynos_dp_pack_hdr(&vi, dp->connector->state);
+		vi.native_vsc = dp->connector->state->colorspace ==
+			       DRM_MODE_COLORIMETRY_BT2020_RGB &&
+			       !drm_dp_is_branch(subdev->dpcd);
+	}
+
+	if (exynos_dp_uses_atomic_stream_config() && encoder->crtc) {
+		const struct drm_dsc_config *cfg =
+			&to_exynos_crtc_state(encoder->crtc->state)->dp_dsc;
+
+		if (cfg->slice_count) {
+			vi.dsc.enable = true;
+			vi.dsc.slice_count = cfg->slice_count;
+			vi.dsc.chunk_size = cfg->slice_chunk_size;
+			drm_dsc_pps_payload_pack(&vi.dsc.pps, cfg);
+		}
+	} else {
+		vi.dsc.enable = exynos_drm_dp_dsc_enable(encoder, &vi, sst_idx);
+	}
 	exynos_drm_dp_videomode_set(subdev, &vi, sst_idx);
 
 	drm_mode_copy(&dp->cur_mode, adjusted_mode);
@@ -4999,7 +5322,7 @@ exynos_drm_dp_bridge_edid_read(struct drm_bridge *bridge,
 	u8 support_edid;
 
 	/* After sleep there is no link yet, but it is still the same display. */
-	if (exynos_dp_use_uncompressed_policy() && !READ_ONCE(subdev->training_state))
+	if (exynos_dp_uses_atomic_stream_config() && !READ_ONCE(subdev->training_state))
 		return READ_ONCE(subdev->good_lanes) ?
 			drm_edid_dup(dp->last_edid) : NULL;
 
@@ -5030,6 +5353,164 @@ static bool exynos_drm_dp_restoring(struct exynos_drm_dp *dp)
 	return READ_ONCE(private->restoring);
 }
 
+static bool exynos_dp_hdmi_mode_fits(struct exynos_dp_subdev *dp,
+				    const struct drm_display_info *info,
+				    const struct drm_display_mode *mode,
+				    unsigned int bpc)
+{
+	int limit = min_not_zero(info->max_tmds_clock,
+				 READ_ONCE(dp->sst_max_tmds_clock));
+	u64 clock;
+
+	if (!drm_dp_is_branch(dp->dpcd) || !info->is_hdmi)
+		return true;
+
+	/* Compression on the DP link does not change downstream TMDS. */
+	clock = drm_hdmi_compute_mode_clock(mode, bpc, DRM_OUTPUT_COLOR_FORMAT_RGB444);
+
+	return clock && (!limit || clock <= (u64)limit * 1000);
+}
+
+static int exynos_dp_gs301_decon_id(struct drm_crtc *crtc)
+{
+	struct device_node *node = of_graph_get_port_parent(crtc->port);
+	u32 id;
+	int ret = -ENODEV;
+
+	if (of_device_is_compatible(node, "google,gs301-decon") &&
+	    !of_property_read_u32(node, "decon,id", &id))
+		ret = id;
+	of_node_put(node);
+
+	return ret;
+}
+
+static u32 exynos_dp_decon_max_clk(struct drm_crtc *crtc)
+{
+	const struct decon_context *ctx = to_exynos_crtc(crtc)->ctx;
+
+	return ctx->max_clk;
+}
+
+static bool exynos_dp_gs401_dsc_route(struct drm_crtc *crtc,
+				    const struct drm_display_mode *mode)
+{
+	struct decon_context *ctx;
+
+	if (!of_machine_is_compatible("google,gs401") ||
+	    exynos_dp_gs301_decon_id(crtc) != 2)
+		return false;
+
+	ctx = to_exynos_crtc(crtc)->ctx;
+	return ctx->max_clk && decon_dp_dsc_clk(mode, 2) <= ctx->max_clk;
+}
+
+static int exynos_dp_gs401_dsc_profile(struct exynos_dp_subdev *dp,
+				     const struct drm_display_mode *mode,
+				     unsigned int bpc, unsigned int max_clk,
+				     u8 slices, u16 bpp, struct drm_dsc_config *cfg)
+{
+	const u8 *caps = dp->dsc_dpcd;
+	u8 lanes = dp->lt_info.lane_cnt;
+	u8 rate = dp->lt_info.link_rate;
+	u8 line_buf_depth = drm_dp_dsc_sink_line_buf_depth(caps);
+	u8 slice_cap = slices == 1 ? DP_DSC_1_PER_DP_DSC_SINK :
+		       slices == 2 ? DP_DSC_2_PER_DP_DSC_SINK : DP_DSC_4_PER_DP_DSC_SINK;
+	int max_throughput = drm_dp_dsc_branch_max_overall_throughput(dp->dsc_branch_dpcd,
+								  true);
+	int max_width = drm_dp_dsc_branch_max_line_width(dp->dsc_branch_dpcd);
+	u16 slice_height;
+	int overhead, payload, ret;
+
+	/* Two encoders can each produce one or two equal-width RGB slices. */
+	if (!READ_ONCE(dp->training_state) || dp->bist_use || exynos_dp_mst_cap(dp) ||
+	    !drm_dp_sink_supports_fec(READ_ONCE(dp->fec_capable)) ||
+	    !mode->hdisplay || mode->hdisplay % slices || !mode->vdisplay ||
+	    decon_dp_dsc_clk(mode, min_t(u8, 2, slices)) > max_clk ||
+	    (max_throughput && mode->clock > max_throughput) ||
+	    max_width < 0 || (max_width && mode->hdisplay > max_width) ||
+	    (mode->flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)) ||
+	    (lanes != 1 && lanes != 2 && lanes != 4) ||
+	    (rate != DP_LINK_BW_1_62 && rate != DP_LINK_BW_2_7 &&
+	     rate != DP_LINK_BW_5_4 && rate != DP_LINK_BW_8_1))
+		return -EINVAL;
+
+	/* Prefer 24 lines and keep each slice a whole number of rows. */
+	for (slice_height = 24; slice_height > 1; slice_height--)
+		if (!(mode->vdisplay % slice_height))
+			break;
+	if (slice_height == 1)
+		return -EINVAL;
+
+	if (!drm_dp_sink_supports_dsc(caps) ||
+	    (caps[DP_DSC_REV - DP_DSC_SUPPORT] & DP_DSC_MAJOR_MASK) != 1 ||
+	    (caps[DP_DSC_REV - DP_DSC_SUPPORT] >> DP_DSC_MINOR_SHIFT) < 2 ||
+	    !line_buf_depth ||
+	    !(caps[DP_DSC_DEC_COLOR_FORMAT_CAP - DP_DSC_SUPPORT] & DP_DSC_RGB) ||
+	    !(caps[DP_DSC_DEC_COLOR_DEPTH_CAP - DP_DSC_SUPPORT] &
+	      (bpc == 10 ? DP_DSC_10_BPC : DP_DSC_8_BPC)) ||
+	    !(caps[DP_DSC_SLICE_CAP_1 - DP_DSC_SUPPORT] & slice_cap) ||
+	    drm_dp_dsc_sink_max_slice_width(caps) < mode->hdisplay / slices ||
+	    drm_dp_dsc_sink_max_slice_throughput(caps, mode->clock, true) <
+			DIV_ROUND_UP(mode->clock, slices))
+		return -EINVAL;
+
+	overhead = drm_dp_bw_overhead(lanes, mode->hdisplay, slices, bpp,
+				      DRM_DP_BW_OVERHEAD_DSC | DRM_DP_BW_OVERHEAD_FEC);
+	payload = drm_dp_max_dprx_data_rate(drm_dp_bw_code_to_link_rate(rate), lanes);
+	if ((u64)mode->clock * bpp * overhead > (u64)payload * 8 * 16 * 1000000)
+		return -EINVAL;
+
+	*cfg = (struct drm_dsc_config) {
+		.dsc_version_major = 1,
+		.dsc_version_minor = 2,
+		.line_buf_depth = min_t(u8, 9, line_buf_depth),
+		.convert_rgb = true,
+		.block_pred_enable = caps[DP_DSC_BLK_PREDICTION_SUPPORT - DP_DSC_SUPPORT] &
+				     DP_DSC_BLK_PREDICTION_IS_SUPPORTED,
+		.pic_width = mode->hdisplay,
+		.pic_height = mode->vdisplay,
+		.bits_per_component = bpc,
+		.bits_per_pixel = bpp,
+		.slice_count = slices,
+		.slice_width = mode->hdisplay / slices,
+		.slice_height = slice_height,
+	};
+
+	drm_dsc_set_const_params(cfg);
+	drm_dsc_set_rc_buf_thresh(cfg);
+	ret = drm_dsc_setup_rc_params(cfg, DRM_DSC_1_2_444);
+	if (ret)
+		return ret;
+
+	cfg->initial_scale_value = drm_dsc_initial_scale_value(cfg);
+	return drm_dsc_compute_rc_parameters(cfg);
+}
+
+static int exynos_dp_gs401_dsc_config(struct exynos_dp_subdev *dp,
+				     const struct drm_display_mode *mode,
+				     unsigned int bpc, unsigned int max_clk,
+				     struct drm_dsc_config *cfg)
+{
+	static const u8 slice_counts[] = { 2, 4, 1 };
+	struct drm_dsc_config candidate;
+	unsigned int i;
+	int bpp;
+
+	/* Keep the validated 8-bpp profile and allow 10-bpc input at 8-10 bpp. */
+	for (bpp = bpc; bpp >= 8; bpp--) {
+		for (i = 0; i < ARRAY_SIZE(slice_counts); i++) {
+			if (!exynos_dp_gs401_dsc_profile(dp, mode, bpc, max_clk,
+						       slice_counts[i], bpp << 4, &candidate)) {
+				*cfg = candidate;
+				return 0;
+			}
+		}
+	}
+
+	return -EINVAL;
+}
+
 static enum drm_mode_status
 exynos_drm_dp_bridge_mode_valid(struct drm_bridge *bridge,
 				const struct drm_display_info *info,
@@ -5040,14 +5521,40 @@ exynos_drm_dp_bridge_mode_valid(struct drm_bridge *bridge,
 	if (exynos_drm_dp_restoring(bridge_to_dp(bridge)))
 		return MODE_OK;
 
-	/*
-	 * Wait for the post-training hotplug before exposing modes to fbdev.
-	 * After sleep a mode that worked is still good. Saying no would fail
-	 * the commit, which often has the internal panel in it too.
-	 */
-	if (exynos_dp_use_uncompressed_policy() &&
-	    !READ_ONCE(dp->training_state) && !READ_ONCE(dp->good_lanes))
+	guard(mutex)(&dp->lock);
+
+	/* Wait for the post-training hotplug before exposing modes to fbdev. */
+	if (exynos_dp_uses_atomic_stream_config() && !READ_ONCE(dp->training_state) &&
+	    !READ_ONCE(dp->good_lanes))
 		return MODE_BAD;
+
+	if (exynos_dp_uses_atomic_stream_config()) {
+		struct drm_encoder *encoder = bridge->encoder;
+		struct drm_dsc_config cfg;
+		struct drm_crtc *crtc;
+
+		if (!exynos_dp_hdmi_mode_fits(dp, info, mode, EXYNOS_DP_OUTPUT_BPC))
+			return MODE_CLOCK_HIGH;
+
+		if (exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
+			return MODE_OK;
+
+		drm_for_each_crtc(crtc, encoder->dev) {
+			if (!(encoder->possible_crtcs & drm_crtc_mask(crtc)) ||
+			    !exynos_dp_gs401_dsc_route(crtc, mode))
+				continue;
+
+			if (!exynos_dp_gs401_dsc_config(dp, mode, EXYNOS_DP_OUTPUT_BPC,
+					exynos_dp_decon_max_clk(crtc), &cfg) ||
+			    (info->bpc >= 10 &&
+			     exynos_dp_hdmi_mode_fits(dp, info, mode, 10) &&
+			     !exynos_dp_gs401_dsc_config(dp, mode, 10,
+					exynos_dp_decon_max_clk(crtc), &cfg)))
+				return MODE_OK;
+		}
+
+		return MODE_CLOCK_HIGH;
+	}
 
 	if (!exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
 		return MODE_CLOCK_HIGH;
@@ -5062,6 +5569,34 @@ static void exynos_drm_dp_bridge_mode_set(struct drm_bridge *bridge,
 	exynos_drm_dp_mode_set(bridge->encoder, mode, adjusted_mode);
 }
 
+static bool exynos_dp_hdr_supported(struct exynos_dp_subdev *dp,
+				    const struct drm_connector_state *state,
+				    const struct drm_display_mode *mode)
+{
+	const struct drm_display_info *info = &state->connector->display_info;
+	const struct drm_property_blob *blob = state->hdr_output_metadata;
+	const struct hdr_output_metadata *metadata = blob->data;
+
+	if (blob->length != sizeof(*metadata) ||
+	    metadata->metadata_type != HDMI_STATIC_METADATA_TYPE1 ||
+	    metadata->hdmi_metadata_type1.metadata_type != HDMI_STATIC_METADATA_TYPE1 ||
+	    metadata->hdmi_metadata_type1.eotf != HDMI_EOTF_SMPTE_ST2084)
+		return false;
+
+	if (state->colorspace != DRM_MODE_COLORIMETRY_BT2020_RGB ||
+	    state->max_requested_bpc < 10 ||
+	    !(info->hdr_sink_metadata.hdmi_type1.eotf & BIT(HDMI_EOTF_SMPTE_ST2084)) ||
+	    !READ_ONCE(dp->training_state) || exynos_dp_mst_cap(dp))
+		return false;
+
+	if (!drm_dp_is_branch(dp->dpcd))
+		return info->bpc >= 10 && READ_ONCE(dp->vsc_colorimetry);
+
+	return info->is_hdmi &&
+	       (info->edid_hdmi_rgb444_dc_modes & DRM_EDID_HDMI_DC_30) &&
+	       exynos_dp_hdmi_mode_fits(dp, info, mode, 10);
+}
+
 static int
 exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 				  struct drm_bridge_state *bridge_state,
@@ -5070,35 +5605,93 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 {
 	struct exynos_dp_subdev *dp = bridge_to_dp(bridge)->subdev;
 	const struct drm_display_mode *mode = &crtc_state->adjusted_mode;
-	const struct drm_connector_state *old_state;
+	const struct drm_display_info *info = &conn_state->connector->display_info;
+	struct exynos_drm_crtc_state *state = to_exynos_crtc_state(crtc_state);
+	struct drm_dsc_config *cfg = &state->dp_dsc;
+	const struct drm_crtc_state *old_crtc_state;
+	const struct drm_dsc_config *old_cfg;
+	struct drm_connector_state *old_state;
+	struct drm_dsc_config checked = {};
+	bool gs401 = of_machine_is_compatible("google,gs401");
+	bool hdr = gs401 && conn_state->hdr_output_metadata;
+	bool allow_10bpc, dsc_route;
+	unsigned int bpc = EXYNOS_DP_OUTPUT_BPC;
 
-	if (!exynos_dp_use_uncompressed_policy())
+	if (!exynos_dp_uses_atomic_stream_config())
 		return 0;
 
-	/*
-	 * The depth is only set along with the mode: until then it stays. The
-	 * link can be slower than it was, but saying no here would also refuse
-	 * what the commit does to the internal panel. exynos_drm_dp_enable()
-	 * does not start a stream that does not fit.
-	 */
-	if (!crtc_state->mode_changed && !crtc_state->connectors_changed) {
+	old_state = drm_atomic_get_old_connector_state(conn_state->state,
+						       conn_state->connector);
+	if (gs401 && old_state &&
+	    (!drm_connector_atomic_hdr_metadata_equal(old_state, conn_state) ||
+	     old_state->colorspace != conn_state->colorspace))
+		crtc_state->mode_changed = true;
+
+	if (exynos_drm_dp_restoring(bridge_to_dp(bridge)) ||
+	    (!crtc_state->mode_changed && !crtc_state->connectors_changed)) {
 		old_state = drm_atomic_get_old_connector_state(conn_state->state,
 							       conn_state->connector);
-		conn_state->max_bpc = old_state->max_bpc;
+		if (old_state)
+			conn_state->max_bpc = old_state->max_bpc;
 		return 0;
 	}
 
-	if (!exynos_drm_dp_restoring(bridge_to_dp(bridge)) &&
-	    !exynos_drm_dp_mode_fits(dp, mode, EXYNOS_DP_OUTPUT_BPC))
+	guard(mutex)(&dp->lock);
+
+	if (!exynos_dp_hdmi_mode_fits(dp, info, mode, bpc))
 		return -EINVAL;
 
-	/* The degamma stage only works at 8 bits, see decon_atomic_check(). */
-	conn_state->max_bpc = EXYNOS_DP_OUTPUT_BPC;
-	if (conn_state->max_requested_bpc >= 10 && !crtc_state->degamma_lut &&
-	    conn_state->connector->display_info.bpc >= 10 &&
-	    READ_ONCE(dp->good_lanes) && !exynos_dp_mst_cap(dp) &&
-	    exynos_drm_dp_mode_fits(dp, mode, 10))
-		conn_state->max_bpc = 10;
+	if (hdr) {
+		if (crtc_state->degamma_lut || !exynos_dp_hdr_supported(dp, conn_state, mode))
+			return -EINVAL;
+	} else if (gs401 && conn_state->colorspace != DRM_MODE_COLORIMETRY_DEFAULT &&
+		   (conn_state->colorspace != DRM_MODE_COLORIMETRY_BT2020_RGB ||
+		    (!drm_dp_is_branch(dp->dpcd) && !READ_ONCE(dp->vsc_colorimetry)) ||
+		    (drm_dp_is_branch(dp->dpcd) && !info->is_hdmi))) {
+		return -EINVAL;
+	}
+
+	dsc_route = exynos_dp_gs401_dsc_route(crtc_state->crtc, mode);
+	allow_10bpc = hdr || (!crtc_state->degamma_lut && (conn_state->max_requested_bpc >= 10 &&
+			     info->bpc >= 10 && READ_ONCE(dp->training_state) &&
+			     !exynos_dp_mst_cap(dp) &&
+			     exynos_dp_hdmi_mode_fits(dp, info, mode, 10)));
+
+	if (allow_10bpc && exynos_drm_dp_mode_fits(dp, mode, 10)) {
+		bpc = 10;
+	} else if (allow_10bpc && dsc_route &&
+		   !exynos_dp_gs401_dsc_config(dp, mode, 10,
+					    exynos_dp_decon_max_clk(crtc_state->crtc), &checked)) {
+		bpc = 10;
+	} else {
+		if (hdr)
+			return -EINVAL;
+
+		memset(&checked, 0, sizeof(checked));
+		if (!exynos_drm_dp_mode_fits(dp, mode, bpc) &&
+		    (!dsc_route || exynos_dp_gs401_dsc_config(dp, mode, bpc,
+				exynos_dp_decon_max_clk(crtc_state->crtc), &checked)))
+			return -EINVAL;
+	}
+
+	conn_state->max_bpc = bpc;
+	*cfg = checked;
+	state->dp_link_rate = cfg->slice_count ? dp->lt_info.link_rate : 0;
+	state->dp_lane_count = cfg->slice_count ? dp->lt_info.lane_cnt : 0;
+	old_crtc_state = drm_atomic_get_old_crtc_state(conn_state->state, crtc_state->crtc);
+	old_cfg = &to_exynos_crtc_state(old_crtc_state)->dp_dsc;
+	if (old_cfg->slice_count != cfg->slice_count ||
+	    old_cfg->bits_per_pixel != cfg->bits_per_pixel ||
+	    old_cfg->line_buf_depth != cfg->line_buf_depth ||
+	    old_cfg->block_pred_enable != cfg->block_pred_enable)
+		crtc_state->mode_changed = true;
+
+	old_state = drm_atomic_get_old_connector_state(conn_state->state,
+						       conn_state->connector);
+
+	if (old_state && old_state->crtc == crtc_state->crtc &&
+	    old_state->max_bpc != bpc)
+		crtc_state->mode_changed = true;
 
 	return 0;
 }
@@ -5655,6 +6248,15 @@ static int exynos_drm_dp_bind(struct device *dev,
 		goto err_encoder_init;
 	}
 
+	if (of_machine_is_compatible("google,gs401")) {
+		ret = drm_mode_create_dp_colorspace_property(connector,
+					BIT(DRM_MODE_COLORIMETRY_BT2020_RGB));
+		if (ret)
+			goto err_encoder_init;
+		drm_connector_attach_colorspace_property(connector);
+		drm_connector_attach_hdr_output_metadata_property(connector);
+	}
+
 	ret = drm_connector_attach_encoder(connector, dp->encoder);
 	if (ret < 0)
 		goto err_encoder_init;
@@ -5738,6 +6340,7 @@ static void exynos_drm_dp_unbind(struct device *dev, struct device *master,
 	cancel_delayed_work_sync(&subdev->hpd_plug_work);
 	cancel_delayed_work_sync(&subdev->hpd_unplug_work);
 	cancel_delayed_work_sync(&subdev->hpd_irq_work);
+	cancel_delayed_work_sync(&subdev->fec_check_work);
 
 	exynos_drm_dp_stop(subdev);
 	disable_irq(subdev->irq);
@@ -5746,6 +6349,7 @@ static void exynos_drm_dp_unbind(struct device *dev, struct device *master,
 	cancel_delayed_work_sync(&subdev->hpd_plug_work);
 	cancel_delayed_work_sync(&subdev->hpd_unplug_work);
 	cancel_delayed_work_sync(&subdev->hpd_irq_work);
+	cancel_delayed_work_sync(&subdev->fec_check_work);
 
 	drm_dp_aux_unregister(&subdev->aux);
 	cancel_work_sync(&dp->audio.plugged_work);
@@ -5863,6 +6467,7 @@ static int exynos_drm_dp_suspend(struct device *dev)
 	cancel_delayed_work_sync(&subdev->hpd_plug_work);
 	cancel_delayed_work_sync(&subdev->hpd_unplug_work);
 	cancel_delayed_work_sync(&subdev->hpd_irq_work);
+	cancel_delayed_work_sync(&subdev->fec_check_work);
 
 	exynos_drm_dp_stop(subdev);
 	subdev->training_state = false;
