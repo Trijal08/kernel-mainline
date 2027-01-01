@@ -1472,6 +1472,9 @@ static int decon_probe(struct platform_device *pdev)
 	 * device tree to answer for.
 	 */
 	ctx->first_win = ctx->idx ? MAX_WIN_PER_DECON - ctx->win_cnt : 0;
+	if (ctx->idx == 2 &&
+	    of_device_is_compatible(dev->of_node, "google,gs301-decon"))
+		ctx->first_win = MAX_WIN_PER_DECON - 2;
 	if (ctx->first_win + ctx->win_cnt > MAX_WIN_PER_DECON)
 		return dev_err_probe(dev, -EINVAL,
 				     "windows %u..%u are outside the bank\n",

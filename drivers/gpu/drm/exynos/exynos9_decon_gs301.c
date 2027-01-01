@@ -193,14 +193,14 @@ static void gs301_reg_set_bpc(struct decon_context *ctx, u32 bpc)
 /* ------------------------------------------------------------------ */
 
 /*
- * Static SRAM assignment for bring-up (vendor: decon0 owns 11 instances,
- * decon1 the next 11, decon2 shares the rest dynamically). decon2 is not used,
- * so the rest goes to whichever DECON is writing frames back to memory.
+ * Static SRAM assignment: DECON0 owns banks 0-10, and the external
+ * controller owns banks 11-21. DECON2 may use them only with DECON1 off.
+ * Banks 22-32 remain available to the controller writing frames to memory.
  */
 static const u64 zd_pri_sram[ZD_MAX_DECON] = {
 	GENMASK_ULL(10, 0),
 	GENMASK_ULL(21, 11),
-	0,
+	GENMASK_ULL(21, 11),
 };
 
 #define ZD_SHARED_SRAM	GENMASK_ULL(32, 22)
@@ -236,8 +236,9 @@ static void gs301_reg_set_sram_enable(struct decon_context *ctx)
 		zd_main_write(ctx, ZD_SRAM_EN_OF_SEC(j), 0);
 	}
 
-	if (zd_pri_sram[ctx->idx] & BIT_ULL(32))
-		zd_main_write(ctx, ZD_SRAM_EN_OF_PRI_4, ZD_SRAM32_EN_F);
+	/* Keep the writeback bank available to DECON0. */
+	if (ctx->idx == 2)
+		zd_main_write(ctx, ZD_SRAM_EN_OF_PRI_4, 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -647,6 +648,23 @@ static int gs301_decon_init(struct decon_context *ctx,
 
 	if (ctx->idx >= ZD_MAX_DECON)
 		return -EINVAL;
+
+	if (ctx->idx == 2) {
+		struct device_node *node;
+
+		/* DECON1 and DECON2 share the external-output SRAM banks. */
+		for_each_available_child_of_node(ctx->dev->of_node->parent, node) {
+			u32 id;
+
+			if (of_device_is_compatible(node, "google,gs301-decon") &&
+			    !of_property_read_u32(node, "decon,id", &id) && id == 1) {
+				of_node_put(node);
+				return dev_err_probe(ctx->dev, -EBUSY,
+						     "DECON1 still owns external SRAM\n");
+			}
+		}
+	}
+
 
 	/*
 	 * Mapped without claiming the regions: DECON instances share the

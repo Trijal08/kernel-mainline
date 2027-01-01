@@ -368,3 +368,73 @@
 		};
 	};
 };
+
+&soc {
+	decon2: decon@19472000 {
+		compatible = "google,gs301-decon";
+		reg = <0x19472000 0x4000>,
+		      <0x19480000 0xe000>,
+		      <0x19490000 0x10000>,
+		      <0x194c0000 0xe000>;
+		reg-names = "main", "win", "sub", "wincon";
+		interrupts = <GIC_SPI 250 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 251 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 249 IRQ_TYPE_LEVEL_HIGH 0>;
+		interrupt-names = "frame_done", "frame_start", "extra";
+		clocks = <&cmu_dpu CLK_GOUT_DPUB_DPUB_ACLK_DECON>,
+			 <&acpm_ipc GS101_CLK_ACPM_DVFS_DISP>;
+		clock-names = "aclk", "dvfs";
+		power-domains = <&pd_dpuf0>;
+		interconnects = <&bts GS401_BTS_MASTER_DISP
+				 &bts GS401_BTS_SLAVE_MIF>;
+		interconnect-names = "memory";
+		operating-points-v2 = <&disp_opp_table>;
+		decon,id = <2>;
+		dpps = <&dpp_l4>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				decon2_out: endpoint {
+					remote-endpoint = <&dp_in>;
+				};
+			};
+		};
+	};
+};
+
+&decon1_out {
+	/delete-property/ remote-endpoint;
+};
+
+&dp {
+	status = "okay";
+};
+
+&dp_in {
+	remote-endpoint = <&decon2_out>;
+};
+
+/* Reserve the external fetch channel independently of the local boot profile. */
+&decon0 {
+	dpps = <&dpp_l1>,
+	       <&dpp_l0>,
+	       <&dpp_l2>,
+	       <&dpp_l7>,
+	       <&dpp_l9>,
+	       <&dpp_l11>,
+	       <&dpp_l13>,
+	       <&dpp_l3>,
+	       <&dpp_l5>,
+	       <&dpp_l8>,
+	       <&dpp_l10>,
+	       <&dpp_l12>;
+};
+
+&decon1 {
+	status = "disabled";
+};
