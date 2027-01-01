@@ -588,14 +588,14 @@
 			 * dp_altmode_probe() intersects this against the
 			 * partner's pin assignments and refuses the mode if
 			 * nothing overlaps, so the port has to name its own:
-			 * DFP_D, HBR3, receptacle, assignments C (four DP
-			 * lanes) and D (two, USB3 alongside) -- the two the
+			 * DFP_D, HBR3, receptacle, assignments C and E (four
+			 * DP lanes) and D (two, USB3 alongside) -- those the
 			 * combo PHY's TCA mux can route.
 			 */
 			altmodes {
 				displayport {
 					svid = /bits/ 16 <0xff01>;
-					vdo = <0x00000c46>;
+					vdo = <0x00001c46>;
 				};
 			};
 
