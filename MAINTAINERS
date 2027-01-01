@@ -23864,6 +23864,12 @@ S:	Maintained
 F:	Documentation/devicetree/bindings/sound/renesas,idt821034.yaml
 F:	sound/soc/codecs/idt821034.c
 
+RENESAS P9412 WIRELESS POWER RECEIVER DRIVER
+M:	Arjun Talekar <arjun22talekar@gmail.com>
+L:	linux-pm@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/power/supply/idt,p9412.yaml
+
 RENESAS R-CAR & FSI AUDIO (ASoC) DRIVERS
 M:	Kuninori Morimoto <kuninori.morimoto.gx@renesas.com>
 L:	linux-sound@vger.kernel.org
