@@ -1001,8 +1001,10 @@ static void decon_enable(struct exynos_drm_crtc *crtc)
 
 	decon_set_mode(crtc);
 	if ((ctx->config.out_type & DECON_OUT_DP) &&
-	    exynos_dp_use_uncompressed_policy())
-		ctx->config.dsc = NULL;
+	    exynos_dp_use_uncompressed_policy()) {
+		ctx->dp_dsc = to_exynos_crtc_state(crtc->base.state)->dp_dsc;
+		ctx->config.dsc = ctx->dp_dsc.slice_count ? &ctx->dp_dsc : NULL;
+	}
 	ctx->config.out_bpc = decon_connector_bpc(ctx, NULL);
 
 	ctx->cal_ops->enable(ctx);

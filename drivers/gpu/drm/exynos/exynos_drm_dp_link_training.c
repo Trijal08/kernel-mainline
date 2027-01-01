@@ -443,7 +443,7 @@ static bool exynos_dp_link_training_skip_reduce_bw_parse(struct device *dev)
  * @endparam
  * @retval{ret, int, 0, <= 0, < 0}
  */
-static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
+static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp, bool fec_ready)
 {
 	struct device *dev = dp->dev;
 	struct exynos_drm_dp *drm_dp = dev_get_drvdata(dev);
@@ -497,6 +497,14 @@ static int exynos_dp_full_link_training(struct exynos_dp_subdev *dp)
 
 		eq_done = false;
 		exynos_dp_phy_init(dp);
+		if (fec_ready) {
+			ret = drm_dp_dpcd_write_byte(&dp->aux, DP_FEC_CONFIGURATION,
+						     DP_FEC_READY);
+			if (ret)
+				return ret;
+			dp_reg_set_dsc_fec(dp->id, true);
+		}
+
 
 		ret = exynos_drm_dp_lt_clock_recovery(dp);
 		cr_done = ret > 0;
@@ -537,9 +545,35 @@ LINK_TRAINING_END:
 	dp_log_lt(dp, "%s Full Link Training -\n", lt_done ? "Finished" : "Failed");
 	/* Stop sending a training pattern before the sink stops expecting one. */
 	dp_reg_set_training_pattern(dp->id, NORAMAL_DATA);
-	drm_dp_dpcd_writeb(&dp->aux, DP_TRAINING_PATTERN_SET, 0);
+	ret = drm_dp_dpcd_writeb(&dp->aux, DP_TRAINING_PATTERN_SET, 0);
+	if (fec_ready && lt_done && ret != 1)
+		return ret < 0 ? ret : -EIO;
 
 	return lt_done ? 0 : -EINVAL;
+}
+
+int exynos_drm_dp_retrain_for_fec(struct exynos_dp_subdev *dp)
+{
+	u8 rate, lanes;
+	int ret = -ENOLINK;
+
+	mutex_lock(&dp->lock);
+	rate = dp->lt_info.link_rate;
+	lanes = dp->lt_info.lane_cnt;
+	if (READ_ONCE(dp->training_state) && READ_ONCE(dp->hpd_state) == HPD_PLUG &&
+	    rate && lanes) {
+		ret = exynos_dp_full_link_training(dp, true);
+		if (!ret) {
+			WRITE_ONCE(dp->good_rate, dp->lt_info.link_rate);
+			WRITE_ONCE(dp->good_lanes, dp->lt_info.lane_cnt);
+			/* The atomic PPS was checked for the original link. */
+			if (rate != dp->lt_info.link_rate || lanes != dp->lt_info.lane_cnt)
+				ret = -ENOLINK;
+		}
+	}
+	mutex_unlock(&dp->lock);
+
+	return ret;
 }
 
 static void exynos_dp_mst_configure(struct exynos_dp_subdev *dp, bool is_mst)
@@ -564,7 +598,8 @@ static int exynos_dp_get_dpcd_receiver_capability(struct exynos_dp_subdev *dp)
 		return -EBUSY;
 
 	/* clear first before read */
-	dp->dsc_dpcd[0] = 0;
+	memset(dp->dsc_dpcd, 0, sizeof(dp->dsc_dpcd));
+	memset(dp->dsc_branch_dpcd, 0, sizeof(dp->dsc_branch_dpcd));
 	dp->fec_capable = 0;
 	/* DSC and FEC DPCD if DP rev >= 1.4 but some MST_HUB uses 1.2 */
 	if (dp->dpcd[DP_DPCD_REV] >= DP_DPCD_REV_12) {
@@ -576,9 +611,15 @@ static int exynos_dp_get_dpcd_receiver_capability(struct exynos_dp_subdev *dp)
 		if (dp->force_dsc_dis)
 			return ret;
 
-		drm_dp_dpcd_read(&dp->aux, DP_DSC_SUPPORT, dp->dsc_dpcd,
-				sizeof(dp->dsc_dpcd));
-		drm_dp_dpcd_readb(&dp->aux, DP_FEC_CAPABILITY, &dp->fec_capable);
+		if (drm_dp_dpcd_read_data(&dp->aux, DP_DSC_SUPPORT, dp->dsc_dpcd,
+					 sizeof(dp->dsc_dpcd)))
+			memset(dp->dsc_dpcd, 0, sizeof(dp->dsc_dpcd));
+		if (drm_dp_is_branch(dp->dpcd) && dp->dpcd[DP_DPCD_REV] >= 0x14 &&
+		    drm_dp_dpcd_read_data(&dp->aux, DP_DSC_BRANCH_OVERALL_THROUGHPUT_0,
+					 dp->dsc_branch_dpcd, sizeof(dp->dsc_branch_dpcd)))
+			memset(dp->dsc_branch_dpcd, 0, sizeof(dp->dsc_branch_dpcd));
+		if (drm_dp_dpcd_read_byte(&dp->aux, DP_FEC_CAPABILITY, &dp->fec_capable))
+			dp->fec_capable = 0;
 	}
 	return ret;
 }
@@ -647,7 +688,7 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 
 	dp_log_lt(dp, "exynos_drm_dp_link_training2\n");
 	mutex_lock(&dp->lock);
-	ret = exynos_dp_full_link_training(dp);
+	ret = exynos_dp_full_link_training(dp, false);
 	mutex_unlock(&dp->lock);
 
 	if (ret < 0) {

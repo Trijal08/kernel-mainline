@@ -300,7 +300,7 @@ static void gs301_reg_set_urgent(struct decon_context *ctx)
  * the DSIMIF_SEL register picks which DECON's OUTFIFO feeds the DSIMIF.
  */
 static void gs301_reg_set_data_path(struct decon_context *ctx, enum decon_out_type out_type,
-				   bool dsc)
+				   const struct drm_dsc_config *dsc)
 {
 	u32 sel = (ctx->idx == 1) ? ZD_DECON1_OFIFO0 : ZD_DECON0_OFIFO0;
 	u32 val;
@@ -329,7 +329,9 @@ static void gs301_reg_set_data_path(struct decon_context *ctx, enum decon_out_ty
 		zd_sub_write(ctx, ZD_DSIMIF_SEL(0), ZD_SEL_DSIM(sel));
 	}
 
-	if (dsc)
+	if (dsc && (out_type & DECON_OUT_DP) && dsc->slice_count == 1)
+		val |= ZD_COMP_DSC(0);
+	else if (dsc)
 		val |= ZD_COMP_DSCC | ZD_COMP_DSC(1) | ZD_COMP_DSC(0);
 
 	zd_main_write_mask(ctx, ZD_DATA_PATH_CON_0, ZD_COMP_OUTIF_PATH_F(val),
@@ -369,7 +371,7 @@ static void gs301_reg_dsc_swreset(struct decon_context *ctx, u32 dsc_id)
 }
 
 static void gs301_reg_dsc_config_control(struct decon_context *ctx, u32 dsc_id, u32 ds_en,
-					u32 sm_ch, u32 slice_width)
+					u32 sm_ch, u32 slice_width, u32 flatness)
 {
 	u32 remainder = (slice_width % 3) ? (slice_width % 3) : 3;
 	u32 grpcntline = (slice_width + 2) / 3;
@@ -380,7 +382,7 @@ static void gs301_reg_dsc_config_control(struct decon_context *ctx, u32 dsc_id, 
 
 	writel(ZD_DSC_SWAP(0x0, 0x1, 0x0) | ZD_DSC_DUAL_SLICE_EN_F(ds_en) |
 		       ZD_DSC_SLICE_MODE_CH_F(sm_ch) |
-		       ZD_DSC_FLATNESS_DET_TH_F(0x2),
+		       ZD_DSC_FLATNESS_DET_TH_F(flatness),
 	       ctx->gs301.sub + ZD_DSC_CONTROL1(dsc_id));
 
 	writel(ZD_DSC_REMAINDER_F(remainder) | ZD_DSC_GRPCNTLINE_F(grpcntline),
@@ -394,15 +396,14 @@ static void gs301_reg_dsc_config_control(struct decon_context *ctx, u32 dsc_id, 
  * With both slices on ENC0, use the full picture width from the panel PPS.
  */
 static void gs301_reg_dsc_set_pps(struct decon_context *ctx, u32 dsc_id,
-				 const struct drm_dsc_config *cfg, bool slice_local)
+				 const struct drm_dsc_config *cfg, unsigned int slices)
 {
 	struct drm_dsc_picture_parameter_set pps;
 	struct drm_dsc_config enc_cfg = *cfg;
 	const u8 *raw = (const u8 *)&pps;
 	int i;
 
-	if (slice_local)
-		enc_cfg.pic_width = cfg->slice_width;
+	enc_cfg.pic_width = cfg->slice_width * slices;
 
 	drm_dsc_pps_payload_pack(&pps, &enc_cfg);
 
@@ -414,15 +415,18 @@ static void gs301_reg_dsc_set_pps(struct decon_context *ctx, u32 dsc_id,
 
 static void gs301_reg_set_dsc(struct decon_context *ctx, const struct drm_dsc_config *cfg)
 {
-	/* an encoder to every slice, so none has to take turns */
-	u32 ds_en = 0;
-	u32 sm_ch = 1;
+	bool dp = ctx->config.out_type & DECON_OUT_DP;
+	u32 flatness = dp ? drm_dsc_flatness_det_thresh(cfg) : 2;
+	u32 first = dp ? 4 : 0;
+	u32 encoders = dp ? min_t(u8, 2, cfg->slice_count) : cfg->slice_count;
+	u32 slices = cfg->slice_count / encoders;
 	u32 dsc_id;
 
-	for (dsc_id = 0; dsc_id < cfg->slice_count; dsc_id++) {
-		gs301_reg_dsc_config_control(ctx, dsc_id, ds_en, sm_ch,
-					    cfg->slice_width);
-		gs301_reg_dsc_set_pps(ctx, dsc_id, cfg, true);
+	for (dsc_id = first; dsc_id < first + encoders; dsc_id++) {
+		gs301_reg_dsc_config_control(ctx, dsc_id, dp && slices == 2,
+					    !dp || (encoders == 2 && slices == 1),
+					    cfg->slice_width, flatness);
+		gs301_reg_dsc_set_pps(ctx, dsc_id, cfg, slices);
 	}
 }
 
@@ -430,13 +434,18 @@ static void gs301_reg_set_dsc(struct decon_context *ctx, const struct drm_dsc_co
 static void gs301_reg_set_outfifo_dsc(struct decon_context *ctx, const struct drm_dsc_config *cfg,
 				     u32 height)
 {
-	u32 comp_w = gs301_dsc_comp_width(cfg);
+	bool dp = ctx->config.out_type & DECON_OUT_DP;
+	u32 comp_w = dp ? DIV_ROUND_UP(cfg->slice_chunk_size, 6) * 2 :
+			  gs301_dsc_comp_width(cfg);
+	u32 fifo_w = dp && cfg->slice_count == 4 ? comp_w * 2 : comp_w;
 
 	zd_main_write(ctx, ZD_OF_SIZE_0,
-		      ZD_OUTFIFO_HEIGHT_F(height) | ZD_OUTFIFO_WIDTH_F(comp_w));
-	/* dual DSC on decon0 uses the second outfifo too */
-	if (cfg->slice_count == 2)
-		zd_main_write(ctx, ZD_OF_SIZE_1, ZD_OUTFIFO_1_WIDTH_F(comp_w));
+		      ZD_OUTFIFO_HEIGHT_F(height) | ZD_OUTFIFO_WIDTH_F(fifo_w));
+	/* Each encoder in the pair has its own output FIFO. */
+	if (cfg->slice_count >= 2)
+		zd_main_write(ctx, ZD_OF_SIZE_1, ZD_OUTFIFO_1_WIDTH_F(fifo_w));
+	else if (dp)
+		zd_main_write(ctx, ZD_OF_SIZE_1, 0);
 	zd_main_write(ctx, ZD_OF_SIZE_2,
 		      ZD_OUTFIFO_COMPRESSED_SLICE_HEIGHT_F(cfg->slice_height) |
 			      ZD_OUTFIFO_COMPRESSED_SLICE_WIDTH_F(comp_w));
@@ -720,9 +729,14 @@ static int gs301_decon_init(struct decon_context *ctx,
  * anything else than what it goes by makes for noise rather than an error.
  */
 static const struct drm_dsc_config *
-gs301_decon_dsc(const struct decon_config *cfg)
+gs301_decon_dsc(struct decon_context *ctx, const struct decon_config *cfg)
 {
-	if (!(cfg->out_type & DECON_OUT_DSI) || !cfg->dsc ||
+	bool dp = ctx->idx == 2 && (cfg->out_type & DECON_OUT_DP);
+
+	if (!(cfg->out_type & DECON_OUT_DSI) && !dp)
+		return NULL;
+
+	if (!cfg->dsc ||
 	    cfg->dsc->pic_width != cfg->image_width ||
 	    cfg->dsc->pic_height != cfg->image_height)
 		return NULL;
@@ -761,7 +775,7 @@ static int gs301_decon_enable(struct decon_context *ctx)
 	struct decon_config *cfg = &ctx->config;
 	u32 bg_w = (cfg->mode.dsi_mode == DSI_MODE_DUAL_DSI) ?
 			   cfg->image_width * 2 : cfg->image_width;
-	const struct drm_dsc_config *dsc = gs301_decon_dsc(cfg);
+	const struct drm_dsc_config *dsc = gs301_decon_dsc(ctx, cfg);
 	/* compressed output uses RGB order; raw DSI uses BGR */
 	u32 order = ((cfg->out_type & DECON_OUT_DSI) && !dsc) ? ZD_DECON_BGR :
 								ZD_DECON_RGB;
@@ -801,7 +815,7 @@ static int gs301_decon_enable(struct decon_context *ctx)
 	gs301_reg_set_latency_monitor_enable(ctx, true);
 	gs301_reg_set_urgent(ctx);
 	gs301_reg_set_rgb_order(ctx, order);
-	gs301_reg_set_data_path(ctx, cfg->out_type, dsc != NULL);
+	gs301_reg_set_data_path(ctx, cfg->out_type, dsc);
 	/* DSC path must be set up after the data path enables the encoders */
 	if (dsc) {
 		gs301_reg_set_dsc(ctx, dsc);

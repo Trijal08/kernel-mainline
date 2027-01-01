@@ -187,12 +187,37 @@ static int exynos_drm_crtc_late_register(struct drm_crtc *crtc)
 	return 0;
 }
 
+static struct drm_crtc_state *exynos_crtc_create_state(struct drm_crtc *crtc)
+{
+	struct exynos_drm_crtc_state *state;
+
+	state = kzalloc_obj(*state);
+	if (!state)
+		return ERR_PTR(-ENOMEM);
+
+	__drm_atomic_helper_crtc_state_init(&state->base, crtc);
+	return &state->base;
+}
+
+static struct drm_crtc_state *exynos_crtc_duplicate_state(struct drm_crtc *crtc)
+{
+	struct exynos_drm_crtc_state *state;
+
+	state = kmemdup(to_exynos_crtc_state(crtc->state), sizeof(*state),
+			GFP_KERNEL);
+	if (!state)
+		return NULL;
+
+	__drm_atomic_helper_crtc_duplicate_state(crtc, &state->base);
+	return &state->base;
+}
+
 static const struct drm_crtc_funcs exynos_crtc_funcs = {
 	.set_config	= drm_atomic_helper_set_config,
 	.page_flip	= drm_atomic_helper_page_flip,
 	.destroy	= exynos_drm_crtc_destroy,
-	.atomic_create_state = drm_atomic_helper_crtc_create_state,
-	.atomic_duplicate_state = drm_atomic_helper_crtc_duplicate_state,
+	.atomic_create_state = exynos_crtc_create_state,
+	.atomic_duplicate_state = exynos_crtc_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_crtc_destroy_state,
 	.enable_vblank = exynos_drm_crtc_enable_vblank,
 	.disable_vblank = exynos_drm_crtc_disable_vblank,
