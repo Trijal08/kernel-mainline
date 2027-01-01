@@ -2314,7 +2314,7 @@ static void dp_reg_set_dsc_en(u32 id, u32 sst_id, u32 slice_cnt, u32 en)
 	cal_log_debug(id, "SST%u DSC_STREAM_CONTROL_0: %#x\n", sst_id + 1, val);
 
 	/* Zuma Pro SST manages FEC for the compressed stream. */
-	if (!exynos_dp_use_uncompressed_policy() &&
+	if (!exynos_dp_uses_atomic_stream_config() &&
 	    dp_link_read_mask(id, PCS_CONTROL, FEC_READY))
 		dp_reg_set_fec_function(id, en);
 }
@@ -3246,7 +3246,7 @@ static void dp_reg_wait_vsync_interrupt_status(u32 id, u32 sst_id)
 		cal_log_err(id, "%s is timeout.\n", __func__);
 }
 
-void dp_reg_stop(u32 id, u32 sst_id)
+static void dp_reg_stop_stream(u32 id, u32 sst_id, bool wait_vsync)
 {
 	u32 offset = 0x1000 * sst_id;
 	struct dp_video_info dp_vi;
@@ -3262,7 +3262,8 @@ void dp_reg_stop(u32 id, u32 sst_id)
 				      0);
 	dp_link_write_mask(id, SST1_VIDEO_ENABLE + offset, 0, VIDEO_EN);
 	dp_reg_get_int_and_clear(id, DP_IRQ_REG_SST1_SET0 + sst_id);
-	dp_reg_wait_vsync_interrupt_status(id, sst_id);
+	if (wait_vsync)
+		dp_reg_wait_vsync_interrupt_status(id, sst_id);
 	dp_link_write_mask(id, SST1_VIDEO_MASTER_TIMING_GEN + offset, 0,
 			   VIDEO_MASTER_TIME_GEN);
 	dp_link_write_mask(id, SST1_VIDEO_ENABLE + offset, 0, VIDEO_EN);
@@ -3274,6 +3275,11 @@ void dp_reg_stop(u32 id, u32 sst_id)
 	dp_reg_clear_mapi_fifo(id, sst_id);
 	dp_reg_get_int_and_clear(id, DP_IRQ_REG_SST1_SET0 + sst_id);
 	dp_reg_set_sst_stream_enable(id, sst_id, 0);
+}
+
+void dp_reg_stop(u32 id, u32 sst_id)
+{
+	dp_reg_stop_stream(id, sst_id, true);
 }
 
 void dp_reg_set_mst_en(u32 id, u32 en)
@@ -3691,6 +3697,7 @@ void exynos_drm_dp_hpd_en(struct exynos_dp_subdev *dp)
 static int exynos_drm_dp_restart_stream(struct exynos_drm_dp *drm_dp,
 					enum dp_state state);
 static void exynos_drm_dp_link_bad(struct exynos_drm_dp *drm_dp);
+static void exynos_dp_quiesce_sst(struct exynos_dp_subdev *dp);
 
 static void exynos_drm_dp_hpd_plug_work(struct work_struct *work)
 {
@@ -3864,7 +3871,15 @@ static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 	/* After a failed training the stream has to start over in any case. */
 	if (failed || exynos_drm_dp_check_dpcd_status(dp)) {
 		dp_log_lt(dp, "signal lost, training again\n");
+		mutex_lock(&dp->pwlock);
+		if (!dp->oob_plugged || READ_ONCE(dp->suspended) ||
+		    dp->state != DP_STATE_ON) {
+			mutex_unlock(&dp->pwlock);
+			return;
+		}
+		exynos_dp_quiesce_sst(dp);
 		ret = exynos_drm_dp_link_training(dp);
+		mutex_unlock(&dp->pwlock);
 		/* It was called off, by an unplug or a suspend that comes next. */
 		if (ret == -ENODEV)
 			return;
@@ -4367,7 +4382,7 @@ static int exynos_drm_dp_dsc_set(struct exynos_dp_subdev *dp,
 {
 	dp_vi->dsc.enable = false;
 	if (!drm_dp_sink_supports_dsc(dp->dsc_dpcd))
-		return vi->dsc.enable && exynos_dp_use_uncompressed_policy() ?
+		return vi->dsc.enable && exynos_dp_uses_atomic_stream_config() ?
 			-ENOLINK : 0;
 
 	dp_vi->dsc.enable = vi->dsc.enable;
@@ -4378,7 +4393,7 @@ static int exynos_drm_dp_dsc_set(struct exynos_dp_subdev *dp,
 		dp_vi->dsc.chunk_size = vi->dsc.chunk_size;
 		memcpy(dp_vi->dsc.pps, &vi->dsc.pps, sizeof(dp_vi->dsc.pps));
 		ret = drm_dp_dpcd_writeb(&dp->aux, DP_DSC_ENABLE, DP_DECOMPRESSION_EN);
-		if (exynos_dp_use_uncompressed_policy() && ret != 1)
+		if (exynos_dp_uses_atomic_stream_config() && ret != 1)
 			return ret < 0 ? ret : -EIO;
 	}
 	return 0;
@@ -4390,7 +4405,7 @@ static void exynos_drm_dp_dsc_unset(struct exynos_dp_subdev *dp,
 	bool was_enabled = vi->dsc.enable;
 
 	vi->dsc.enable = false;
-	if (exynos_dp_use_uncompressed_policy() && !exynos_dp_mst_cap(dp)) {
+	if (exynos_dp_uses_atomic_stream_config() && !exynos_dp_mst_cap(dp)) {
 		if (was_enabled && READ_ONCE(dp->oob_plugged))
 			drm_dp_dpcd_write_byte(&dp->aux, DP_DSC_ENABLE, 0);
 		return;
@@ -4425,6 +4440,20 @@ static void exynos_dp_stop_stream_fec(struct exynos_dp_subdev *dp, bool connecte
 	dp_log_info(dp->dev, "DP DSC FEC disabled\n");
 }
 
+static void exynos_dp_quiesce_sst(struct exynos_dp_subdev *dp)
+{
+	if (dp->state != DP_STATE_ON || !exynos_dp_uses_atomic_stream_config() ||
+	    exynos_dp_mst_cap(dp))
+		return;
+
+	/* No AUX or vblank wait: the sink may already be unreachable. */
+	dp_reg_stop_stream(dp->id, 0, false);
+	dp_reg_set_hdr_infoframe(dp->id, 0, NULL);
+	dp_link_write_mask(dp->id, SST1_VSC_SDP_CONTROL_1,
+			   0, VSC_SDP_FRAME_SEND_ENABLE);
+	exynos_dp_stop_stream_fec(dp, false);
+}
+
 int exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_idx)
 {
 	struct device *dev = dp->dev;
@@ -4449,7 +4478,7 @@ int exynos_drm_dp_stream_enable(struct exynos_dp_subdev *dp, dp_sst_idx_t sst_id
 	dp_log_info(dev, "SST%d cur_video = %dx%d-%dHz(%dbpc) in displayport_enable!!!\n",
 			vi->sst_id + 1, vi->vm.hactive, vi->vm.vactive, vi->vrefresh, vi->bpc);
 
-	use_fec = exynos_dp_use_uncompressed_policy() && vi->dsc.enable;
+	use_fec = exynos_dp_uses_atomic_stream_config() && vi->dsc.enable;
 	if (use_fec && (!READ_ONCE(dp->oob_plugged) ||
 			!drm_dp_sink_supports_fec(dp->fec_capable)))
 		return -ENOLINK;
@@ -4692,11 +4721,7 @@ static void exynos_drm_dp_stop(struct exynos_dp_subdev *dp)
 
 	disable_irq(dp->irq);
 	cancel_delayed_work(&dp->fec_check_work);
-	if (dp->fec_enabled) {
-		dp_reg_set_dsc_stream(dp->id, 0, (struct dp_dsc) { }, 0);
-		dp->vi[0].dsc.enable = false;
-		exynos_dp_stop_stream_fec(dp, false);
-	}
+	exynos_dp_quiesce_sst(dp);
 
 
 	dp_reg_set_snps_tx_data_en(dp->id, 0);
@@ -4765,7 +4790,7 @@ static bool exynos_drm_dp_supports_dsc(struct exynos_drm_dp *dp)
 	struct exynos_dp_subdev *subdev = dp->subdev;
 
 	/* This version returns true regardless of FEC capability */
-	return !exynos_dp_use_uncompressed_policy() &&
+	return !exynos_dp_uses_atomic_stream_config() &&
 	       drm_dp_sink_supports_dsc(subdev->dsc_dpcd);
 }
 
@@ -5043,7 +5068,7 @@ static bool exynos_drm_dp_mode_fits(struct exynos_dp_subdev *dp,
 {
 	int lanes, rate, payload, overhead;
 
-	if (!exynos_dp_use_uncompressed_policy())
+	if (!exynos_dp_uses_atomic_stream_config())
 		return true;
 
 	if (exynos_dp_mst_cap(dp))
@@ -5137,10 +5162,10 @@ void exynos_drm_dp_to_videoinfo(struct drm_encoder *encoder,
 	else
 		vi->vsync_pol = true;
 
-	if (!dp_info->bpc && !exynos_dp_use_uncompressed_policy())
+	if (!dp_info->bpc && !exynos_dp_uses_atomic_stream_config())
 		dp_info->bpc = DEFAULT_BPC;
 
-	vi->bpc = exynos_dp_use_uncompressed_policy() ?
+	vi->bpc = exynos_dp_uses_atomic_stream_config() ?
 		  EXYNOS_DP_OUTPUT_BPC : dp_info->bpc;
 
 	dp_log_kms(dev, "%s, vrefresh(%d) pclock(%d khz) \
@@ -5161,7 +5186,7 @@ static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 
 	sst_idx = exynos_drm_dp_get_sst_idx(encoder);
 	exynos_drm_dp_to_videoinfo(encoder, adjusted_mode, &vi);
-	if (exynos_dp_use_uncompressed_policy() && dp->connector && dp->connector->state)
+	if (exynos_dp_uses_atomic_stream_config() && dp->connector && dp->connector->state)
 		vi.bpc = dp->connector->state->max_bpc ?: EXYNOS_DP_OUTPUT_BPC;
 
 	if (of_machine_is_compatible("google,tokay") && dp->connector &&
@@ -5173,7 +5198,7 @@ static void exynos_drm_dp_mode_set(struct drm_encoder *encoder,
 			       !drm_dp_is_branch(subdev->dpcd);
 	}
 
-	if (exynos_dp_use_uncompressed_policy() && encoder->crtc) {
+	if (exynos_dp_uses_atomic_stream_config() && encoder->crtc) {
 		const struct drm_dsc_config *cfg =
 			&to_exynos_crtc_state(encoder->crtc->state)->dp_dsc;
 
@@ -5271,7 +5296,7 @@ exynos_drm_dp_bridge_edid_read(struct drm_bridge *bridge,
 	u8 support_edid;
 
 	/* After sleep there is no link yet, but it is still the same display. */
-	if (exynos_dp_use_uncompressed_policy() && !READ_ONCE(subdev->training_state))
+	if (exynos_dp_uses_atomic_stream_config() && !READ_ONCE(subdev->training_state))
 		return READ_ONCE(subdev->good_lanes) ?
 			drm_edid_dup(dp->last_edid) : NULL;
 
@@ -5473,11 +5498,11 @@ exynos_drm_dp_bridge_mode_valid(struct drm_bridge *bridge,
 	guard(mutex)(&dp->lock);
 
 	/* Wait for the post-training hotplug before exposing modes to fbdev. */
-	if (exynos_dp_use_uncompressed_policy() && !READ_ONCE(dp->training_state) &&
+	if (exynos_dp_uses_atomic_stream_config() && !READ_ONCE(dp->training_state) &&
 	    !READ_ONCE(dp->good_lanes))
 		return MODE_BAD;
 
-	if (exynos_dp_use_uncompressed_policy()) {
+	if (exynos_dp_uses_atomic_stream_config()) {
 		struct drm_encoder *encoder = bridge->encoder;
 		struct drm_dsc_config cfg;
 		struct drm_crtc *crtc;
@@ -5566,7 +5591,7 @@ exynos_drm_dp_bridge_atomic_check(struct drm_bridge *bridge,
 	bool allow_10bpc, dsc_route;
 	unsigned int bpc = EXYNOS_DP_OUTPUT_BPC;
 
-	if (!exynos_dp_use_uncompressed_policy())
+	if (!exynos_dp_uses_atomic_stream_config())
 		return 0;
 
 	old_state = drm_atomic_get_old_connector_state(conn_state->state,

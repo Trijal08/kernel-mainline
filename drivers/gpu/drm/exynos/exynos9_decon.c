@@ -378,7 +378,7 @@ static unsigned int decon_connector_bpc(struct decon_context *ctx,
 		if (!conn_state || conn_state->crtc != &ctx->crtc->base)
 			continue;
 		if (connector->connector_type == DRM_MODE_CONNECTOR_DisplayPort &&
-		    exynos_dp_use_uncompressed_policy())
+		    exynos_dp_uses_atomic_stream_config())
 			bpc = conn_state->max_bpc ?: EXYNOS_DP_OUTPUT_BPC;
 		else if (connector->display_info.bpc)
 			bpc = connector->display_info.bpc;
@@ -1005,7 +1005,7 @@ static void decon_enable(struct exynos_drm_crtc *crtc)
 
 	decon_set_mode(crtc);
 	if ((ctx->config.out_type & DECON_OUT_DP) &&
-	    exynos_dp_use_uncompressed_policy()) {
+	    exynos_dp_uses_atomic_stream_config()) {
 		ctx->dp_dsc = to_exynos_crtc_state(crtc->base.state)->dp_dsc;
 		ctx->config.dsc = ctx->dp_dsc.slice_count ? &ctx->dp_dsc : NULL;
 	}

@@ -706,7 +706,7 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 	 * validated. Testing on Pixel 9 saw HPD drop with both one and two
 	 * slices, while uncompressed output remained stable.
 	 */
-	exynos_dp_dsc_prepare(dp, !exynos_dp_use_uncompressed_policy());
+	exynos_dp_dsc_prepare(dp, !exynos_dp_uses_atomic_stream_config());
 	dp_log_lt(dp, "exynos_drm_dp_link_training3\n");
 
 	if (is_mst) {
@@ -716,7 +716,7 @@ int exynos_drm_dp_link_training(struct exynos_dp_subdev *dp)
 				dp->downstream_ports,
 				sizeof(dp->downstream_ports));
 		dp_reg_set_mst_en(dp->id, 1);
-	} else if (exynos_dp_use_uncompressed_policy()) {
+	} else if (exynos_dp_uses_atomic_stream_config()) {
 		exynos_dp_read_sst_tmds_limit(dp);
 	}
 

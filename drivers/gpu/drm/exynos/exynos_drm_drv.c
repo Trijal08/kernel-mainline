@@ -307,7 +307,7 @@ static int exynos_drm_init_dp_bpc(struct drm_device *drm)
 	struct drm_connector *connector;
 	int ret = 0;
 
-	if (!exynos_dp_use_uncompressed_policy())
+	if (!exynos_dp_uses_atomic_stream_config())
 		return 0;
 
 	drm_connector_list_iter_begin(drm, &iter);

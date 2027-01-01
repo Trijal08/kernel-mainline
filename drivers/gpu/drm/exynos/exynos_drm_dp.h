@@ -33,7 +33,7 @@
 /* Default color depth for external DisplayPort RGB. */
 #define EXYNOS_DP_OUTPUT_BPC	8
 
-static inline bool exynos_dp_use_uncompressed_policy(void)
+static inline bool exynos_dp_uses_atomic_stream_config(void)
 {
 	return of_machine_is_compatible("google,gs301") ||
 	       of_machine_is_compatible("google,gs401");
