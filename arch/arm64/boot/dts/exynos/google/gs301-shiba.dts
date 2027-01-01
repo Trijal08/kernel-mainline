@@ -13,6 +13,7 @@
 #include "gs301-shusky-s5300.dtsi"
 #include "gs301-shusky-cs35l41.dtsi"
 #include "gs301-shusky-cs40l26.dtsi"
+#include "gs301-shusky-p9412.dtsi"
 #include "gs301-shusky-thermal.dtsi"
 
 / {
@@ -764,4 +765,13 @@
 		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
 		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
 	};
+};
+
+&wireless_charger {
+	status = "okay";
+	idt,fod-bpp = /bits/ 8 <0xb7 0x25 0x80 0x43 0x8d 0x1a 0x95 0x04
+				0x94 0x00 0x99 0xf0 0x00 0x00 0x01 0x48>;
+	idt,fod-epp = /bits/ 8 <0xac 0x51 0x85 0x7a 0x83 0x5b 0x86 0x4a
+				0x84 0x53 0x8c 0x1d 0x00 0x00 0x01 0x48>;
+	idt,q-factor = /bits/ 8 <41>;
 };
