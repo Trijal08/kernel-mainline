@@ -13,6 +13,7 @@
 #include "gs301-shusky-s5300.dtsi"
 #include "gs301-shusky-cs35l41.dtsi"
 #include "gs301-shusky-cs40l26.dtsi"
+#include "gs301-shusky-gnss.dtsi"
 #include "gs301-shusky-p9412.dtsi"
 #include "gs301-shusky-thermal.dtsi"
 
