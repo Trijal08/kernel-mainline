@@ -918,6 +918,34 @@ static u64 s2mpg1415_read_le(const u8 *buf, unsigned int bytes)
 	return val;
 }
 
+/*
+ * The engine stops for good once its sample counter is full, and stays
+ * stopped over a reboot. Only used without NTC channels, which need more than
+ * this after a reset, see s2mpg1415_ntc_restart().
+ */
+static int s2mpg1415_meter_restart(struct s2mpg1415_meter *meter)
+{
+	int ret;
+
+	ret = regmap_clear_bits(meter->regmap, S2MPG14_METER_CTRL1, METER_EN);
+	if (ret)
+		return ret;
+
+	usleep_range(S2MPG1415_NTC_SETTLE_US, S2MPG1415_NTC_SETTLE_MAX_US);
+	ret = regmap_write(meter->regmap, S2MPG14_METER_CTRL5,
+			   S2MPG1415_NTC_METER_RESET);
+	if (ret)
+		return ret;
+
+	usleep_range(S2MPG1415_NTC_SETTLE_US, S2MPG1415_NTC_SETTLE_MAX_US);
+	ret = regmap_clear_bits(meter->regmap, S2MPG14_METER_CTRL5,
+				METER_MODE_HI);
+	if (ret)
+		return ret;
+
+	return regmap_set_bits(meter->regmap, S2MPG14_METER_CTRL1, METER_EN);
+}
+
 static int s2mpg1415_meter_show(struct seq_file *s, void *unused)
 {
 	struct s2mpg1415_meter *meter = s->private;
@@ -952,6 +980,11 @@ static int s2mpg1415_meter_show(struct seq_file *s, void *unused)
 	if (!acc_count) {
 		seq_puts(s, "no samples accumulated\n");
 		return 0;
+	}
+
+	if (acc_count == ACC_COUNT_MASK && !meter->chip->has_ntc) {
+		seq_puts(s, "counter was full, restarted\n");
+		return s2mpg1415_meter_restart(meter);
 	}
 
 	seq_printf(s, "%-16s %10s %10s\n", "rail", "uW", "uW_lpf");
