@@ -1054,6 +1054,18 @@ static int aoc_amps_hw_params(struct snd_soc_pcm_runtime *rtd,
 }
 
 /*
+ * The telephony mode drops the speaker protection. A call works without it, so
+ * leave the mode alone on boards that need the protection.
+ */
+static int aoc_voice_dsp_mode(struct aoc_audio *aud, u8 mode)
+{
+	if (aud->num_prot_fw)
+		return 0;
+
+	return aoc_audio_dsp_mode(aud, mode);
+}
+
+/*
  * The call's bring-up, which the link runs for us.
  *
  * Nothing here moves samples: the modem's downlink and its uplink both stay
@@ -1070,9 +1082,9 @@ static int aoc_voice_hw_params(struct snd_pcm_substream *substream,
 	struct aoc_audio *aud = substream_to_aud(substream);
 	int ret;
 
-	/* The mode of a call makes the DSP drop the speaker protection. */
-	if (aud->num_prot_fw)
-		return -EOPNOTSUPP;
+	ret = aoc_prot_load(aud);
+	if (ret)
+		return ret;
 
 	/* The amplifiers hear what they hear for a stream. */
 	ret = aoc_amps_hw_params(snd_soc_substream_to_rtd(substream), params);
@@ -1080,6 +1092,10 @@ static int aoc_voice_hw_params(struct snd_pcm_substream *substream,
 		return ret;
 
 	ret = aoc_voice_replay_pre(aud);
+	if (ret)
+		return ret;
+
+	ret = aoc_voice_dsp_mode(aud, AOC_DSP_MODE_TELEPHONY);
 	if (ret)
 		return ret;
 
@@ -1097,6 +1113,10 @@ static int aoc_voice_hw_params(struct snd_pcm_substream *substream,
 		dev_err(dai->dev, "speaker bind failed: %d\n", ret);
 		goto err_bind;
 	}
+
+	ret = aoc_prot_enable(aud);
+	if (ret)
+		goto err_post;
 
 	/* cntr 191-192: the input-channel pair Android sends after the bind. */
 	ret = aoc_voice_replay_post_bind(aud);
@@ -1141,8 +1161,7 @@ err_bind:
 err_mic:
 	aud->voice_mic_on = false;
 err_teardown:
-	aoc_voice_replay_teardown(aud);
-	aoc_audio_dsp_mode(aud, AOC_DSP_MODE_AMBIENT);
+	aoc_voice_dsp_mode(aud, AOC_DSP_MODE_AMBIENT);
 	return ret;
 }
 
@@ -1165,8 +1184,7 @@ static int aoc_voice_hw_free(struct snd_pcm_substream *substream,
 	if (err && !ret)
 		ret = err;
 
-	aoc_voice_replay_teardown(aud);
-	aoc_audio_dsp_mode(aud, AOC_DSP_MODE_AMBIENT);
+	aoc_voice_dsp_mode(aud, AOC_DSP_MODE_AMBIENT);
 	return ret;
 }
 

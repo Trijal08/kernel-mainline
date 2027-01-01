@@ -44,12 +44,8 @@
  * from the vendor driver's "Audio DSP Mode" control (aoc_set_audio_dsp_mode).
  */
 #define AOC_CMD_AUDIO_OUTPUT_DSP_MODE_SET_ID	277
-/*
- * Mode 2 is the telephony mode the comment above describes.  It is not set
- * here: calls carry correctly with the DSP left in AMBIENT, so the AOC is
- * evidently switching itself when the modem flow starts.
- */
 #define AOC_DSP_MODE_AMBIENT		0
+#define AOC_DSP_MODE_TELEPHONY		2
 
 /*
  * The call's uplink, and the downlink's precondition.

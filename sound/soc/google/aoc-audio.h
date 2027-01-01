@@ -88,7 +88,6 @@ int aoc_audio_modem(struct aoc_audio *aud, bool on);
 int aoc_voice_mic_set(struct aoc_audio *aud, bool on);
 int aoc_voice_replay_pre(struct aoc_audio *aud);
 int aoc_voice_replay_post_bind(struct aoc_audio *aud);
-void aoc_voice_replay_teardown(struct aoc_audio *aud);
 
 int aoc_prot_init(struct aoc_audio *aud, struct device *dev,
 		  struct device_node *np);

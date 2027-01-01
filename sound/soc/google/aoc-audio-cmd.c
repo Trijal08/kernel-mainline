@@ -145,7 +145,6 @@ struct aoc_voice_raw_cmd {
 
 static const struct aoc_voice_raw_cmd aoc_voice_pre[] = {
 	{ false, 0x00d1, 10, { 0x13, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } },
-	{ false, 0x0115,  1, { 0x02 } },
 	/*
 	 * Android's sidetone chain (0x00f9 x5, 0x00f8/0x00f7 pairs) and its
 	 * source 11 (Sidetone) bind are deliberately NOT replayed.  Sidetone
@@ -162,11 +161,6 @@ static const struct aoc_voice_raw_cmd aoc_voice_pre[] = {
 static const struct aoc_voice_raw_cmd aoc_voice_post_bind[] = {
 	{ true,  0x00f9,  4, { 0x00, 0x00, 0x00, 0x00 } },
 	{ true,  0x00fe,  4, { 0x00, 0x00, 0x00, 0x00 } },
-};
-
-/* Undo of aoc_voice_pre's lasting effects, in reverse order. */
-static const struct aoc_voice_raw_cmd aoc_voice_teardown[] = {
-	{ false, 0x0115,  1, { 0x00 } },		/* DSP mode back to AMBIENT */
 };
 
 /* Replay a captured command table verbatim on its own control channel. */
@@ -652,10 +646,4 @@ int aoc_voice_replay_post_bind(struct aoc_audio *aud)
 {
 	return aoc_voice_replay(aud, aoc_voice_post_bind,
 				ARRAY_SIZE(aoc_voice_post_bind));
-}
-
-void aoc_voice_replay_teardown(struct aoc_audio *aud)
-{
-	aoc_voice_replay(aud, aoc_voice_teardown,
-			 ARRAY_SIZE(aoc_voice_teardown));
 }
