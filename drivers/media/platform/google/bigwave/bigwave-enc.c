@@ -587,20 +587,30 @@ void bigwave_enc_job_done(struct bigwave_ctx *ctx, bool ok)
 	struct vb2_v4l2_buffer *src = v4l2_m2m_next_src_buf(ctx->fh.m2m_ctx);
 	struct vb2_v4l2_buffer *dst = v4l2_m2m_next_dst_buf(ctx->fh.m2m_ctx);
 	enum vb2_buffer_state state = VB2_BUF_STATE_ERROR;
+	bool last;
 
 	if (ok && !bigwave_av1_enc_done(ctx, dst))
 		state = VB2_BUF_STATE_DONE;
 
 	src->sequence = ctx->sequence_out++;
 	dst->sequence = ctx->sequence_cap++;
-	if (v4l2_m2m_is_last_draining_src_buf(ctx->fh.m2m_ctx, src)) {
+	last = v4l2_m2m_is_last_draining_src_buf(ctx->fh.m2m_ctx, src);
+	if (last) {
 		dst->flags |= V4L2_BUF_FLAG_LAST;
-		v4l2_event_queue_fh(&ctx->fh, &bigwave_enc_eos_event);
 		v4l2_m2m_mark_stopped(ctx->fh.m2m_ctx);
 	}
 
 	pm_runtime_put_autosuspend(bw->dev);
-	v4l2_m2m_buf_done_and_job_finish(bw->m2m_dev, ctx->fh.m2m_ctx, state);
+
+	v4l2_m2m_src_buf_remove(ctx->fh.m2m_ctx);
+	v4l2_m2m_dst_buf_remove(ctx->fh.m2m_ctx);
+	v4l2_m2m_buf_done(dst, state);
+	v4l2_m2m_buf_done(src, state);
+	/* User space may stop at the event, so the last frame has to be there */
+	if (last)
+		v4l2_event_queue_fh(&ctx->fh, &bigwave_enc_eos_event);
+
+	v4l2_m2m_job_finish(bw->m2m_dev, ctx->fh.m2m_ctx);
 }
 
 int bigwave_enc_register(struct bigwave_dev *bw)
