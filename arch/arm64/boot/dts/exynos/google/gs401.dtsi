@@ -1212,10 +1212,11 @@
 			no-map;
 		};
 
-		// ect_binary: ect_binary {
-		// 	compatible = "exynos,ect_rmem";
-		// 	reg = <0x0 0x90000000 0x00060000>;
-		// };
+		/* Voltage and frequency tables from the bootloader */
+		ect_reserved: ect@90000000 {
+			reg = <0x0 0x90000000 0x00060000>;
+			no-map;
+		};
 
 		gsa_reserved_protected: gsa@90200000 {
 			reg = <0x0 0x90200000 0x3ff000>;
@@ -1293,6 +1294,12 @@
 		/* Firmware records each CPU's power state here on every idle */
 		dss_header_reserved: dss-header@d8100000 {
 			reg = <0x0 0xd8100000 0x00010000>;
+			no-map;
+		};
+
+		/* Crash dumps of the CPUs, the caches and the buses */
+		dss_dumps_reserved: dss-dumps@d8110000 {
+			reg = <0x0 0xd8110000 0x05f10000>;
 			no-map;
 		};
 
