@@ -26789,6 +26789,13 @@ S:	Maintained
 F:	Documentation/devicetree/bindings/iio/proximity/st,vl53l0x.yaml
 F:	drivers/iio/proximity/vl53l1x-i2c.c
 
+ST VL53L8CX MULTIZONE ToF RANGING SENSOR IIO DRIVER
+M:	Trijal Saha <trijalsaha2012@gmail.com>
+L:	linux-iio@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/iio/proximity/st,vl53l8cx.yaml
+F:	drivers/iio/proximity/vl53l8cx.c
+
 STABLE BRANCH
 M:	Greg Kroah-Hartman <gregkh@linuxfoundation.org>
 M:	Sasha Levin <sashal@kernel.org>

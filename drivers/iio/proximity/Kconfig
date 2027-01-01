@@ -259,6 +259,21 @@ config VL53L1X_I2C
 	  To compile this driver as a module, choose M here: the
 	  module will be called vl53l1x-i2c.
 
+config VL53L8CX
+	tristate "STMicroelectronics VL53L8CX multizone ToF ranging sensor"
+	depends on SPI
+	select IIO_BUFFER
+	select IIO_TRIGGERED_BUFFER
+	select REGMAP_SPI
+	select FW_LOADER
+	help
+	  Say Y here to build a driver for the STMicroelectronics VL53L8CX
+	  ToF ranging sensor on an SPI bus.
+	  This driver measures the distance of objects in 8x8 zones.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called vl53l8cx.
+
 config AW96103
 	tristate "AW96103/AW96105 Awinic proximity sensor"
 	select REGMAP_I2C
