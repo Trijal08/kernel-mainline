@@ -1341,6 +1341,33 @@ static void dwc3_config_threshold(struct dwc3 *dwc)
 	}
 }
 
+/* GS401 link-side Gen2 TX presets from the Google USB-DP PHY CAL. */
+static void dwc3_gs401_set_tx_deemphasis(struct dwc3 *dwc)
+{
+	static const u32 presets[] = { 0x8c45, 0x0e45, 0x8d80, 0x0f80 };
+	struct device_node *parent;
+	bool gs401;
+	u32 reg;
+	int i;
+
+	if (!dwc->dev->of_node)
+		return;
+
+	parent = of_get_parent(dwc->dev->of_node);
+	gs401 = of_device_is_compatible(parent, "google,gs401-dwusb3");
+	of_node_put(parent);
+	if (!gs401)
+		return;
+
+	/* Normal operation/CP15, CP13, CP14 and CP16, respectively. */
+	for (i = 0; i < ARRAY_SIZE(presets); i++) {
+		reg = dwc3_readl(dwc, 0xd060 + i * sizeof(u32));
+		reg &= ~GENMASK(17, 0);
+		reg |= presets[i];
+		dwc3_writel(dwc, 0xd060 + i * sizeof(u32), reg);
+	}
+}
+
 /**
  * dwc3_core_init - Low-level initialization of DWC3 Core
  * @dwc: Pointer to our controller context structure
@@ -1393,6 +1420,8 @@ int dwc3_core_init(struct dwc3 *dwc)
 	 * out which kernel version a bug was found.
 	 */
 	dwc3_writel(dwc, DWC3_GUID, LINUX_VERSION_CODE);
+
+	dwc3_gs401_set_tx_deemphasis(dwc);
 
 	dwc3_core_setup_global_control(dwc);
 	dwc3_core_num_eps(dwc);
