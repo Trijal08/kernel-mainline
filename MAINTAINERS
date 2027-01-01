@@ -5345,6 +5345,11 @@ S:	Maintained
 F:	Documentation/devicetree/bindings/media/brcm,bcm2835-unicam.yaml
 F:	drivers/media/platform/broadcom/bcm2835-unicam*
 
+BROADCOM BCM47765 GNSS DRIVER
+M:	Arjun Talekar <arjun22talekar@gmail.com>
+S:	Maintained
+F:	Documentation/devicetree/bindings/gnss/brcm,bcm47765.yaml
+
 BROADCOM BCM47XX MIPS ARCHITECTURE
 M:	Hauke Mehrtens <hauke@hauke-m.de>
 M:	Rafał Miłecki <zajec5@gmail.com>
