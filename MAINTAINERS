@@ -23869,6 +23869,8 @@ M:	Arjun Talekar <arjun22talekar@gmail.com>
 L:	linux-pm@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/power/supply/idt,p9412.yaml
+F:	drivers/power/supply/p9412_charger.c
+F:	drivers/power/supply/p9412_charger_test.c
 
 RENESAS R-CAR & FSI AUDIO (ASoC) DRIVERS
 M:	Kuninori Morimoto <kuninori.morimoto.gx@renesas.com>

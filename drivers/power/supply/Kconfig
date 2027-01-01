@@ -1246,6 +1246,31 @@ config FUEL_GAUGE_MM8013
 	  the state of charge, temperature, cycle count, actual and design
 	  capacity, etc.
 
+config CHARGER_P9412
+	tristate "Renesas P9412 wireless power receiver"
+	depends on I2C
+	depends on GPIOLIB || COMPILE_TEST
+	select REGMAP_I2C
+	help
+	  Say Y or M here to charge from a Qi pad on devices with a Renesas
+	  (formerly IDT) P9412 receiver, like the Pixel 7 Pro, Pixel 8 and
+	  Pixel 8 Pro. The driver of the battery charger must support the
+	  wireless input, as the one of the MAX77759 does.
+
+	  If built as a module, it will be called p9412_charger.
+
+config CHARGER_P9412_KUNIT_TEST
+	bool "KUnit tests for the P9412 receiver" if !KUNIT_ALL_TESTS
+	depends on CHARGER_P9412
+	depends on KUNIT=y || KUNIT=CHARGER_P9412
+	default KUNIT_ALL_TESTS
+	help
+	  Test how much current the driver allows for what a pad offers, and how
+	  it gets there. The tests run at boot, or when the module is loaded,
+	  and do not touch the hardware.
+
+	  If unsure, say N.
+
 config MACSMC_POWER
 	tristate "Apple SMC Battery and Power Driver"
 	depends on MFD_MACSMC
