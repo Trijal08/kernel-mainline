@@ -2924,7 +2924,7 @@
 		};
 
 		aoc: aoc@15200000 {
-			compatible = "google,gs301-aoc";
+			compatible = "google,gs401-aoc", "google,gs301-aoc";
 			/*
 			 * One mailbox block per AOC core (A32/F1/P6), each
 			 * carrying 16 of the doorbell channels; then the power
