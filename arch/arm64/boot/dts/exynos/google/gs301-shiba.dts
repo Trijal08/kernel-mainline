@@ -20,6 +20,7 @@
 / {
 	model = "Pixel 8";
 	compatible = "google,shiba", "google,gs301-shiba", "google,gs301";
+	chassis-type = "handset";
 
 	memory_3: memory@980000000 {
 		device_type = "memory";
