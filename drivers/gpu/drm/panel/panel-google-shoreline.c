@@ -29,9 +29,13 @@
 #include <drm/drm_modes.h>
 #include <drm/drm_panel.h>
 
-/* The levels above are the high brightness mode, which is not supported yet */
-#define SHORELINE_BRIGHTNESS_MAX		3514
-#define SHORELINE_BRIGHTNESS_DEFAULT	1431
+/*
+ * From 2 to 1000 nits. Below nothing can be read, and the levels above are the
+ * high brightness mode, which is not supported yet.
+ */
+#define SHORELINE_LEVEL_MIN		209
+#define SHORELINE_LEVEL_MAX		3514
+#define SHORELINE_LEVEL_DEFAULT		1431
 
 /* The bright spot (local high brightness mode) for the fingerprint sensor */
 #define SHORELINE_SPOT_MAX_MS		3000
@@ -634,7 +638,10 @@ static const struct drm_panel_funcs shoreline_panel_funcs = {
 static int shoreline_bl_update_status(struct backlight_device *bl)
 {
 	struct shoreline_panel *priv = bl_get_data(bl);
-	u16 level = backlight_get_brightness(bl);
+	u16 level = 0;
+
+	if (!backlight_is_blank(bl))
+		level = SHORELINE_LEVEL_MIN + backlight_get_brightness(bl);
 
 	guard(mutex)(&priv->lock);
 
@@ -653,8 +660,9 @@ static int shoreline_probe(struct mipi_dsi_device *dsi)
 {
 	const struct backlight_properties props = {
 		.type = BACKLIGHT_RAW,
-		.brightness = SHORELINE_BRIGHTNESS_DEFAULT,
-		.max_brightness = SHORELINE_BRIGHTNESS_MAX,
+		.brightness = SHORELINE_LEVEL_DEFAULT - SHORELINE_LEVEL_MIN,
+		.max_brightness = SHORELINE_LEVEL_MAX - SHORELINE_LEVEL_MIN,
+		.scale = BACKLIGHT_SCALE_NON_LINEAR,
 	};
 	struct device *dev = &dsi->dev;
 	struct shoreline_refresh *refresh;

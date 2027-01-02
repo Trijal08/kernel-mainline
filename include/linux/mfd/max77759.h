@@ -82,11 +82,13 @@
 #define MAX77759_CHGR_REG_CHG_INT_OK                   0xb4
 #define MAX77759_CHGR_REG_CHG_DETAILS_00               0xb5
 #define   MAX77759_CHGR_REG_CHG_DETAILS_00_CHGIN_DTLS  GENMASK(6, 5)
+#define   MAX77759_CHGR_REG_CHG_DETAILS_00_WCIN_DTLS   GENMASK(4, 3)
 #define MAX77759_CHGR_REG_CHG_DETAILS_01               0xb6
 #define   MAX77759_CHGR_REG_CHG_DETAILS_01_BAT_DTLS    GENMASK(6, 4)
 #define   MAX77759_CHGR_REG_CHG_DETAILS_01_CHG_DTLS    GENMASK(3, 0)
 #define MAX77759_CHGR_REG_CHG_DETAILS_02               0xb7
 #define   MAX77759_CHGR_REG_CHG_DETAILS_02_CHGIN_STS   BIT(5)
+#define   MAX77759_CHGR_REG_CHG_DETAILS_02_WCIN_STS    BIT(4)
 #define MAX77759_CHGR_REG_CHG_DETAILS_03               0xb8
 #define MAX77759_CHGR_REG_CHG_CNFG_00                  0xb9
 #define   MAX77759_CHGR_REG_CHG_CNFG_00_MODE           GENMASK(3, 0)
@@ -102,8 +104,10 @@
 #define MAX77759_CHGR_REG_CHG_CNFG_07                  0xc0
 #define MAX77759_CHGR_REG_CHG_CNFG_08                  0xc1
 #define MAX77759_CHGR_REG_CHG_CNFG_09                  0xc2
+#define   MAX77759_CHGR_REG_CHG_CNFG_09_NO_AUTOIBUS    BIT(7)
 #define   MAX77759_CHGR_REG_CHG_CNFG_09_CHGIN_ILIM     GENMASK(6, 0)
 #define MAX77759_CHGR_REG_CHG_CNFG_10                  0xc3
+#define   MAX77759_CHGR_REG_CHG_CNFG_10_WCIN_ILIM      GENMASK(5, 0)
 #define MAX77759_CHGR_REG_CHG_CNFG_11                  0xc4
 #define MAX77759_CHGR_REG_CHG_CNFG_12                  0xc5
 /* Setting this enables the Wireless Charging input channel. */

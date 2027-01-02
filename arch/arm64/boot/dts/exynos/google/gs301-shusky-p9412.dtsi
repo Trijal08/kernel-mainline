@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Wireless charging for the shusky boards -- shiba and husky -- which carry a
+ * Renesas P9412 receiver on the wireless input of the MAX77759.
+ *
+ * The values for the foreign object detection depend on the coil and the
+ * housing, so they are in the file of each board, which also enables the node.
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+&hsi2c_9 {
+	wireless_charger: wireless-charger@3c {
+		compatible = "idt,p9412";
+		reg = <0x3c>;
+
+		pinctrl-0 = <&wlc_int>, <&wlc_en>;
+		pinctrl-names = "default";
+		interrupts-extended = <&gpa8 1 IRQ_TYPE_LEVEL_LOW>;
+		/* A new pad needs the settings of the driver, also during sleep */
+		wakeup-source;
+
+		enable-gpios = <&gph1 4 GPIO_ACTIVE_LOW>;
+		dc-switch-gpios = <&s2mpg14_gpio 0 GPIO_ACTIVE_HIGH>;
+
+		status = "disabled";
+	};
+};
+
+&max77759_pmic {
+	maxim,wireless-receiver = <&wireless_charger>;
+};
+
+&pinctrl_gpio_alive {
+	wlc_int: wlc-int-pins {
+		samsung,pins = "gpa8-1";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_UP>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+};
+
+&pinctrl_hsi1 {
+	wlc_en: wlc-en-pins {
+		samsung,pins = "gph1-4";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+	};
+};

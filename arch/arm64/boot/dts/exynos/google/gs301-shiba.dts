@@ -13,11 +13,14 @@
 #include "gs301-shusky-s5300.dtsi"
 #include "gs301-shusky-cs35l41.dtsi"
 #include "gs301-shusky-cs40l26.dtsi"
+#include "gs301-shusky-gnss.dtsi"
+#include "gs301-shusky-p9412.dtsi"
 #include "gs301-shusky-thermal.dtsi"
 
 / {
 	model = "Pixel 8";
 	compatible = "google,shiba", "google,gs301-shiba", "google,gs301";
+	chassis-type = "handset";
 
 	memory_3: memory@980000000 {
 		device_type = "memory";
@@ -94,13 +97,64 @@
 
 &battery {
 	charge-full-design-microamp-hours = <4485000>;
-	constant-charge-voltage-max-microvolt = <4480000>;
+	/*
+	 * The cell takes up to 5.38 A and 4.48 V, but only in steps that depend on
+	 * its temperature and voltage. At 4.30 V one limit is enough. The phone
+	 * gets too warm for more current than this.
+	 */
+	constant-charge-current-max-microamp = <2266770>;
+	constant-charge-voltage-max-microvolt = <4300000>;
 	operating-range-celsius = <0 55>;
 	alert-celsius = <20 46>;
 };
 
 &fuel_gauge {
 	maxim,thermistor-conversion = /bits/ 16 <0xed51 0x1eba 0x0014>;
+};
+
+&max77759_pmic {
+	monitored-battery = <&battery>;
+	#cooling-cells = <2>;
+};
+
+/*
+ * A dirty or wet plug can make the USB connector hot. The vendor's thermal service
+ * turns the port off from 46 C on, but only if the connector is also warmer than
+ * the rest of the phone. A zone cannot compare sensors, so charge less from there
+ * on. With the power allocator it ends if the connector stays above 50 C, and may
+ * only go on below 46 C.
+ */
+&{/thermal-zones/usb-pwr-thermal} {
+	polling-delay = <5000>;
+	polling-delay-passive = <1000>;
+	/* A third of what the battery takes, so that it still gets all at 46 C */
+	sustainable-power = <3300>;
+
+	trips {
+		usb_pwr_warm: warm {
+			temperature = <46000>;
+			hysteresis = <2000>;
+			type = "passive";
+		};
+
+		usb_pwr_hot: hot {
+			temperature = <50000>;
+			hysteresis = <2000>;
+			type = "passive";
+		};
+	};
+
+	cooling-maps {
+		map0 {
+			trip = <&usb_pwr_warm>;
+			cooling-device = <&max77759_pmic THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+
+		map1 {
+			trip = <&usb_pwr_hot>;
+			cooling-device = <&max77759_pmic THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
 };
 
 &aoc_sound {
@@ -754,4 +808,13 @@
 		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
 		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
 	};
+};
+
+&wireless_charger {
+	status = "okay";
+	idt,fod-bpp = /bits/ 8 <0xb7 0x25 0x80 0x43 0x8d 0x1a 0x95 0x04
+				0x94 0x00 0x99 0xf0 0x00 0x00 0x01 0x48>;
+	idt,fod-epp = /bits/ 8 <0xac 0x51 0x85 0x7a 0x83 0x5b 0x86 0x4a
+				0x84 0x53 0x8c 0x1d 0x00 0x00 0x01 0x48>;
+	idt,q-factor = /bits/ 8 <41>;
 };

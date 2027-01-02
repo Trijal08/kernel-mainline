@@ -398,6 +398,8 @@
 
 #define GS301_CR_MPLLA_CP_INT			0x005c
 #define CR_MPLLA_CP_INT_VAL			0xc0c4
+/* The same with the bias of MPLLB, which makes the clock of DisplayPort */
+#define CR_MPLLA_CP_INT_MPLLB_REF		FIELD_PREP_CONST(GENMASK(10, 8), 4)
 #define CR_TX_VBOOST_DP				5
 #define GS301_CR_TX_DP_CTRL			0x1002
 #define CR_TX_DP_CTRL_VAL			0x0180
@@ -3795,8 +3797,16 @@ static int gs301_dp_set_rate(struct exynos5_usbdrd_phy *phy_drd,
 	const struct gs301_dp_pll *pll = gs301_dp_find_pll(dp->link_rate);
 	void __iomem *reg_pma = phy_drd->reg_pma;
 	u32 lanes = GENMASK(dp->lanes - 1, 0);
+	int ret;
 
 	gs301_dp_disable_lanes(phy_drd);
+
+	/* Twice the bias for the charge pump, for less jitter */
+	ret = gs301_usbdrd_cr_write(phy_drd, GS301_CR_MPLLA_CP_INT,
+				    CR_MPLLA_CP_INT_VAL |
+				    CR_MPLLA_CP_INT_MPLLB_REF);
+	if (ret)
+		return ret;
 
 	writel(FIELD_PREP(DP_CONFIG1_CP_INT, DP_CP_INT_VAL) |
 	       FIELD_PREP(DP_CONFIG1_CP_INT_GS, pll->cp_int_gs) |

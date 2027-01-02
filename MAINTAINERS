@@ -5345,6 +5345,13 @@ S:	Maintained
 F:	Documentation/devicetree/bindings/media/brcm,bcm2835-unicam.yaml
 F:	drivers/media/platform/broadcom/bcm2835-unicam*
 
+BROADCOM BCM47765 GNSS DRIVER
+M:	Arjun Talekar <arjun22talekar@gmail.com>
+S:	Maintained
+F:	Documentation/devicetree/bindings/gnss/brcm,bcm47765.yaml
+F:	drivers/gnss/bcm-spi.c
+F:	tools/gnss/bcm-version.py
+
 BROADCOM BCM47XX MIPS ARCHITECTURE
 M:	Hauke Mehrtens <hauke@hauke-m.de>
 M:	Rafał Miłecki <zajec5@gmail.com>
@@ -16623,6 +16630,7 @@ M:	Amit Sunil Dhamne <amitsd@google.com>
 L:	linux-kernel@vger.kernel.org
 S:	Maintained
 F:	drivers/power/supply/max77759_charger.c
+F:	drivers/power/supply/max77759_charger_test.c
 
 MAXIM MAX77802 PMIC REGULATOR DEVICE DRIVER
 M:	Javier Martinez Canillas <javier@dowhile0.org>
@@ -23862,6 +23870,14 @@ L:	linux-sound@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/sound/renesas,idt821034.yaml
 F:	sound/soc/codecs/idt821034.c
+
+RENESAS P9412 WIRELESS POWER RECEIVER DRIVER
+M:	Arjun Talekar <arjun22talekar@gmail.com>
+L:	linux-pm@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/power/supply/idt,p9412.yaml
+F:	drivers/power/supply/p9412_charger.c
+F:	drivers/power/supply/p9412_charger_test.c
 
 RENESAS R-CAR & FSI AUDIO (ASoC) DRIVERS
 M:	Kuninori Morimoto <kuninori.morimoto.gx@renesas.com>

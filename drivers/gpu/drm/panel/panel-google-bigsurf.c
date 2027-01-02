@@ -716,6 +716,7 @@ static int bigsurf_probe(struct mipi_dsi_device *dsi)
 		.type = BACKLIGHT_RAW,
 		.brightness = BIGSURF_BRIGHTNESS_DEFAULT,
 		.max_brightness = BIGSURF_BRIGHTNESS_MAX,
+		.scale = BACKLIGHT_SCALE_NON_LINEAR,
 	};
 	struct device *dev = &dsi->dev;
 	struct bigsurf_refresh *refresh;

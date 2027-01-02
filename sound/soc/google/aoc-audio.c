@@ -1493,6 +1493,9 @@ static int aoc_card_late_probe(struct snd_soc_card *card)
  * The speakers of the Pixel 8 are only safe behind the protection firmware of
  * the amplifiers, and at most at the gain that it is tuned for. But whoever
  * uses the desktop may write the controls of the sound card.
+ *
+ * The gain is that of the Pixel 8. The other phones with this SoC get it too,
+ * as a limit that may be too low is better than none.
  */
 #define AOC_AMP_GAIN_MAX	17	/* as set by the phone maker */
 #define AOC_AMP_GAIN_BARE	7	/* it uses this without, for the top one */
@@ -1563,8 +1566,8 @@ static void aoc_card_fixup_controls(struct snd_soc_card *card)
 		snd_soc_limit_volume(card, aoc_amp_vol_ctl[i],
 				     AOC_AMP_VOL_SPEAKER_MAX);
 
-	/* Other phones have other speakers. */
-	if (!of_machine_is_compatible("google,shiba"))
+	/* The Pixel 9 phones have other speakers. */
+	if (!of_machine_is_compatible("google,gs301"))
 		return;
 
 	for (i = 0; i < ARRAY_SIZE(aoc_amp_gain_ctl); i++) {

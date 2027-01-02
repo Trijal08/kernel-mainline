@@ -1344,6 +1344,7 @@
 		samsung,pins = "gph0-0", "gph0-1",	/* modem PCIe PERST, CLKREQ */
 			       "gph1-0",		/* USB */
 			       "gph1-3", "gph1-6",	/* NFC */
+			       "gph1-4",		/* wireless charging */
 			       "gph1-5",		/* eSE reset */
 			       "gph2-0", "gph2-3",	/* haptics */
 			       "gph2-1";		/* audio */

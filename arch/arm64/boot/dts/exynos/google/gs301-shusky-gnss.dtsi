@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * GNSS receiver of the shusky boards, shiba and husky: a Broadcom BCM47765 on
+ * spi_21. Pixel 8a has a Samsung KEPLER instead.
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+
+&acpm_ipc {
+	pmic-2 {
+		regulators {
+			/*
+			 * The vendor never turns these rails off. Without a
+			 * voltage here, the kernel leaves the one set before
+			 * boot.
+			 */
+			s_ldo9_reg: ldo9s {
+				regulator-name = "L9S_GNSS_CORE";
+				regulator-always-on;
+			};
+
+			s_ldo10_reg: ldo10s {
+				regulator-name = "L10S_GNSS_RF";
+				regulator-always-on;
+			};
+
+			s_ldo11_reg: ldo11s {
+				regulator-name = "L11S_GNSS_AUX";
+				regulator-always-on;
+			};
+		};
+	};
+};
+
+&usi21 {
+	samsung,mode = <USI_MODE_SPI>;
+	status = "okay";
+};
+
+&spi_21 {
+	num-cs = <1>;
+	status = "okay";
+
+	gnss@0 {
+		compatible = "brcm,bcm47765";
+		reg = <0>;
+		spi-max-frequency = <26000000>;
+		spi-cpol;
+		spi-cpha;
+
+		pinctrl-0 = <&gnss_host_req>, <&gnss_mcu_req>,
+			    <&gnss_mcu_resp>, <&gnss_enable>;
+		pinctrl-names = "default";
+
+		/*
+		 * NSTANDBY. The vendor marks it as active low, but its driver
+		 * ignores that: the receiver runs while the line is high.
+		 */
+		enable-gpios = <&gph3 3 GPIO_ACTIVE_HIGH>;
+		host-req-gpios = <&gpa5 3 GPIO_ACTIVE_HIGH>;
+		mcu-req-gpios = <&gpp4 3 GPIO_ACTIVE_HIGH>;
+		mcu-resp-gpios = <&gph3 2 GPIO_ACTIVE_HIGH>;
+
+		core-supply = <&s_ldo9_reg>;
+		rf-supply = <&s_ldo10_reg>;
+		aux-supply = <&s_ldo11_reg>;
+
+		controller-data {
+			samsung,spi-chip-select-mode = <0>;
+			samsung,spi-feedback-delay = <1>;
+		};
+	};
+};
+
+&pinctrl_far_alive {
+	gnss_host_req: gnss-host-req-pins {
+		samsung,pins = "gpa5-3";
+		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_peric0 {
+	gnss_mcu_req: gnss-mcu-req-pins {
+		samsung,pins = "gpp4-3";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+	};
+};
+
+&pinctrl_hsi2 {
+	gnss_mcu_resp: gnss-mcu-resp-pins {
+		samsung,pins = "gph3-2";
+		samsung,pin-function = <GS101_PIN_FUNC_INPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_DOWN>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_DOWN>;
+	};
+
+	gnss_enable: gnss-enable-pins {
+		samsung,pins = "gph3-3";
+		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+	};
+};

@@ -2,9 +2,10 @@
 /*
  * Samsung S5K3J1 image sensor, as fitted in the Pixel 8 (front camera).
  *
- * One mode, 3840x2736 RAW10 at 30 fps over 4 D-PHY lanes, with the register
- * tables of the vendor.  Each frame also carries a quarter as many rows of
- * phase-detect data on virtual channel 1, and two rows of embedded data.
+ * RAW10 over 4 D-PHY lanes, with the register tables of the vendor: the whole
+ * array at 30 fps, and three modes for 60 fps.  Each frame also carries about a
+ * quarter as many rows of phase-detect data on virtual channel 1, and two rows
+ * of embedded data.
  */
 #include <linux/clk.h>
 #include <linux/delay.h>
@@ -32,27 +33,32 @@
 #define S5K3J1_REG_TEST_PATTERN	CCI_REG16(0x0600)
 
 #define S5K3J1_NATIVE_WIDTH	3976
-#define S5K3J1_CROP_LEFT	68
-#define S5K3J1_WIDTH		3840
-#define S5K3J1_HEIGHT		2736
-#define S5K3J1_LLP		8448
-#define S5K3J1_FLL_MIN		3200	/* 30 fps */
+#define S5K3J1_NATIVE_HEIGHT	2736
 #define S5K3J1_FLL_MAX		0xffff
+#define S5K3J1_DEFAULT_FPS	30
 #define S5K3J1_EXPOSURE_MIN	4
 #define S5K3J1_EXPOSURE_STEP	2
 #define S5K3J1_EXPOSURE_MARGIN	6
 #define S5K3J1_DEFAULT_EXPOSURE	2000
 #define S5K3J1_AGAIN_MIN	0x20	/* gain = code / 32 */
 #define S5K3J1_AGAIN_MAX	0x200
-/* 24.576 MHz / 3 * 247 / 5 * 4 / 2 */
-#define S5K3J1_PIXEL_RATE	809369600
 
 /* The tables only fit this clock */
 #define S5K3J1_MCLK_RATE	24576000
 #define S5K3J1_NUM_LANES	4
 
-/* 24.576 MHz / 4 * 271 = 1665.024 Mbps on each lane, two bits per cycle */
-static const s64 s5k3j1_link_freq[] = { 832512000 };
+/* Two bits per cycle on each lane */
+enum s5k3j1_link {
+	S5K3J1_LINK_1665,
+	S5K3J1_LINK_2021,
+	S5K3J1_LINK_946,
+};
+
+static const s64 s5k3j1_link_freq[] = {
+	[S5K3J1_LINK_1665] = 832512000,		/* 24.576 MHz / 4 * 271 / 2 */
+	[S5K3J1_LINK_2021] = 1010688000,	/* 24.576 MHz / 4 * 329 / 2 */
+	[S5K3J1_LINK_946] = 473088000,		/* 24.576 MHz / 4 * 308 / 2 / 2 */
+};
 
 /*
  * In the order they are turned on, with the delay after each step. The main
@@ -549,6 +555,396 @@ static const struct cci_reg_sequence s5k3j1_3840x2736_regs[] = {
 	{ CCI_REG16(0x6214), 0x7970 },
 };
 
+static const struct cci_reg_sequence s5k3j1_3840x2232_regs[] = {
+	{ CCI_REG16(0xfcfc), 0x4000 },
+	{ CCI_REG16(0x6000), 0x0005 },
+	{ CCI_REG16(0xfcfc), 0x2000 },
+	{ CCI_REG16(0x0d9c), 0x000e },
+	{ CCI_REG16(0x0e5c), 0x1619 },
+	{ CCI_REG16(0x0e5a), 0x001b },
+	{ CCI_REG16(0x0e8a), 0x0147 },
+	{ CCI_REG16(0x0ec0), 0x0101 },
+	{ CCI_REG16(0x0ee2), 0x0090 },
+	{ CCI_REG16(0x1334), 0x0e01 },
+	{ CCI_REG16(0x1336), 0x059c },
+	{ CCI_REG16(0x2874), 0x0004 },
+	{ CCI_REG16(0x2b14), 0x006e },
+	{ CCI_REG16(0x3bc0), 0x0301 },
+	{ CCI_REG16(0x3bde), 0x0d0f },
+	{ CCI_REG16(0x3be2), 0x0102 },
+	{ CCI_REG16(0x3be8), 0x0000 },
+	{ CCI_REG16(0x3bea), 0x0880 },
+	{ CCI_REG16(0x3bec), 0x4d04 },
+	{ CCI_REG16(0x3bee), 0x0408 },
+	{ CCI_REG16(0x3bfc), 0x00fd },
+	{ CCI_REG16(0x3bfe), 0x22ef },
+	{ CCI_REG16(0x3c00), 0x00a5 },
+	{ CCI_REG16(0x3c04), 0x0617 },
+	{ CCI_REG16(0x3d28), 0x488a },
+	{ CCI_REG16(0x3d2a), 0x0c4a },
+	{ CCI_REG16(0x3d32), 0x0130 },
+	{ CCI_REG16(0x3d36), 0x0101 },
+	{ CCI_REG16(0x42e0), 0x0200 },
+	{ CCI_REG16(0x4c84), 0x0000 },
+	{ CCI_REG16(0x4c86), 0x0000 },
+	{ CCI_REG16(0x4c88), 0x0000 },
+	{ CCI_REG16(0x4c8a), 0x0000 },
+	{ CCI_REG16(0x4c8c), 0x0000 },
+	{ CCI_REG16(0x4c8e), 0x0000 },
+	{ CCI_REG16(0x4c90), 0x0000 },
+	{ CCI_REG16(0x4c92), 0x0000 },
+	{ CCI_REG16(0x4c94), 0x0000 },
+	{ CCI_REG16(0x4c96), 0x0000 },
+	{ CCI_REG16(0x4c98), 0x0000 },
+	{ CCI_REG16(0x4c9a), 0x0000 },
+	{ CCI_REG16(0x4c9c), 0x0000 },
+	{ CCI_REG16(0x4c9e), 0x0000 },
+	{ CCI_REG16(0x4ca0), 0x0000 },
+	{ CCI_REG16(0x4ca2), 0x0000 },
+	{ CCI_REG16(0x4fc8), 0x001a },
+	{ CCI_REG16(0x4fca), 0x001a },
+	{ CCI_REG16(0x4fcc), 0x001a },
+	{ CCI_REG16(0x4fce), 0x001a },
+	{ CCI_REG16(0x4fd0), 0x001a },
+	{ CCI_REG16(0x4fd2), 0x001a },
+	{ CCI_REG16(0x4fd4), 0x001a },
+	{ CCI_REG16(0x4fd6), 0x001a },
+	{ CCI_REG16(0x4fd8), 0x001a },
+	{ CCI_REG16(0x4fda), 0x001a },
+	{ CCI_REG16(0x4fdc), 0x001a },
+	{ CCI_REG16(0x4fde), 0x001a },
+	{ CCI_REG16(0x4fe0), 0x001a },
+	{ CCI_REG16(0x4fe2), 0x001a },
+	{ CCI_REG16(0x4fe4), 0x001a },
+	{ CCI_REG16(0x4fe6), 0x001a },
+	{ CCI_REG16(0x53b0), 0x0100 },
+	{ CCI_REG16(0x5842), 0x0109 },
+	{ CCI_REG16(0x5844), 0x0100 },
+	{ CCI_REG16(0x5846), 0x0200 },
+	{ CCI_REG16(0x5848), 0x0100 },
+	{ CCI_REG16(0x5894), 0x0109 },
+	{ CCI_REG16(0x5896), 0x0100 },
+	{ CCI_REG16(0x5898), 0x0200 },
+	{ CCI_REG16(0x589a), 0x0100 },
+	{ CCI_REG16(0x5a40), 0x0000 },
+	{ CCI_REG16(0x5a42), 0x0270 },
+	{ CCI_REG16(0xfcfc), 0x4000 },
+	{ CCI_REG16(0x0114), 0x0301 },
+	{ CCI_REG16(0x0136), 0x1894 },
+	{ CCI_REG16(0x0300), 0x0007 },
+	{ CCI_REG16(0x0302), 0x0001 },
+	{ CCI_REG16(0x0304), 0x0003 },
+	{ CCI_REG16(0x0306), 0x00b0 },
+	{ CCI_REG16(0x0308), 0x0008 },
+	{ CCI_REG16(0x030a), 0x0001 },
+	{ CCI_REG16(0x030c), 0x0000 },
+	{ CCI_REG16(0x030e), 0x0004 },
+	{ CCI_REG16(0x0310), 0x0149 },
+	{ CCI_REG16(0x0312), 0x0001 },
+	{ CCI_REG16(0x0340), 0x0956 },
+	{ CCI_REG16(0x0342), 0x1670 },
+	{ CCI_REG16(0x0344), 0x0088 },
+	{ CCI_REG16(0x0346), 0x00f4 },
+	{ CCI_REG16(0x0348), 0x1e87 },
+	{ CCI_REG16(0x034a), 0x09b3 },
+	{ CCI_REG16(0x034c), 0x0f00 },
+	{ CCI_REG16(0x034e), 0x08b8 },
+	{ CCI_REG16(0x0350), 0x0000 },
+	{ CCI_REG16(0x0352), 0x0004 },
+	{ CCI_REG16(0x0382), 0x0001 },
+	{ CCI_REG16(0x0386), 0x0001 },
+	{ CCI_REG16(0x0404), 0x1000 },
+	{ CCI_REG16(0x0900), 0x0011 },
+	{ CCI_REG16(0x0b02), 0x0103 },
+	{ CCI_REG16(0x0b04), 0x0001 },
+	{ CCI_REG16(0x0b80), 0x0100 },
+	{ CCI_REG16(0x0b88), 0x0000 },
+	{ CCI_REG16(0x0b8a), 0x0000 },
+	{ CCI_REG16(0x0b8c), 0x0004 },
+	{ CCI_REG16(0x0b8e), 0x08b8 },
+	{ CCI_REG16(0x080e), 0x0508 },
+	{ CCI_REG16(0x0810), 0x0906 },
+	{ CCI_REG16(0x0812), 0x0d09 },
+	{ CCI_REG16(0x0814), 0x1c06 },
+	{ CCI_REG16(0x0816), 0x0c00 },
+	{ CCI_REG16(0x6000), 0x0085 },
+	{ CCI_REG16(0x6214), 0x7970 },
+};
+
+static const struct cci_reg_sequence s5k3j1_1920x1368_regs[] = {
+	{ CCI_REG16(0xfcfc), 0x4000 },
+	{ CCI_REG16(0x6000), 0x0005 },
+	{ CCI_REG16(0xfcfc), 0x2000 },
+	{ CCI_REG16(0x0d9c), 0x000e },
+	{ CCI_REG16(0x0e5c), 0x1619 },
+	{ CCI_REG16(0x0e5a), 0x001b },
+	{ CCI_REG16(0x0e8a), 0x0147 },
+	{ CCI_REG16(0x0ec0), 0x0101 },
+	{ CCI_REG16(0x0ee2), 0x0030 },
+	{ CCI_REG16(0x1334), 0x0e01 },
+	{ CCI_REG16(0x1336), 0x0582 },
+	{ CCI_REG16(0x2874), 0x0017 },
+	{ CCI_REG16(0x2b14), 0x004e },
+	{ CCI_REG16(0x3bc0), 0x0301 },
+	{ CCI_REG16(0x3bde), 0x0d0f },
+	{ CCI_REG16(0x3be2), 0x0102 },
+	{ CCI_REG16(0x3be8), 0x0000 },
+	{ CCI_REG16(0x3bea), 0x0880 },
+	{ CCI_REG16(0x3bec), 0x4d04 },
+	{ CCI_REG16(0x3bee), 0x0408 },
+	{ CCI_REG16(0x3bfc), 0x00fd },
+	{ CCI_REG16(0x3bfe), 0x22ef },
+	{ CCI_REG16(0x3c00), 0x00a5 },
+	{ CCI_REG16(0x3c04), 0x0617 },
+	{ CCI_REG16(0x3d28), 0x488a },
+	{ CCI_REG16(0x3d2a), 0x0c4a },
+	{ CCI_REG16(0x3d32), 0x0130 },
+	{ CCI_REG16(0x3d36), 0x0101 },
+	{ CCI_REG16(0x42e0), 0x0200 },
+	{ CCI_REG16(0x4c84), 0x0000 },
+	{ CCI_REG16(0x4c86), 0x0000 },
+	{ CCI_REG16(0x4c88), 0x0000 },
+	{ CCI_REG16(0x4c8a), 0x0000 },
+	{ CCI_REG16(0x4c8c), 0x0000 },
+	{ CCI_REG16(0x4c8e), 0x0000 },
+	{ CCI_REG16(0x4c90), 0x0000 },
+	{ CCI_REG16(0x4c92), 0x0000 },
+	{ CCI_REG16(0x4c94), 0x0000 },
+	{ CCI_REG16(0x4c96), 0x0000 },
+	{ CCI_REG16(0x4c98), 0x0000 },
+	{ CCI_REG16(0x4c9a), 0x0000 },
+	{ CCI_REG16(0x4c9c), 0x0000 },
+	{ CCI_REG16(0x4c9e), 0x0000 },
+	{ CCI_REG16(0x4ca0), 0x0000 },
+	{ CCI_REG16(0x4ca2), 0x0000 },
+	{ CCI_REG16(0x4fc8), 0x0000 },
+	{ CCI_REG16(0x4fca), 0x0000 },
+	{ CCI_REG16(0x4fcc), 0x0000 },
+	{ CCI_REG16(0x4fce), 0x0000 },
+	{ CCI_REG16(0x4fd0), 0x0000 },
+	{ CCI_REG16(0x4fd2), 0x0000 },
+	{ CCI_REG16(0x4fd4), 0x0000 },
+	{ CCI_REG16(0x4fd6), 0x0000 },
+	{ CCI_REG16(0x4fd8), 0x0000 },
+	{ CCI_REG16(0x4fda), 0x0000 },
+	{ CCI_REG16(0x4fdc), 0x0000 },
+	{ CCI_REG16(0x4fde), 0x0000 },
+	{ CCI_REG16(0x4fe0), 0x0000 },
+	{ CCI_REG16(0x4fe2), 0x0000 },
+	{ CCI_REG16(0x4fe4), 0x0000 },
+	{ CCI_REG16(0x4fe6), 0x0000 },
+	{ CCI_REG16(0x53b0), 0x0100 },
+	{ CCI_REG16(0x5a40), 0x0100 },
+	{ CCI_REG16(0x5a42), 0x0000 },
+	{ CCI_REG16(0xfcfc), 0x4000 },
+	{ CCI_REG16(0x0114), 0x0301 },
+	{ CCI_REG16(0x0136), 0x1894 },
+	{ CCI_REG16(0x0300), 0x0007 },
+	{ CCI_REG16(0x0302), 0x0001 },
+	{ CCI_REG16(0x0304), 0x0004 },
+	{ CCI_REG16(0x0306), 0x00e7 },
+	{ CCI_REG16(0x0308), 0x0008 },
+	{ CCI_REG16(0x030a), 0x0001 },
+	{ CCI_REG16(0x030c), 0x0000 },
+	{ CCI_REG16(0x030e), 0x0004 },
+	{ CCI_REG16(0x0310), 0x010f },
+	{ CCI_REG16(0x0312), 0x0001 },
+	{ CCI_REG16(0x0340), 0x093a },
+	{ CCI_REG16(0x0342), 0x1650 },
+	{ CCI_REG16(0x0344), 0x0080 },
+	{ CCI_REG16(0x0346), 0x0000 },
+	{ CCI_REG16(0x0348), 0x1ebf },
+	{ CCI_REG16(0x034a), 0x0aaf },
+	{ CCI_REG16(0x034c), 0x0780 },
+	{ CCI_REG16(0x034e), 0x0558 },
+	{ CCI_REG16(0x0350), 0x0008 },
+	{ CCI_REG16(0x0352), 0x0000 },
+	{ CCI_REG16(0x0382), 0x0003 },
+	{ CCI_REG16(0x0386), 0x0003 },
+	{ CCI_REG16(0x0404), 0x1000 },
+	{ CCI_REG16(0x0900), 0x0122 },
+	{ CCI_REG16(0x0b02), 0x0103 },
+	{ CCI_REG16(0x0b04), 0x0001 },
+	{ CCI_REG16(0x0b80), 0x0100 },
+	{ CCI_REG16(0x0b88), 0x0008 },
+	{ CCI_REG16(0x0b8a), 0x0780 },
+	{ CCI_REG16(0x0b8c), 0x0000 },
+	{ CCI_REG16(0x0b8e), 0x0000 },
+	{ CCI_REG16(0x6000), 0x0085 },
+	{ CCI_REG16(0x6214), 0x7970 },
+};
+
+static const struct cci_reg_sequence s5k3j1_1920x1116_regs[] = {
+	{ CCI_REG16(0xfcfc), 0x4000 },
+	{ CCI_REG16(0x6000), 0x0005 },
+	{ CCI_REG16(0xfcfc), 0x2000 },
+	{ CCI_REG16(0x0d9c), 0x000e },
+	{ CCI_REG16(0x0e5c), 0x1619 },
+	{ CCI_REG16(0x0e5a), 0x001b },
+	{ CCI_REG16(0x0e8a), 0x0147 },
+	{ CCI_REG16(0x0ec0), 0x0101 },
+	{ CCI_REG16(0x0ee2), 0x0030 },
+	{ CCI_REG16(0x1334), 0x0e01 },
+	{ CCI_REG16(0x1336), 0x0582 },
+	{ CCI_REG16(0x2874), 0x0017 },
+	{ CCI_REG16(0x2b14), 0x004e },
+	{ CCI_REG16(0x3bc0), 0x0301 },
+	{ CCI_REG16(0x3bde), 0x0d0f },
+	{ CCI_REG16(0x3be2), 0x0102 },
+	{ CCI_REG16(0x3be8), 0x0000 },
+	{ CCI_REG16(0x3bea), 0x0880 },
+	{ CCI_REG16(0x3bec), 0x4d04 },
+	{ CCI_REG16(0x3bee), 0x0408 },
+	{ CCI_REG16(0x3bfc), 0x00fd },
+	{ CCI_REG16(0x3bfe), 0x22ef },
+	{ CCI_REG16(0x3c00), 0x00a5 },
+	{ CCI_REG16(0x3c04), 0x0617 },
+	{ CCI_REG16(0x3d28), 0x488a },
+	{ CCI_REG16(0x3d2a), 0x0c4a },
+	{ CCI_REG16(0x3d32), 0x0130 },
+	{ CCI_REG16(0x3d36), 0x0101 },
+	{ CCI_REG16(0x42e0), 0x0200 },
+	{ CCI_REG16(0x4c84), 0x0000 },
+	{ CCI_REG16(0x4c86), 0x0000 },
+	{ CCI_REG16(0x4c88), 0x0000 },
+	{ CCI_REG16(0x4c8a), 0x0000 },
+	{ CCI_REG16(0x4c8c), 0x0000 },
+	{ CCI_REG16(0x4c8e), 0x0000 },
+	{ CCI_REG16(0x4c90), 0x0000 },
+	{ CCI_REG16(0x4c92), 0x0000 },
+	{ CCI_REG16(0x4c94), 0x0000 },
+	{ CCI_REG16(0x4c96), 0x0000 },
+	{ CCI_REG16(0x4c98), 0x0000 },
+	{ CCI_REG16(0x4c9a), 0x0000 },
+	{ CCI_REG16(0x4c9c), 0x0000 },
+	{ CCI_REG16(0x4c9e), 0x0000 },
+	{ CCI_REG16(0x4ca0), 0x0000 },
+	{ CCI_REG16(0x4ca2), 0x0000 },
+	{ CCI_REG16(0x4fc8), 0x0000 },
+	{ CCI_REG16(0x4fca), 0x0000 },
+	{ CCI_REG16(0x4fcc), 0x0000 },
+	{ CCI_REG16(0x4fce), 0x0000 },
+	{ CCI_REG16(0x4fd0), 0x0000 },
+	{ CCI_REG16(0x4fd2), 0x0000 },
+	{ CCI_REG16(0x4fd4), 0x0000 },
+	{ CCI_REG16(0x4fd6), 0x0000 },
+	{ CCI_REG16(0x4fd8), 0x0000 },
+	{ CCI_REG16(0x4fda), 0x0000 },
+	{ CCI_REG16(0x4fdc), 0x0000 },
+	{ CCI_REG16(0x4fde), 0x0000 },
+	{ CCI_REG16(0x4fe0), 0x0000 },
+	{ CCI_REG16(0x4fe2), 0x0000 },
+	{ CCI_REG16(0x4fe4), 0x0000 },
+	{ CCI_REG16(0x4fe6), 0x0000 },
+	{ CCI_REG16(0x53b0), 0x0100 },
+	{ CCI_REG16(0x5842), 0x0109 },
+	{ CCI_REG16(0x5844), 0x0100 },
+	{ CCI_REG16(0x5846), 0x0200 },
+	{ CCI_REG16(0x5848), 0x0100 },
+	{ CCI_REG16(0x5894), 0x0109 },
+	{ CCI_REG16(0x5896), 0x0100 },
+	{ CCI_REG16(0x5898), 0x0200 },
+	{ CCI_REG16(0x589a), 0x0100 },
+	{ CCI_REG16(0x5a40), 0x0100 },
+	{ CCI_REG16(0x5a42), 0x0000 },
+	{ CCI_REG16(0xfcfc), 0x4000 },
+	{ CCI_REG16(0x0114), 0x0301 },
+	{ CCI_REG16(0x0136), 0x1894 },
+	{ CCI_REG16(0x0300), 0x0007 },
+	{ CCI_REG16(0x0302), 0x0001 },
+	{ CCI_REG16(0x0304), 0x0004 },
+	{ CCI_REG16(0x0306), 0x00e7 },
+	{ CCI_REG16(0x0308), 0x0008 },
+	{ CCI_REG16(0x030a), 0x0001 },
+	{ CCI_REG16(0x030c), 0x0000 },
+	{ CCI_REG16(0x030e), 0x0004 },
+	{ CCI_REG16(0x0310), 0x0134 },
+	{ CCI_REG16(0x0312), 0x0002 },
+	{ CCI_REG16(0x0340), 0x0686 },
+	{ CCI_REG16(0x0342), 0x1fa0 },
+	{ CCI_REG16(0x0344), 0x0080 },
+	{ CCI_REG16(0x0346), 0x00f4 },
+	{ CCI_REG16(0x0348), 0x1ebf },
+	{ CCI_REG16(0x034a), 0x09b3 },
+	{ CCI_REG16(0x034c), 0x0780 },
+	{ CCI_REG16(0x034e), 0x045c },
+	{ CCI_REG16(0x0350), 0x0008 },
+	{ CCI_REG16(0x0352), 0x0002 },
+	{ CCI_REG16(0x0382), 0x0003 },
+	{ CCI_REG16(0x0386), 0x0003 },
+	{ CCI_REG16(0x0404), 0x1000 },
+	{ CCI_REG16(0x0900), 0x0122 },
+	{ CCI_REG16(0x0b02), 0x0103 },
+	{ CCI_REG16(0x0b04), 0x0001 },
+	{ CCI_REG16(0x0b80), 0x0100 },
+	{ CCI_REG16(0x0b88), 0x0008 },
+	{ CCI_REG16(0x0b8a), 0x0780 },
+	{ CCI_REG16(0x0b8c), 0x0002 },
+	{ CCI_REG16(0x0b8e), 0x0458 },
+	{ CCI_REG16(0x080e), 0x0220 },
+	{ CCI_REG16(0x0810), 0x032e },
+	{ CCI_REG16(0x0812), 0x4c23 },
+	{ CCI_REG16(0x0814), 0x0b1a },
+	{ CCI_REG16(0x0816), 0x0500 },
+	{ CCI_REG16(0x6000), 0x0085 },
+	{ CCI_REG16(0x6214), 0x7970 },
+};
+
+struct s5k3j1_mode {
+	unsigned int width, height;
+	u32 pixel_rate;
+	enum s5k3j1_link link;
+	unsigned int llp;
+	unsigned int fll_min;
+	struct v4l2_rect crop;	/* in the full array */
+	const struct cci_reg_sequence *regs;
+	unsigned int num_regs;
+};
+
+/* The first one is the default */
+static const struct s5k3j1_mode s5k3j1_modes[] = {
+	{
+		.width = 3840, .height = 2736, .llp = 8448,
+		/* 24.576 MHz / 3 * 247 / 5 * 4 / 2 */
+		.pixel_rate = 809369600,
+		.link = S5K3J1_LINK_1665,
+		.fll_min = 3200,	/* 30 fps */
+		.crop = { 68, 0, 3840, 2736 },
+		.regs = s5k3j1_3840x2736_regs,
+		.num_regs = ARRAY_SIZE(s5k3j1_3840x2736_regs),
+	}, {
+		/* Cropped to 16:9 */
+		.width = 3840, .height = 2232, .llp = 5744,
+		/* 24.576 MHz / 3 * 176 / 7 * 4 */
+		.pixel_rate = 823881142,
+		.link = S5K3J1_LINK_2021,
+		.fll_min = 2390,	/* 60 fps */
+		.crop = { 68, 248, 3840, 2232 },
+		.regs = s5k3j1_3840x2232_regs,
+		.num_regs = ARRAY_SIZE(s5k3j1_3840x2232_regs),
+	}, {
+		/* Binned 2x2 */
+		.width = 1920, .height = 1368, .llp = 5712,
+		/* 24.576 MHz / 4 * 231 / 7 * 4 */
+		.pixel_rate = 811008000,
+		.link = S5K3J1_LINK_1665,
+		.fll_min = 2362,	/* 60 fps */
+		.crop = { 80, 0, 3840, 2736 },
+		.regs = s5k3j1_1920x1368_regs,
+		.num_regs = ARRAY_SIZE(s5k3j1_1920x1368_regs),
+	}, {
+		/* Binned 2x2 and cropped to 16:9 */
+		.width = 1920, .height = 1116, .llp = 8096,
+		/* 24.576 MHz / 4 * 231 / 7 * 4 */
+		.pixel_rate = 811008000,
+		.link = S5K3J1_LINK_946,
+		.fll_min = 1670,	/* 60 fps */
+		.crop = { 80, 248, 3840, 2232 },
+		.regs = s5k3j1_1920x1116_regs,
+		.num_regs = ARRAY_SIZE(s5k3j1_1920x1116_regs),
+	},
+};
+
 struct s5k3j1 {
 	struct v4l2_subdev sd;
 	struct media_pad pad;
@@ -557,9 +953,10 @@ struct s5k3j1 {
 	struct gpio_desc *reset;
 	struct clk *mclk;
 	struct v4l2_ctrl_handler ctrls;
-	struct v4l2_ctrl *exposure;
+	struct v4l2_ctrl *pixel_rate, *link_freq, *hblank, *vblank, *exposure;
 	struct v4l2_ctrl *hflip, *vflip;
-	bool loaded;	/* the tables are in the sensor since it was powered up */
+	const struct s5k3j1_mode *mode;		/* of the active format */
+	const struct s5k3j1_mode *loaded;	/* in the sensor since it was powered up */
 };
 
 /* Readout order by flip: index = vflip << 1 | hflip */
@@ -592,6 +989,16 @@ static u32 s5k3j1_code(const struct s5k3j1 *s5k)
 	return s5k3j1_codes[s5k3j1_orientation(s5k)];
 }
 
+/* The longest exposure follows the frame length */
+static int s5k3j1_set_exposure_range(struct s5k3j1 *s5k, unsigned int vblank)
+{
+	int max = s5k->mode->height + vblank - S5K3J1_EXPOSURE_MARGIN;
+
+	return __v4l2_ctrl_modify_range(s5k->exposure, S5K3J1_EXPOSURE_MIN, max,
+					S5K3J1_EXPOSURE_STEP,
+					min(S5K3J1_DEFAULT_EXPOSURE, max));
+}
+
 static int s5k3j1_set_ctrl(struct v4l2_ctrl *ctrl)
 {
 	struct s5k3j1 *s5k = container_of(ctrl->handler, struct s5k3j1, ctrls);
@@ -604,11 +1011,7 @@ static int s5k3j1_set_ctrl(struct v4l2_ctrl *ctrl)
 		v4l2_subdev_state_get_format(state, 0)->code = s5k3j1_code(s5k);
 	}
 	if (ctrl->id == V4L2_CID_VBLANK) {
-		int max = S5K3J1_HEIGHT + ctrl->val - S5K3J1_EXPOSURE_MARGIN;
-
-		ret = __v4l2_ctrl_modify_range(s5k->exposure, S5K3J1_EXPOSURE_MIN, max,
-					       S5K3J1_EXPOSURE_STEP,
-					       s5k->exposure->default_value);
+		ret = s5k3j1_set_exposure_range(s5k, ctrl->val);
 		if (ret)
 			return ret;
 	}
@@ -624,7 +1027,7 @@ static int s5k3j1_set_ctrl(struct v4l2_ctrl *ctrl)
 		cci_write(s5k->regmap, S5K3J1_REG_AGAIN, ctrl->val, &ret);
 		break;
 	case V4L2_CID_VBLANK:
-		cci_write(s5k->regmap, S5K3J1_REG_FLL, S5K3J1_HEIGHT + ctrl->val, &ret);
+		cci_write(s5k->regmap, S5K3J1_REG_FLL, s5k->mode->height + ctrl->val, &ret);
 		break;
 	case V4L2_CID_HFLIP:
 	case V4L2_CID_VFLIP:
@@ -640,11 +1043,21 @@ static int s5k3j1_set_ctrl(struct v4l2_ctrl *ctrl)
 
 static const struct v4l2_ctrl_ops s5k3j1_ctrl_ops = { .s_ctrl = s5k3j1_set_ctrl };
 
+/* Blanking for S5K3J1_DEFAULT_FPS, or the shortest of a mode that is slower */
+static unsigned int s5k3j1_default_vblank(const struct s5k3j1_mode *mode)
+{
+	unsigned int fll = mode->pixel_rate / (mode->llp * S5K3J1_DEFAULT_FPS);
+
+	return max(fll, mode->fll_min) - mode->height;
+}
+
 static int s5k3j1_init_controls(struct s5k3j1 *s5k)
 {
+	const struct s5k3j1_mode *mode = s5k->mode;
+	unsigned int hblank = mode->llp - mode->width;
+	unsigned int vblank = s5k3j1_default_vblank(mode);
 	struct v4l2_ctrl_handler *h = &s5k->ctrls;
 	struct v4l2_fwnode_device_properties props;
-	struct v4l2_ctrl *ctrl;
 	int ret;
 
 	/* How the module is mounted, for userspace to turn the image upright */
@@ -653,22 +1066,24 @@ static int s5k3j1_init_controls(struct s5k3j1 *s5k)
 		return ret;
 
 	v4l2_ctrl_handler_init(h, 11);
-	ctrl = v4l2_ctrl_new_std(h, NULL, V4L2_CID_PIXEL_RATE, S5K3J1_PIXEL_RATE,
-				 S5K3J1_PIXEL_RATE, 1, S5K3J1_PIXEL_RATE);
-	if (ctrl)
-		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
-	ctrl = v4l2_ctrl_new_int_menu(h, NULL, V4L2_CID_LINK_FREQ, 0, 0, s5k3j1_link_freq);
-	if (ctrl)
-		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
-	ctrl = v4l2_ctrl_new_std(h, NULL, V4L2_CID_HBLANK, S5K3J1_LLP - S5K3J1_WIDTH,
-				 S5K3J1_LLP - S5K3J1_WIDTH, 1, S5K3J1_LLP - S5K3J1_WIDTH);
-	if (ctrl)
-		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
-	v4l2_ctrl_new_std(h, &s5k3j1_ctrl_ops, V4L2_CID_VBLANK, S5K3J1_FLL_MIN - S5K3J1_HEIGHT,
-			  S5K3J1_FLL_MAX - S5K3J1_HEIGHT, 1, S5K3J1_FLL_MIN - S5K3J1_HEIGHT);
+	s5k->pixel_rate = v4l2_ctrl_new_std(h, NULL, V4L2_CID_PIXEL_RATE, mode->pixel_rate,
+					    mode->pixel_rate, 1, mode->pixel_rate);
+	if (s5k->pixel_rate)
+		s5k->pixel_rate->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+	s5k->link_freq = v4l2_ctrl_new_int_menu(h, NULL, V4L2_CID_LINK_FREQ,
+						ARRAY_SIZE(s5k3j1_link_freq) - 1,
+						mode->link, s5k3j1_link_freq);
+	if (s5k->link_freq)
+		s5k->link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+	s5k->hblank = v4l2_ctrl_new_std(h, NULL, V4L2_CID_HBLANK, hblank, hblank, 1, hblank);
+	if (s5k->hblank)
+		s5k->hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+	s5k->vblank = v4l2_ctrl_new_std(h, &s5k3j1_ctrl_ops, V4L2_CID_VBLANK,
+					mode->fll_min - mode->height,
+					S5K3J1_FLL_MAX - mode->height, 1, vblank);
 	s5k->exposure = v4l2_ctrl_new_std(h, &s5k3j1_ctrl_ops, V4L2_CID_EXPOSURE,
 					  S5K3J1_EXPOSURE_MIN,
-					  S5K3J1_FLL_MIN - S5K3J1_EXPOSURE_MARGIN,
+					  mode->height + vblank - S5K3J1_EXPOSURE_MARGIN,
 					  S5K3J1_EXPOSURE_STEP, S5K3J1_DEFAULT_EXPOSURE);
 	v4l2_ctrl_new_std(h, &s5k3j1_ctrl_ops, V4L2_CID_ANALOGUE_GAIN, S5K3J1_AGAIN_MIN,
 			  S5K3J1_AGAIN_MAX, 1, S5K3J1_AGAIN_MIN);
@@ -703,13 +1118,44 @@ static int s5k3j1_enum_mbus_code(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 static int s5k3j1_enum_frame_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
 				  struct v4l2_subdev_frame_size_enum *fse)
 {
-	if (fse->index || fse->code != s5k3j1_code(to_s5k3j1(sd)))
+	if (fse->index >= ARRAY_SIZE(s5k3j1_modes) ||
+	    fse->code != s5k3j1_code(to_s5k3j1(sd)))
 		return -EINVAL;
-	fse->min_width = S5K3J1_WIDTH;
-	fse->max_width = S5K3J1_WIDTH;
-	fse->min_height = S5K3J1_HEIGHT;
-	fse->max_height = S5K3J1_HEIGHT;
+	fse->min_width = s5k3j1_modes[fse->index].width;
+	fse->max_width = fse->min_width;
+	fse->min_height = s5k3j1_modes[fse->index].height;
+	fse->max_height = fse->min_height;
 	return 0;
+}
+
+/* Move the controls to a mode, which starts at S5K3J1_DEFAULT_FPS */
+static int s5k3j1_set_mode(struct s5k3j1 *s5k, const struct s5k3j1_mode *mode)
+{
+	unsigned int hblank = mode->llp - mode->width;
+	unsigned int vblank = s5k3j1_default_vblank(mode);
+	int exposure = s5k->exposure->cur.val;
+	int ret;
+
+	s5k->mode = mode;
+	ret = __v4l2_ctrl_modify_range(s5k->pixel_rate, mode->pixel_rate,
+				       mode->pixel_rate, 1, mode->pixel_rate);
+	if (!ret)
+		ret = __v4l2_ctrl_s_ctrl(s5k->link_freq, mode->link);
+	if (!ret)
+		ret = __v4l2_ctrl_modify_range(s5k->hblank, hblank, hblank, 1, hblank);
+	if (!ret)
+		ret = __v4l2_ctrl_modify_range(s5k->vblank, mode->fll_min - mode->height,
+					       S5K3J1_FLL_MAX - mode->height, 1, vblank);
+	if (!ret)
+		ret = __v4l2_ctrl_s_ctrl(s5k->vblank, vblank);
+	/* The same blanking is another frame length now */
+	if (!ret)
+		ret = s5k3j1_set_exposure_range(s5k, vblank);
+	/* The steps above can shorten an exposure that fits the new mode */
+	if (!ret)
+		ret = __v4l2_ctrl_s_ctrl(s5k->exposure,
+					 min_t(s64, exposure, s5k->exposure->maximum));
+	return ret;
 }
 
 static int s5k3j1_set_pad_format(struct v4l2_subdev *sd,
@@ -718,17 +1164,30 @@ static int s5k3j1_set_pad_format(struct v4l2_subdev *sd,
 				 struct v4l2_subdev_format *fmt)
 {
 	struct v4l2_mbus_framefmt *f = v4l2_subdev_state_get_format(state, 0);
+	struct s5k3j1 *s5k = to_s5k3j1(sd);
+	const struct s5k3j1_mode *mode;
 
-	f->code = s5k3j1_code(to_s5k3j1(sd));
-	f->width = S5K3J1_WIDTH;
-	f->height = S5K3J1_HEIGHT;
+	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE && v4l2_subdev_is_streaming(sd))
+		return -EBUSY;
+
+	mode = v4l2_find_nearest_size(s5k3j1_modes, ARRAY_SIZE(s5k3j1_modes), width, height,
+				      fmt->format.width, fmt->format.height);
+
+	f->code = s5k3j1_code(s5k);
+	f->width = mode->width;
+	f->height = mode->height;
 	f->field = V4L2_FIELD_NONE;
 	f->colorspace = V4L2_COLORSPACE_RAW;
 	f->ycbcr_enc = V4L2_YCBCR_ENC_601;
 	f->quantization = V4L2_QUANTIZATION_FULL_RANGE;
 	f->xfer_func = V4L2_XFER_FUNC_NONE;
 	fmt->format = *f;
-	return 0;
+	*v4l2_subdev_state_get_crop(state, 0) = mode->crop;
+
+	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY || mode == s5k->mode)
+		return 0;
+
+	return s5k3j1_set_mode(s5k, mode);
 }
 
 static int s5k3j1_get_selection(struct v4l2_subdev *sd,
@@ -738,18 +1197,17 @@ static int s5k3j1_get_selection(struct v4l2_subdev *sd,
 {
 	switch (sel->target) {
 	case V4L2_SEL_TGT_CROP:
+		sel->r = *v4l2_subdev_state_get_crop(state, 0);
+		return 0;
 	case V4L2_SEL_TGT_CROP_DEFAULT:
-		sel->r.left = S5K3J1_CROP_LEFT;
-		sel->r.top = 0;
-		sel->r.width = S5K3J1_WIDTH;
-		sel->r.height = S5K3J1_HEIGHT;
+		sel->r = s5k3j1_modes[0].crop;
 		return 0;
 	case V4L2_SEL_TGT_NATIVE_SIZE:
 	case V4L2_SEL_TGT_CROP_BOUNDS:
 		sel->r.left = 0;
 		sel->r.top = 0;
 		sel->r.width = S5K3J1_NATIVE_WIDTH;
-		sel->r.height = S5K3J1_HEIGHT;
+		sel->r.height = S5K3J1_NATIVE_HEIGHT;
 		return 0;
 	}
 	return -EINVAL;
@@ -757,7 +1215,13 @@ static int s5k3j1_get_selection(struct v4l2_subdev *sd,
 
 static int s5k3j1_init_state(struct v4l2_subdev *sd, struct v4l2_subdev_state *state)
 {
-	struct v4l2_subdev_format fmt = { .which = V4L2_SUBDEV_FORMAT_TRY };
+	struct v4l2_subdev_format fmt = {
+		.which = V4L2_SUBDEV_FORMAT_TRY,
+		.format = {
+			.width = s5k3j1_modes[0].width,
+			.height = s5k3j1_modes[0].height,
+		},
+	};
 
 	return s5k3j1_set_pad_format(sd, NULL, state, &fmt);
 }
@@ -766,12 +1230,14 @@ static int s5k3j1_load(struct s5k3j1 *s5k)
 {
 	int ret = 0;
 
+	s5k->loaded = NULL;
 	cci_multi_reg_write(s5k->regmap, s5k3j1_reset, ARRAY_SIZE(s5k3j1_reset), &ret);
 	if (!ret)
 		fsleep(3000);
 	cci_multi_reg_write(s5k->regmap, s5k3j1_init, ARRAY_SIZE(s5k3j1_init), &ret);
-	cci_multi_reg_write(s5k->regmap, s5k3j1_3840x2736_regs,
-			    ARRAY_SIZE(s5k3j1_3840x2736_regs), &ret);
+	cci_multi_reg_write(s5k->regmap, s5k->mode->regs, s5k->mode->num_regs, &ret);
+	if (!ret)
+		s5k->loaded = s5k->mode;
 	return ret;
 }
 
@@ -781,16 +1247,23 @@ static int s5k3j1_enable_streams(struct v4l2_subdev *sd, struct v4l2_subdev_stat
 	struct s5k3j1 *s5k = to_s5k3j1(sd);
 	int ret;
 
+	/*
+	 * Some modes write registers that neither the others nor the init table
+	 * set back, so another mode starts from a sensor that had no power.  If
+	 * the power has to stay on, the reset in s5k3j1_load() is what is left.
+	 */
+	if (s5k->loaded && s5k->loaded != s5k->mode)
+		pm_runtime_suspend(sd->dev);
+
 	ret = pm_runtime_resume_and_get(sd->dev);
 	if (ret < 0)
 		return ret;
 
 	/* The tables survive a stop, but not a loss of power */
-	if (!s5k->loaded) {
+	if (s5k->loaded != s5k->mode) {
 		ret = s5k3j1_load(s5k);
 		if (ret)
 			goto err_pm;
-		s5k->loaded = true;
 	}
 	ret = __v4l2_ctrl_handler_setup(&s5k->ctrls);
 	if (ret)
@@ -897,7 +1370,7 @@ static int s5k3j1_power_off(struct device *dev)
 {
 	struct s5k3j1 *s5k = to_s5k3j1(dev_get_drvdata(dev));
 
-	s5k->loaded = false;
+	s5k->loaded = NULL;
 	gpiod_set_value_cansleep(s5k->reset, 0);
 	pinctrl_pm_select_sleep_state(dev);
 	clk_disable_unprepare(s5k->mclk);
@@ -937,6 +1410,7 @@ static int s5k3j1_probe(struct i2c_client *client)
 	s5k = devm_kzalloc(dev, sizeof(*s5k), GFP_KERNEL);
 	if (!s5k)
 		return -ENOMEM;
+	s5k->mode = &s5k3j1_modes[0];
 	/* No clock into the sensor while it has no power */
 	pinctrl_pm_select_sleep_state(dev);
 	v4l2_i2c_subdev_init(&s5k->sd, client, &s5k3j1_subdev_ops);

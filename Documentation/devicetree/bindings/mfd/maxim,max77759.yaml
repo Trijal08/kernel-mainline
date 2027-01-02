@@ -34,6 +34,13 @@ properties:
   reg:
     maxItems: 1
 
+  "#cooling-cells":
+    const: 2
+    description:
+      The charger can be a cooling device with the states 0 (no limit) to 10.
+      Each state takes a tenth off the charge current. In state 10 the battery
+      is not charged, and the input current limit is at its minimum.
+
   gpio:
     $ref: /schemas/gpio/maxim,max77759-gpio.yaml
 
@@ -45,6 +52,13 @@ properties:
     description: Provides Boost for sourcing VBUS.
     $ref: /schemas/regulator/regulator.yaml#
     unevaluatedProperties: false
+
+  maxim,wireless-receiver:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      The wireless power receiver whose output is connected to the wireless
+      input (WCIN) of the charger. Without it, that input stays off. It is not
+      part of power-supplies, as the charger also works without it.
 
 required:
   - compatible
@@ -69,6 +83,7 @@ examples:
             interrupt-controller;
             #interrupt-cells = <2>;
             power-supplies = <&maxtcpci>;
+            #cooling-cells = <2>;
 
             chgin-otg-regulator {
                 regulator-name = "chgin-otg";

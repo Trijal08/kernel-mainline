@@ -665,7 +665,25 @@ config CHARGER_MAX77759
 	  charger is a function of the MAX77759 PMIC. This is a dual input
 	  switch-mode charger. This driver supports buck and OTG boost modes.
 
+	  A battery with temperature limits in the device tree is only charged
+	  while the driver of its fuel gauge tells the temperature, so enable
+	  that one as well.
+
 	  If built as a module, it will be called max77759_charger.
+
+config CHARGER_MAX77759_KUNIT_TEST
+	bool "KUnit tests for the MAX77759 battery charger" if !KUNIT_ALL_TESTS
+	depends on CHARGER_MAX77759
+	depends on KUNIT=y || KUNIT=CHARGER_MAX77759
+	default KUNIT_ALL_TESTS
+	help
+	  Test the limits from the battery node and of the temperature, the
+	  choice between the USB and the wireless input, the steps of the
+	  current limit of the wireless one, and the cooling states. The tests
+	  run at boot, or when the module is loaded, and do not touch the
+	  hardware.
+
+	  If unsure, say N.
 
 config CHARGER_MAX77779
 	tristate "Maxim MAX77779 charger OTG regulator driver"
@@ -1229,6 +1247,31 @@ config FUEL_GAUGE_MM8013
 	  It enables the monitoring of many battery parameters, including
 	  the state of charge, temperature, cycle count, actual and design
 	  capacity, etc.
+
+config CHARGER_P9412
+	tristate "Renesas P9412 wireless power receiver"
+	depends on I2C
+	depends on GPIOLIB || COMPILE_TEST
+	select REGMAP_I2C
+	help
+	  Say Y or M here to charge from a Qi pad on devices with a Renesas
+	  (formerly IDT) P9412 receiver, like the Pixel 7 Pro, Pixel 8 and
+	  Pixel 8 Pro. The driver of the battery charger must support the
+	  wireless input, as the one of the MAX77759 does.
+
+	  If built as a module, it will be called p9412_charger.
+
+config CHARGER_P9412_KUNIT_TEST
+	bool "KUnit tests for the P9412 receiver" if !KUNIT_ALL_TESTS
+	depends on CHARGER_P9412
+	depends on KUNIT=y || KUNIT=CHARGER_P9412
+	default KUNIT_ALL_TESTS
+	help
+	  Test how much current the driver allows for what a pad offers, and how
+	  it gets there. The tests run at boot, or when the module is loaded,
+	  and do not touch the hardware.
+
+	  If unsure, say N.
 
 config MACSMC_POWER
 	tristate "Apple SMC Battery and Power Driver"

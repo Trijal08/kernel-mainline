@@ -3790,6 +3790,9 @@ static void exynos_drm_dp_link_bad(struct exynos_drm_dp *drm_dp)
 /* After so many the wait is long, and any sign of the sink ends it. */
 #define DP_RETRAIN_LONG_WAIT	4
 
+/* How often to look at the link while there is a picture */
+#define DP_LINK_CHECK_SECS	2
+
 /*
  * The sink has something to say, which on USB-C arrives as another Attention
  * with HPD still high. If it lost the signal, train again. Userspace is told
@@ -3914,6 +3917,9 @@ static void exynos_drm_dp_hpd_irq_work(struct work_struct *work)
 			dp->detect(dp->dev);
 	} else {
 		dp->lost_trainings = 0;
+		/* Not every sink or dock says so when the signal gets lost. */
+		queue_delayed_work(dp->dp_wq, &dp->hpd_irq_work,
+				   DP_LINK_CHECK_SECS * HZ);
 	}
 
 	if (dp->mst_irq)
@@ -5731,7 +5737,10 @@ static void exynos_drm_dp_bridge_hpd_notify(struct drm_bridge *bridge,
 			queue_delayed_work(subdev->dp_wq, &subdev->hpd_plug_work, 0);
 		else if (READ_ONCE(subdev->state) != DP_STATE_ON)
 			return;
-		else if (READ_ONCE(subdev->failed_trainings) > DP_RETRAIN_LONG_WAIT)
+		/* Only the waits after a training are not to be cut short. */
+		else if (READ_ONCE(subdev->failed_trainings) > DP_RETRAIN_LONG_WAIT ||
+			 (!READ_ONCE(subdev->failed_trainings) &&
+			  !READ_ONCE(subdev->lost_trainings)))
 			mod_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, 0);
 		else
 			queue_delayed_work(subdev->dp_wq, &subdev->hpd_irq_work, 0);
