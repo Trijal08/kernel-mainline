@@ -43,6 +43,7 @@
 #include <media/exynos-becore.h>
 #include <media/media-device.h>
 #include <media/v4l2-async.h>
+#include <media/v4l2-common.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-event.h>
 #include <media/v4l2-fwnode.h>
@@ -69,6 +70,7 @@
 #include "exynos-ispfe-pdma-program-shiba-uw-fhd.h"
 #include "exynos-ispfe-pdma-program-shiba-uw-4k.h"
 #include "exynos-ispfe-pdma-program-shiba-uw-binned.h"
+#include "exynos-ispfe-pdma-program-shiba-front.h"
 
 /*
  * CSIS is licensed Samsung IP that mainline already drives as
@@ -193,7 +195,8 @@ struct ispfe_link_channel {
 	/*
 	 * Rows, or %ISPFE_CHANNEL_STREAM_HEIGHT for the picture itself, or
 	 * %ISPFE_CHANNEL_QUARTER_HEIGHT for a quarter of the binned array's,
-	 * which a mode wider than the line memory is not binned to.
+	 * which a mode wider than the line memory is not binned to.  The rows
+	 * come in pairs: the 1116 lines of the S5K3J1 have 278 and not 279.
 	 */
 	u32 height;
 };
@@ -216,7 +219,7 @@ static u32 ispfe_channel_rows(const struct ispfe_link_channel *channel,
 	case ISPFE_CHANNEL_STREAM_HEIGHT:
 		return stream_height;
 	case ISPFE_CHANNEL_QUARTER_HEIGHT:
-		return stream_height / ispfe_lmp_binning(stream_width) / 4;
+		return round_down(stream_height / ispfe_lmp_binning(stream_width) / 4, 2);
 	default:
 		return channel->height;
 	}
@@ -1979,6 +1982,60 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.required_fcctx = 3,
 		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
 	},
+	{	/* Pixel 8 front S5K3J1 binned and cropped to 16:9, derived from its full size */
+		.cmds = ispfe_pdma_shiba_front_fhd_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_shiba_front_fhd_recipe),
+		.relocs = ispfe_pdma_shiba_uw_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_shiba_uw_relocs),
+		.inputs = ispfe_pdma_shiba_uw_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_shiba_uw_inputs),
+		.width = 1920, .height = 1116, .stride = 3840,
+		.recipe_bytes = ISPFE_PDMA_SHIBA_FRONT_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_SHIBA_FRONT_BLOCKS_BYTES,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},
+	{	/* The same camera not binned but cropped to 16:9 */
+		.cmds = ispfe_pdma_shiba_front_4k_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_shiba_front_4k_recipe),
+		.relocs = ispfe_pdma_shiba_uw_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_shiba_uw_relocs),
+		.inputs = ispfe_pdma_shiba_uw_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_shiba_uw_inputs),
+		.width = 3840, .height = 2232, .stride = 7680,
+		.recipe_bytes = ISPFE_PDMA_SHIBA_FRONT_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_SHIBA_FRONT_BLOCKS_BYTES,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},
+	{	/* The same camera binned, with its whole array */
+		.cmds = ispfe_pdma_shiba_front_binned_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_shiba_front_binned_recipe),
+		.relocs = ispfe_pdma_shiba_uw_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_shiba_uw_relocs),
+		.inputs = ispfe_pdma_shiba_uw_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_shiba_uw_inputs),
+		.width = 1920, .height = 1368, .stride = 3840,
+		.recipe_bytes = ISPFE_PDMA_SHIBA_FRONT_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_SHIBA_FRONT_BLOCKS_BYTES,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},
 	{	/* And cropped to 16:9, or binned with its whole field of view */
 		.cmds = ispfe_pdma_shiba_uw_4k_recipe,
 		.num_cmds = ARRAY_SIZE(ispfe_pdma_shiba_uw_4k_recipe),
@@ -2060,6 +2117,7 @@ static_assert(ISPFE_PDMA_SHIBA_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_SHIBA_UW_FHD_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_SHIBA_UW_4K_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_SHIBA_UW_BINNED_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+static_assert(ISPFE_PDMA_SHIBA_FRONT_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 
 /* Whether a program is one of those that feed the back end */
 static bool ispfe_program_is_backend(const struct ispfe_pdma_program *prog)
@@ -2306,6 +2364,23 @@ static const char * const ispfe_window_names[ISPFE_NUM_WINDOWS] = {
  */
 #define ISPFE_CAM_RATE_SHIBA_DPHY	310000000UL
 
+/*
+ * What the vendor writes to a D-PHY lane block at a link frequency: +0x10, with
+ * the range the lane rate is in, and +0x30, the settle time.
+ */
+struct ispfe_dphy_timing {
+	s64 link_freq;
+	u16 range;
+	u16 settle;
+};
+
+/* For the lane rates of the S5K3J1: 1665, 2021 and 946 Mbps */
+static const struct ispfe_dphy_timing ispfe_dphy_timings_s5k3j1[] = {
+	{ 832512000, 0x302, 0x008 },
+	{ 1010688000, 0x202, 0x00a },
+	{ 473088000, 0x302, 0x12f },
+};
+
 struct ispfe_link_cfg {
 	bool known;
 	u8 phy;
@@ -2325,6 +2400,12 @@ struct ispfe_link_cfg {
 	 * for another one than ispfe_phy_lane has.  From the vendor's table.
 	 */
 	u16 dphy_settle;
+	/*
+	 * For a D-PHY sensor whose modes differ in lane rate, one entry for each
+	 * rate it has.  They replace dphy_settle when a stream starts.
+	 */
+	const struct ispfe_dphy_timing *dphy_timings;
+	unsigned int num_dphy_timings;
 	/*
 	 * Another PHY whose clock has to run beside the link's own for four
 	 * D-PHY lanes, or zero: instance 0 never is one.
@@ -2390,10 +2471,12 @@ static const struct ispfe_link_cfg ispfe_link_cfg_shiba[CSIS_NUM_LINKS] = {
 		.known = true, .phy = 1, .cam_rate = ISPFE_CAM_RATE_S5KGNK,
 		.cphy_ana0 = 0x11, .cphy_ana1 = 0xf239,
 		ISPFE_CHANNELS(ispfe_channels_s5kgnk) },
-	[6] = {	/* front S5K3J1, D-PHY at 1665 Mbps */
+	[6] = {	/* front S5K3J1, D-PHY at 1665 Mbps in its first mode */
 		.known = true, .phy = 5, .clock_phy = 6,
 		.cam_rate = ISPFE_CAM_RATE_SHIBA_DPHY,
 		.dphy_settle = 0x008,
+		.dphy_timings = ispfe_dphy_timings_s5k3j1,
+		.num_dphy_timings = ARRAY_SIZE(ispfe_dphy_timings_s5k3j1),
 		ISPFE_CHANNELS(ispfe_channels_s5k3j1) },
 };
 
@@ -2425,6 +2508,8 @@ struct ispfe_link {
 	unsigned int num_channels;
 	u16 cphy_ana0, cphy_ana1;
 	u16 dphy_settle;
+	const struct ispfe_dphy_timing *dphy_timings;
+	unsigned int num_dphy_timings;
 	u8 clock_phy;
 
 	/*
@@ -2478,7 +2563,8 @@ struct ispfe_source {
 	const struct ispfe_link_channel *channels;
 	unsigned int num_channels;
 	u16 cphy_ana0, cphy_ana1;
-	u16 dphy_settle;
+	/* Zero keeps the value in ispfe_phy_lane */
+	u16 dphy_range, dphy_settle;
 	u8 clock_phy;
 };
 
@@ -3551,7 +3637,7 @@ static void ispfe_phy_write_lane_cphy(struct ispfe_device *ispfe,
 	}
 }
 
-/* The same for a D-PHY lane block and its settle time */
+/* The same for a D-PHY lane block and what follows the lane rate in it */
 static void ispfe_phy_write_lane_dphy(struct ispfe_device *ispfe,
 				      void __iomem *lane)
 {
@@ -3561,7 +3647,9 @@ static void ispfe_phy_write_lane_dphy(struct ispfe_device *ispfe,
 		u32 off = ispfe_phy_lane[i].off;
 		u32 val = ispfe_phy_lane[i].val;
 
-		if (off == 0x30 && ispfe->active.dphy_settle)
+		if (off == 0x10 && ispfe->active.dphy_range)
+			val = ispfe->active.dphy_range;
+		else if (off == 0x30 && ispfe->active.dphy_settle)
 			val = ispfe->active.dphy_settle;
 		writel_relaxed(val, lane + off);
 	}
@@ -8674,6 +8762,38 @@ static int ispfe_qos_set_active(struct ispfe_device *ispfe)
 }
 
 /*
+ * The PHY settings for the lane rate the sensor's mode has.  A receiver armed
+ * without a sensor keeps those of the link table.
+ */
+static int ispfe_dphy_timing(struct ispfe_device *ispfe, struct ispfe_source *source)
+{
+	struct ispfe_link *link = ispfe_active_link(ispfe);
+	unsigned int i;
+	s64 freq;
+
+	if (!link || !link->sensor || !link->num_dphy_timings)
+		return 0;
+
+	freq = v4l2_get_link_freq(&link->sensor->entity.pads[link->sensor_pad], 0, 0);
+	if (freq < 0) {
+		dev_err(ispfe->dev, "%s has no link frequency: %lld\n",
+			link->sensor->name, freq);
+		return freq;
+	}
+
+	for (i = 0; i < link->num_dphy_timings; i++) {
+		if (link->dphy_timings[i].link_freq != freq)
+			continue;
+		source->dphy_range = link->dphy_timings[i].range;
+		source->dphy_settle = link->dphy_timings[i].settle;
+		return 0;
+	}
+
+	dev_err(ispfe->dev, "no PHY settings for a link at %lld Hz\n", freq);
+	return -EINVAL;
+}
+
+/*
  * Bring one raw stream up, in the order the vendor stack does: the block, the
  * line-memory pool, PDMA, the frame controller context, the PHY, the link, the
  * link's interrupts, and only then the mode word that makes the context run.
@@ -8714,6 +8834,10 @@ ispfe_start(struct ispfe_device *ispfe, bool backend_consumer,
 	source.height = fmt->height;
 	code = fmt->code;
 	v4l2_subdev_unlock_state(state);
+
+	ret = ispfe_dphy_timing(ispfe, &source);
+	if (ret)
+		return ret;
 
 	/*
 	 * The attached BE-core consumer is a fixed in-kernel pipeline, not a
@@ -13046,6 +13170,8 @@ static int ispfe_parse_endpoint(struct ispfe_device *ispfe,
 	link->cphy_ana0 = cfg->cphy_ana0;
 	link->cphy_ana1 = cfg->cphy_ana1;
 	link->dphy_settle = cfg->dphy_settle;
+	link->dphy_timings = cfg->dphy_timings;
+	link->num_dphy_timings = cfg->num_dphy_timings;
 	link->clock_phy = cfg->clock_phy;
 
 	/*
