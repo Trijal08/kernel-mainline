@@ -67,6 +67,8 @@
 #include "exynos-ispfe-pdma-program-caimito-tele.h"
 #include "exynos-ispfe-pdma-program-shiba-uw.h"
 #include "exynos-ispfe-pdma-program-shiba-uw-fhd.h"
+#include "exynos-ispfe-pdma-program-shiba-uw-4k.h"
+#include "exynos-ispfe-pdma-program-shiba-uw-binned.h"
 
 /*
  * CSIS is licensed Samsung IP that mainline already drives as
@@ -1977,6 +1979,42 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.required_fcctx = 3,
 		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
 	},
+	{	/* And cropped to 16:9, or binned with its whole field of view */
+		.cmds = ispfe_pdma_shiba_uw_4k_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_shiba_uw_4k_recipe),
+		.relocs = ispfe_pdma_shiba_uw_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_shiba_uw_relocs),
+		.inputs = ispfe_pdma_shiba_uw_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_shiba_uw_inputs),
+		.width = 4032, .height = 2272, .stride = 8064,
+		.recipe_bytes = ISPFE_PDMA_SHIBA_UW_4K_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_SHIBA_UW_4K_BLOCKS_BYTES,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},
+	{
+		.cmds = ispfe_pdma_shiba_uw_binned_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_shiba_uw_binned_recipe),
+		.relocs = ispfe_pdma_shiba_uw_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_shiba_uw_relocs),
+		.inputs = ispfe_pdma_shiba_uw_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_shiba_uw_inputs),
+		.width = 2016, .height = 1508, .stride = 4032,
+		.recipe_bytes = ISPFE_PDMA_SHIBA_UW_BINNED_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_SHIBA_UW_BINNED_BLOCKS_BYTES,
+		.backend_output = true,
+		.backend_recipe = true,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 3,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+	},
 	{
 		.cmds = ispfe_pdma_mainbe_recipe,
 		.num_cmds = ARRAY_SIZE(ispfe_pdma_mainbe_recipe),
@@ -2020,6 +2058,8 @@ static_assert(ISPFE_PDMA_CAIMITO_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_CAIMITO_TELE_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_SHIBA_UW_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 static_assert(ISPFE_PDMA_SHIBA_UW_FHD_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+static_assert(ISPFE_PDMA_SHIBA_UW_4K_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
+static_assert(ISPFE_PDMA_SHIBA_UW_BINNED_RECIPE_BYTES <= PDMA_SLOT_STRIDE);
 
 /* Whether a program is one of those that feed the back end */
 static bool ispfe_program_is_backend(const struct ispfe_pdma_program *prog)
@@ -2261,7 +2301,7 @@ static const char * const ispfe_window_names[ISPFE_NUM_WINDOWS] = {
 #define ISPFE_CAM_RATE_IMX858		310000000UL
 #define ISPFE_CAM_RATE_S5KGNK		465000000UL
 /*
- * The front and ultrawide cameras of the Pixel 8 need 94 MHz at most, but what
+ * The front and ultrawide cameras of the Pixel 8 need 141 MHz at most, but what
  * the vendor holds for them is not known.  Take what the IMX858 gets.
  */
 #define ISPFE_CAM_RATE_SHIBA_DPHY	310000000UL
@@ -2342,7 +2382,7 @@ static const struct ispfe_link_cfg ispfe_link_cfg_caimito[CSIS_NUM_LINKS] = {
  * words are those of the same sensor there, not read back from this board.
  */
 static const struct ispfe_link_cfg ispfe_link_cfg_shiba[CSIS_NUM_LINKS] = {
-	[0] = {	/* rear ultrawide IMX386, D-PHY at 1548 Mbps */
+	[0] = {	/* rear ultrawide IMX386, D-PHY at 1538 or 1548 Mbps, which settle alike */
 		.known = true, .phy = 0, .cam_rate = ISPFE_CAM_RATE_SHIBA_DPHY,
 		.dphy_settle = 0x007,
 		ISPFE_CHANNELS(ispfe_channels_imx386) },
