@@ -3,8 +3,8 @@
  * Sony IMX386 image sensor, as fitted in the Pixel 8 (rear ultrawide).
  *
  * RAW10 over 4 D-PHY lanes: the full array, 4032x3016, at 30 fps, and
- * 2016x1136, binned 2x2 and cropped to 16:9, at up to 60 fps. The register
- * tables are the ones of the vendor.
+ * 4032x2272, cropped to 16:9, and both of them binned 2x2, 2016x1508 and
+ * 2016x1136, at up to 60 fps. The register tables are the ones of the vendor.
  */
 #include <linux/clk.h>
 #include <linux/delay.h>
@@ -46,8 +46,15 @@
 #define IMX386_MCLK_RATE	24576000
 #define IMX386_NUM_LANES	4
 
-/* 24.576 MHz / 12 * 756 = 1548.288 Mbps on each lane, two bits per cycle */
-static const s64 imx386_link_freq[] = { 774144000 };
+/* Two bits per cycle on each lane */
+enum { IMX386_LINK_1548, IMX386_LINK_1538 };
+
+static const s64 imx386_link_freq[] = {
+	/* 24.576 MHz / 12 * 756 = 1548.288 Mbps */
+	[IMX386_LINK_1548] = 774144000,
+	/* 24.576 MHz / 14 * 876 = 1537.755 Mbps, rounded down */
+	[IMX386_LINK_1538] = 768877714,
+};
 
 /*
  * In the order they are turned on, with the delay after each step. The main
@@ -287,6 +294,158 @@ static const struct cci_reg_sequence imx386_4032x3016_regs[] = {
 	{ CCI_REG8(0x0215), 0x00 },
 };
 
+static const struct cci_reg_sequence imx386_4032x2272_regs[] = {
+	{ CCI_REG8(0x0112), 0x0a },
+	{ CCI_REG8(0x0113), 0x0a },
+	{ CCI_REG8(0x0301), 0x04 },
+	{ CCI_REG8(0x0303), 0x02 },
+	{ CCI_REG8(0x0305), 0x04 },
+	{ CCI_REG8(0x0306), 0x00 },
+	{ CCI_REG8(0x0307), 0xc3 },
+	{ CCI_REG8(0x0309), 0x0a },
+	{ CCI_REG8(0x030b), 0x01 },
+	{ CCI_REG8(0x030d), 0x0e },
+	{ CCI_REG8(0x030e), 0x03 },
+	{ CCI_REG8(0x030f), 0x6c },
+	{ CCI_REG8(0x0310), 0x01 },
+	{ CCI_REG8(0x0342), 0x10 },
+	{ CCI_REG8(0x0343), 0xc8 },
+	{ CCI_REG8(0x0340), 0x09 },
+	{ CCI_REG8(0x0341), 0x14 },
+	{ CCI_REG8(0x0344), 0x00 },
+	{ CCI_REG8(0x0345), 0x00 },
+	{ CCI_REG8(0x0346), 0x01 },
+	{ CCI_REG8(0x0347), 0x74 },
+	{ CCI_REG8(0x0348), 0x0f },
+	{ CCI_REG8(0x0349), 0xbf },
+	{ CCI_REG8(0x034a), 0x0a },
+	{ CCI_REG8(0x034b), 0x53 },
+	{ CCI_REG8(0x0385), 0x01 },
+	{ CCI_REG8(0x0387), 0x01 },
+	{ CCI_REG8(0x0900), 0x00 },
+	{ CCI_REG8(0x0901), 0x11 },
+	{ CCI_REG8(0x300d), 0x00 },
+	{ CCI_REG8(0x302e), 0x01 },
+	{ CCI_REG8(0x0401), 0x00 },
+	{ CCI_REG8(0x0404), 0x00 },
+	{ CCI_REG8(0x0405), 0x10 },
+	{ CCI_REG8(0x040c), 0x0f },
+	{ CCI_REG8(0x040d), 0xc0 },
+	{ CCI_REG8(0x040e), 0x08 },
+	{ CCI_REG8(0x040f), 0xe0 },
+	{ CCI_REG8(0x034c), 0x0f },
+	{ CCI_REG8(0x034d), 0xc0 },
+	{ CCI_REG8(0x034e), 0x08 },
+	{ CCI_REG8(0x034f), 0xe0 },
+	{ CCI_REG8(0x0114), 0x03 },
+	{ CCI_REG8(0x0408), 0x00 },
+	{ CCI_REG8(0x0409), 0x00 },
+	{ CCI_REG8(0x040a), 0x00 },
+	{ CCI_REG8(0x040b), 0x00 },
+	{ CCI_REG8(0x0902), 0x00 },
+	{ CCI_REG8(0x3030), 0x00 },
+	{ CCI_REG8(0x3031), 0x01 },
+	{ CCI_REG8(0x3032), 0x00 },
+	{ CCI_REG8(0x3047), 0x01 },
+	{ CCI_REG8(0x3049), 0x01 },
+	{ CCI_REG8(0x30e6), 0x00 },
+	{ CCI_REG8(0x30e7), 0x00 },
+	{ CCI_REG8(0x4e25), 0x80 },
+	{ CCI_REG8(0x663a), 0x02 },
+	{ CCI_REG8(0x9311), 0x00 },
+	{ CCI_REG8(0xa0cd), 0x19 },
+	{ CCI_REG8(0xa0ce), 0x19 },
+	{ CCI_REG8(0xa0cf), 0x19 },
+	{ CCI_REG8(0x0202), 0x09 },
+	{ CCI_REG8(0x0203), 0x00 },
+	{ CCI_REG8(0x0204), 0x00 },
+	{ CCI_REG8(0x0205), 0x00 },
+	{ CCI_REG8(0x020e), 0x01 },
+	{ CCI_REG8(0x020f), 0x00 },
+	{ CCI_REG8(0x0210), 0x01 },
+	{ CCI_REG8(0x0211), 0x00 },
+	{ CCI_REG8(0x0212), 0x01 },
+	{ CCI_REG8(0x0213), 0x00 },
+	{ CCI_REG8(0x0214), 0x01 },
+	{ CCI_REG8(0x0215), 0x00 },
+};
+
+static const struct cci_reg_sequence imx386_2016x1508_regs[] = {
+	{ CCI_REG8(0x0112), 0x0a },
+	{ CCI_REG8(0x0113), 0x0a },
+	{ CCI_REG8(0x0301), 0x04 },
+	{ CCI_REG8(0x0303), 0x02 },
+	{ CCI_REG8(0x0305), 0x04 },
+	{ CCI_REG8(0x0306), 0x00 },
+	{ CCI_REG8(0x0307), 0x97 },
+	{ CCI_REG8(0x0309), 0x0a },
+	{ CCI_REG8(0x030b), 0x01 },
+	{ CCI_REG8(0x030d), 0x0c },
+	{ CCI_REG8(0x030e), 0x02 },
+	{ CCI_REG8(0x030f), 0xf4 },
+	{ CCI_REG8(0x0310), 0x01 },
+	{ CCI_REG8(0x0342), 0x10 },
+	{ CCI_REG8(0x0343), 0xc8 },
+	{ CCI_REG8(0x0340), 0x07 },
+	{ CCI_REG8(0x0341), 0x07 },
+	{ CCI_REG8(0x0344), 0x00 },
+	{ CCI_REG8(0x0345), 0x00 },
+	{ CCI_REG8(0x0346), 0x00 },
+	{ CCI_REG8(0x0347), 0x00 },
+	{ CCI_REG8(0x0348), 0x0f },
+	{ CCI_REG8(0x0349), 0xbf },
+	{ CCI_REG8(0x034a), 0x0b },
+	{ CCI_REG8(0x034b), 0xc7 },
+	{ CCI_REG8(0x0385), 0x01 },
+	{ CCI_REG8(0x0387), 0x01 },
+	{ CCI_REG8(0x0900), 0x01 },
+	{ CCI_REG8(0x0901), 0x22 },
+	{ CCI_REG8(0x300d), 0x00 },
+	{ CCI_REG8(0x302e), 0x01 },
+	{ CCI_REG8(0x0401), 0x00 },
+	{ CCI_REG8(0x0404), 0x00 },
+	{ CCI_REG8(0x0405), 0x10 },
+	{ CCI_REG8(0x040c), 0x07 },
+	{ CCI_REG8(0x040d), 0xe0 },
+	{ CCI_REG8(0x040e), 0x05 },
+	{ CCI_REG8(0x040f), 0xe4 },
+	{ CCI_REG8(0x034c), 0x07 },
+	{ CCI_REG8(0x034d), 0xe0 },
+	{ CCI_REG8(0x034e), 0x05 },
+	{ CCI_REG8(0x034f), 0xe4 },
+	{ CCI_REG8(0x0114), 0x03 },
+	{ CCI_REG8(0x0408), 0x00 },
+	{ CCI_REG8(0x0409), 0x00 },
+	{ CCI_REG8(0x040a), 0x00 },
+	{ CCI_REG8(0x040b), 0x00 },
+	{ CCI_REG8(0x0902), 0x00 },
+	{ CCI_REG8(0x3030), 0x00 },
+	{ CCI_REG8(0x3031), 0x01 },
+	{ CCI_REG8(0x3032), 0x00 },
+	{ CCI_REG8(0x3047), 0x01 },
+	{ CCI_REG8(0x3049), 0x01 },
+	{ CCI_REG8(0x30e6), 0x00 },
+	{ CCI_REG8(0x30e7), 0x00 },
+	{ CCI_REG8(0x4e25), 0x80 },
+	{ CCI_REG8(0x663a), 0x01 },
+	{ CCI_REG8(0x9311), 0x3f },
+	{ CCI_REG8(0xa0cd), 0x0a },
+	{ CCI_REG8(0xa0ce), 0x0a },
+	{ CCI_REG8(0xa0cf), 0x0a },
+	{ CCI_REG8(0x0202), 0x06 },
+	{ CCI_REG8(0x0203), 0xf3 },
+	{ CCI_REG8(0x0204), 0x00 },
+	{ CCI_REG8(0x0205), 0x00 },
+	{ CCI_REG8(0x020e), 0x01 },
+	{ CCI_REG8(0x020f), 0x00 },
+	{ CCI_REG8(0x0210), 0x01 },
+	{ CCI_REG8(0x0211), 0x00 },
+	{ CCI_REG8(0x0212), 0x01 },
+	{ CCI_REG8(0x0213), 0x00 },
+	{ CCI_REG8(0x0214), 0x01 },
+	{ CCI_REG8(0x0215), 0x00 },
+};
+
 static const struct cci_reg_sequence imx386_2016x1136_regs[] = {
 	{ CCI_REG8(0x0112), 0x0a },
 	{ CCI_REG8(0x0113), 0x0a },
@@ -367,6 +526,7 @@ struct imx386_mode {
 	unsigned int width, height;
 	unsigned int fll_min;
 	u32 pixel_rate;
+	unsigned int link_freq;	/* index in imx386_link_freq */
 	struct v4l2_rect crop;	/* in the full array */
 	const struct cci_reg_sequence *regs;
 	unsigned int num_regs;
@@ -379,14 +539,34 @@ static const struct imx386_mode imx386_modes[] = {
 		.fll_min = 3098,	/* 30 fps */
 		/* 24.576 MHz / 4 * 195 / (6 * 2) * 4 */
 		.pixel_rate = 399360000,
+		.link_freq = IMX386_LINK_1548,
 		.crop = { 0, 0, 4032, 3016 },
 		.regs = imx386_4032x3016_regs,
 		.num_regs = ARRAY_SIZE(imx386_4032x3016_regs),
+	}, {
+		.width = 4032, .height = 2272,
+		.fll_min = 2324,	/* 60 fps */
+		/* 24.576 MHz / 4 * 195 / (4 * 2) * 4 */
+		.pixel_rate = 599040000,
+		.link_freq = IMX386_LINK_1538,
+		.crop = { 0, 372, 4032, 2272 },
+		.regs = imx386_4032x2272_regs,
+		.num_regs = ARRAY_SIZE(imx386_4032x2272_regs),
+	}, {
+		.width = 2016, .height = 1508,
+		.fll_min = 1799,	/* 60 fps */
+		/* 24.576 MHz / 4 * 151 / (4 * 2) * 4 */
+		.pixel_rate = 463872000,
+		.link_freq = IMX386_LINK_1548,
+		.crop = { 0, 0, 4032, 3016 },
+		.regs = imx386_2016x1508_regs,
+		.num_regs = ARRAY_SIZE(imx386_2016x1508_regs),
 	}, {
 		.width = 2016, .height = 1136,
 		.fll_min = 1273,	/* 60 fps */
 		/* 24.576 MHz / 4 * 107 / (4 * 2) * 4 */
 		.pixel_rate = 328704000,
+		.link_freq = IMX386_LINK_1548,
 		.crop = { 0, 372, 4032, 2272 },
 		.regs = imx386_2016x1136_regs,
 		.num_regs = ARRAY_SIZE(imx386_2016x1136_regs),
@@ -401,7 +581,7 @@ struct imx386 {
 	struct gpio_desc *reset;
 	struct clk *mclk;
 	struct v4l2_ctrl_handler ctrls;
-	struct v4l2_ctrl *pixel_rate, *hblank, *vblank, *exposure;
+	struct v4l2_ctrl *pixel_rate, *link_freq, *hblank, *vblank, *exposure;
 	struct v4l2_ctrl *hflip, *vflip;
 	const struct imx386_mode *mode;		/* of the active format */
 	const struct imx386_mode *loaded;	/* in the sensor since it was powered up */
@@ -504,7 +684,6 @@ static int imx386_init_controls(struct imx386 *imx)
 	unsigned int vblank = imx386_default_vblank(mode);
 	struct v4l2_ctrl_handler *h = &imx->ctrls;
 	struct v4l2_fwnode_device_properties props;
-	struct v4l2_ctrl *ctrl;
 	int ret;
 
 	/* How the module is mounted, for userspace to turn the image upright */
@@ -517,9 +696,11 @@ static int imx386_init_controls(struct imx386 *imx)
 					    mode->pixel_rate, 1, mode->pixel_rate);
 	if (imx->pixel_rate)
 		imx->pixel_rate->flags |= V4L2_CTRL_FLAG_READ_ONLY;
-	ctrl = v4l2_ctrl_new_int_menu(h, NULL, V4L2_CID_LINK_FREQ, 0, 0, imx386_link_freq);
-	if (ctrl)
-		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+	imx->link_freq = v4l2_ctrl_new_int_menu(h, NULL, V4L2_CID_LINK_FREQ,
+						ARRAY_SIZE(imx386_link_freq) - 1,
+						mode->link_freq, imx386_link_freq);
+	if (imx->link_freq)
+		imx->link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
 	imx->hblank = v4l2_ctrl_new_std(h, NULL, V4L2_CID_HBLANK, hblank, hblank, 1, hblank);
 	if (imx->hblank)
 		imx->hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
@@ -584,6 +765,8 @@ static int imx386_set_mode(struct imx386 *imx, const struct imx386_mode *mode)
 	imx->mode = mode;
 	ret = __v4l2_ctrl_modify_range(imx->pixel_rate, mode->pixel_rate,
 				       mode->pixel_rate, 1, mode->pixel_rate);
+	if (!ret)
+		ret = __v4l2_ctrl_s_ctrl(imx->link_freq, mode->link_freq);
 	if (!ret)
 		ret = __v4l2_ctrl_modify_range(imx->hblank, hblank, hblank, 1, hblank);
 	if (!ret)
