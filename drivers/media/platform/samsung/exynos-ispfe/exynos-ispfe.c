@@ -63,6 +63,7 @@
 #include "exynos-ispfe-pdma-program-caimito-rear.h"
 #include "exynos-ispfe-pdma-program-caimito-rear-4k.h"
 #include "exynos-ispfe-pdma-program-caimito-rear-8k.h"
+#include "exynos-ispfe-pdma-program-caimito-rear-full.h"
 #include "exynos-ispfe-pdma-program-caimito-rear-fhd.h"
 #include "exynos-ispfe-pdma-program-caimito-uw.h"
 #include "exynos-ispfe-pdma-program-caimito-tele.h"
@@ -1871,6 +1872,26 @@ static const struct ispfe_pdma_program ispfe_pdma_programs[] = {
 		.inputs = ispfe_pdma_caimito_rear_8k_inputs,
 		.num_inputs = ARRAY_SIZE(ispfe_pdma_caimito_rear_8k_inputs),
 		.width = 8160, .height = 4576, .stride = 10208,
+		.recipe_bytes = ISPFE_PDMA_CAIMITO_REAR_8K_RECIPE_BYTES,
+		.blocks_bytes = ISPFE_PDMA_CAIMITO_REAR_8K_BLOCKS_BYTES,
+		.fixed_resources = true,
+		.required_loch = 0,
+		.required_fcctx = 1,
+		.required_fc_axi_max_ost = FC_LMP_IDMA_AXI_MAX_OST_S5KGN8,
+		.raw_output = true,
+		.backend_raw = true,
+		.pedestal = 256,
+		.lmp_wbg = &ispfe_lmp_wbg_mainbe,
+		.pd_output = true,
+		.pd_stats = true,
+	}, {	/* The same of the whole array, derived from it, for the back end only */
+		.cmds = ispfe_pdma_caimito_rear_full_recipe,
+		.num_cmds = ARRAY_SIZE(ispfe_pdma_caimito_rear_full_recipe),
+		.relocs = ispfe_pdma_caimito_rear_8k_relocs,
+		.num_relocs = ARRAY_SIZE(ispfe_pdma_caimito_rear_8k_relocs),
+		.inputs = ispfe_pdma_caimito_rear_8k_inputs,
+		.num_inputs = ARRAY_SIZE(ispfe_pdma_caimito_rear_8k_inputs),
+		.width = 8160, .height = 6144, .stride = 10208,
 		.recipe_bytes = ISPFE_PDMA_CAIMITO_REAR_8K_RECIPE_BYTES,
 		.blocks_bytes = ISPFE_PDMA_CAIMITO_REAR_8K_BLOCKS_BYTES,
 		.fixed_resources = true,
