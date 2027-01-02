@@ -184,7 +184,7 @@ static inline bool becore_raster_equal(const struct becore_raster *a,
 #define BECORE_STRIP_MARGIN		128U
 /* The largest such array, which is what the input pool is sized for */
 #define BECORE_WIDE_ARRAY_WIDTH		8160U
-#define BECORE_WIDE_ARRAY_HEIGHT	4576U
+#define BECORE_WIDE_ARRAY_HEIGHT	6144U
 
 /* One strip of a picture, or all of it when one strip is all there is */
 struct becore_strip {
